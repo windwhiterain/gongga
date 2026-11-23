@@ -187,6 +187,19 @@ pub async fn memorize(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     if summary.is_empty() {
         return Outcome::err("summary must not be empty");
     }
+    // A weak model copies the notice's example verbatim, sending the literal
+    // `<summary>` token as the record. That registers a block whose recall brings
+    // back nothing, so it is refused here rather than stored as a memory.
+    let bare = summary.trim_matches(|c| c == '<' || c == '>').trim().to_ascii_lowercase();
+    const PLACEHOLDERS: &[&str] =
+        &["summary", "summary here", "...", "\u{2026}", "todo", "n/a", "none"];
+    if summary.contains("<summary>") || PLACEHOLDERS.contains(&bare.as_str()) {
+        return Outcome::err(
+            "summary is the notice's placeholder, not a record: write in your own words \
+             what this segment decided -- the paths, identifiers and facts the next step \
+             needs -- and send that as the summary",
+        );
+    }
     let space = handle.space();
     let machines = crate::meta::Machines::of(&space);
     let embedded = crate::meta::embed(&machines, &handle.cwd(), summary).await;
