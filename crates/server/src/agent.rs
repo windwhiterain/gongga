@@ -36,6 +36,11 @@ pub struct ProviderFailure(pub String);
 /// How many of one turn's requests the provider's inspection may refuse before it stops.
 const MODERATION_PER_TURN: u32 = 3;
 
+/// How many reasoning-only half-steps one turn resumes before it accepts the silence.
+/// A repair bound, not a work budget: a model that thinks without acting is asked to
+/// continue, and one that never acts must not resume forever.
+const RESUME_ROUNDS: u32 = 3;
+
 impl std::fmt::Display for ProviderFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -235,6 +240,10 @@ impl Agent {
         let mut step: u32 = 0;
         // The step whose refusal was already answered with a row.
         let mut repaired: Option<u32> = None;
+        // How many reasoning-only half-steps this turn has resumed. A model that
+        // thinks without acting is asked to continue, not believed to be done; the
+        // bound stops a model that never acts from resuming forever.
+        let mut resumed: u32 = 0;
         // Read once, so a turn sends one tier on every step; a set_session that
         // lands mid-turn is meant for the next one.
         let stated_tier = session.tuning().cache_tier;
@@ -299,6 +308,17 @@ impl Agent {
                 }
                 Ok(StepResult::RanTools) => {
                     self.count_accepted_request(session, &llm);
+                }
+                Ok(StepResult::Resumed) => {
+                    self.count_accepted_request(session, &llm);
+                    resumed += 1;
+                    if resumed >= RESUME_ROUNDS {
+                        break (TurnOutcome::Done, step, None);
+                    }
+                    // The next step fills the resume boundary (the tail is the model's
+                    // own reasoning) and asks it to act on what it just thought.
+                    step = step.wrapping_add(1);
+                    continue;
                 }
                 Ok(StepResult::Stopped) => break (TurnOutcome::Cancelled, step, None),
                 // A refusal a row can answer is answered once, then asked again.
@@ -1101,6 +1121,7 @@ impl Agent {
         let outcome = match &result {
             Ok(StepResult::Finished) => "finished",
             Ok(StepResult::RanTools) => "ran_tools",
+            Ok(StepResult::Resumed) => "resumed",
             Ok(StepResult::Stopped) => "stopped",
             Err(_) => "failed",
         };
@@ -1240,6 +1261,8 @@ impl Agent {
         // When each draft was last written, so a fast stream is not one write per chunk.
         let mut drafted: std::collections::HashMap<String, std::time::Instant> = Default::default();
         let mut ran_tools = false;
+        // Whether this step said anything to the reader, not only to itself.
+        let mut produced_text = false;
         // An uncontinued call ends the turn, but only after every call has run.
         let mut ends_turn = false;
         let mut failure: Option<String> = None;
@@ -1385,6 +1408,7 @@ impl Agent {
                     streamed.remove(&item_id);
                     self.settle_item(session, &item_id);
                     if !text.trim().is_empty() {
+                        produced_text = true;
                         self.announce_row(
                             name,
                             self.store.append_message(
@@ -1676,6 +1700,11 @@ impl Agent {
             return Ok(StepResult::Stopped);
         }
         if !ran_tools {
+            // A step that only thought -- reasoning, no call and no answer -- is a
+            // half-step, not a final answer: resume it rather than end the turn on it.
+            if !produced_text {
+                return Ok(StepResult::Resumed);
+            }
             return Ok(StepResult::Finished);
         }
         if ends_turn {
@@ -2213,6 +2242,8 @@ struct StepPhases {
 enum StepResult {
     /// The model answered without asking for tools.
     Finished,
+    /// The model only thought: no call and no answer, so the turn asks it to continue.
+    Resumed,
     /// The model asked for tools, and this step ran each one as it arrived.
     RanTools,
     /// Cancellation or an aborted stream.
