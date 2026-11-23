@@ -36,9 +36,7 @@ pub struct ProviderFailure(pub String);
 /// How many of one turn's requests the provider's inspection may refuse before it stops.
 const MODERATION_PER_TURN: u32 = 3;
 
-/// How many reasoning-only half-steps one turn resumes before it accepts the silence.
-/// A repair bound, not a work budget: a model that thinks without acting is asked to
-/// continue, and one that never acts must not resume forever.
+/// Reasoning-only half-steps one turn resumes before accepting silence: a repair bound, not a work budget.
 const RESUME_ROUNDS: u32 = 3;
 
 impl std::fmt::Display for ProviderFailure {
@@ -240,9 +238,7 @@ impl Agent {
         let mut step: u32 = 0;
         // The step whose refusal was already answered with a row.
         let mut repaired: Option<u32> = None;
-        // How many reasoning-only half-steps this turn has resumed. A model that
-        // thinks without acting is asked to continue, not believed to be done; the
-        // bound stops a model that never acts from resuming forever.
+        // Reasoning-only half-steps resumed this turn; bounded so a model that never acts stops.
         let mut resumed: u32 = 0;
         // Read once, so a turn sends one tier on every step; a set_session that
         // lands mid-turn is meant for the next one.
@@ -315,8 +311,7 @@ impl Agent {
                     if resumed >= RESUME_ROUNDS {
                         break (TurnOutcome::Done, step, None);
                     }
-                    // The next step fills the resume boundary (the tail is the model's
-                    // own reasoning) and asks it to act on what it just thought.
+                    // The next step fills the resume boundary and asks the model to act on its thought.
                     step = step.wrapping_add(1);
                     continue;
                 }
@@ -1700,8 +1695,7 @@ impl Agent {
             return Ok(StepResult::Stopped);
         }
         if !ran_tools {
-            // A step that only thought -- reasoning, no call and no answer -- is a
-            // half-step, not a final answer: resume it rather than end the turn on it.
+            // Only thought, no call and no answer: a half-step to resume, not a final answer.
             if !produced_text {
                 return Ok(StepResult::Resumed);
             }

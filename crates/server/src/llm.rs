@@ -356,8 +356,7 @@ impl LlmClient {
             .and_then(|store| store.measured_input_tokens(source.session_id).ok())
             .unwrap_or(0);
         let memory_mask = self.memory_mask && source.memory.is_some();
-        // Owned for the attempt loop: an output-reservation refusal rebuilds the head
-        // against the input the backend named, and the loop outlives these borrows.
+        // Owned for the attempt loop: an output-reservation refusal rebuilds the head past these borrows.
         let client = self.clone();
         let instructions_owned = instructions.to_string();
         let plan_owned = plan.map(str::to_string);
@@ -408,8 +407,7 @@ impl LlmClient {
         tokio::spawn(async move {
             let mut head = head;
             let mut attempt: u32 = 0;
-            // One corrected resend per request: the input the backend named is exact
-            // for this body, so a second refusal is a different problem.
+            // One corrected resend per request: the named input is exact for this body.
             let mut output_corrected = false;
             // A dead file id is answered once by forgetting it, not through `retryable`.
             let mut recovered_file = false;
@@ -552,13 +550,9 @@ impl LlmClient {
                     moderation_retries += 1;
                     *again = true;
                 }
-                // The backend refused for output reservation, not for the view: the
-                // same body with a smaller answer budget fits. Rebuild the head against
-                // the input it named and send again -- the pinned view is unchanged, so
-                // this is a correction, not the blind resend of a refused request.
+                // Output reservation, not a view overflow: the same body with a smaller answer budget fits.
                 if let Some((message, again)) = failure.as_mut() {
-                    // Output reservation: the named input still leaves room for an
-                    // answer, so the same view with a smaller budget fits by construction.
+                    // The named input still leaves room for an answer, so a smaller budget fits by construction.
                     if !output_corrected
                         && let Some(input) = reserved_output_refusal(message)
                         && input < client.unmasked_context().unwrap_or(u64::MAX)
@@ -584,9 +578,7 @@ impl LlmClient {
                         );
                         continue;
                     }
-                    // Any other capacity refusal is the agent's to answer (halve the
-                    // visible limit, evict): resending it unchanged can never fit, and
-                    // the retry ladder has no ceiling of its own.
+                    // Any other capacity refusal is the agent's (halve, evict): resending unchanged can never fit.
                     if capacity_refusal(message) {
                         *again = false;
                     }
@@ -1265,11 +1257,8 @@ fn dead_file(detail: &str) -> bool {
 ///
 /// # Invariant
 ///
-/// Only a stated capacity refusal counts: words naming device memory, the KV cache,
-/// or the input/output window. A bare `503` is not one -- a proxy's HTML "temporarily
-/// unavailable" page and a model swap's busy answer carry no reason about the view,
-/// and shrinking a session's visible limit on them would be guessing. A timeout, a
-/// dropped connection and a broken answer are other minutes for the same reason.
+/// Only a stated reason counts: device memory, KV cache, or window. A bare 503 (a proxy
+/// page, a swap's busy answer) is a transient, not a view refusal.
 ///
 /// See `SPEC.md` "Memory Mask".
 pub fn capacity_refusal(message: &str) -> bool {
@@ -1297,11 +1286,8 @@ pub fn capacity_refusal(message: &str) -> bool {
 ///
 /// # Invariant
 ///
-/// This is not a view overflow: the backend measured this exact body's unmasked
-/// input and found that input plus the requested answer exceeds the visible
-/// ceiling. The figure is the provider's own measurement of the body being sent,
-/// so resending that body with `ceiling - input` of answer fits by construction --
-/// no estimate, and the pinned `(upto_seq, view_generation)` is untouched.
+/// The backend measured this body's unmasked input; resending it with `ceiling - input`
+/// of answer fits by construction, and the pinned view is untouched.
 ///
 /// See `SPEC.md` "Memory Mask" and `docs/notes/server-llm.md`.
 pub fn reserved_output_refusal(message: &str) -> Option<u64> {

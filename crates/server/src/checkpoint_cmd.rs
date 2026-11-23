@@ -187,9 +187,7 @@ pub async fn memorize(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     if summary.is_empty() {
         return Outcome::err("summary must not be empty");
     }
-    // A weak model copies the notice's example verbatim, sending the literal
-    // `<summary>` token as the record. That registers a block whose recall brings
-    // back nothing, so it is refused here rather than stored as a memory.
+    // A weak model copies the notice's `<summary>` placeholder verbatim; that block recalls nothing, so refuse it.
     let bare = summary
         .trim_matches(|c| c == '<' || c == '>')
         .trim()
