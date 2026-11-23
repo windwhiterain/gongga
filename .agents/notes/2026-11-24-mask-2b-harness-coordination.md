@@ -78,6 +78,7 @@ overnight run). `drive.py`'s preamble now insists on a verify-fix loop.
 | dj4 | django-16560 | 8 | 2 (placeholder) | 0 | 16.9k → 16.9k | Done, **not solved** (shallow) |
 | sy1 | sympy-13091 | 5 | 0 | 0 | 6.8k → 6.8k | Done, reasoning-only half-step (pre-resume) |
 | sy2 | sympy-13091 | 19 | 2 (real) | 2 | **22.0k → 10.9k** | Done, **partial solve** |
+| dj5 | django-16560 | 6 | 0 (empty args) | 0 | 11.3k → 11.3k | Done, **no edit** — derailed by the ask |
 
 **sy2 is the demonstration.** With the fixes, the 2B worked 19 steps, memorized twice with
 real summaries, hit the visible ceiling, and the harness evicted both blocks
@@ -91,6 +92,17 @@ solve, not a shallow declaration.
 Behaviour worth carrying: sy2 re-read `basic.py` **5 times** rather than recalling its masked
 memory (`recall_used=false`). Disk is still the cheaper route back than `recall` for this
 model — the same finding as the 35B runs.
+
+**The imperative notice is a double edge for a 2B.** dj5 explored correctly, then the
+checkpoint ask fired: it sent `memorize` with `{"args": {}}` (no summary), was refused, and
+instead of recovering it printed the command object as output text — which the harness reads
+as a final answer — and the turn ended with no edit. The forceful "STOP the task for one
+step" makes a weak model fixate on the protocol and lose the task. So compliance and
+derailment trade off; a recoverable ask (or a gentler notice) is the next prompt experiment.
+
+**The 2B is not a reliable SWE solver.** sy2 partially solved; dj4 edited shallowly; dj5
+never edited. The harness coordination is the solid result; task success on this model is
+hit-or-miss and is its own finding, not a harness failure.
 
 ## Open, in order
 
