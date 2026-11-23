@@ -104,18 +104,46 @@ derailment trade off; a recoverable ask (or a gentler notice) is the next prompt
 never edited. The harness coordination is the solid result; task success on this model is
 hit-or-miss and is its own finding, not a harness failure.
 
+## Follow-up: the "admission desync" retracted, recall proven, a real coverage leak
+
+The first open item below (admission ≠ attention view) was a **misattribution**, confirmed
+by reading the bench server log and by instrumenting admission (`4e9418f` on
+`gongga/memory-view`, gated by `KVMASK_ADMISSION_DEBUG`).
+
+- The `unmasked input 21967 / 22455` refusals were **`@monitor/providers`** — the separate
+  session the server spawns to report a failure, with its own grown tape — not `bench2b/sy2`.
+  The `visible_tokens=14465` view (`kvmask-fd3ea393…`, upto_seq 74) was sy2's **admitted**
+  resumed turn. Two different sessions, two different requests, never the same body.
+- Instrumented admission shows every masked seq **lands** (message, reasoning, function_call,
+  function_call_output all render under the MiniCPM5 template), and for one request
+  `unmasked_tokens` (admission) **equals** `visible_tokens` (attention): they share the same
+  `drops`. There is no desync. dj1's refused resumed turn (20316, memorize=0) was a genuine
+  no-mask capacity refusal.
+
+**Recall is proven at the backend** (`.dev/probe/recall_probe.py`, one tape sent masked then
+recalled): tape 12155 throughout; masked visible **7080** (block `mem:recall:1` = 5075
+tokens), recalled visible **12155**, returned **5075** = exactly the block. The tape's last
+position never shrinks; only the view changes. Recall end-to-end is unproven only in the
+*behavioural* sense: the 2B re-reads `basic.py` 5× rather than calling `recall` (recall=0 in
+every bench run), not because the backend blocks it.
+
+**A real coverage leak:** a `function_call` item masks only its **name** (1 token), not its
+arguments. `_mark_item` wraps the name; `_function_span` widens to `<tool_call>…</tool_call>`
+only when those tags exist, and MiniCPM5 renders `<function name=…>` instead, so the span
+stays the name. Probe: seq 3 span `[55,56]` while its arguments sit in `[56,84)` unmasked.
+A masked block of tool calls therefore under-masks, and its recall brings back less than the
+block's source span suggests. This is the coverage bug worth fixing.
+
 ## Open, in order
 
-1. **Backend admission ≠ attention view** (the recall blocker). A resumed turn was refused
-   `unmasked input 21967 …` while the attention view file showed `visible_tokens=14465` with
-   full drops. `gongga_memory.py:289` admission computes drops from seq→token offset mappings
-   and silently skips seqs that did not "land" (tool/reasoning rows), so it counts far more
-   unmasked than the attention actually drops, and refuses requests the attention would
-   handle. Recall end-to-end is still unproven because of this.
+1. **The `function_call` coverage leak** (the real backend bug): a masked `function_call`
+   hides only its name, not its arguments (see the follow-up above). The earlier "admission
+   ≠ attention view" claim is retracted — it compared two different requests.
 2. **The judge's sympy runner is wrong** (`tests/runtests.py` does not exist); score sympy
    with `PYTHONPATH=. <venv>/python -m pytest sympy/core/tests/test_basic.py -k …`.
 3. The 2B stops shallow without the resume fix and the verify-loop preamble; a full solve
-   needs the `__ne__` companion, which it did not reach.
+   needs the `__ne__` companion, which it did not reach. It also never calls `recall`
+   (re-reads files instead); making recall an attractive affordance is a prompt experiment.
 4. Publish the imperative notice (content change, no protocol bump) if advisory is rejected.
 5. The harness reads protocol 17; the content's protocol-17 commit is local only (not pushed).
 
