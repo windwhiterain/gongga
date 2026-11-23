@@ -190,9 +190,19 @@ pub async fn memorize(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     // A weak model copies the notice's example verbatim, sending the literal
     // `<summary>` token as the record. That registers a block whose recall brings
     // back nothing, so it is refused here rather than stored as a memory.
-    let bare = summary.trim_matches(|c| c == '<' || c == '>').trim().to_ascii_lowercase();
-    const PLACEHOLDERS: &[&str] =
-        &["summary", "summary here", "...", "\u{2026}", "todo", "n/a", "none"];
+    let bare = summary
+        .trim_matches(|c| c == '<' || c == '>')
+        .trim()
+        .to_ascii_lowercase();
+    const PLACEHOLDERS: &[&str] = &[
+        "summary",
+        "summary here",
+        "...",
+        "\u{2026}",
+        "todo",
+        "n/a",
+        "none",
+    ];
     if summary.contains("<summary>") || PLACEHOLDERS.contains(&bare.as_str()) {
         return Outcome::err(
             "summary is the notice's placeholder, not a record: write in your own words \
