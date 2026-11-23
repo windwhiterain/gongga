@@ -134,11 +134,40 @@ stays the name. Probe: seq 3 span `[55,56]` while its arguments sit in `[56,84)`
 A masked block of tool calls therefore under-masks, and its recall brings back less than the
 block's source span suggests. This is the coverage bug worth fixing.
 
+## Coverage fix verified (`ce7d12e` loaded)
+
+`ce7d12e` widens `_function_span` to the whole rendered call (MiniCPM5 renders a
+`function name=…` wrapper, not `tool_call` tags), committed on `gongga/memory-view` and
+fast-forwarded to the deployment branch `gongga/2b-serving`. The service was restarted to load
+it (`rig-2b.service`, ExecMainStart 2026-11-23 17:58:39 UTC, MainPID 125784); readiness was a
+successful `/responses` request, not the `/models` roster (rigd serves that before sglang loads).
+
+Controlled comparison — same probe, same params, same tape, only the code changed
+(`mask_mixed_probe.py --rounds 14 --mask-rounds 10 --output-chars 8000 --max-output 256`):
+
+| | tape | attention visible | masked block | function_call span |
+|---|---|---|---|---|
+| pre-fix | 45220 | 12743 | 32477 | width 1 (`[55,56]`, name only) |
+| post-fix | 45220 | **12503** | **32717** | **width 25** (`[52,77]`, name + arguments) |
+
+- masked rose **+240 = 10 calls × (25−1)** exactly; unmasked fell **−240**; the tape's last
+  position never moved (45220).
+- admission `ndrops=40`, `masked_tokens=32717`, `unmasked_tokens=12503` **==** attention
+  `gongga_unmasked_input_tokens=12503` — admission and attention agree for one request.
+- every masked `function_call` (seq 3,7,…,39) now spans 25 tokens; `function_call_output`
+  spans (~3199–3254) were always whole and are unchanged.
+
+The leak is closed: a masked block of tool calls now hides the arguments too, so its recall
+brings back the whole call. Probe maintenance: `mask_mixed_probe.py` now reads usage from
+`response.incomplete` as well (the 2B spends `max_output=256` on thinking and emits incomplete),
+matching `recall_probe.py`.
+
 ## Open, in order
 
-1. **The `function_call` coverage leak** (the real backend bug): a masked `function_call`
-   hides only its name, not its arguments (see the follow-up above). The earlier "admission
-   ≠ attention view" claim is retracted — it compared two different requests.
+1. **RESOLVED — the `function_call` coverage leak** is fixed (`ce7d12e`) and verified loaded
+   (see "Coverage fix verified" above): span width 1 → 25, masked +240, unmasked 12743 → 12503.
+   The earlier "admission ≠ attention view" claim is retracted — it compared two different
+   requests.
 2. **The judge's sympy runner is wrong** (`tests/runtests.py` does not exist); score sympy
    with `PYTHONPATH=. <venv>/python -m pytest sympy/core/tests/test_basic.py -k …`.
 3. The 2B stops shallow without the resume fix and the verify-loop preamble; a full solve
