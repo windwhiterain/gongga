@@ -1,0 +1,121 @@
+# 2026-11-24 — driving the rig's 2B through memory mask: harness + backend coordination
+
+User's ask overnight: use the 2B (~20k unmasked context) to solve SWE tasks whose total
+context approaches 100k, by way of memory mask; change the harness, the provider, fix bugs,
+polish prompts, try parameters. This is what ran and what it measured. Everything below is
+on `feature/mask-2b` (harness) and `gongga/memory-view` (the rig's sglang fork).
+
+## The endpoint, and the two walls before any agent ran
+
+The rig (`whiting-main`, `whting@192.168.1.3`) serves `minicpm5-2b` from a patched sglang
+(user unit `rig-2b.service`, port 8313), reached through `rigd` on 8310. The model's native
+`max_position_embeddings` is **131072**; the unit had `CTX=32768`.
+
+A two-second probe (`.dev/probe/mask_probe.py`, no harness) found both walls before a bench
+spent ten minutes reaching them:
+
+1. **The tape ceiling was mask-unaware.** A 45k tape with ~5k visible
+   (`masked: [{start_seq:1, end_seq:8}]`) was refused:
+   `The input (45315 tokens) is longer than the model's context length (32768 tokens)`.
+   `tokenizer_manager._validate_one_request` checks the whole input, not the visible count.
+2. **The dense extend mask OOM'd.** After raising `CTX`, the same probe killed the backend:
+   `gongga_memory.py:431 _extend_view` → `torch.OutOfMemoryError: tried 1024 MiB` =
+   32768×32768 int8. `(query >= keys) & keep` builds two bool tensors and `.to(int8)` copies
+   a third. Sparse allocation (`gongga_prefill.py`) already gives masked positions the sink
+   slot, so the mask's own bytes were the only thing running out.
+
+Fixes (rig, committed `8de0d44` on `gongga/memory-view`, fast-forwarded from the deployment
+branch `gongga/2b-serving` so the general fix is not stranded on a model-named branch):
+
+- build the mask in place and reinterpret bool as int8 (one allocation, not three);
+- drop-in `99-mask-bench.conf`: `CTX=131072 CHUNK=2048 HICACHE_RATIO=4 SCHED_DEBUG=1
+  OFFLOAD_DEBUG=1`.
+
+After that, a **105k tape with 16k visible ran** (63 s cold prefill, produced reasoning;
+`response.incomplete` only because the probe's 256-token output budget went to thinking).
+So the backend can hold a ~100k tape with a 20k visible window; masked KV goes to host.
+
+## The harness fixes (each found by a live run, committed on feature/mask-2b)
+
+`f30a35b8` and the half-step commit:
+
+1. **Output-reservation refusal** (`llm.rs`). The backend refuses
+   `unmasked input N plus requested output M exceeds KVMASK_UNMASKED_CONTEXT=20000`.
+   `wanted_output` measured the *last* step's visible input, stale by one step's growth, so
+   a request near the ceiling asked for the full roster output (4096) and refused forever
+   (`max_retries=0` is no ceiling). Fix: `reserved_output_refusal` parses the named input N;
+   if `N < ceiling`, rebuild the head with `spent=N` so the answer budget is `ceiling-N` and
+   resend the **same pinned view** once. Evidence: `output reservation refused; resending the
+   same view with a smaller answer budget input=15938` → `headers status=200 OK`.
+2. **A capacity refusal must state a reason** (`llm.rs`). The bare-503 rule treated a proxy's
+   HTML "temporarily unavailable" page (the VPS gateway down / model swap busy) as a capacity
+   refusal and halved a fresh session's visible limit to nothing. Now only words naming
+   device memory / the KV cache / the window count; a bare 503 is a transient retry.
+3. **Placeholder summary refused** (`checkpoint_cmd.rs`). The 2B copied the notice's example
+   verbatim — both memorize calls sent `{"summary": "<summary>"}`, registering blocks whose
+   recall brings back nothing. A summary that is the literal placeholder is refused with a
+   message telling the model to write the record in its own words.
+4. **Resume a reasoning-only half-step** (`agent.rs`). The 2B thought "need edit line 316
+   return False to NotImplemented" and emitted no call and no answer; the no-tool step was
+   taken for a final answer and the turn ended `Done` with nothing fixed. A step that
+   produced only reasoning now returns `Resumed`; the next step fills the resume boundary and
+   asks the model to act. Bounded by `RESUME_ROUNDS=3` (a repair bound, not a work budget).
+
+The imperative checkpoint notice (saved `.dev/verify/bench2b/imperative-config.toml`) is what
+makes the 2B memorize at all; the short shipped notice is advisory prose it reads and ignores.
+It is committed in the bench home's content checkout (`0e1f4c1`), **not published**.
+
+## What the bench measured
+
+Bench assets: `.dev/swebench/` (drive/judge/report), home `.dev/verify/bench-new/home`,
+catalog `.dev/verify/bench2b/providers.toml` (2B `context=131072`, plus a `rig-lan` route
+straight at `192.168.1.3:8310` — the VPS gateway and its tunnel are a flaky hop for an
+overnight run). `drive.py`'s preamble now insists on a verify-fix loop.
+
+| run | instance | tools | memorize | evicted | tape → visible | outcome |
+|---|---|---|---|---|---|---|
+| dj1 | django-16560 | 23 | 0 | 0 | 15.7k → 15.7k | stuck: output-reservation wall (pre-fix) |
+| dj4 | django-16560 | 8 | 2 (placeholder) | 0 | 16.9k → 16.9k | Done, **not solved** (shallow) |
+| sy1 | sympy-13091 | 5 | 0 | 0 | 6.8k → 6.8k | Done, reasoning-only half-step (pre-resume) |
+| sy2 | sympy-13091 | 19 | 2 (real) | 2 | **22.0k → 10.9k** | Done, **partial solve** |
+
+**sy2 is the demonstration.** With the fixes, the 2B worked 19 steps, memorized twice with
+real summaries, hit the visible ceiling, and the harness evicted both blocks
+(`cause=refusal`, `view_generation` advanced): the **tape grew to 22042 while the visible set
+dropped to 10888**. It made the *correct core edit* — `sympy/core/basic.py:316`
+`return False` → `return NotImplemented` — and authored the new `Foo` tests. It missed only
+the companion `__ne__` change (line 332 `return not self.__eq__(other)` mishandles
+`NotImplemented`), so `test_equality` still fails on `assert Basic() != []`. A real partial
+solve, not a shallow declaration.
+
+Behaviour worth carrying: sy2 re-read `basic.py` **5 times** rather than recalling its masked
+memory (`recall_used=false`). Disk is still the cheaper route back than `recall` for this
+model — the same finding as the 35B runs.
+
+## Open, in order
+
+1. **Backend admission ≠ attention view** (the recall blocker). A resumed turn was refused
+   `unmasked input 21967 …` while the attention view file showed `visible_tokens=14465` with
+   full drops. `gongga_memory.py:289` admission computes drops from seq→token offset mappings
+   and silently skips seqs that did not "land" (tool/reasoning rows), so it counts far more
+   unmasked than the attention actually drops, and refuses requests the attention would
+   handle. Recall end-to-end is still unproven because of this.
+2. **The judge's sympy runner is wrong** (`tests/runtests.py` does not exist); score sympy
+   with `PYTHONPATH=. <venv>/python -m pytest sympy/core/tests/test_basic.py -k …`.
+3. The 2B stops shallow without the resume fix and the verify-loop preamble; a full solve
+   needs the `__ne__` companion, which it did not reach.
+4. Publish the imperative notice (content change, no protocol bump) if advisory is rejected.
+5. The harness reads protocol 17; the content's protocol-17 commit is local only (not pushed).
+
+## Reproduce
+
+```
+# backend (rig): drop-in + the one-allocation mask, then restart rig-2b.service
+python .dev/probe/mask_probe.py --tokens 90000 --visible 16000 --blocks 12   # 105k tape runs
+# harness bench server (worktree build, bench home, LAN route):
+mbx build
+GONGGA_HOME=…/bench-new/home GONGGA_PROVIDERS_CATALOG=…/bench2b/providers.toml \
+  RIG_BACKEND_KEY=sk-fake GONGGA_KEY=… target/debug/gongga-server.exe --bind 127.0.0.1:0
+python .dev/swebench/drive.py --instance sympy__sympy-13091 --session bench2b/syN \
+  --model rig-lan/minicpm5-2b --mode mask --interval 4000 --ctx-limit 100% …
+```
