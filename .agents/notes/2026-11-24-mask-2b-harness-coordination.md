@@ -5,6 +5,26 @@ context approaches 100k, by way of memory mask; change the harness, the provider
 polish prompts, try parameters. This is what ran and what it measured. Everything below is
 on `feature/mask-2b` (harness) and `gongga/memory-view` (the rig's sglang fork).
 
+## Where this note stands (read this before the log below)
+
+This is a chronological log of one long round, and several of its own conclusions were later
+measured wrong. The **current result is the last section**, "The two designs against the real
+2B". The contract is `docs/notes/server-live-compact.md` and SPEC's "Memory Mask" — except that
+SPEC still does not describe `diff` mode at all, which is an open permission, not an oversight.
+
+| section | how to read it now |
+|---|---|
+| The endpoint, and the two walls | historical: that rig deployment, since refactored |
+| The harness fixes | current, merged |
+| What the bench measured | historical runs `dj1/dj4/sy1/sy2/dj5`; the "~25 files" framing is corrected inline |
+| Diff mode v2 — file-range ledger | current design |
+| The tail is reasoning, not exec output | measurement stands; its **lever table is superseded** — two of its five levers were since built as the user's designs |
+| Why the 2B "thinks" so much | stands: a protocol-induced repetition loop, not deliberation |
+| The oracle, repaired | current: the oracle needs **two** files, and the stop is instructed |
+| Two user designs built | current |
+| Readiness for the real bench, and the plan | **executed** — the plan ran, see the last section |
+| The two designs against the real 2B | **the current result** |
+
 ## The endpoint, and the two walls before any agent ran
 
 The rig (`whiting-main`, `whting@192.168.1.3`) serves `minicpm5-2b` from a patched sglang
@@ -168,11 +188,14 @@ matching `recall_probe.py`.
    (see "Coverage fix verified" above): span width 1 → 25, masked +240, unmasked 12743 → 12503.
    The earlier "admission ≠ attention view" claim is retracted — it compared two different
    requests.
-2. **The judge's sympy runner is wrong** (`tests/runtests.py` does not exist); score sympy
-   with `PYTHONPATH=. <venv>/python -m pytest sympy/core/tests/test_basic.py -k …`.
+2. **RESOLVED — the judge's sympy runner.** `judge_sympy.py` now applies every patch with
+   `patch(1)`, asserts each apply exits 0, asserts both nodes collectible, and scores each test
+   in its own run (`dc46db90`). See "The oracle, repaired" below. `judge.py` remains the django
+   runner; its displayed tail is misleading but its exit-code verdict is correct.
 3. The 2B stops shallow without the resume fix and the verify-loop preamble; a full solve
-   needs the `__ne__` companion, which it did not reach. It also never calls `recall`
-   (re-reads files instead); making recall an attractive affordance is a prompt experiment.
+   needs the `__ne__` companion, which it did not reach. It still never calls the `recall`
+   **tool** (it re-reads files instead) — but in diff mode the harness now recalls for it, and
+   that trigger fired unasked on the real model: see the last section.
 4. Publish the imperative notice (content change, no protocol bump) if advisory is rejected.
 5. The harness reads protocol 17; the content's protocol-17 commit is local only (not pushed).
 
@@ -188,6 +211,19 @@ GONGGA_HOME=…/bench-new/home GONGGA_PROVIDERS_CATALOG=…/bench2b/providers.to
 python .dev/swebench/drive.py --instance sympy__sympy-13091 --session bench2b/syN \
   --model rig-lan/minicpm5-2b --mode mask --interval 4000 --ctx-limit 100% …
 ```
+
+The block above is the **historical mask-mode recipe**. The current entry points, in the
+`mask-2b` worktree, each own their home and teardown and print one verdict:
+
+| script | what it runs |
+|---|---|
+| `.dev/probe/diff_mode_probe.sh` | 22 ledger checks against the mask-capable **fake**, one server lifecycle |
+| `.dev/probe/bench_two_designs.sh` | the **real** 2B, two instances, diff mode, one server lifecycle |
+| `.dev/probe/bench_stats.py` | read-only ledger statistics for any bench home |
+| `.dev/probe/judge_sympy.py` | the repaired sympy oracle (resets the checkout, then applies a saved edit) |
+
+`drive.py --mode diff` is what exercises the two designs; `--mode mask` does not register ranges
+or attached reasoning at all.
 
 ## Diff mode: file re-reads become a recalled block plus a patch (user design, 2026-11-24)
 
@@ -347,12 +383,13 @@ the reasoning is mostly a protocol-induced loop, so the notice outranks every ma
 |---|---|---|---|
 | fix the checkpoint notice | prompt only | the cause of the loop | see the next section; no invariant touched |
 | `thinking = none` on the 2B | parameter only | ~89% of this remainder | the roster offers only `["none", "high"]`, no middle dial; a thoughtless 2B may be far worse at the task, and `thinking_refusal` means it needs a fresh session |
-| mask prior reasoning rows | code + permission | ~89% of this remainder | SPEC says the current ordinary tail is not evictable — an invariant change, so it needs the user's word |
-| mask large tool outputs | new feature | ~3% here, 26–54% on django | the previously proposed next action; small here |
+| mask prior reasoning rows | **built** | ~89% of this remainder | became the user's attached-reasoning design (`81fe9b8c`): the current tail is still not evictable, and repeating the call is the recall trigger |
+| mask large tool outputs | **partly built** | ~3% here, 26–54% on django | read ranges and a write's payload are in the ledger (`051768aa`); `edit` calls are not yet ranges |
 | prompt nudging same-span re-read | prompt only | diff firing rate | does not address the capacity failure |
 
-Nothing here was implemented: the tool-output feature was gated on the user's confirmation, and
-the measurement now argues against spending it on this wall.
+When this table was written nothing here was implemented and the tool-output feature was gated
+on the user's confirmation. Two of the five have since been built as the user's own designs —
+see "Two user designs built" below. The notice still outranks them for this instance's loop.
 
 ## Tuning round: the incomplete-response hang (a real bug) and the notice
 
@@ -382,9 +419,10 @@ imperative. `loop_rows = 0` in all four runs, against sy2's 110× preamble echo.
 **2 memorize calls and 2 memory blocks** — compliance without the deadlock.
 
 **The instance is still not solved.** Best is run 1: `test_equality` passes,
-`test_comparisons_with_unknown_type` fails. The gold patch spans ~25 files (18 hunks in
-`numbers.py`); the model only ever edits `basic.py`. The remaining gap is task scope, not
-harness stability. An `__eq__`-only edit is *worse than baseline* — `__ne__` still does
+`test_comparisons_with_unknown_type` fails. The model only ever edits `basic.py`. The
+remaining gap is task scope, not harness stability. (The gold *patch* is 21 files / 45 hunks,
+but the *oracle* needs only `basic.py` + `numbers.py` — measured below; the "~25 files"
+framing that stood here overstated the gap.) An `__eq__`-only edit is *worse than baseline* — `__ne__` still does
 `not self.__eq__(other)`, so `Basic() != []` fails.
 
 **Oracle traps worth not repeating:**
@@ -566,4 +604,177 @@ spans; no tool call row is ever masked. The fake grew a `thought` and an `unmask
 knob so eviction and recall are driven by a stated measurement rather than a derived one.
 
 **Not done:** neither design has run against the real 2B; `edit` calls are not yet ranges (only
-`write`); and SPEC still does not describe diff mode at all — amending it needs the user's word.
+`write`); and SPEC does not describe diff mode — amending it needs the user's word.
+
+**The SPEC gap is sharper than "not described".** `CompactMode` has three variants — `Cut`,
+`Mask`, `Diff` (`live_compact.rs`) — while SPEC's `LiveCompact.mode` is typed `"cut" | "mask"`.
+A value the code accepts is outside the SPEC's type, not merely undocumented prose.
+
+**The contract now lives in the code's own doc, not only here:**
+`docs/notes/server-live-compact.md`, "Diff mode: the act is the handle" — the three sources, the
+one ceiling across both ledgers, the unconditional newest-call guard, and the rule that every
+mask source must be known to `note_memory_tokens`. This note keeps the measurements and the
+decisions; that doc keeps the contract.
+
+## Readiness for the real bench, and the plan the numbers argue for
+
+Measured 2026-11-24, no harness change. Raw answer: `.worktrees/mask-2b/.dev/verify/rig-ready.json`.
+
+| check | result |
+|---|---|
+| rig readiness (a real `POST /responses`, not `/models`) | `http=200` in 28.9 s — the documented ~25 s cold start |
+| mask capability declared | `gongga_unmasked_input_tokens: 15`, `gongga_memory_tokens: []` |
+| free disk | 11 GiB |
+| `mbx gc --dry-run` | would reclaim **40.5 MiB** — no headroom to buy |
+
+So a **new** repo clone plus venv is not affordable. The two already paid for are
+`sympy__sympy-13091` (venv `sympy13091`) and `django__django-16560` (venv `dj16560`).
+
+**The two designs attack different tails, so one instance cannot test both.** This note's own
+numbers say it: idea 1 (read ranges, a write's payload) targets `tool_result` — ~3% of the sympy
+tail but **25.9–54.2%** of the django tail; idea 2 (attached reasoning) targets reasoning —
+**~89.5%** of the sympy tail and small on django. A sympy-only bench barely exercises idea 1; a
+django-only bench barely exercises idea 2.
+
+This plan **ran**: two runs, one per instance, one server lifecycle, isolated worktree home,
+pid-only teardown. Results in the last section; data in
+`.worktrees/mask-2b/.dev/verify/d6be6bdc-two-designs-real.json`.
+
+**The three decisions, and where each stands now:**
+
+1. **Still open** — may SPEC be amended? `mode` needs `diff`, and the three mask sources need
+   describing. No SPEC edit has been made.
+2. **Answered by the user's verdict** ("show me the statics, not a question"): the bench ran.
+3. **Still open** — the sympy scope lever: **A** drop the minimality line in `drive.py` (prompt
+   only) · **B** `thinking = none` · **D** change instance. Including django half-answered D;
+   the preamble was left unchanged so the runs compare to runs 1-4.
+
+**The honest limit worth carrying:** neither instance is a reliable *solve* on this 2B — django's
+history is `dj4` shallow and `dj5` no edit, sympy's best is a partial. The mask bench settles the
+**mechanism**; "the 2B solves the task" is a separate question these two instances may not be able
+to answer yes to.
+
+Method note: `cat` of `.dev/verify/bench2b/providers.toml` cost 112 KB of context in one call.
+Grep the catalog for the model id instead.
+
+**One leftover found while checking the docs against the code** (not fixed — a dreamer writes no
+code): `memory.rs::maximum` still errors with `"max_unmasked_blocks exceeds SQLite integer
+range"`, but that knob is retired — SPEC no longer lists it and `store.rs` drops the
+`sessions.memory_max_unmasked_blocks` column. The helper now converts token limits, so the
+message names a limit that does not exist. A one-line rename for whoever touches that file next.
+
+## The two designs against the real 2B: both fire, and the wall moves
+
+User verdict (2026-11-24): "the next time i want you to show me the statics, not a question."
+So the bench was run instead of proposed. Data:
+`.worktrees/mask-2b/.dev/verify/d6be6bdc-two-designs-real.json`. One server lifecycle, two
+instances, diff mode, notice-v2, preamble unchanged so the runs compare to runs 1-4.
+
+**Why two instances.** Each design attacks a different tail, and the measurement confirms it:
+
+| run | calls | tape max | visible | gap | ranges masked | thoughts masked | reasoning / tool_result |
+|---|---|---|---|---|---|---|---|
+| sympy-13091 | 12 | 19982 | 19982 | **0** | 0 of 1 | 0 of 12 | 70.4% / 22.1% |
+| django-16560 | 40 | 30622 | 18127 | **12495** | 11 of 11 | 39 of 40 | 41.9% / 50.9% |
+
+**django is the demonstration.** The tape grew to 30622 while the visible set was held at
+18127 -- 41% of the tape masked. Every file range and all but one thought block were masked;
+the one left visible is the current round's tail, so that invariant holds on the real model.
+
+**The recall trigger fired without being asked.** `call_key 1753798196373418718` appears at
+call_seq 11 and again at 23: the model repeated an identical call and the harness attached the
+same block. This is the thing the design was built for, observed on the real model.
+
+**Two kinds of overflow, and only one needs masking.** The rig refuses on *input + output*:
+`unmasked input 16158 plus requested output 4096 exceeds KVMASK_UNMASKED_CONTEXT=20000`.
+sympy's four refusals were absorbed by shrinking the requested output (4096 -> 3842 -> 3348
+-> 2861) with the limit still 20000 and nothing masked. django's `21348 + 1671` could not
+shrink enough, so the limit halved to 10000 and 19 blocks went. Limit path:
+20000 -> 10000 -> 15735 -> 18127. **A refusal is not always a masking event.**
+
+**Neither instance solved.** sympy: the same 1-line `__eq__` edit, `__ne__` companion missed
+(`assert Basic() != []`). django: 4 hunks in the right file across the right three classes,
+but `violation_error_code` was never added -- 0 of 8.
+
+**Two corrections to my own earlier readings, both caught by checking:**
+
+- `judge.py`'s displayed tail is misleading, **not** its verdict. Django writes the failure
+  summary to stderr and the judge prints the last line of `stdout+stderr`, so a genuine
+  failure displays "Destroying test database...". The verdict is the exit code and is right.
+  I suspected a broken judge from `errors=1` and was wrong.
+- **An ERROR at baseline is not always a broken oracle.** With the gold test patch,
+  `test_eq` raises `TypeError: CheckConstraint.__init__() got an unexpected keyword argument
+  'violation_error_code'` -- the feature is absent, which is the correct FAIL_TO_PASS state
+  for a feature-addition instance. Unpatched the same test runs `OK`, exit 0. The sympy
+  lesson ("not found means the patch did not apply") does not generalise to every error.
+
+**Still open:** `edit` calls are not ranges (both runs used `edit`: 1 and 4), so their payloads
+stayed unmaskable; the model made no `memorize`/`recall` call in either run, so all masking was
+automatic; SPEC still does not describe diff mode and was not touched.
+
+## The wall was a spin, not a limit; and the minimality hypothesis is refuted
+
+User directive (2026-11-24): "what are you waiting for? your job is make the 2B model finish
+the SWE tasks whithin 20k unmasked context limit." Data:
+`.worktrees/mask-2b/.dev/verify/26d76f05-wall-and-ab.json` and `26d76f05-post-fix-bench.json`.
+
+**The A/B refutes this note's own earlier claim.** Six sympy runs, three per arm, one
+variable (the `Change as little as necessary` clause), everything else byte-identical:
+
+| arm | solved | multi-file | files per run | calls |
+|---|---|---|---|---|
+| minimal | 0/3 | **0/3** | basic.py, basic.py, none | 18, 19, 8 |
+| general | 0/3 | **0/3** | basic.py, none, none | 68, 26, 20 |
+
+Removing the minimality clause did **not** widen scope. The "the stop is instructed"
+framing above is not supported. The general arm explored far more (68 calls) and still
+edited only `basic.py`. Three earlier rounds had each changed the preamble and run once,
+swinging from "the correct core edit" to "no edit at all" -- that was variance, not signal.
+
+**The real blocker found: a budget that fits is not a budget that answers.** A/B run
+`general-3` froze for a quarter of an hour. The chain:
+
+1. input 19998 + requested output 4096 > 20000 -> 503;
+2. `reserved_output_refusal` sees 19998 < 20000 and shrinks the answer budget to 226;
+3. the response completes `reason=max_output_tokens` with **nothing in it**;
+4. an empty completion reads as a bad minute, so it is retried -- nine attempts, delays to
+   256 s, `view_generation` frozen, nothing masked.
+
+The invariant on `reserved_output_refusal` is true about *fitting* and wrong about
+*usefulness*: `ceiling - input` fits by construction, and two tokens under the ceiling that
+is two tokens. **Fix (`26d76f05`)**: a budget already shrunk to fit whose response then
+completed empty is the view's refusal, reported as a capacity refusal so the agent halves
+and evicts -- or, at the ordinary tail, fails the turn. No minimum answer size is guessed;
+the evidence is the provider's own empty completion. See `docs/notes/server-llm.md`.
+L3: `.dev/probe/wall_probe.sh`, 5 checks, and the fake grew a `wall` knob.
+
+**After the fix, the first oracle test passes.** Both instances, real rig, zero spin
+signatures, both turns `Done` in 158 s / 163 s:
+
+| run | calls | tape | visible | sympy test_equality | django |
+|---|---|---|---|---|---|
+| sympy | 14 | 18221 | 18221 | **PASS** (first time) | -- |
+| django | 14 | 16836 | 16836 | -- | 0/8 |
+
+sympy now fixes `__eq__` **and** `__ne__` (propagating `NotImplemented` instead of
+`not self.__eq__(other)`); every earlier run failed `assert Basic() != []`. Only
+`numbers.py` remains. Neither run reached the ceiling this round, so the fix is proved by
+the probe and the absence of the spin, not by an eviction here.
+
+**Why these two instances still fail is not the ceiling.** django reached the constructor
+this round but named the parameter `code`; the tests want `violation_error_code`, and the
+issue text never states it -- it says "add a new violation_error_message parameter", which
+already exists. The name must be inferred by analogy. sympy needs a second file the model
+never visits. Both are task-comprehension gaps, which supports choosing an instance whose
+difficulty is actually context.
+
+**A teardown leak, found and fixed.** The server **re-execs itself**, so the pid in
+`server.lock` is not the whole tree: killing it left a child holding `gongga.db`
+(`Device or resource busy`). `wall_probe.sh` now takes the lock pid's parent and children,
+each confirmed to name this home before it is touched. Leftovers were stopped by number
+after printing them, never by image name.
+
+**One more wrong conclusion caught by checking:** I read `enforce_diff_limit`, saw only a
+count logged, and concluded diff-mode evictions were not stored. The events table refuted
+it -- round-1 django held **9 `memory_limit` events** carrying the evicted ids. No new
+mechanism was needed; `bench_stats.py` now resolves those ids to file paths.
