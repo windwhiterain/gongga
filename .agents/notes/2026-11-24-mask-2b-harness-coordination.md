@@ -309,7 +309,10 @@ wall — and it answers the question:
   tool_call 1.7%, text 1.0%, error 0.2%. Total ~20425.
 - Token counts are char-derived from the run's own `token_ratio` (4.795 chars/token). They are
   estimates: the ratio is a whole-run average, and `encrypted_content` blobs do not tokenize
-  like prose. The head is not measurable from this table at all.
+  like prose. The head is not measurable from this table at all: the five head rows
+  (instructions/1, tools/2, agents_md/3, index/4, info/5, `store::HEAD_SLOTS = 5`) carry NULL
+  content and are re-stamped from `prompt_in_force` / `tool_set_in_force` — see `head-refill.md`.
+  **Bounding the head's token cost is the open item that could reorder every lever below.**
 - The largest single `tool_result` in the whole run (~1963 tokens, seq 9) sat inside the *first
   masked block*, so it was already maskable and was masked. The largest reasoning rows are
   ~4325 and ~4005 tokens each: one thought outweighs the entire tail's tool output.
@@ -335,12 +338,14 @@ tool-result rows, "cross-checked to within 0.8%". Both were wrong:
 
 Scope: this is the sympy tail, and it is instance-dependent — across the 2B django runs
 `tool_result` is 25.9–54.2% of content, so tool-output masking is not useless in general, just
-useless here.
+small here.
 
-Levers, reordered by what the measurement says they attack:
+Levers, reordered by what the measurement says they attack. **Superseded by the next section:**
+the reasoning is mostly a protocol-induced loop, so the notice outranks every masking lever.
 
 | lever | cost | attacks | caveat |
 |---|---|---|---|
+| fix the checkpoint notice | prompt only | the cause of the loop | see the next section; no invariant touched |
 | `thinking = none` on the 2B | parameter only | ~89% of this remainder | the roster offers only `["none", "high"]`, no middle dial; a thoughtless 2B may be far worse at the task, and `thinking_refusal` means it needs a fresh session |
 | mask prior reasoning rows | code + permission | ~89% of this remainder | SPEC says the current ordinary tail is not evictable — an invariant change, so it needs the user's word |
 | mask large tool outputs | new feature | ~3% here, 26–54% on django | the previously proposed next action; small here |
@@ -348,3 +353,119 @@ Levers, reordered by what the measurement says they attack:
 
 Nothing here was implemented: the tool-output feature was gated on the user's confirmation, and
 the measurement now argues against spending it on this wall.
+
+## Tuning round: the incomplete-response hang (a real bug) and the notice
+
+The user's direction: stop proposing, make it work; and on over-capacity, mask more, and if
+nothing more can be masked, fail rather than spin. Data:
+`.dev/verify/27742362-incomplete-and-notice.json`. Build `27742362`.
+
+**The hang.** A turn sat 11 minutes with no progress and ended at 900 s with *no edit at all*.
+`completes(Face::Responses, ..)` matched only `response.completed`; **`response.incomplete` was
+handled nowhere**. A budget-truncated answer therefore fell through as `produced=true,
+completed=false`, which `retry_reason` calls "the stream ended before the response completed"
+and treats as retryable — and the retry delay doubles **with no ceiling**. The log shows
+`attempt=1 delay_ms=1000` through `attempt=10 delay_ms=512000`; attempt 11 would wait 17 minutes.
+Retrying cannot help: the output budget ran out, so the identical request is cut identically.
+
+Fix: `completes()` accepts `response.incomplete`, and the event arm handles it alongside
+`response.completed`, logging `incomplete_details.reason`. **No retry cap was added** — caps are
+forbidden; the failure was reclassified, not bounded. The capacity path was already right:
+`capacity_refusal` sets `again=false`, which ends the loop with `Failed`.
+
+Verified in isolation: runs 2 and 3 share a preamble and differ only by the binary.
+**900.5 s, no edit, `ended_on_its_own=false` → 153.7 s, 35 tool calls, `ended_on_its_own=true`.**
+
+**The notice.** `.dev/probe/notice-v2.toml` drops the recall clause (the id puzzle), drops the
+ban on every alternative ("must not answer, call another tool, or keep working"), and keeps the
+imperative. `loop_rows = 0` in all four runs, against sy2's 110× preamble echo. Run 4 registered
+**2 memorize calls and 2 memory blocks** — compliance without the deadlock.
+
+**The instance is still not solved.** Best is run 1: `test_equality` passes,
+`test_comparisons_with_unknown_type` fails. The gold patch spans ~25 files (18 hunks in
+`numbers.py`); the model only ever edits `basic.py`. The remaining gap is task scope, not
+harness stability. An `__eq__`-only edit is *worse than baseline* — `__ne__` still does
+`not self.__eq__(other)`, so `Basic() != []` fails.
+
+**Oracle traps worth not repeating:**
+
+- `sympy/core/tests/test_basic.py` passes **16/16 at baseline**. The model stopped on that green
+  and declared "No further action is required"; I nearly called it solved on the same number.
+  The real oracle is the gold `test_patch` plus the two named FAIL_TO_PASS tests.
+- `.dev/swebench/judge.py` is broken here: it runs `tests/runtests.py`, which this checkout does
+  not have, and uses the wrong interpreter.
+- The parquet stores `test_patch` with **CRLF** against an LF checkout, so `git apply` refuses
+  it; `patch -p1 --fuzz=3` strips the CRs and applies.
+
+The reproduction-based preamble was tried and **reverted**: with the fix in place it produced
+35 calls of exploration and an `__eq__`-only edit. Run-to-run variance on this model is real.
+
+## Why the 2B "thinks" so much: it is a repetition loop, not deliberation
+
+The ~18k reasoning tokens in the remainder are not thought. Measured on the same `bench2b/sy2`
+transcript, in answer to the user's question "why he think so much?".
+
+**The row is degenerate.** seq 76 is 16235 chars, **240 lines, only 22 distinct**. Two lines
+repeat **110 times each**:
+
+```
+x110  The plan of this directory's rules and references follows.
+x110  Session `bench2b/sy2` ... harness gongga ...
+```
+
+Those are the harness's own two injected prompt messages (SPEC, "Prompt"). The model is
+regurgitating the preamble it was handed. That is a small model with no actionable next token
+falling back on echoing its context, not reasoning about the task.
+
+**The trigger is the imperative checkpoint notice** — the *bench-local override* described
+above (committed in the bench home's content checkout `0e1f4c1`, **not published**). The shipped
+notice is advisory prose the 2B reads and ignores, so it is not the thing to fix. The override
+fired three times in the last 14 rows (seq 70, 79, 81), each time identical: "STOP the task for
+one step ... your next action must be the `gongga_cli` call below, and you must not answer, call
+another tool, or keep working in that step." Both examples it shows are placeholders — the
+literal words `summary` and `id` wrapped in angle brackets. Every alternative is forbidden and
+the example is not resolvable as written.
+
+The model says so in its own words (seq 75): "we might bypass the instruction. However the
+instruction says 'recover it: call gongga_cli with recall...' **So we should not use `read`
+again.**" It refused the cheap correct action because the notice banned it, then tried to
+reconstruct the whole conversation to work out what to recall ("Let's scroll. The conversation:
+- User: plan of directory rules... - Assistant: ..."), and that reconstruction collapsed into
+the loop.
+
+Contributing: effort is `high` (the roster offers only `none`/`high`), and `RESUME_ROUNDS = 3`
+(`agent.rs`) gives a reasoning-only step three chances to spiral.
+
+**Ruled out — the memory IDs were NOT hidden.** This was suspected as a spec violation and is
+not one:
+
+- The ids were issued and are in the transcript: `mem:11:7` at seq 26, `mem:11:8` at seq 52.
+- `transcript.rs::read_one` exempts artifact rows from every mask (`OR EXISTS (SELECT 1 FROM
+  live_compact_artifacts ...)`), so a later block's span does not hide an earlier summary's
+  id-bearing result. SPEC's "the summary call and its id-bearing result stay visible" holds.
+- The model resolved `mem:11:8` correctly at seq 77. It was not blind, it was stuck.
+
+**Open, not verified:** `memory_view` (`memory.rs`) declares the mask span `(source_after_seq,
+cutoff_seq]` = 22..47 to the provider *without* excluding the artifact at seq 26 that the walk
+still sends. Whether the rig masks that row anyway is unmeasured. It is a question, not a
+finding.
+
+**Consequence.** The lever is the notice, not masking: make the ask escapable (allow `read` as
+a fallback) and stop showing a placeholder id when the real ids are already in the transcript.
+That is a prompt change touching no invariant, and it belongs to the **bench override**, not to
+the shipped content — so it needs no `scripts/ship.sh` publish. It matches the dj5 observation
+above: the forceful STOP makes a weak model fixate on the protocol and lose the task.
+
+## Method lesson from this session (three wrong claims, each caught by checking)
+
+1. **Never fit a boundary to a scalar.** A span was chosen because its char estimate matched a
+   stored token count, then presented as "the tail" and the match as a cross-check. Circular.
+   Boundaries come from the ledger (`cutoff_seq`), not from a number being reproduced.
+2. **Check what a column holds before applying projection code to it.** `messages.content` is
+   the *wire form*; `wire_item` runs at insert time on the raw payload. Reading the stored form
+   through `wire_item` again produced a false "reasoning is never sent" conclusion.
+3. **A pipeline's `$?` is the last command's.** `tool | tail; echo $?` reported green for a
+   check that actually exits 1. Capture the tool's own status.
+
+The user caught the first one by asking "how could it not call tools?" — the agent made 19.
+When a measurement says a coding agent called no tools, the measurement is wrong.
