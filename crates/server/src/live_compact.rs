@@ -13,8 +13,7 @@ pub enum CompactMode {
     #[default]
     Cut,
     Mask,
-    /// Automatic file memory: a read registers a maskable block, a re-read unmasks it
-    /// and appends a diff. Uses the mask machinery without agent `memorize`/`recall`.
+    /// Auto file memory: a read registers a block; a re-read recalls it plus a diff.
     Diff,
 }
 
