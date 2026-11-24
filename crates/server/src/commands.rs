@@ -2475,7 +2475,7 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
             ) {
                 return Outcome::err(format!("could not save the live compact settings: {e}"));
             }
-            if compact_mode_now == crate::live_compact::CompactMode::Mask {
+            if compact_mode_now.uses_mask() {
                 let token_limit = entry.unmasked_context.or(entry.context).map(|context| {
                     crate::providers::tokens_for_percent(
                         context,
@@ -2484,7 +2484,10 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
                             .unwrap_or(config.agent.context_limit_percent),
                     )
                 });
-                match d.store.enforce_limit(session.id(), token_limit, "config") {
+                match d
+                    .store
+                    .enforce_limit(session.id(), token_limit, "config", compact_mode_now)
+                {
                     Ok(enforced) => {
                         if !enforced.auto_masked.is_empty() {
                             d.agent.log_event(

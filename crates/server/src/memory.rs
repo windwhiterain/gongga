@@ -216,14 +216,27 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         )?;
     }
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS file_snapshots (
+        "CREATE TABLE IF NOT EXISTS file_ranges (
+            range_id      INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
             machine       TEXT NOT NULL,
             path          TEXT NOT NULL,
-            content       TEXT NOT NULL,
-            checkpoint_id INTEGER NOT NULL REFERENCES live_compact_checkpoints(id) ON DELETE CASCADE,
+            start_line    INTEGER NOT NULL,
+            end_line      INTEGER NOT NULL,
+            base_content  TEXT NOT NULL,
+            base_seq      INTEGER NOT NULL,
+            latest_seq    INTEGER NOT NULL,
+            visible_order INTEGER,
+            token_count   INTEGER,
             updated_at    INTEGER NOT NULL,
-            PRIMARY KEY (session_id, machine, path)
+            UNIQUE(session_id, machine, path, start_line, end_line)
+        );
+        CREATE TABLE IF NOT EXISTS file_reads (
+            session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            seq         INTEGER NOT NULL,
+            range_id    INTEGER NOT NULL REFERENCES file_ranges(range_id) ON DELETE CASCADE,
+            token_count INTEGER,
+            PRIMARY KEY (session_id, seq)
         );",
     )?;
     Ok(())
@@ -892,6 +905,7 @@ impl crate::store::Store {
         session_id: i64,
         max_unmasked_tokens: Option<u64>,
         cause: &str,
+        mode: crate::live_compact::CompactMode,
     ) -> anyhow::Result<LimitEnforced> {
         let maximum_tokens = max_unmasked_tokens
             .map(|value| crate::memory::maximum(value))
@@ -900,6 +914,24 @@ impl crate::store::Store {
         let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
         let tx = connection.transaction()?;
         ensure_state(&tx, session_id)?;
+        if mode == crate::live_compact::CompactMode::Diff {
+            let state = read_state(&tx, session_id)?;
+            let visible = projected_unmasked_tokens(&tx, session_id)?;
+            if !maximum_tokens.is_some_and(|limit| visible.unwrap_or(0) > limit) {
+                return Ok(LimitEnforced {
+                    auto_masked: Vec::new(),
+                    view_generation: nonnegative(state.view_generation, "memory view generation")?,
+                });
+            }
+            let generation = advance_generation(&tx, session_id)?;
+            let auto_masked = enforce_file_limit(&tx, session_id, maximum_tokens)?;
+            let view_generation = nonnegative(generation, "memory view generation")?;
+            tx.commit()?;
+            return Ok(LimitEnforced {
+                auto_masked,
+                view_generation,
+            });
+        }
         let state = read_state(&tx, session_id)?;
         let unmasked_tokens = if maximum_tokens.is_some() {
             projected_unmasked_tokens(&tx, session_id)?
@@ -958,6 +990,7 @@ impl crate::store::Store {
         &self,
         session_id: i64,
         ceiling: u64,
+        mode: crate::live_compact::CompactMode,
     ) -> anyhow::Result<RefusalEnforced> {
         let ceiling_tokens = maximum(ceiling)?;
         let connection = self.picture_conn();
@@ -972,24 +1005,29 @@ impl crate::store::Store {
         let mut auto_masked = Vec::new();
         if visible.is_some_and(|visible| visible > target) {
             generation = advance_generation(&tx, session_id)?;
-            loop {
-                let Some((id, tokens)) =
-                    mask_fifo_head(&tx, session_id, REFUSAL_CAUSE, generation)?
-                else {
-                    break;
-                };
-                if let (Some(visible), Some(tokens)) = (visible.as_mut(), tokens) {
-                    *visible = visible.saturating_sub(tokens).max(0);
+            if mode == crate::live_compact::CompactMode::Diff {
+                auto_masked = enforce_file_limit(&tx, session_id, Some(target))?;
+                visible = projected_unmasked_tokens(&tx, session_id)?;
+            } else {
+                loop {
+                    let Some((id, tokens)) =
+                        mask_fifo_head(&tx, session_id, REFUSAL_CAUSE, generation)?
+                    else {
+                        break;
+                    };
+                    if let (Some(visible), Some(tokens)) = (visible.as_mut(), tokens) {
+                        *visible = visible.saturating_sub(tokens).max(0);
+                    }
+                    auto_masked.push(id);
+                    if visible.is_some_and(|visible| visible <= target) {
+                        break;
+                    }
                 }
-                auto_masked.push(id);
-                if visible.is_some_and(|visible| visible <= target) {
-                    break;
-                }
+                tx.execute(
+                    "UPDATE memory_state SET unmasked_tokens = ?2 WHERE session_id = ?1",
+                    params![session_id, visible],
+                )?;
             }
-            tx.execute(
-                "UPDATE memory_state SET unmasked_tokens = ?2 WHERE session_id = ?1",
-                params![session_id, visible],
-            )?;
         }
         let limit = halved_limit(current, visible.unwrap_or(0));
         let lowered = limit < current;
@@ -1077,8 +1115,25 @@ impl crate::store::Store {
             params![session_id, maximum(unmasked_tokens)?],
         )?;
         for measurement in measurements {
-            let checkpoint_id = checkpoint_from_public_id(session_id, &measurement.memory_id)?;
             let tokens = maximum(measurement.tokens)?;
+            if let Some(rest) = measurement.memory_id.strip_prefix("file:") {
+                let (range_id, seq) = file_span_id(rest)?;
+                tx.execute(
+                    "UPDATE file_reads SET token_count = ?3
+                     WHERE session_id = ?1 AND seq = ?2 AND range_id = ?4",
+                    params![session_id, seq, tokens, range_id],
+                )?;
+                tx.execute(
+                    "UPDATE file_ranges SET token_count = (
+                         SELECT COALESCE(SUM(fr.token_count), 0) FROM file_reads fr
+                         WHERE fr.range_id = file_ranges.range_id
+                           AND fr.seq IN (file_ranges.base_seq, file_ranges.latest_seq))
+                     WHERE range_id = ?1",
+                    params![range_id],
+                )?;
+                continue;
+            }
+            let checkpoint_id = checkpoint_from_public_id(session_id, &measurement.memory_id)?;
             let changed = tx.execute(
                 "UPDATE memory_blocks SET token_count = ?3
                  WHERE session_id = ?1 AND checkpoint_id = ?2",
@@ -1095,171 +1150,89 @@ impl crate::store::Store {
         Ok(())
     }
 
-    /// The base content a whole-file read sent, and the block that holds it (diff mode).
-    pub fn file_snapshot(
+    /// The base text a file range last sent in full, and whether the range is visible.
+    pub fn file_range_base(
         &self,
         session_id: i64,
         machine: &str,
         path: &str,
-    ) -> anyhow::Result<Option<(String, i64)>> {
+        start_line: i64,
+        end_line: i64,
+    ) -> anyhow::Result<Option<(String, bool)>> {
         let connection = self.picture_conn();
         let connection = connection.lock().unwrap_or_else(|error| error.into_inner());
         let row = connection
             .query_row(
-                "SELECT content, checkpoint_id FROM file_snapshots
-                 WHERE session_id = ?1 AND machine = ?2 AND path = ?3",
-                params![session_id, machine, path],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                "SELECT base_content, visible_order IS NOT NULL FROM file_ranges
+                 WHERE session_id = ?1 AND machine = ?2 AND path = ?3
+                   AND start_line = ?4 AND end_line = ?5",
+                params![session_id, machine, path, start_line, end_line],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
             )
             .optional()?;
         Ok(row)
     }
 
-    /// Registers a whole-file read as a maskable block whose source span is the read row.
+    /// Appends a full read of a range: a new range, or a fresh base for a dropped one.
     ///
     /// # Invariant
     ///
-    /// Like `memorize`, the view does not change: the block joins the unmasked queue and
-    /// only the visible ceiling masks it. The snapshot holds the base text every later
-    /// diff is measured against, so a recalled block plus its patch reproduces the file.
-    pub fn register_file_block(
+    /// The tape is append-only. Re-basing moves `base_seq` forward, so the range's older
+    /// rows fall below it and the view masks them; the new base joins the unmasked tail.
+    pub fn register_file_range(
         &self,
         session_id: i64,
-        read_seq: i64,
+        seq: i64,
         machine: &str,
         path: &str,
+        start_line: i64,
+        end_line: i64,
         content: &str,
-    ) -> anyhow::Result<String> {
-        let connection = self.picture_conn();
-        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
-        let tx = connection.transaction()?;
-        ensure_state(&tx, session_id)?;
-        let after = read_seq
-            .checked_sub(1)
-            .ok_or_else(|| anyhow!("file read seq {read_seq} has no predecessor"))?;
-        tx.execute(
-            "INSERT INTO live_compact_checkpoints
-             (session_id, segment_after_seq, request_seq, round_start_seq,
-              cutoff_seq, result_seq, created_at, kind)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'mask')",
-            params![
-                session_id,
-                after,
-                read_seq,
-                read_seq,
-                read_seq,
-                read_seq,
-                crate::store::now_millis()
-            ],
-        )?;
-        let checkpoint_id = tx.last_insert_rowid();
-        let next_order = read_state(&tx, session_id)?.next_unmasked_order;
-        let label = format!("file:{machine}:{path}");
-        tx.execute(
-            "INSERT INTO memory_blocks
-             (checkpoint_id, session_id, source_after_seq, cutoff_seq,
-              summary, unmasked_order, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                checkpoint_id,
-                session_id,
-                after,
-                read_seq,
-                label,
-                next_order,
-                crate::store::now_millis()
-            ],
-        )?;
-        tx.execute(
-            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
-            params![session_id, next_order.saturating_add(1)],
-        )?;
-        tx.execute(
-            "INSERT INTO file_snapshots (session_id, machine, path, content, checkpoint_id, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(session_id, machine, path) DO UPDATE SET
-               content = excluded.content,
-               checkpoint_id = excluded.checkpoint_id,
-               updated_at = excluded.updated_at",
-            params![session_id, machine, path, content, checkpoint_id, crate::store::now_millis()],
-        )?;
-        tx.commit()?;
-        Ok(public_id(session_id, checkpoint_id))
-    }
-
-    /// Unmasks a file block for a re-read, moving it to the tail of the unmasked queue.
-    ///
-    /// # Invariant
-    ///
-    /// The recall core without an agent call or a tool result: the diff row is appended
-    /// by the caller. Advances the generation and enforces the visible ceiling as `recall` does.
-    pub fn recall_file_block(
-        &self,
-        session_id: i64,
-        checkpoint_id: i64,
         max_unmasked_tokens: Option<u64>,
     ) -> anyhow::Result<LimitEnforced> {
         let maximum_tokens = max_unmasked_tokens.map(maximum).transpose()?;
         let connection = self.picture_conn();
         let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
         let tx = connection.transaction()?;
-        let (unmasked_order, row_tokens) = tx
-            .query_row(
-                "SELECT unmasked_order, token_count FROM memory_blocks
-                 WHERE session_id = ?1 AND checkpoint_id = ?2",
-                params![session_id, checkpoint_id],
-                |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?)),
-            )
-            .optional()?
-            .ok_or_else(|| {
-                anyhow!("file block {checkpoint_id} does not belong to session {session_id}")
-            })?;
         ensure_state(&tx, session_id)?;
+        let tokens = estimate_tokens(content);
+        tx.execute(
+            "INSERT INTO file_ranges
+             (session_id, machine, path, start_line, end_line, base_content, base_seq,
+              latest_seq, visible_order, token_count, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL, ?8, ?9)
+             ON CONFLICT(session_id, machine, path, start_line, end_line) DO UPDATE SET
+               base_content = excluded.base_content, base_seq = excluded.base_seq,
+               latest_seq = excluded.latest_seq,
+               token_count = excluded.token_count, updated_at = excluded.updated_at",
+            params![
+                session_id,
+                machine,
+                path,
+                start_line,
+                end_line,
+                content,
+                seq,
+                tokens,
+                crate::store::now_millis()
+            ],
+        )?;
+        let range_id = range_id_of(&tx, session_id, machine, path, start_line, end_line)?;
+        tx.execute(
+            "INSERT INTO file_reads (session_id, seq, range_id, token_count) VALUES (?1, ?2, ?3, ?4)",
+            params![session_id, seq, range_id, tokens],
+        )?;
         let generation = advance_generation(&tx, session_id)?;
         let next_order = read_state(&tx, session_id)?.next_unmasked_order;
-        let changed = tx.execute(
-            "UPDATE memory_blocks SET unmasked_order = ?3
-             WHERE session_id = ?1 AND checkpoint_id = ?2",
-            params![session_id, checkpoint_id, next_order],
+        tx.execute(
+            "UPDATE file_ranges SET visible_order = ?2 WHERE range_id = ?1",
+            params![range_id, next_order],
         )?;
-        if changed != 1 {
-            bail!("file block {checkpoint_id} changed while being recalled");
-        }
-        let mut recalled_tokens = Some(0i64);
-        if unmasked_order.is_none() {
-            record_view_event(
-                &tx,
-                session_id,
-                checkpoint_id,
-                UNMASK,
-                RECALL_CAUSE,
-                generation,
-            )?;
-            match (recalled_tokens.as_mut(), row_tokens) {
-                (Some(total), Some(tokens)) => *total = total.saturating_add(tokens),
-                _ => recalled_tokens = None,
-            }
-        }
         tx.execute(
             "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
             params![session_id, next_order.saturating_add(1)],
         )?;
-        let unmasked_tokens = if maximum_tokens.is_some() {
-            match (projected_unmasked_tokens(&tx, session_id)?, recalled_tokens) {
-                (Some(tokens), Some(extra)) => Some(tokens.saturating_add(extra)),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let auto_masked = enforce_limit_at_generation(
-            &tx,
-            session_id,
-            maximum_tokens,
-            unmasked_tokens,
-            RECALL_CAUSE,
-            generation,
-        )?;
+        let auto_masked = enforce_file_limit(&tx, session_id, maximum_tokens)?;
         let view_generation = nonnegative(generation, "memory view generation")?;
         tx.commit()?;
         Ok(LimitEnforced {
@@ -1267,4 +1240,198 @@ impl crate::store::Store {
             view_generation,
         })
     }
+
+    /// Appends a diff row to a visible range and moves the range to the unmasked tail.
+    pub fn record_file_diff(
+        &self,
+        session_id: i64,
+        seq: i64,
+        machine: &str,
+        path: &str,
+        start_line: i64,
+        end_line: i64,
+        diff_text: &str,
+        max_unmasked_tokens: Option<u64>,
+    ) -> anyhow::Result<LimitEnforced> {
+        let maximum_tokens = max_unmasked_tokens.map(maximum).transpose()?;
+        let connection = self.picture_conn();
+        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
+        let tx = connection.transaction()?;
+        ensure_state(&tx, session_id)?;
+        let range_id = range_id_of(&tx, session_id, machine, path, start_line, end_line)?;
+        let tokens = estimate_tokens(diff_text);
+        tx.execute(
+            "INSERT INTO file_reads (session_id, seq, range_id, token_count) VALUES (?1, ?2, ?3, ?4)",
+            params![session_id, seq, range_id, tokens],
+        )?;
+        tx.execute(
+            "UPDATE file_ranges SET latest_seq = ?2, updated_at = ?3,
+               token_count = (SELECT COALESCE(SUM(fr.token_count), 0) FROM file_reads fr
+                              WHERE fr.range_id = file_ranges.range_id
+                                AND fr.seq IN (file_ranges.base_seq, ?2))
+             WHERE range_id = ?1",
+            params![range_id, seq, crate::store::now_millis()],
+        )?;
+        let generation = advance_generation(&tx, session_id)?;
+        let next_order = read_state(&tx, session_id)?.next_unmasked_order;
+        tx.execute(
+            "UPDATE file_ranges SET visible_order = ?2 WHERE range_id = ?1",
+            params![range_id, next_order],
+        )?;
+        tx.execute(
+            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
+            params![session_id, next_order.saturating_add(1)],
+        )?;
+        let auto_masked = enforce_file_limit(&tx, session_id, maximum_tokens)?;
+        let view_generation = nonnegative(generation, "memory view generation")?;
+        tx.commit()?;
+        Ok(LimitEnforced {
+            auto_masked,
+            view_generation,
+        })
+    }
+
+    /// The masked view diff mode projects: every read row of a dropped range, plus any
+    /// row a re-base superseded, each its own span keyed by range and row.
+    pub fn diff_memory_view(
+        &self,
+        session_id: i64,
+        upto_seq: i64,
+    ) -> anyhow::Result<crate::llm::MemoryView> {
+        let connection = self.picture_conn();
+        let connection = connection.lock().unwrap_or_else(|error| error.into_inner());
+        let generation = connection
+            .query_row(
+                "SELECT view_generation FROM memory_state WHERE session_id = ?1",
+                params![session_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let tape_end = connection.query_row(
+            &format!(
+                "SELECT COALESCE(MAX(seq), 0) FROM messages
+                  WHERE session_id = ?1 AND seq <= ?2 AND {}",
+                crate::store::SENDABLE_ROW
+            ),
+            params![session_id, upto_seq],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let mut statement = connection.prepare(
+            "SELECT fr.seq, fr.range_id FROM file_reads fr
+             JOIN file_ranges r ON r.range_id = fr.range_id
+             WHERE r.session_id = ?1 AND fr.seq <= ?2
+               AND (r.visible_order IS NULL
+                    OR (fr.seq != r.base_seq AND fr.seq != r.latest_seq))
+             ORDER BY fr.seq",
+        )?;
+        let rows = statement.query_map(params![session_id, upto_seq], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut masked = Vec::new();
+        for row in rows {
+            let (seq, range_id) = row?;
+            masked.push(crate::llm::MemoryMaskSpan {
+                memory_id: format!("file:{range_id}:{seq}"),
+                start_seq: seq,
+                end_seq: seq,
+            });
+        }
+        Ok(crate::llm::MemoryView {
+            upto_seq: tape_end,
+            view_generation: nonnegative(generation, "memory view generation")?,
+            masked,
+        })
+    }
+}
+
+/// A range's stable rowid, by its key.
+fn range_id_of(
+    conn: &Connection,
+    session_id: i64,
+    machine: &str,
+    path: &str,
+    start_line: i64,
+    end_line: i64,
+) -> anyhow::Result<i64> {
+    conn.query_row(
+        "SELECT range_id FROM file_ranges
+         WHERE session_id = ?1 AND machine = ?2 AND path = ?3 AND start_line = ?4 AND end_line = ?5",
+        params![session_id, machine, path, start_line, end_line],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| anyhow!("file range {machine}:{path}[{start_line},{end_line}) is not registered"))
+}
+
+/// A cheap token estimate for a range's text; the provider's measurement refines it.
+fn estimate_tokens(text: &str) -> i64 {
+    (text.len() as i64 / 4).max(1)
+}
+
+/// Parses a diff-mode span id's `range_id:seq` tail (the `file:` prefix is stripped).
+fn file_span_id(rest: &str) -> anyhow::Result<(i64, i64)> {
+    let (range, seq) = rest
+        .split_once(':')
+        .ok_or_else(|| anyhow!("invalid file span id {rest:?}"))?;
+    Ok((
+        range
+            .parse()
+            .with_context(|| format!("invalid file span id {rest:?}"))?,
+        seq.parse()
+            .with_context(|| format!("invalid file span id {rest:?}"))?,
+    ))
+}
+
+/// Drops the oldest visible file ranges until the visible token count fits the limit.
+///
+/// # Invariant
+///
+/// One implementation serves every diff-mode eviction cause; a dropped range keeps its
+/// rows on the tape and the view masks them. The generation is advanced by the caller.
+fn enforce_file_limit(
+    conn: &Connection,
+    session_id: i64,
+    maximum_tokens: Option<i64>,
+) -> anyhow::Result<Vec<String>> {
+    let mut auto_masked = Vec::new();
+    let Some(limit) = maximum_tokens else {
+        return Ok(auto_masked);
+    };
+    let mut visible = projected_unmasked_tokens(conn, session_id)?;
+    while visible.unwrap_or(0) > limit {
+        let head = conn
+            .query_row(
+                "SELECT range_id, token_count FROM file_ranges
+                 WHERE session_id = ?1 AND visible_order IS NOT NULL
+                 ORDER BY visible_order ASC LIMIT 1",
+                params![session_id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()?;
+        let Some((range_id, tokens)) = head else {
+            break;
+        };
+        let changed = conn.execute(
+            "UPDATE file_ranges SET visible_order = NULL
+             WHERE range_id = ?1 AND visible_order IS NOT NULL",
+            params![range_id],
+        )?;
+        if changed != 1 {
+            bail!("file range FIFO head changed while enforcing session {session_id}'s limit");
+        }
+        auto_masked.push(format!("file:{range_id}"));
+        match (visible.as_mut(), tokens) {
+            (Some(total), Some(tokens)) => *total = total.saturating_sub(tokens).max(0),
+            _ => {
+                visible = None;
+                break;
+            }
+        }
+    }
+    conn.execute(
+        "UPDATE memory_state SET unmasked_tokens = ?2 WHERE session_id = ?1",
+        params![session_id, visible],
+    )?;
+    Ok(auto_masked)
 }

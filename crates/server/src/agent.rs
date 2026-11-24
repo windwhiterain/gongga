@@ -470,7 +470,13 @@ impl Agent {
         let Some(ceiling) = self.unmasked_ceiling(llm, &tuning) else {
             return false;
         };
-        match self.store.record_capacity_refusal(session.id(), ceiling) {
+        let mode = tuning
+            .live_compact_mode
+            .unwrap_or(self.config.now().agent.live_compact_mode);
+        match self
+            .store
+            .record_capacity_refusal(session.id(), ceiling, mode)
+        {
             Ok(enforced) if enforced.lowered => {
                 tracing::info!(
                     session = %session.name(),
@@ -1175,7 +1181,9 @@ impl Agent {
         }
         if compact_mode.uses_mask() {
             let token_limit = self.memory_token_limit(id, llm, &tuning);
-            let enforced = self.store.enforce_limit(id, token_limit, "request")?;
+            let enforced = self
+                .store
+                .enforce_limit(id, token_limit, "request", compact_mode)?;
             if !enforced.auto_masked.is_empty() {
                 self.log_event(
                     Some(id),
@@ -1782,12 +1790,10 @@ impl Agent {
     fn plan_read_diff(
         &self,
         id: i64,
-        session: &SessionHandle,
         tool: &str,
         machine: &str,
         output: &str,
         mode: crate::live_compact::CompactMode,
-        llm: &LlmClient,
     ) -> ReadDiff {
         if mode != crate::live_compact::CompactMode::Diff || tool != "read" {
             return ReadDiff::Ignore;
@@ -1795,44 +1801,61 @@ impl Agent {
         let Some(value) = read_envelope(output) else {
             return ReadDiff::Ignore;
         };
-        if value.get("whole").and_then(serde_json::Value::as_bool) != Some(true) {
-            return ReadDiff::Ignore;
-        }
         let (Some(path), Some(text)) = (
             value.get("path").and_then(serde_json::Value::as_str),
             value.get("text").and_then(serde_json::Value::as_str),
         ) else {
             return ReadDiff::Ignore;
         };
-        let register = || ReadDiff::Register {
+        let first = value
+            .get("first")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        let returned = value
+            .get("returned")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        let whole = value
+            .get("whole")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let range = FileRange {
             machine: machine.to_string(),
             path: path.to_string(),
-            content: text.to_string(),
+            start: first,
+            end: if whole { -1 } else { first + returned },
         };
-        let snapshot = match self.store.file_snapshot(id, machine, path) {
-            Ok(snapshot) => snapshot,
+        let base = match self
+            .store
+            .file_range_base(id, machine, path, range.start, range.end)
+        {
+            Ok(base) => base,
             Err(e) => {
-                tracing::warn!(session = id, error = %e, "could not read the file snapshot");
+                tracing::warn!(session = id, error = %e, "could not read the file range");
                 return ReadDiff::Ignore;
             }
         };
-        let Some((base, checkpoint_id)) = snapshot else {
-            return register();
-        };
-        let Some(patch) = crate::diff::patch(&base, text, READ_DIFF_TOLERANCE) else {
-            return register();
-        };
-        let tuning = session.tuning();
-        let limit = self.memory_token_limit(id, llm, &tuning);
-        if let Err(e) = self.store.recall_file_block(id, checkpoint_id, limit) {
-            tracing::warn!(session = id, error = %e, "could not recall the file block; re-sending the whole file");
-            return register();
+        // A visible range diffs against its base; a new or dropped range re-sends the whole text.
+        if let Some((base_text, true)) = base {
+            if let Some(patch) = crate::diff::patch(&base_text, text, READ_DIFF_TOLERANCE) {
+                let span = if whole {
+                    "the whole file".to_string()
+                } else {
+                    format!("lines [{},{})", range.start, range.end)
+                };
+                return ReadDiff::Patched {
+                    output: format!(
+                        "`{path}` ({span}) changed since your read; the full text is recalled \
+                         above. Apply this patch to it:\n{patch}"
+                    ),
+                    range,
+                };
+            }
         }
-        let public = crate::memory::public_id(id, checkpoint_id);
-        ReadDiff::Patched(format!(
-            "`{path}` changed since your full read (memory {public}, recalled above). \
-             Apply this patch to that text to get the current file:\n{patch}"
-        ))
+        ReadDiff::Full {
+            range,
+            content: text.to_string(),
+        }
     }
 
     /// Runs the one call the model just asked for, and says what the step does next.
@@ -1932,9 +1955,8 @@ impl Agent {
             crate::session::Machine::Local => "local",
             crate::session::Machine::Remote => "remote",
         };
-        let read_diff =
-            self.plan_read_diff(id, session, &tool, machine_key, &output, compact_mode, llm);
-        if let ReadDiff::Patched(text) = &read_diff {
+        let read_diff = self.plan_read_diff(id, &tool, machine_key, &output, compact_mode);
+        if let ReadDiff::Patched { output: text, .. } = &read_diff {
             output = text.clone();
             if sent.load(Ordering::Relaxed) == 0 {
                 tail = text.clone();
@@ -1970,18 +1992,33 @@ impl Agent {
             None => {
                 let appended = self.store.append_message(id, Kind::ToolResult, &content);
                 if let Ok(seq) = &appended {
-                    if let ReadDiff::Register {
-                        machine,
-                        path,
-                        content,
-                    } = &read_diff
-                    {
-                        if let Err(e) = self
-                            .store
-                            .register_file_block(id, *seq, machine, path, content)
-                        {
-                            tracing::warn!(session = %name, error = %e, "could not register the file read as a memory block");
-                        }
+                    let tuning = session.tuning();
+                    let limit = self.memory_token_limit(id, llm, &tuning);
+                    let recorded = match &read_diff {
+                        ReadDiff::Full { range, content } => Some(self.store.register_file_range(
+                            id,
+                            *seq,
+                            &range.machine,
+                            &range.path,
+                            range.start,
+                            range.end,
+                            content,
+                            limit,
+                        )),
+                        ReadDiff::Patched { range, output } => Some(self.store.record_file_diff(
+                            id,
+                            *seq,
+                            &range.machine,
+                            &range.path,
+                            range.start,
+                            range.end,
+                            output,
+                            limit,
+                        )),
+                        ReadDiff::Ignore => None,
+                    };
+                    if let Some(Err(e)) = recorded {
+                        tracing::warn!(session = %name, error = %e, "could not record the file read in the range ledger");
                     }
                 }
                 self.announce_row(name, appended);
@@ -2351,16 +2388,20 @@ enum CallEnd {
 
 /// What diff mode does with a whole-file read result before it is stored.
 enum ReadDiff {
-    /// Not a diff-mode whole-file read: store the output unchanged.
+    /// Not a diff-mode read: store the output unchanged.
     Ignore,
-    /// A patch against the recalled base block: store this text instead.
-    Patched(String),
-    /// Store the full output, then register its row as the new base block.
-    Register {
-        machine: String,
-        path: String,
-        content: String,
-    },
+    /// A patch against the range's recalled base: store this text, record a diff row.
+    Patched { output: String, range: FileRange },
+    /// Store the full output, then register its row as the range's new base.
+    Full { range: FileRange, content: String },
+}
+
+/// A file range key: a whole-file read is `end == -1`, a ranged read its line span.
+struct FileRange {
+    machine: String,
+    path: String,
+    start: i64,
+    end: i64,
 }
 
 /// How much of the base text a re-read may change before the whole file is re-sent.
