@@ -41,7 +41,7 @@ fn shared(store: &Store, owner: &str) -> MutexGuard<'static, HashMap<String, Lay
 }
 
 /// The digest that says "the same text as last time", for an item's text.
-fn digest(text: &str) -> u64 {
+pub(crate) fn digest(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);

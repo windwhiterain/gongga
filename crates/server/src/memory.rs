@@ -237,6 +237,25 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             range_id    INTEGER NOT NULL REFERENCES file_ranges(range_id) ON DELETE CASCADE,
             token_count INTEGER,
             PRIMARY KEY (session_id, seq)
+        );
+        CREATE TABLE IF NOT EXISTS call_memories (
+            memory_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            call_key      INTEGER NOT NULL,
+            call_seq      INTEGER NOT NULL,
+            visible_order INTEGER,
+            token_count   INTEGER,
+            updated_at    INTEGER NOT NULL,
+            UNIQUE(session_id, call_seq)
+        );
+        CREATE INDEX IF NOT EXISTS call_memories_by_key
+            ON call_memories(session_id, call_key);
+        CREATE TABLE IF NOT EXISTS call_memory_rows (
+            session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            seq         INTEGER NOT NULL,
+            memory_id   INTEGER NOT NULL REFERENCES call_memories(memory_id) ON DELETE CASCADE,
+            token_count INTEGER,
+            PRIMARY KEY (session_id, seq)
         );",
     )?;
     Ok(())
@@ -924,7 +943,7 @@ impl crate::store::Store {
                 });
             }
             let generation = advance_generation(&tx, session_id)?;
-            let auto_masked = enforce_file_limit(&tx, session_id, maximum_tokens)?;
+            let auto_masked = enforce_diff_limit(&tx, session_id, maximum_tokens)?;
             let view_generation = nonnegative(generation, "memory view generation")?;
             tx.commit()?;
             return Ok(LimitEnforced {
@@ -1006,7 +1025,7 @@ impl crate::store::Store {
         if visible.is_some_and(|visible| visible > target) {
             generation = advance_generation(&tx, session_id)?;
             if mode == crate::live_compact::CompactMode::Diff {
-                auto_masked = enforce_file_limit(&tx, session_id, Some(target))?;
+                auto_masked = enforce_diff_limit(&tx, session_id, Some(target))?;
                 visible = projected_unmasked_tokens(&tx, session_id)?;
             } else {
                 loop {
@@ -1133,6 +1152,22 @@ impl crate::store::Store {
                 )?;
                 continue;
             }
+            if let Some(rest) = measurement.memory_id.strip_prefix("call:") {
+                let (memory_id, seq) = file_span_id(rest)?;
+                tx.execute(
+                    "UPDATE call_memory_rows SET token_count = ?3
+                     WHERE session_id = ?1 AND seq = ?2 AND memory_id = ?4",
+                    params![session_id, seq, tokens, memory_id],
+                )?;
+                tx.execute(
+                    "UPDATE call_memories SET token_count = (
+                         SELECT COALESCE(SUM(cr.token_count), 0) FROM call_memory_rows cr
+                         WHERE cr.memory_id = call_memories.memory_id)
+                     WHERE memory_id = ?1",
+                    params![memory_id],
+                )?;
+                continue;
+            }
             let checkpoint_id = checkpoint_from_public_id(session_id, &measurement.memory_id)?;
             let changed = tx.execute(
                 "UPDATE memory_blocks SET token_count = ?3
@@ -1232,7 +1267,7 @@ impl crate::store::Store {
             "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
             params![session_id, next_order.saturating_add(1)],
         )?;
-        let auto_masked = enforce_file_limit(&tx, session_id, maximum_tokens)?;
+        let auto_masked = enforce_diff_limit(&tx, session_id, maximum_tokens)?;
         let view_generation = nonnegative(generation, "memory view generation")?;
         tx.commit()?;
         Ok(LimitEnforced {
@@ -1282,7 +1317,104 @@ impl crate::store::Store {
             "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
             params![session_id, next_order.saturating_add(1)],
         )?;
-        let auto_masked = enforce_file_limit(&tx, session_id, maximum_tokens)?;
+        let auto_masked = enforce_diff_limit(&tx, session_id, maximum_tokens)?;
+        let view_generation = nonnegative(generation, "memory view generation")?;
+        tx.commit()?;
+        Ok(LimitEnforced {
+            auto_masked,
+            view_generation,
+        })
+    }
+
+    /// Attaches the reasoning that led to a call to that call, as one maskable block.
+    ///
+    /// # Invariant
+    ///
+    /// The call row is the handle and stays visible; only reasoning rows mask. Repeating a
+    /// call unmasks the thought attached to its earlier occurrence, so thinking is recovered
+    /// by redoing the act it produced. The block just registered is never an eviction head:
+    /// the current round's tail is not evictable.
+    pub fn register_call_memory(
+        &self,
+        session_id: i64,
+        call_seq: i64,
+        call_key: u64,
+        max_unmasked_tokens: Option<u64>,
+    ) -> anyhow::Result<LimitEnforced> {
+        let maximum_tokens = max_unmasked_tokens.map(maximum).transpose()?;
+        let connection = self.picture_conn();
+        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
+        let tx = connection.transaction()?;
+        ensure_state(&tx, session_id)?;
+        let boundary: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM messages
+             WHERE session_id = ?1 AND kind = 'tool_call' AND seq < ?2",
+            params![session_id, call_seq],
+            |row| row.get(0),
+        )?;
+        let mut statement = tx.prepare(
+            "SELECT seq, content FROM messages
+             WHERE session_id = ?1 AND kind = 'reasoning' AND seq > ?2 AND seq < ?3
+               AND content IS NOT NULL ORDER BY seq",
+        )?;
+        let thoughts: Vec<(i64, i64)> = statement
+            .query_map(params![session_id, boundary, call_seq], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .map(|row| row.map(|(seq, text)| (seq, estimate_tokens(&text))))
+            .collect::<rusqlite::Result<_>>()?;
+        drop(statement);
+        let mut order = read_state(&tx, session_id)?.next_unmasked_order;
+        if !thoughts.is_empty() {
+            let total: i64 = thoughts.iter().map(|(_, tokens)| tokens).sum();
+            tx.execute(
+                "INSERT INTO call_memories
+                 (session_id, call_key, call_seq, visible_order, token_count, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    session_id,
+                    call_key as i64,
+                    call_seq,
+                    order,
+                    total,
+                    crate::store::now_millis()
+                ],
+            )?;
+            order = order.saturating_add(1);
+            let memory_id = tx.last_insert_rowid();
+            for (seq, tokens) in &thoughts {
+                tx.execute(
+                    "INSERT INTO call_memory_rows (session_id, seq, memory_id, token_count)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![session_id, seq, memory_id, tokens],
+                )?;
+            }
+        }
+        // The same act again: its earlier thought returns at the tail of the queue.
+        let mut recall = tx.prepare(
+            "SELECT memory_id FROM call_memories
+             WHERE session_id = ?1 AND call_key = ?2 AND call_seq != ?3
+               AND visible_order IS NULL ORDER BY call_seq",
+        )?;
+        let returning: Vec<i64> = recall
+            .query_map(params![session_id, call_key as i64, call_seq], |row| {
+                row.get(0)
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        drop(recall);
+        for memory_id in returning {
+            tx.execute(
+                "UPDATE call_memories SET visible_order = ?2 WHERE memory_id = ?1",
+                params![memory_id, order],
+            )?;
+            order = order.saturating_add(1);
+        }
+        tx.execute(
+            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
+            params![session_id, order],
+        )?;
+        let generation = advance_generation(&tx, session_id)?;
+        let auto_masked = enforce_diff_limit(&tx, session_id, maximum_tokens)?;
         let view_generation = nonnegative(generation, "memory view generation")?;
         tx.commit()?;
         Ok(LimitEnforced {
@@ -1332,6 +1464,23 @@ impl crate::store::Store {
             let (seq, range_id) = row?;
             masked.push(crate::llm::MemoryMaskSpan {
                 memory_id: format!("file:{range_id}:{seq}"),
+                start_seq: seq,
+                end_seq: seq,
+            });
+        }
+        let mut thoughts = connection.prepare(
+            "SELECT cr.seq, cr.memory_id FROM call_memory_rows cr
+             JOIN call_memories m ON m.memory_id = cr.memory_id
+             WHERE m.session_id = ?1 AND cr.seq <= ?2 AND m.visible_order IS NULL
+             ORDER BY cr.seq",
+        )?;
+        let thought_rows = thoughts.query_map(params![session_id, upto_seq], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in thought_rows {
+            let (seq, memory_id) = row?;
+            masked.push(crate::llm::MemoryMaskSpan {
+                memory_id: format!("call:{memory_id}:{seq}"),
                 start_seq: seq,
                 end_seq: seq,
             });
@@ -1388,7 +1537,7 @@ fn file_span_id(rest: &str) -> anyhow::Result<(i64, i64)> {
 ///
 /// One implementation serves every diff-mode eviction cause; a dropped range keeps its
 /// rows on the tape and the view masks them. The generation is advanced by the caller.
-fn enforce_file_limit(
+fn enforce_diff_limit(
     conn: &Connection,
     session_id: i64,
     maximum_tokens: Option<i64>,
@@ -1399,27 +1548,48 @@ fn enforce_file_limit(
     };
     let mut visible = projected_unmasked_tokens(conn, session_id)?;
     while visible.unwrap_or(0) > limit {
+        // One queue, two sources. The newest thought is the round in progress, never a head.
         let head = conn
             .query_row(
-                "SELECT range_id, token_count FROM file_ranges
-                 WHERE session_id = ?1 AND visible_order IS NOT NULL
-                 ORDER BY visible_order ASC LIMIT 1",
+                "SELECT kind, id, token_count FROM (
+                   SELECT 'file' AS kind, range_id AS id, token_count, visible_order
+                     FROM file_ranges WHERE session_id = ?1 AND visible_order IS NOT NULL
+                   UNION ALL
+                   SELECT 'call', memory_id, token_count, visible_order
+                     FROM call_memories WHERE session_id = ?1 AND visible_order IS NOT NULL
+                      AND call_seq < (SELECT COALESCE(MAX(call_seq), 0)
+                                        FROM call_memories WHERE session_id = ?1)
+                 ) ORDER BY visible_order ASC LIMIT 1",
                 params![session_id],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((range_id, tokens)) = head else {
+        let Some((kind, id, tokens)) = head else {
             break;
         };
-        let changed = conn.execute(
-            "UPDATE file_ranges SET visible_order = NULL
-             WHERE range_id = ?1 AND visible_order IS NOT NULL",
-            params![range_id],
-        )?;
+        let changed = if kind == "file" {
+            conn.execute(
+                "UPDATE file_ranges SET visible_order = NULL
+                 WHERE range_id = ?1 AND visible_order IS NOT NULL",
+                params![id],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE call_memories SET visible_order = NULL
+                 WHERE memory_id = ?1 AND visible_order IS NOT NULL",
+                params![id],
+            )?
+        };
         if changed != 1 {
-            bail!("file range FIFO head changed while enforcing session {session_id}'s limit");
+            bail!("diff FIFO head changed while enforcing session {session_id}'s limit");
         }
-        auto_masked.push(format!("file:{range_id}"));
+        auto_masked.push(format!("{kind}:{id}"));
         match (visible.as_mut(), tokens) {
             (Some(total), Some(tokens)) => *total = total.saturating_sub(tokens).max(0),
             _ => {
