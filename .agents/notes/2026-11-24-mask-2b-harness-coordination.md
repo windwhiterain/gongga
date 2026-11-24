@@ -263,3 +263,30 @@ faithful stand-in: chunked request bodies, unique `call_id`s, and control-file a
 trips the keepalive context notice (drop ceiling = notice budget), so a non-handing-off fake loops;
 exercise it on a real model. `exec cat` re-reads still bypass (only the `read` tool). Tolerance 0.9
 is a fixed knob. The pre-existing `a_stated_capacity_refusal_counts` red test is unchanged.
+
+## Real 2B bench (diff mode v2) — `benchdiff/sy17060`, sympy-13091
+
+`bash .dev/probe/bench_diff.sh -v` drove the rig's `minicpm5-2b` over the LAN in diff mode
+(`--ctx-limit 100%`), 409.9 s, turn **Failed**. Counts: 1 turn, 47 rows, 11 tool calls,
+3 `file_ranges`, 3 `file_reads`, `view_generation` 5. Ranges read: `[280,360)`, `[300,340)`,
+`[0,60)`. The 2B made the **correct core edit** (`basic.py:316` `return False` →
+`return NotImplemented`) but not the companion `__ne__`, and no passing run.
+
+What it shows:
+
+- **v2 works on the real model.** Ranged reads are first-class; drops fired under the real
+  ceiling (gen 5, all three ranges eventually masked). The drop-under-real-ceiling open item
+  is exercised here (it was the fake that looped on the keepalive notice, not the harness).
+- **The 2B reads *different* ranges, not the same range again** (`file_reads == file_ranges == 3`),
+  so the cumulative diff-on-reread rarely fires. The diff benefit assumes re-reading the same
+  span; this model explores new spans instead.
+- **The bottleneck is exec test-output accumulation.** Those rows are ordinary tail, not file
+  ranges, so diff mode cannot mask them. Visible input grew to 27216 > 20000 and the turn failed
+  (`unmasked input 27216 + output 1888 exceeds KVMASK_UNMASKED_CONTEXT=20000`, limit already at
+  the ordinary tail). Same wall as the mask-mode `sy2` run.
+
+So diff mode is mechanically sound and helps file re-reads, but on this 2B it neither changes
+the read pattern enough to fire diffs often nor addresses the exec-output tail that actually
+fills the window. Next levers: mask/compact large tool outputs (not just file reads), or a
+prompt that nudges re-reading the same span. The checkout edit is kept as evidence
+(`.dev/swebench/repos/sympy__sympy-13091`, reset to base before the run).
