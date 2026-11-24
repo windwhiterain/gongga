@@ -215,6 +215,17 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             [],
         )?;
     }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS file_snapshots (
+            session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            machine       TEXT NOT NULL,
+            path          TEXT NOT NULL,
+            content       TEXT NOT NULL,
+            checkpoint_id INTEGER NOT NULL REFERENCES live_compact_checkpoints(id) ON DELETE CASCADE,
+            updated_at    INTEGER NOT NULL,
+            PRIMARY KEY (session_id, machine, path)
+        );",
+    )?;
     Ok(())
 }
 
@@ -1082,5 +1093,178 @@ impl crate::store::Store {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// The base content a whole-file read sent, and the block that holds it (diff mode).
+    pub fn file_snapshot(
+        &self,
+        session_id: i64,
+        machine: &str,
+        path: &str,
+    ) -> anyhow::Result<Option<(String, i64)>> {
+        let connection = self.picture_conn();
+        let connection = connection.lock().unwrap_or_else(|error| error.into_inner());
+        let row = connection
+            .query_row(
+                "SELECT content, checkpoint_id FROM file_snapshots
+                 WHERE session_id = ?1 AND machine = ?2 AND path = ?3",
+                params![session_id, machine, path],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Registers a whole-file read as a maskable block whose source span is the read row.
+    ///
+    /// # Invariant
+    ///
+    /// Like `memorize`, the view does not change: the block joins the unmasked queue and
+    /// only the visible ceiling masks it. The snapshot holds the base text every later
+    /// diff is measured against, so a recalled block plus its patch reproduces the file.
+    pub fn register_file_block(
+        &self,
+        session_id: i64,
+        read_seq: i64,
+        machine: &str,
+        path: &str,
+        content: &str,
+    ) -> anyhow::Result<String> {
+        let connection = self.picture_conn();
+        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
+        let tx = connection.transaction()?;
+        ensure_state(&tx, session_id)?;
+        let after = read_seq
+            .checked_sub(1)
+            .ok_or_else(|| anyhow!("file read seq {read_seq} has no predecessor"))?;
+        tx.execute(
+            "INSERT INTO live_compact_checkpoints
+             (session_id, segment_after_seq, request_seq, round_start_seq,
+              cutoff_seq, result_seq, created_at, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'mask')",
+            params![
+                session_id,
+                after,
+                read_seq,
+                read_seq,
+                read_seq,
+                read_seq,
+                crate::store::now_millis()
+            ],
+        )?;
+        let checkpoint_id = tx.last_insert_rowid();
+        let next_order = read_state(&tx, session_id)?.next_unmasked_order;
+        let label = format!("file:{machine}:{path}");
+        tx.execute(
+            "INSERT INTO memory_blocks
+             (checkpoint_id, session_id, source_after_seq, cutoff_seq,
+              summary, unmasked_order, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                checkpoint_id,
+                session_id,
+                after,
+                read_seq,
+                label,
+                next_order,
+                crate::store::now_millis()
+            ],
+        )?;
+        tx.execute(
+            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
+            params![session_id, next_order.saturating_add(1)],
+        )?;
+        tx.execute(
+            "INSERT INTO file_snapshots (session_id, machine, path, content, checkpoint_id, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(session_id, machine, path) DO UPDATE SET
+               content = excluded.content,
+               checkpoint_id = excluded.checkpoint_id,
+               updated_at = excluded.updated_at",
+            params![session_id, machine, path, content, checkpoint_id, crate::store::now_millis()],
+        )?;
+        tx.commit()?;
+        Ok(public_id(session_id, checkpoint_id))
+    }
+
+    /// Unmasks a file block for a re-read, moving it to the tail of the unmasked queue.
+    ///
+    /// # Invariant
+    ///
+    /// The recall core without an agent call or a tool result: the diff row is appended
+    /// by the caller. Advances the generation and enforces the visible ceiling as `recall` does.
+    pub fn recall_file_block(
+        &self,
+        session_id: i64,
+        checkpoint_id: i64,
+        max_unmasked_tokens: Option<u64>,
+    ) -> anyhow::Result<LimitEnforced> {
+        let maximum_tokens = max_unmasked_tokens.map(maximum).transpose()?;
+        let connection = self.picture_conn();
+        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
+        let tx = connection.transaction()?;
+        let (unmasked_order, row_tokens) = tx
+            .query_row(
+                "SELECT unmasked_order, token_count FROM memory_blocks
+                 WHERE session_id = ?1 AND checkpoint_id = ?2",
+                params![session_id, checkpoint_id],
+                |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                anyhow!("file block {checkpoint_id} does not belong to session {session_id}")
+            })?;
+        ensure_state(&tx, session_id)?;
+        let generation = advance_generation(&tx, session_id)?;
+        let next_order = read_state(&tx, session_id)?.next_unmasked_order;
+        let changed = tx.execute(
+            "UPDATE memory_blocks SET unmasked_order = ?3
+             WHERE session_id = ?1 AND checkpoint_id = ?2",
+            params![session_id, checkpoint_id, next_order],
+        )?;
+        if changed != 1 {
+            bail!("file block {checkpoint_id} changed while being recalled");
+        }
+        let mut recalled_tokens = Some(0i64);
+        if unmasked_order.is_none() {
+            record_view_event(
+                &tx,
+                session_id,
+                checkpoint_id,
+                UNMASK,
+                RECALL_CAUSE,
+                generation,
+            )?;
+            match (recalled_tokens.as_mut(), row_tokens) {
+                (Some(total), Some(tokens)) => *total = total.saturating_add(tokens),
+                _ => recalled_tokens = None,
+            }
+        }
+        tx.execute(
+            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
+            params![session_id, next_order.saturating_add(1)],
+        )?;
+        let unmasked_tokens = if maximum_tokens.is_some() {
+            match (projected_unmasked_tokens(&tx, session_id)?, recalled_tokens) {
+                (Some(tokens), Some(extra)) => Some(tokens.saturating_add(extra)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let auto_masked = enforce_limit_at_generation(
+            &tx,
+            session_id,
+            maximum_tokens,
+            unmasked_tokens,
+            RECALL_CAUSE,
+            generation,
+        )?;
+        let view_generation = nonnegative(generation, "memory view generation")?;
+        tx.commit()?;
+        Ok(LimitEnforced {
+            auto_masked,
+            view_generation,
+        })
     }
 }

@@ -1772,6 +1772,69 @@ impl Agent {
         out
     }
 
+    /// Diff mode: decide what a whole-file read result becomes before it is stored.
+    ///
+    /// # Invariant
+    ///
+    /// The patch is measured against the base text the recalled block holds, never a
+    /// version this server did not send (the prefix-plan rule). A change over tolerance
+    /// re-sends the whole file and registers a new base; the snapshot is that base.
+    fn plan_read_diff(
+        &self,
+        id: i64,
+        session: &SessionHandle,
+        tool: &str,
+        machine: &str,
+        output: &str,
+        mode: crate::live_compact::CompactMode,
+        llm: &LlmClient,
+    ) -> ReadDiff {
+        if mode != crate::live_compact::CompactMode::Diff || tool != "read" {
+            return ReadDiff::Ignore;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(output) else {
+            return ReadDiff::Ignore;
+        };
+        if value.get("whole").and_then(serde_json::Value::as_bool) != Some(true) {
+            return ReadDiff::Ignore;
+        }
+        let (Some(path), Some(text)) = (
+            value.get("path").and_then(serde_json::Value::as_str),
+            value.get("text").and_then(serde_json::Value::as_str),
+        ) else {
+            return ReadDiff::Ignore;
+        };
+        let register = || ReadDiff::Register {
+            machine: machine.to_string(),
+            path: path.to_string(),
+            content: text.to_string(),
+        };
+        let snapshot = match self.store.file_snapshot(id, machine, path) {
+            Ok(snapshot) => snapshot,
+            Err(e) => {
+                tracing::warn!(session = id, error = %e, "could not read the file snapshot");
+                return ReadDiff::Ignore;
+            }
+        };
+        let Some((base, checkpoint_id)) = snapshot else {
+            return register();
+        };
+        let Some(patch) = crate::diff::patch(&base, text, READ_DIFF_TOLERANCE) else {
+            return register();
+        };
+        let tuning = session.tuning();
+        let limit = self.memory_token_limit(id, llm, &tuning);
+        if let Err(e) = self.store.recall_file_block(id, checkpoint_id, limit) {
+            tracing::warn!(session = id, error = %e, "could not recall the file block; re-sending the whole file");
+            return register();
+        }
+        let public = crate::memory::public_id(id, checkpoint_id);
+        ReadDiff::Patched(format!(
+            "`{path}` changed since your full read (memory {public}, recalled above). \
+             Apply this patch to that text to get the current file:\n{patch}"
+        ))
+    }
+
     /// Runs the one call the model just asked for, and says what the step does next.
     async fn run_one_call(
         &self,
@@ -1860,6 +1923,23 @@ impl Agent {
         };
         // What the tool said: the duration rides the head, not the text. `server-agent.md`.
         let mut output = capped;
+        // Diff mode: a whole-file re-read becomes a recalled block plus a patch.
+        let compact_mode = session
+            .tuning()
+            .live_compact_mode
+            .unwrap_or(self.config.now().agent.live_compact_mode);
+        let machine_key = match printed_on {
+            crate::session::Machine::Local => "local",
+            crate::session::Machine::Remote => "remote",
+        };
+        let read_diff =
+            self.plan_read_diff(id, session, &tool, machine_key, &output, compact_mode, llm);
+        if let ReadDiff::Patched(text) = &read_diff {
+            output = text.clone();
+            if sent.load(Ordering::Relaxed) == 0 {
+                tail = text.clone();
+            }
+        }
         drop(ctx);
         // A shell on an endpoint starts in a directory only that endpoint knows.
         session.adopt_reported_cwd();
@@ -1888,10 +1968,23 @@ impl Agent {
                 }
             },
             None => {
-                self.announce_row(
-                    name,
-                    self.store.append_message(id, Kind::ToolResult, &content),
-                );
+                let appended = self.store.append_message(id, Kind::ToolResult, &content);
+                if let Ok(seq) = &appended {
+                    if let ReadDiff::Register {
+                        machine,
+                        path,
+                        content,
+                    } = &read_diff
+                    {
+                        if let Err(e) = self
+                            .store
+                            .register_file_block(id, *seq, machine, path, content)
+                        {
+                            tracing::warn!(session = %name, error = %e, "could not register the file read as a memory block");
+                        }
+                    }
+                }
+                self.announce_row(name, appended);
             }
         }
         let tool_ok = status == "ok";
@@ -2255,6 +2348,23 @@ enum CallEnd {
     /// Cancellation: the step stops at once.
     Stopped,
 }
+
+/// What diff mode does with a whole-file read result before it is stored.
+enum ReadDiff {
+    /// Not a diff-mode whole-file read: store the output unchanged.
+    Ignore,
+    /// A patch against the recalled base block: store this text instead.
+    Patched(String),
+    /// Store the full output, then register its row as the new base block.
+    Register {
+        machine: String,
+        path: String,
+        content: String,
+    },
+}
+
+/// How much of the base text a re-read may change before the whole file is re-sent.
+const READ_DIFF_TOLERANCE: f64 = 0.9;
 
 /// One model request: which round of the turn it is, and how to make it.
 #[derive(Clone, Copy)]
