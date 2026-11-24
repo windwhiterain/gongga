@@ -163,6 +163,9 @@ pub struct ToolSpec {
     /// Whether the model is offered this tool; the command layer reaches all of them.
     #[serde(default = "yes")]
     pub offered: bool,
+    /// Arguments the row supplies itself, so a tool can be a filled-in face of a command.
+    #[serde(default)]
+    pub preset: serde_json::Map<String, Value>,
 }
 
 /// What an argument is completed against and shown as, by what it is called.
@@ -241,6 +244,10 @@ impl ToolSpec {
         let mut properties = serde_json::Map::new();
         let mut required: Vec<String> = Vec::new();
         for argument in &self.parameters {
+            // A pinned argument is the row's, so it is never the model's to state.
+            if self.preset.contains_key(&argument.name) {
+                continue;
+            }
             let kind = argument.kind.as_str();
             let name = &argument.name;
             // SPEC's spelling, mapped once. A kind nothing named is a property with no type.
@@ -271,4 +278,77 @@ impl ToolSpec {
         }
         schema
     }
+
+    /// The call's arguments with the row's own supplied, before the command reads them.
+    ///
+    /// # Invariant
+    ///
+    /// A pinned name is the row's: whatever the call sent for it is replaced. `{{name}}`
+    /// standing as a whole value takes that argument's value and the name comes off; no
+    /// string is spliced, so no quoting is invented. See `docs/notes/server-tools-spec.md`.
+    pub fn filled(&self, mut args: Value) -> Result<Value, String> {
+        if self.preset.is_empty() {
+            return Ok(args);
+        }
+        let Some(table) = args.as_object_mut() else {
+            return Ok(args);
+        };
+        let mut taken: Vec<String> = Vec::new();
+        let mut pinned = serde_json::Map::new();
+        for (name, value) in &self.preset {
+            let mut value = value.clone();
+            if let Err(missing) = substitute(&mut value, table, &mut taken) {
+                return Err(format!(
+                    "`{name}` is built from `{missing}`, which this call did not state"
+                ));
+            }
+            pinned.insert(name.clone(), value);
+        }
+        for name in taken {
+            table.remove(&name);
+        }
+        for (name, value) in pinned {
+            table.insert(name, value);
+        }
+        Ok(args)
+    }
+}
+
+/// Replaces every whole-value `{{name}}` with the argument it names, recording the name.
+fn substitute(
+    value: &mut Value,
+    given: &serde_json::Map<String, Value>,
+    taken: &mut Vec<String>,
+) -> Result<(), String> {
+    match value {
+        Value::String(text) => {
+            let Some(named) = text
+                .strip_prefix("{{")
+                .and_then(|rest| rest.strip_suffix("}}"))
+                .map(str::to_string)
+            else {
+                return Ok(());
+            };
+            let name = named.trim();
+            let Some(said) = given.get(name) else {
+                return Err(name.to_string());
+            };
+            *value = said.clone();
+            if !taken.iter().any(|held| held == name) {
+                taken.push(name.to_string());
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                substitute(item, given, taken)?;
+            }
+        }
+        Value::Object(table) => {
+            for item in table.values_mut() {
+                substitute(item, given, taken)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }

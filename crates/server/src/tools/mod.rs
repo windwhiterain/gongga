@@ -869,6 +869,11 @@ impl ToolRegistry {
         if let Some(message) = argument_error(tool.as_ref(), &args) {
             return ToolOutcome::err(message);
         }
+        // The row's own arguments, after the check: the call is judged on its row, the command reads what it built.
+        let args = match tool.spec().filled(args) {
+            Ok(args) => args,
+            Err(why) => return ToolOutcome::err(format!("`{name}` did not run: {why}")),
+        };
         let outcome = invoke(name, tool, args, ctx).await;
         let outcome = capped(ctx, name, &shared, cap, outcome);
         // The call ended; the look is a task of its own, so nothing waits on it.
