@@ -1478,7 +1478,7 @@ fn session_config_args(remotes: &[String], update: bool) -> Vec<protocol::ArgSpe
         ),
         arg(
             "live_compact_mode",
-            "Checkpoint projection: cut keeps live compact's transcript projection; mask keeps the canonical tape and uses memorize/recall. Unset follows `[agent] live_compact_mode`.",
+            "Checkpoint projection: cut keeps live compact's transcript projection; mask keeps the canonical tape and uses memorize/recall; diff keeps the tape and auto-recalls a file read plus a patch on re-read. Unset follows `[agent] live_compact_mode`.",
             false,
             Some("cut|mask"),
             CompletionSource::Static(vec!["cut".into(), "mask".into()]),

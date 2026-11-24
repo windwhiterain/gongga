@@ -380,12 +380,13 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         ..Default::default()
     };
     let live_compact_mode = Field {
-        description: "Whether checkpoints cut the transcript projection or declare a memory-mask view.",
+        description: "Whether checkpoints cut the transcript projection, declare a memory-mask view, or auto-diff file re-reads.",
         spelling: "str",
-        hint: Some("cut|mask"),
+        hint: Some("cut|mask|diff"),
         source: Some(CompletionSource::Static(vec![
             "cut".to_string(),
             "mask".to_string(),
+            "diff".to_string(),
         ])),
         default: Some("default()"),
         ..Default::default()

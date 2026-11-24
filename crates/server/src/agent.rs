@@ -1792,7 +1792,7 @@ impl Agent {
         if mode != crate::live_compact::CompactMode::Diff || tool != "read" {
             return ReadDiff::Ignore;
         }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(output) else {
+        let Some(value) = read_envelope(output) else {
             return ReadDiff::Ignore;
         };
         if value.get("whole").and_then(serde_json::Value::as_bool) != Some(true) {
@@ -2365,6 +2365,20 @@ enum ReadDiff {
 
 /// How much of the base text a re-read may change before the whole file is re-sent.
 const READ_DIFF_TOLERANCE: f64 = 0.9;
+
+/// The file skill's read envelope, whether it rides a channel Result or stands alone.
+fn read_envelope(output: &str) -> Option<serde_json::Value> {
+    let value: serde_json::Value = serde_json::from_str(output).ok()?;
+    if let Some(inner) = value.get("output").and_then(serde_json::Value::as_str) {
+        let trimmed = inner.split("\n[exit status").next().unwrap_or(inner);
+        if let Ok(env) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if env.get("whole").is_some() {
+                return Some(env);
+            }
+        }
+    }
+    value.get("whole").is_some().then_some(value)
+}
 
 /// One model request: which round of the turn it is, and how to make it.
 #[derive(Clone, Copy)]
