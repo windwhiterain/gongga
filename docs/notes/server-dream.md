@@ -12,13 +12,18 @@ decisions through `@skill(dreamer)` and `@skill(handoff)`.
 armed at the moment the cache was warmed. It sleeps to the lower edge of
 `cache_fire_after_ms(model, tier)` and fires only when the elapsed time is inside
 `[lower, upper)`. No usage row is read to move the window, and a session busy,
-muted, or owning a legacy dream arms nothing. A generation change (a new
-checkpoint), a mute change, or a new prompt retires an older sleeper at fire time.
+muted, or owning a legacy dream arms nothing. A turn started since arming retires
+an older sleeper at fire time (`SessionHandle::turn_epoch`), as does a generation
+change (a new checkpoint) or a mute change. A new prompt alone changes neither the
+checkpoint nor the mute, so the turn counter is what retires the stale sleeper.
 
-A fire writes a `keepalive_notice` event and delivers `keepalive_notice()` -- a
-`[prompts]` template with a fallback for homes whose content predates it. The
-notice names the three choices and nothing else happens server-side: the agent's
-turn starts from the notice, and what it calls is its own decision.
+A fire claims the session gate before any durable write, re-checks the armed
+identity under it, and only then writes a `keepalive_notice` event and delivers
+`keepalive_notice()` -- a `[prompts]` template with a fallback for homes whose
+content predates it. The notice lands as a fresh turn (`turn_under_gate`) or is
+dropped: a busy session never receives it as an inbox injection mid-turn. It names
+the three choices and nothing else happens server-side; what the agent calls is
+its own decision.
 
 ## Mute
 
