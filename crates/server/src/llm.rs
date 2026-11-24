@@ -1931,7 +1931,10 @@ fn plan_framing() -> crate::anthropic::Framing {
 /// Whether this event ends a response, in the face that is being read.
 fn completes(face: Face, name: &str) -> bool {
     match face {
-        Face::Responses => name == "response.completed",
+        // An incomplete response is still the provider's last word: the output budget
+        // ran out, so the same request would be cut the same way. Reading it as a lost
+        // stream retried it with a doubling delay that never changed the answer.
+        Face::Responses => name == "response.completed" || name == "response.incomplete",
         Face::Anthropic => crate::anthropic::completes(name),
     }
 }
@@ -2588,7 +2591,15 @@ async fn handle(
                 .await?;
             }
         }
-        "response.completed" => {
+        "response.completed" | "response.incomplete" => {
+            if event.name == "response.incomplete" {
+                tracing::warn!(
+                    reason = d["response"]["incomplete_details"]["reason"]
+                        .as_str()
+                        .unwrap_or("unstated"),
+                    "the provider ended the response incomplete; keeping what it produced"
+                );
+            }
             // An unreadable usage costs the counts, never the answer.
             let raw = d["response"]["usage"].clone();
             let usage = if raw.is_null() {
