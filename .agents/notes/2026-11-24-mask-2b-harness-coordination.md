@@ -283,7 +283,7 @@ What it shows:
 - **The visible ceiling was exceeded with the limit already at the ordinary tail.** Visible
   input grew to 27216 > 20000 and the turn failed (`unmasked input 27216 + output 1888 exceeds
   KVMASK_UNMASKED_CONTEXT=20000`). Same wall as the mask-mode `sy2` run. What *fills* that tail
-  is measured in the next section — it is not exec output.
+  is measured in the next section — it is mostly re-sent reasoning, not exec output.
 
 So diff mode is mechanically sound and helps file re-reads, but on this 2B it neither changes
 the read pattern enough to fire diffs often nor addresses the tail that actually fills the
@@ -302,22 +302,36 @@ The diff-mode home was deleted, so its own composition is gone. The surviving ma
 wall — and it answers the question:
 
 - `memory_state` for sy2: `unmasked_count = 0` (both blocks evicted), and
-  `unmasked_tokens = unmasked_ctx_limit = 12468`. The adaptive limit had halved all the way down
-  to the tail itself.
-- That tail (seq 71 onward) is **4 reasoning rows, ~11854 tokens, 94.3%**. Inject 3.7%, text
-  1.6%, error 0.3%. **`tool_result`: 0 rows, 0 tokens.**
-- Token counts are char-derived from the run's own `token_ratio` (4.795 chars/token),
-  cross-checked against the harness's measured 12468: the estimate for the same span is 12564,
-  within 0.8%.
+  `unmasked_tokens = unmasked_ctx_limit = 12468`. That scalar is the provider's **total visible
+  input** at the last measurement, not the tail.
+- The unmaskable remainder is every sendable row after the last checkpoint cutoff (`seq > 47`):
+  **reasoning 12 rows ~18280 tokens (89.5%)**, inject 4.5%, **tool_result 6 rows ~615 (3.0%)**,
+  tool_call 1.7%, text 1.0%, error 0.2%. Total ~20425.
+- Token counts are char-derived from the run's own `token_ratio` (4.795 chars/token). They are
+  estimates: the ratio is a whole-run average, and `encrypted_content` blobs do not tokenize
+  like prose. The head is not measurable from this table at all.
 - The largest single `tool_result` in the whole run (~1963 tokens, seq 9) sat inside the *first
   masked block*, so it was already maskable and was masked. The largest reasoning rows are
   ~4325 and ~4005 tokens each: one thought outweighs the entire tail's tool output.
 - No hidden payload: `tool_calls.output` totals 14600 chars against `messages.tool_result`
   17622, so the message rows are not a truncated display copy.
 
-**Masking tool outputs recovers ~nothing at this wall.** `store.rs` projects `Kind::Reasoning`
-byte for byte, unconditionally (`docs/notes/server-store.md`): prior thoughts are re-sent every
-step, and four of them fill a 20000-token window.
+**Masking tool outputs recovers ~3% of this remainder** — not the bulk, but not zero either.
+`messages.content` is the wire form, and the reasoning item (`content[].reasoning_text` plus
+`encrypted_content`) is re-sent byte for byte (`store.rs` `wire_item`,
+`docs/notes/server-store.md`): prior thoughts are re-sent every step.
+
+**Retracted from the first version of this section.** It claimed 94.3% reasoning and *zero*
+tool-result rows, "cross-checked to within 0.8%". Both were wrong:
+
+- The span I used (`seq >= 71`) starts *after the last tool call at seq 68*. The agent made
+  **19 tool calls**, six call/result pairs inside the real remainder. The zero was an artifact
+  of where I cut, not a fact about the run.
+- The 0.8% agreement was **circular**: I searched for a span whose char estimate equalled the
+  stored 12468 and then called that span "the tail". `unmasked_tokens` is the total visible
+  input, so matching it says nothing about the tail's boundary.
+- The remainder estimate (~20425) is *larger* than that scalar because the scalar was recorded
+  before seq 75/76/77 (~10.4k tokens) were appended. Different moments; no agreement is due.
 
 Scope: this is the sympy tail, and it is instance-dependent — across the 2B django runs
 `tool_result` is 25.9–54.2% of content, so tool-output masking is not useless in general, just
@@ -327,9 +341,9 @@ Levers, reordered by what the measurement says they attack:
 
 | lever | cost | attacks | caveat |
 |---|---|---|---|
-| `thinking = none` on the 2B | parameter only | 94.3% of this tail | the roster offers only `["none", "high"]`, no middle dial; a thoughtless 2B may be far worse at the task, and `thinking_refusal` means it needs a fresh session |
-| mask prior reasoning rows | code + permission | 94.3% of this tail | SPEC says the current ordinary tail is not evictable — an invariant change, so it needs the user's word |
-| mask large tool outputs | new feature | 0% here, 26–54% on django | the previously proposed next action; not this wall |
+| `thinking = none` on the 2B | parameter only | ~89% of this remainder | the roster offers only `["none", "high"]`, no middle dial; a thoughtless 2B may be far worse at the task, and `thinking_refusal` means it needs a fresh session |
+| mask prior reasoning rows | code + permission | ~89% of this remainder | SPEC says the current ordinary tail is not evictable — an invariant change, so it needs the user's word |
+| mask large tool outputs | new feature | ~3% here, 26–54% on django | the previously proposed next action; small here |
 | prompt nudging same-span re-read | prompt only | diff firing rate | does not address the capacity failure |
 
 Nothing here was implemented: the tool-output feature was gated on the user's confirmation, and
