@@ -2056,6 +2056,8 @@ impl Agent {
         // A command may end the turn or store its own result row; a stored row is
         // read back, never appended twice.
         let ends_turn = outcome.end_turn;
+        // A refused answer is not shown: the call it would open is gone.
+        let mut kept = true;
         match outcome.result_seq {
             Some(seq) => match self.store.stored_tool_result(id, seq) {
                 Ok((stored, stored_ok)) => {
@@ -2099,7 +2101,18 @@ impl Agent {
                         tracing::warn!(session = %name, error = %e, "could not record the file read in the range ledger");
                     }
                 }
-                self.announce_row(name, appended);
+                match appended {
+                    Ok(seq) => self.announce_row(name, Ok(seq)),
+                    Err(e) => {
+                        kept = false;
+                        tracing::info!(
+                            session = %name,
+                            call_id = %call_id,
+                            error = %e,
+                            "the call is gone, so its answer is not a row"
+                        );
+                    }
+                }
             }
         }
         // Diff mode: a write's payload joins the ledger at its call row; the result keeps the path.
@@ -2115,15 +2128,17 @@ impl Agent {
             "tool end"
         );
         // The one chunk that ends the call, and the only one that knows how it went.
-        self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
-            session: name.to_string(),
-            call_id: call_id.clone(),
-            tool: tool.clone(),
-            stream: ToolStream::Stdout,
-            text: tail,
-            done: true,
-            head: Some(result_head(tool_ok, run_ms)),
-        }));
+        if kept {
+            self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
+                session: name.to_string(),
+                call_id: call_id.clone(),
+                tool: tool.clone(),
+                stream: ToolStream::Stdout,
+                text: tail,
+                done: true,
+                head: Some(result_head(tool_ok, run_ms)),
+            }));
+        }
         let _ = self.store.finish_tool_call(id, &call_id, &output, status);
         self.log_event(
             Some(id),

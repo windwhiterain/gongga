@@ -1861,6 +1861,23 @@ impl Store {
         kind: Kind,
         content: &serde_json::Value,
     ) -> anyhow::Result<i64> {
+        // A result exists only where its call does; a cut takes both.
+        // See `docs/notes/server-handover.md`.
+        if matches!(kind, Kind::ToolResult)
+            && let Some(call_id) = content.get("call_id").and_then(|value| value.as_str())
+        {
+            let held: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM messages
+                                 WHERE session_id = ?1 AND kind = 'tool_call' AND call_id = ?2)",
+                params![session_id, call_id],
+                |row| row.get(0),
+            )?;
+            if !held {
+                anyhow::bail!(
+                    "call {call_id} is not in this transcript, so its answer is not a row"
+                );
+            }
+        }
         let seq: i64 = conn.query_row(
             "INSERT INTO messages
                  (session_id, seq, kind, content, display, call_id, turn, step, created_at)
@@ -3241,12 +3258,42 @@ impl Store {
         Ok(id)
     }
 
+    /// Forgets what an ended lineage recorded about live compact.
+    ///
+    /// # Invariant
+    ///
+    /// A checkpoint, an artifact and the origin are seqs of a transcript that no
+    /// longer exists: kept, the next segment is measured against rows that were cut.
+    /// Only a writer that knows a lineage ended calls this -- the "rows but no `text`"
+    /// boundary below, and [`Store::write_first_prompt`].
+    fn reset_live_compact_lineage(
+        tx: &rusqlite::Transaction<'_>,
+        session_id: i64,
+    ) -> anyhow::Result<()> {
+        tx.execute(
+            "DELETE FROM live_compact_artifacts WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.execute(
+            "DELETE FROM live_compact_checkpoints WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.execute(
+            "UPDATE sessions SET live_compact_origin_seq = NULL,
+                    live_compact_baseline_tokens = NULL,
+                    live_compact_interval_effective = NULL
+             WHERE id = ?1",
+            params![session_id],
+        )?;
+        Ok(())
+    }
+
     /// The boundary every user-role row lands on, wherever it arrived from.
     ///
     /// # Invariant
     ///
-    /// The reset keys on "rows but no `text` row": handoff leaves only the
-    /// in-flight pair, then its note becomes that `text` row. A fresh session
+    /// The reset keys on "rows but no `text` row": an emptied session whose inbox
+    /// row landed before its note is not the lineage the note opens. A fresh session
     /// has no rows, so its checkpoint stands. The reset lives here, not on
     /// `begin_turn`.
     fn append_user_conn(
@@ -3265,23 +3312,8 @@ impl Store {
             |row| row.get::<_, bool>(0),
         )?;
         if no_text {
-            // No text row survives: whatever stood before (handoff keeps only an
-            // in-flight pair) is not this lineage's history.
-            tx.execute(
-                "DELETE FROM live_compact_artifacts WHERE session_id = ?1",
-                params![session_id],
-            )?;
-            tx.execute(
-                "DELETE FROM live_compact_checkpoints WHERE session_id = ?1",
-                params![session_id],
-            )?;
-            tx.execute(
-                "UPDATE sessions SET live_compact_origin_seq = NULL,
-                        live_compact_baseline_tokens = NULL,
-                        live_compact_interval_effective = NULL
-                 WHERE id = ?1",
-                params![session_id],
-            )?;
+            // No text row survives: whatever stood before is not this lineage's history.
+            Self::reset_live_compact_lineage(tx, session_id)?;
         }
         // No origin opens here: plan finish is the only door (server-live-compact.md).
         Ok(Self::append_message_conn(
@@ -3356,6 +3388,33 @@ impl Store {
             lines: vec![OperatorLine {
                 text: expanded.text.clone(),
                 injected: !first_prompt,
+            }],
+            seq,
+        })
+    }
+
+    /// Writes a first prompt into a session the running turn just emptied.
+    ///
+    /// # Invariant
+    ///
+    /// The caller saw an empty transcript with a turn still running, so this row cannot
+    /// land between a call and its result, and it is the root of the head the next
+    /// request stamps: a `text` row written now, never an inbox row behind a message
+    /// queued against the transcript that was cut. See `docs/notes/server-handover.md`.
+    pub fn write_first_prompt(
+        &self,
+        session_id: i64,
+        expanded: &crate::meta::Expanded,
+    ) -> anyhow::Result<OperatorRows> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        Self::reset_live_compact_lineage(&tx, session_id)?;
+        let seq = self.append_user_conn(&tx, session_id, expanded, Kind::Text)?;
+        tx.commit()?;
+        Ok(OperatorRows {
+            lines: vec![OperatorLine {
+                text: expanded.text.clone(),
+                injected: false,
             }],
             seq,
         })

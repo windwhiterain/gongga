@@ -61,12 +61,14 @@ request is an empty session's first request, which is the case SPEC's `.agents`
 optimization is written for.
 
 The note has to be the *first prompt*, not a harness injection. Any message to a
-session with no prompt row is marked `first_prompt`, whatever its origin; when the
-turn is busy and the message waits in the inbox, `deliver_pending` lands it as a
-`text` row -- the same row `begin_turn` writes for a new session's first message.
-The marker is a fact about the session (it has no head row yet), not the caller:
-the note arrives over the wire as a `Client` origin (see below), so an origin test
-would never mark it and it would land as `inject`. Landing it as `inject`
+session with no prompt row is marked `first_prompt`, whatever its origin -- the
+marker is a fact about the session (it has no head row yet), not the caller: the
+note arrives over the wire as a `Client` origin (see below), so an origin test
+would never mark it. A first prompt that arrives while a turn is still running is a
+transcript that was emptied under that turn, so `commands::deliver` writes it now,
+as a `text` row (`Store::write_first_prompt`), instead of queueing it: the inbox is
+delivered oldest first, and a message written against the transcript that was cut
+would land ahead of the note that explains where the work stands. Landing it as `inject`
 would hide it from `store.user_texts`, so `plan_of` would write the prompt row
 without ever planning the note's references: the mention would stay literal and
 the file body would be missing from the plan. With the `text` row in place,
@@ -78,13 +80,9 @@ The note goes back to the session through `gongga-cli`, so on the wire it is a
 mute belongs to `@skill(dreamer)`, and every `send_message` clears it. There is no
 window/RPC distinction on the greeting; see `server-dream.md`.
 
-`handoff` sends it rather than inserting the row itself, and the reason is ordering: it
-runs *inside* the call it must keep, so a row inserted here would sit between that
-call and its result, which is a transcript no provider accepts. `send_message` from a
-shell whose turn is busy is queued as an `inject` task and delivered by
-`Store::deliver_pending` at the boundary where the row is allowed -- and it is
-`deliver_pending`'s own rule, not a second one. The task kind stays `inject`;
-the marker decides the row kind it becomes.
+`handoff` sends it rather than inserting the row itself: `send_message` is what
+expands the note's references (`expand_message`) and what the server knows as a
+first prompt, and both would be skipped by a row the skill wrote into the table.
 
 If the send fails the note is printed instead, and the command exits non-zero: the
 transcript is already empty, so that result is the only copy left. Losing it silently
@@ -160,8 +158,8 @@ next notice fire immediately on every step.
 ## handoff: the copy is the archive, and emptying is the point
 
 `collapse` changes what a session *sends*. `handoff` changes what a session *has*: it
-copies every row into another session, verifies the copy, and deletes its own rows --
-all but the one this command is running on. The rows are gone from SQLite.
+copies every row into another session, verifies the copy, and deletes every row of its
+own -- the call this command is running on included. The rows are gone from SQLite.
 
 Four things make that acceptable rather than dangerous:
 
@@ -174,30 +172,32 @@ Four things make that acceptable rather than dangerous:
   the whole thing back, including the `sessions` update. So the failure mode "the
   archive is half-written and the original is empty" cannot be reached -- the script
   exits non-zero and the transcript is untouched.
-- **The kept row is the rule, not an exception.** The server runs a call the moment it
-  streams (see `server-agent.md`), so the session's last row is this command's own
-  `tool_call`, and its result can only exist after the process returns. Deleting the
-  call would leave that result at the head of the next request, and a provider rejects
-  an output whose call is absent -- the whole transcript would fail to send, forever.
-  So the call stays, the archive gets the result that closes it, and the instruction
-  the emptied session needs comes with that result: the text this command prints. The
-  note itself is a message of its own, sent from here, so it is a row the server
-  delivers rather than a second kind of prose.
-- **The mentor is answered too.** The archive holds the learner's `tool_call`, so the
-  script appends the `tool_result` that closes it, and that row is what tells the
+- **The call goes too, and its answer is refused.** The server runs a call the moment
+  it streams (see `server-agent.md`), so the session's last row is this command's own
+  `tool_call`, and its answer can only exist after the process returns. The call is
+  cut with the rest; when the answer arrives, `Store::append_message_conn` refuses it,
+  because an output whose `function_call` is absent is a request no provider accepts.
+  That refusal is what makes the note the only thing the continuation reads: keeping
+  the call would put the whole note in front of it twice, once as the call's argument
+  and once as its own message.
+- **The mentor is answered instead.** The archive holds the learner's `tool_call`, so
+  the script appends the `tool_result` that closes it, and that row is what tells the
   mentor what it has become: read when asked, answer when asked, fold nothing of its
   own -- the notice template repeats the same branch, because a mentor can hit a
   threshold too.
-- **Seq restarts when nothing is kept.** `seq` is `max(seq)+1` over the rows that
-  exist. When `handoff` runs from outside a turn there is no call in flight, every row
-  goes, and the next one -- the note -- is seq 1. Nothing records where a note
-  ends, because there is no note: what is here is what is sent.
+- **The instructions ride in the note.** What used to come back as this call's result
+  -- which session this continues, which mentor holds the archive, how to read and ask
+  it -- is cut with the call, so the skill sends it inside the note. One message, once.
+- **Seq does not restart; the head slots do their work.** `append_message_conn` puts
+  every ordinary row past `HEAD_SLOTS`, so an emptied session's note is seq 6 and the
+  head is stamped at 1..5 by the first request that reads it. Nothing records where a
+  note ends, because there is no note: what is here is what is sent.
 
 ## the handover is also a row
 
 The script writes one `events` row per handover -- mechanism, mentor, rows moved,
-the seq it covers, the call left in flight, the note's size, and the size the
-context was measured at -- in the same transaction as the action. Nothing reads it
+the seq it covers, the call in flight (kept by the mentor), the note's size, and the
+size the context was measured at -- in the same transaction as the action. Nothing reads it
 to decide what to send: it exists so "how many times did this session compact" is
 a count instead of an inference from two columns and a mentor's name, and so a
 failed handover cannot leave a row claiming it happened.
@@ -234,8 +234,10 @@ row is what tells them apart.
 
 Nothing here. There is no note to read, no preamble to render and no item to put in
 front of the transcript: a note is a message, and a message is a row. The server's
-whole share is the threshold above -- `Agent::maybe_notify_context` -- plus the
-`deliver_pending` rule that decides when a queued message may be appended. Writing
+whole share is the threshold above -- `Agent::maybe_notify_context` -- plus three
+rules about rows that meet a cut: `deliver_pending` decides when a queued message may
+be appended, `append_message_conn` refuses an answer whose call is gone, and `deliver`
+writes a first prompt now when the transcript under a running turn is empty. Writing
 one has no method at all: a handover is the skill issuing its own
 `DELETE FROM messages` over the same database.
 That is the invariant in code form: **this server never compacts.** Deleting rows is not in this file's vocabulary at all;

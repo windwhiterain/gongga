@@ -1994,6 +1994,23 @@ pub(crate) async fn deliver(
             Err(e) => Outcome::err(format!("could not record the pending turn: {e}")),
         }
     } else {
+        // A first prompt into an emptied transcript is written now, not queued.
+        if first_prompt && d.store.last_seq(session.id()).unwrap_or_default() == 0 {
+            return match d.store.write_first_prompt(session.id(), &message) {
+                Ok(rows) => {
+                    d.agent.announce_operator_rows(name, rows);
+                    tracing::info!(
+                        session = %name,
+                        "first prompt written now: the running turn reads it at its next request"
+                    );
+                    Outcome::ok(format!(
+                        "first prompt written for {name}; the running turn reads it at its \
+                         next request"
+                    ))
+                }
+                Err(e) => Outcome::err(format!("could not write the first prompt: {e}")),
+            };
+        }
         match d.store.add_pending_task(name, "inject", &{
             let mut payload = message.to_json();
             payload["session"] = json!(name);
