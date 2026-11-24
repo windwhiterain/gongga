@@ -230,28 +230,36 @@ updated (tests are not edited without permission). The other three adaptive-limi
 masked→recall cycle under a real ceiling; partial reads (offset/limit) bypass diffing in v1;
 `exec cat` re-reads are not intercepted (only the `read` tool).
 
-## Diff mode v2 — file-range ledger (user directive, PENDING confirmation)
+## Diff mode v2 — file-range ledger (user directive, BUILT + verified)
 
-The user asked: "do you consider the ranged read?" — v1 does **not**: `plan_read_diff` fires only
-on `whole == true`, so `offset`/`limit` reads bypass diffing. Then the directive: **drop the
-memory-block concept in this mode; instead append or drop the unmasked tokens all by file range.**
-
-Proposed v2 (not yet built; awaiting the user's "go"):
+The user asked: "do you consider the ranged read?" — v1 did **not** (`plan_read_diff` fired only
+on `whole == true`). Then the directive: **drop the memory-block concept in this mode; instead
+append or drop the unmasked tokens all by file range.** Confirmed "drop" = **mask** (rows stay on
+the append-only tape, hidden from the view, recallable by re-read), not a cut. Built on
+`feature/mask-2b`, commit `4b491b5d`.
 
 - The unit is a **file range** `(machine, path, start_line, end_line)`; a whole-file read is
-  `[0, total_lines)`, an `offset`/`limit` read is its own range. Ranged reads become first-class.
-- A `file_ranges` ledger replaces `memory_blocks`/checkpoints for this mode: per range, its base
-  content, the row(s) carrying it, a token count, and a visibility order.
-- **Append**: a new/dropped range appends its full text; a visible re-read appends a
-  `diff::patch` against that range's base and moves the range to the tail.
-- **Drop**: over the ceiling, mask the oldest visible ranges whole; a dropped range read again
-  appends a fresh full base (old rows stay masked).
-- Diff mode's `memory_view` projects masked spans from the ledger (rows of dropped ranges), not
-  from `memory_blocks`. Append-only tape and the mask projection stay.
+  `end_line = -1`, an `offset/limit` read is its own line span. Ranged reads are first-class.
+- `file_ranges` + `file_reads` replace `memory_blocks`/checkpoints for this mode. Per range:
+  `base_content`, `base_seq`, `latest_seq`, `visible_order` (NULL = dropped), `token_count`.
+- **Append**: a new/dropped range appends its full text and (re)bases at that row; a visible
+  re-read appends a `diff::patch` against the range's base, advances `latest_seq`, moves the
+  range to the unmasked tail. The patch is cumulative against the base, never the last patch.
+- **Superseded rows**: a range shows only `base_seq` + `latest_seq`; intermediate patch rows and
+  rows below a re-base are masked. This fixes v1's flaw where cumulative patches piled up visibly.
+- **Drop**: `enforce_file_limit` masks the oldest visible ranges whole when the measured visible
+  count exceeds the ceiling; a dropped range read again appends a fresh full base.
+- `diff_memory_view` projects masked spans from the ledger (one span per masked row, id
+  `file:<range>:<seq>`); `note_memory_tokens` parses that id to refine row/range token counts.
+  `enforce_limit`/`record_capacity_refusal` take the mode and branch to the range FIFO for diff.
 
-**Pending question to the user:** "drop" = **mask** (rows stay on the tape, hidden from the view,
-recallable by re-read), not a cut that deletes rows — confirm. Then rework v1: replace
-`register_file_block`/`recall_file_block` with the range ledger, make `plan_read_diff` range-keyed,
-and point diff mode's `memory_view` at the ledger. L3 probe gains ranged-read + forced-drop cases.
+**Verified at L3** (`.dev/probe/diff_mode_probe.sh`, mask-capable fake `mask_fake.py`, build
+`4b491b5d`): PASS 9/9 — two ranges (whole + ranged `[0,1)`), four read rows, whole `end=-1`,
+`base_seq < latest_seq`, second/third whole reads append patches, the ranged read sends full text,
+and a superseded patch row is masked in the provider view. The fake needed three fixes to be a
+faithful stand-in: chunked request bodies, unique `call_id`s, and control-file arming (one process).
 
-v1 (block-based) is committed and merged (`667a899e`); v2 reworks it. Nothing of v2 is built yet.
+**Open for v2:** the drop-under-real-ceiling path shares this register/view machinery but also
+trips the keepalive context notice (drop ceiling = notice budget), so a non-handing-off fake loops;
+exercise it on a real model. `exec cat` re-reads still bypass (only the `read` tool). Tolerance 0.9
+is a fixed knob. The pre-existing `a_stated_capacity_refusal_counts` red test is unchanged.

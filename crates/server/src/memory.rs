@@ -1291,8 +1291,7 @@ impl crate::store::Store {
         })
     }
 
-    /// The masked view diff mode projects: every read row of a dropped range, plus any
-    /// row a re-base superseded, each its own span keyed by range and row.
+    /// Diff mode's masked view: a dropped range's rows and any re-base-superseded row.
     pub fn diff_memory_view(
         &self,
         session_id: i64,
