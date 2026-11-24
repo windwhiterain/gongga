@@ -2119,6 +2119,10 @@ class Stack:
             {
                 "GONGGA_SERVER": "127.0.0.1:%d" % self.server_port,
                 "GONGGA_HOME": self.options.home,
+                # A desktop toast is machine-wide: a verification's own window
+                # would pop it on the operator's screen. Read the notice from a
+                # file instead. See `docs/notes/client-notice.md`.
+                "GONGGA_NOTICE_DUMP": os.path.join(self.run_dir, "notices.jsonl"),
             }
         )
         bridge = os.path.join(self.run_dir, "pty_bridge.py")
