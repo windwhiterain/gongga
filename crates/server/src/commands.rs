@@ -278,7 +278,9 @@ fn arm_source_after_dream(d: &Arc<Dispatch>, source_id: i64) {
 ///
 /// The timer is the cache timeline: armed when the cache was last warmed, it fires only
 /// inside `[lower, upper)`. No usage row moves it, and a source with a live dream owes no
-/// fire -- the dreamer owns the countdown.
+/// fire -- the dreamer owns the countdown. A turn started since arming retires the timer,
+/// and the notice is written only under a claimed gate: a busy session drops it, never
+/// an inbox injection mid-turn.
 pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
     let tuning = session.tuning();
     let muted = d
@@ -306,6 +308,7 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
         return false;
     }
     let armed_generation = keepalive_generation(&d, &session);
+    let armed_turn = session.turn_epoch();
     let armed_mute = d.store.keepalive_handoff_at(session.id()).unwrap_or(None);
     // The timer is the timeline: it starts here, when the cache was last warmed, and no
     // usage row moves it.
@@ -334,21 +337,41 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
         if elapsed < lower_ms || elapsed >= upper_ms {
             return;
         }
-        if session.busy() || !session.tuning().cache_keepalive {
+        // Claim before the write: a busy session drops the notice, never an inbox row.
+        let Some(gate) = session.try_claim() else {
             return;
-        }
-        // A new prompt, a handoff, or a new checkpoint retires this older timer.
-        if d.store.keepalive_handoff_at(session.id()).unwrap_or(None) != armed_mute
+        };
+        if session.turn_epoch() != armed_turn
+            || !session.tuning().cache_keepalive
+            || d.store.keepalive_handoff_at(session.id()).unwrap_or(None) != armed_mute
             || keepalive_generation(&d, &session) != armed_generation
+            || d.shutting_down.load(Ordering::SeqCst)
+            || d.shutdown.is_cancelled()
         {
             return;
         }
+        let message = match expand_message(d.as_ref(), &session, keepalive_notice()).await {
+            Ok(message) => message,
+            Err(e) => {
+                tracing::warn!(
+                    session = %session.name(), error = %e,
+                    "the keepalive notice was not expanded"
+                );
+                return;
+            }
+        };
         d.agent.log_event(
             Some(session.id()),
             "keepalive_notice",
             &json!({"generation": armed_generation}),
         );
-        let _ = deliver(d.as_ref(), session.name(), keepalive_notice(), false, true).await;
+        let said = turn_under_gate(d.as_ref(), session.clone(), session.name(), &message, gate);
+        if !said.ok {
+            tracing::warn!(
+                session = %session.name(), answer = %said.message,
+                "the keepalive turn was not recorded"
+            );
+        }
     });
     true
 }
@@ -1886,6 +1909,42 @@ async fn expand_message(
     Ok(crate::meta::expand(&d.store, &machines, &home, &message, llm, rooted).await)
 }
 
+/// Writes one turn under a gate the caller already holds, and runs it.
+///
+/// # Invariant
+///
+/// The gate is claimed before the durable write, so a second sender can only
+/// inject, never spawn a competing turn.
+fn turn_under_gate(
+    d: &Dispatch,
+    session: SessionHandle,
+    name: &str,
+    message: &crate::meta::Expanded,
+    gate: tokio::sync::OwnedMutexGuard<()>,
+) -> Outcome {
+    let epoch = session.cancel_epoch();
+    match d.store.begin_turn(session.id(), name, message) {
+        Ok((task, rows)) => {
+            // Both rows are published before their position: the operator's line
+            // and the plan notice behind it, if one landed.
+            d.agent.announce_operator_rows(name, rows);
+            spawn_turn(
+                d,
+                TurnWork {
+                    session,
+                    tasks: vec![task],
+                    epoch,
+                    gate,
+                },
+            );
+            // Which of the two a wait is: a turn started now, or an inbox row.
+            tracing::info!(session = %name, "message accepted: the turn starts now");
+            Outcome::ok(format!("message accepted by {name}"))
+        }
+        Err(e) => Outcome::err(format!("could not record the pending turn: {e}")),
+    }
+}
+
 /// Delivers `message`: a turn when free, an inbox row when busy.
 ///
 /// `continue_turn=false` writes context, not a turn.
@@ -1969,30 +2028,8 @@ pub(crate) async fn deliver(
             Err(e) => Outcome::err(format!("could not write the context: {e}")),
         };
     }
-    let epoch = session.cancel_epoch();
     if let Some(gate) = session.try_claim() {
-        // The gate is claimed before the durable write, so a second sender can only
-        // inject, never spawn a competing turn.
-        match d.store.begin_turn(session.id(), name, &message) {
-            Ok((task, rows)) => {
-                // Both rows are published before their position: the operator's line
-                // and the plan notice behind it, if one landed.
-                d.agent.announce_operator_rows(name, rows);
-                spawn_turn(
-                    d,
-                    TurnWork {
-                        session,
-                        tasks: vec![task],
-                        epoch,
-                        gate,
-                    },
-                );
-                // Which of the two a wait is: a turn started now, or an inbox row.
-                tracing::info!(session = %name, "message accepted: the turn starts now");
-                Outcome::ok(format!("message accepted by {name}"))
-            }
-            Err(e) => Outcome::err(format!("could not record the pending turn: {e}")),
-        }
+        turn_under_gate(d, session, name, &message, gate)
     } else {
         // A first prompt into an emptied transcript is written now, not queued.
         if first_prompt && d.store.last_seq(session.id()).unwrap_or_default() == 0 {

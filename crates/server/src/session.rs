@@ -596,6 +596,17 @@ impl SessionHandle {
         self.inner.gate.clone().try_lock_owned().is_err()
     }
 
+    /// How many turns this session has started.
+    ///
+    /// # Invariant
+    ///
+    /// A keepalive timer belongs to the turn whose end armed it: the next turn's start
+    /// retires it, so a notice never fires against a cache a newer turn just warmed.
+    /// See `docs/notes/server-dream.md`.
+    pub fn turn_epoch(&self) -> u64 {
+        self.inner.turns.load(Ordering::SeqCst)
+    }
+
     /// Atomically claims the gate if it is free, before the caller spawns any work.
     pub fn try_claim(&self) -> Option<OwnedMutexGuard<()>> {
         self.inner.gate.clone().try_lock_owned().ok()
