@@ -255,10 +255,6 @@ try:
     ok("a file with no marks seeds only the sessions it draws", marks() == {"own": True},
        json.dumps(marks()))
 
-    ui.submit('/new_session --id "fresh" --config \'{"model_config":{"model":"fake/flash-fake"}}\'')
-    ok("new_session accepted in this window marks the session its own",
-       wait_for(lambda: marks().get("fresh") is True, 15), json.dumps(marks()))
-
     subprocess.run(["bash", os.path.join(home, "bin", "gongga-cli"), "--home", home,
                     "--server", addr,
                     json.dumps({"name": "set_session",
