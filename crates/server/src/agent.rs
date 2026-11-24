@@ -392,7 +392,7 @@ impl Agent {
                     .live_compact_mode
                     .or(choice.entry.defaults.live_compact_mode)
                     .unwrap_or(self.config.now().agent.live_compact_mode);
-                let context = if mode == crate::live_compact::CompactMode::Mask {
+                let context = if mode.uses_mask() {
                     choice.entry.unmasked_context.or(choice.entry.context)
                 } else {
                     choice.entry.context
@@ -702,6 +702,8 @@ impl Agent {
         let message = match mode {
             crate::live_compact::CompactMode::Cut => live_compact_notice(),
             crate::live_compact::CompactMode::Mask => memory_mask_notice(),
+            // Diff mode manages file memory automatically; the agent is never asked to checkpoint.
+            crate::live_compact::CompactMode::Diff => return,
         };
         match self.store.request_live_compact(
             id,
@@ -1165,13 +1167,13 @@ impl Agent {
             .live_compact_mode
             .or(model_defaults(&self.providers, tuning.model.as_deref()).live_compact_mode)
             .unwrap_or(current.agent.live_compact_mode);
-        if compact_mode == crate::live_compact::CompactMode::Mask && !llm.supports_memory_mask() {
+        if compact_mode.uses_mask() && !llm.supports_memory_mask() {
             anyhow::bail!(
                 "memory mask mode requires endpoint api {:?}; use cut mode with this provider",
                 crate::llm::MEMORY_MASK_API
             );
         }
-        if compact_mode == crate::live_compact::CompactMode::Mask {
+        if compact_mode.uses_mask() {
             let token_limit = self.memory_token_limit(id, llm, &tuning);
             let enforced = self.store.enforce_limit(id, token_limit, "request")?;
             if !enforced.auto_masked.is_empty() {
@@ -1541,7 +1543,7 @@ impl Agent {
                     }
                     // The provider's own counts, never computed: a request that
                     // reported none keeps the last one it did.
-                    if compact_mode == crate::live_compact::CompactMode::Mask
+                    if compact_mode.uses_mask()
                         && let Some(measurement) = usage.as_ref()
                     {
                         if measurement.gongga_unmasked_input_tokens.is_none() {
@@ -1569,7 +1571,7 @@ impl Agent {
                     let context = usage
                         .as_ref()
                         .and_then(|u| {
-                            if compact_mode == crate::live_compact::CompactMode::Mask {
+                            if compact_mode.uses_mask() {
                                 u.gongga_unmasked_input_tokens
                             } else {
                                 u.input_tokens

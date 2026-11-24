@@ -2174,7 +2174,7 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
             Some(mode) => Some(mode),
             None => {
                 return Outcome::err(format!(
-                    "--live_compact_mode must be cut or mask, not {raw:?}"
+                    "--live_compact_mode must be cut, mask or diff, not {raw:?}"
                 ));
             }
         },
@@ -4792,13 +4792,7 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
         live_compact: Some(protocol::LiveCompactState {
             enabled: row.live_compact_enabled,
             interval_tokens: row.live_compact_interval_tokens,
-            mode: row.live_compact_mode.map(|mode| {
-                match mode {
-                    crate::live_compact::CompactMode::Cut => "cut",
-                    crate::live_compact::CompactMode::Mask => "mask",
-                }
-                .to_string()
-            }),
+            mode: row.live_compact_mode.map(|mode| mode.as_str().to_string()),
         }),
         state: d.store.session_state(&row.name).unwrap_or_default(),
     }

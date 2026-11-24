@@ -761,7 +761,10 @@ impl Config {
             None => crate::live_compact::CompactMode::Cut,
             Some("cut") => crate::live_compact::CompactMode::Cut,
             Some("mask") => crate::live_compact::CompactMode::Mask,
-            Some(other) => anyhow::bail!("live_compact_mode must be cut or mask, not {other:?}"),
+            Some("diff") => crate::live_compact::CompactMode::Diff,
+            Some(other) => {
+                anyhow::bail!("live_compact_mode must be cut, mask or diff, not {other:?}")
+            }
         };
         let agent = AgentConfig {
             compress_above_tokens: file

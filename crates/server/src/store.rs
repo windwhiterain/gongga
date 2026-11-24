@@ -2998,9 +2998,10 @@ impl Store {
         mode: crate::live_compact::CompactMode,
     ) -> anyhow::Result<crate::llm::RequestSource> {
         let upto_seq = self.last_seq(session_id)?;
-        let memory = match mode {
-            crate::live_compact::CompactMode::Cut => None,
-            crate::live_compact::CompactMode::Mask => Some(self.memory_view(session_id, upto_seq)?),
+        let memory = if mode.uses_mask() {
+            Some(self.memory_view(session_id, upto_seq)?)
+        } else {
+            None
         };
         Ok(crate::llm::RequestSource {
             db_path: self.path.clone(),
