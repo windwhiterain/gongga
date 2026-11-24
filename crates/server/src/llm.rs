@@ -1931,9 +1931,8 @@ fn plan_framing() -> crate::anthropic::Framing {
 /// Whether this event ends a response, in the face that is being read.
 fn completes(face: Face, name: &str) -> bool {
     match face {
-        // An incomplete response is still the provider's last word: the output budget
-        // ran out, so the same request would be cut the same way. Reading it as a lost
-        // stream retried it with a doubling delay that never changed the answer.
+        // Incomplete is the provider's last word: the budget ran out, so a retry
+        // is cut the same way.
         Face::Responses => name == "response.completed" || name == "response.incomplete",
         Face::Anthropic => crate::anthropic::completes(name),
     }
