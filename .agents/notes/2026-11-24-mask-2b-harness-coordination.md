@@ -517,3 +517,53 @@ sufficient proof of completion. It is adjacent to the failed reproduction preamb
 differs by *removing* an instruction rather than adding a mandate to explore (that mandate
 produced 35 calls of wandering). One run cannot settle it: run 1 and run 4 shared a preamble
 and notice and still differed in edit quality.
+
+## Two user designs built: a write's payload, and reasoning attached to its call
+
+User directive (2026-11-24): "write file tool call also create a range, and can be masked
+(only mask the writing content, the tool call structure and file path stay so agents can
+remember where to re-read)"; and "any tool call create a memory, so that reasoning can attach
+to its following tool call — an agent running the same tool call will also unmask its attached
+reasoning". Both built in diff mode. Data: `.dev/verify/81fe9b8c-write-and-attached-reasoning.json`.
+Commits `051768aa` (write) and `81fe9b8c` (attached reasoning).
+
+**Why the second one matters.** The measured sympy tail was ~89.5% reasoning, and the lever
+table above called masking it an invariant change needing permission. The user's design supplies
+what was missing: a *recall trigger*. A thought is no longer dropped blind — it is attached to
+the act it produced, and redoing that act brings it back.
+
+**One deviation from the literal wording, and why.** A mask span is a whole row
+(`MemoryMaskSpan{start_seq, end_seq}`), and a write's `content` lives inside `arguments` in the
+*same* row as `name` and `path`. Fields cannot be split by a seq range. So the **call row is what
+masks**, and the **result row is the handle** — it already carries the resolved path, bytes and
+lines. Masking drops attention, not the item, so the call is still present in the tape and its
+output is not orphaned. The effect the user asked for holds: the payload goes, the path stays.
+
+**Shape.** `call_memories` (block: `call_key`, `call_seq`, `visible_order`, `token_count`) plus
+`call_memory_rows` (its reasoning rows), mirroring `file_ranges`/`file_reads`. The key is
+`prefix_cache::digest(tool + NUL + arguments)` — the act, not the words. `enforce_diff_limit`
+(was `enforce_file_limit`) picks one FIFO head across **both** tables, so one ceiling governs
+ranges and thoughts alike.
+
+**Invariant kept.** The newest call block is never an eviction head — the current round's tail
+is not evictable. The guard lives in the SQL, unconditionally, not at each call site: the first
+version passed a protected seq only from `register_call_memory`, and the read's own registration
+evicted the thought it had just recalled.
+
+**A real bug the probe caught.** `note_memory_tokens` knew only `file:` ids and checkpoint public
+ids. A `call:{id}:{seq}` span fell through to `checkpoint_from_public_id`, which bailed — so the
+**entire completion measurement was discarded** and `unmasked_tokens` never moved (stuck at
+999887 while the provider reported 100). The symptom was "recall does not work": the recalled
+block was evicted again in the same step. Nothing about the recall logic was wrong. Lesson: when
+a new mask source is added, the measurement path must learn its id too, or every number silently
+freezes.
+
+**Verified at L3**, `diff_mode_probe.sh`, 22 checks, one server lifecycle: 9 pre-existing
+range-ledger, 6 write payload, 7 attached reasoning. The decisive rows: write call row 7 masked
+while its result row 8 stays visible; `call_key 3771629132003088142` shared by calls 8 and 27,
+and after the repeat block 1 is visible again with its reasoning row absent from the masked
+spans; no tool call row is ever masked. The fake grew a `thought` and an `unmasked_override`
+knob so eviction and recall are driven by a stated measurement rather than a derived one.
+
+**Not done:** neither design has run against the real 2B; `edit` calls are not yet ranges (only
+`write`); and SPEC still does not describe diff mode at all — amending it needs the user's word.
