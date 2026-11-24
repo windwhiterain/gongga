@@ -1446,22 +1446,22 @@ impl Agent {
                         head: call_head(&tool, &arguments),
                         started_at,
                     }));
-                    self.announce_row(
-                        name,
-                        self.store.append_message(
-                            id,
-                            Kind::ToolCall,
-                            &json!({"call_id": call_id, "name": tool, "arguments": arguments,
-                                    "turn": turn, "step": step, "started_at": started_at}),
-                        ),
+                    let call_row = self.store.append_message(
+                        id,
+                        Kind::ToolCall,
+                        &json!({"call_id": call_id, "name": tool, "arguments": arguments,
+                                "turn": turn, "step": step, "started_at": started_at}),
                     );
+                    // The row holding the arguments: a write's payload is masked here.
+                    let call_seq = call_row.as_ref().ok().copied();
+                    self.announce_row(name, call_row);
                     let _ = self
                         .store
                         .start_tool_call(id, &call_id, &tool, &arguments, started_at);
                     match self
                         .run_one_call(
                             session, id, name, turn, step, cancel, llm, call_id, tool, arguments,
-                            started_at,
+                            started_at, call_seq,
                         )
                         .await
                     {
@@ -1798,7 +1798,7 @@ impl Agent {
         if mode != crate::live_compact::CompactMode::Diff || tool != "read" {
             return ReadDiff::Ignore;
         }
-        let Some(value) = read_envelope(output) else {
+        let Some(value) = tool_envelope(output, "whole") else {
             return ReadDiff::Ignore;
         };
         let (Some(path), Some(text)) = (
@@ -1858,6 +1858,42 @@ impl Agent {
         }
     }
 
+    /// A write's content is the file's new text: its call row becomes the range's base.
+    ///
+    /// # Invariant
+    ///
+    /// The masked row is the call, whose arguments hold the content; the result row keeps
+    /// the resolved path, so a masked write still says where to read. The path is the
+    /// result's, not the argument's: a relative argument would key a different range than
+    /// the read that follows it.
+    fn register_written_range(
+        &self,
+        id: i64,
+        call_seq: Option<i64>,
+        machine: &str,
+        content: &str,
+        output: &str,
+        session: &SessionHandle,
+        llm: &LlmClient,
+    ) {
+        let Some(seq) = call_seq else { return };
+        let Some(path) = tool_envelope(output, "replaced").and_then(|env| {
+            env.get("path")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        }) else {
+            return;
+        };
+        let tuning = session.tuning();
+        let limit = self.memory_token_limit(id, llm, &tuning);
+        if let Err(e) = self
+            .store
+            .register_file_range(id, seq, machine, &path, 0, -1, content, limit)
+        {
+            tracing::warn!(session = id, error = %e, "could not record the write in the range ledger");
+        }
+    }
+
     /// Runs the one call the model just asked for, and says what the step does next.
     async fn run_one_call(
         &self,
@@ -1872,6 +1908,7 @@ impl Agent {
         tool: String,
         arguments_given: String,
         started_at: i64,
+        call_seq: Option<i64>,
     ) -> CallEnd {
         let started = std::time::Instant::now();
         if cancel.is_cancelled() {
@@ -1927,6 +1964,19 @@ impl Agent {
         let run_started = std::time::Instant::now();
         tracing::info!(session = %name, tool = %tool, "tool start");
         let printed_on = self.tools().machine_of(&tool, &arguments, &ctx);
+        let compact_mode = session
+            .tuning()
+            .live_compact_mode
+            .unwrap_or(self.config.now().agent.live_compact_mode);
+        // The run consumes the arguments, so a write's payload is taken before it does.
+        let written = if compact_mode == crate::live_compact::CompactMode::Diff && tool == "write" {
+            arguments
+                .get("content")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        } else {
+            None
+        };
         // Held for the whole run: the table a call started in is the one it finishes in.
         let table = self.tools();
         let outcome = table.run(&tool, arguments, &ctx).await;
@@ -1947,10 +1997,6 @@ impl Agent {
         // What the tool said: the duration rides the head, not the text. `server-agent.md`.
         let mut output = capped;
         // Diff mode: a whole-file re-read becomes a recalled block plus a patch.
-        let compact_mode = session
-            .tuning()
-            .live_compact_mode
-            .unwrap_or(self.config.now().agent.live_compact_mode);
         let machine_key = match printed_on {
             crate::session::Machine::Local => "local",
             crate::session::Machine::Remote => "remote",
@@ -2023,6 +2069,10 @@ impl Agent {
                 }
                 self.announce_row(name, appended);
             }
+        }
+        // Diff mode: a write's payload joins the ledger at its call row; the result keeps the path.
+        if let Some(content) = written.as_deref().filter(|_| status == "ok") {
+            self.register_written_range(id, call_seq, machine_key, content, &output, session, llm);
         }
         let tool_ok = status == "ok";
         tracing::info!(
@@ -2407,18 +2457,18 @@ struct FileRange {
 /// How much of the base text a re-read may change before the whole file is re-sent.
 const READ_DIFF_TOLERANCE: f64 = 0.9;
 
-/// The file skill's read envelope, whether it rides a channel Result or stands alone.
-fn read_envelope(output: &str) -> Option<serde_json::Value> {
+/// A file skill envelope, bare or inside a channel Result. `marker` is the field only that tool's payload carries.
+fn tool_envelope(output: &str, marker: &str) -> Option<serde_json::Value> {
     let value: serde_json::Value = serde_json::from_str(output).ok()?;
     if let Some(inner) = value.get("output").and_then(serde_json::Value::as_str) {
         let trimmed = inner.split("\n[exit status").next().unwrap_or(inner);
         if let Ok(env) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if env.get("whole").is_some() {
+            if env.get(marker).is_some() {
                 return Some(env);
             }
         }
     }
-    value.get("whole").is_some().then_some(value)
+    value.get(marker).is_some().then_some(value)
 }
 
 /// One model request: which round of the turn it is, and how to make it.
