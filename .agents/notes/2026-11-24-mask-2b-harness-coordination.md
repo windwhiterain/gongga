@@ -469,3 +469,51 @@ above: the forceful STOP makes a weak model fixate on the protocol and lose the 
 
 The user caught the first one by asking "how could it not call tools?" — the agent made 19.
 When a measurement says a coding agent called no tools, the measurement is wrong.
+
+## The oracle, repaired; the task is two files, and the stop is instructed
+
+Data: `.dev/verify/391af026-oracle-scope.json` (worktree `mask-2b`). No harness change; this
+round repaired the judge and measured the task's real scope.
+
+**The judge could not tell a failed test from a missing one.** `test_comparisons_with_unknown_type`
+does not exist at baseline — the gold `test_patch` adds it. A judge that fails to apply that
+patch gets pytest's "not found" collection error, `exit 1`, which an exit-code-only verdict
+reads as "test failed". `judge_sympy.py` now applies every patch with `patch(1)` (the parquet
+is CRLF, `git apply` refuses it), asserts each apply exits 0, asserts both nodes are
+collectible, and scores each test in its own run. Two stale `*.rej` files in the scratch repo
+were *reverse* hunks from a repeated reverse, not a half-applied oracle. **The previous
+round's numbers survive the check**: run 1's patch really passes `test_equality` and really
+fails the other, both as genuine assertions.
+
+**The oracle needs two files, not twenty-one.** The gold patch is 21 files / 45 hunks
+(`numbers.py` 15, `basic.py` 3, `polyclasses.py` 4, `polytools.py` 3, …). Applying only
+`basic.py` + `numbers.py` — 18 hunks — gives **`solved: true`**, the same verdict as the whole
+gold patch. The other 19 files do not affect scoring. The tuning-round section's "the gold
+patch spans ~25 files" is the patch's scope, not the task's, and it overstated the gap.
+
+**Why the model stops at one line — every signal it is given says stop.** This is a
+correction to the framing above ("the 2B does not discover that the same change is needed in
+sibling modules"), which reads as a capability limit:
+
+| signal | text |
+|---|---|
+| driver preamble (`drive.py:142`) | "Change as little as necessary; the project's own tests decide whether it is fixed … the task is done only when those tests pass." |
+| the issue itself | "For this particular example, the line to edit is line 316 in basic.py -- just replace `return False` with `return NotImplemented`. … I'm not sure how many other places would require edits." |
+| the only suite it can run | `test_basic.py` is **16/16 green at baseline** |
+
+The issue does state the general rule ("The other rich comparison methods, `__lt__`, `__ge__`,
+and so on, behave similarly"), so the wider scope is discoverable in principle. But the
+concrete instruction below it names one line, the preamble asks for minimality, and the
+revealing test is withheld — so nothing the model can observe contradicts "done". Under
+run 1's patch the remaining failure is `test_numbers.py:1702: assert 3 == <Bar object>`:
+`Integer.__eq__` returns `False` instead of `NotImplemented`, so Python never asks `Bar`.
+That failure names `Integer` and would point straight at `numbers.py`; the model never sees it.
+
+**No harness bug is implied.** The incomplete-response fix and the retuned notice stand.
+
+**Proposed lever, NOT run** (the handoff gates it on the user's word): prompt only, in
+`drive.py` — drop "Change as little as necessary" and stop presenting the existing suite as
+sufficient proof of completion. It is adjacent to the failed reproduction preamble, but
+differs by *removing* an instruction rather than adding a mandate to explore (that mandate
+produced 35 calls of wandering). One run cannot settle it: run 1 and run 4 shared a preamble
+and notice and still differed in edit quality.
