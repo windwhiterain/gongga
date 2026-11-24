@@ -20,7 +20,7 @@ fn classified(line: &str) -> Option<Result<Vec<String>, String>> {
     }
     trimmed
         .strip_prefix('/')
-        .map(|command| shell_words::split(command).map_err(|e| format!("unparsable input: {e}")))
+        .map(crate::json_command::split_tokens)
 }
 
 /// One input line, answered.
@@ -57,6 +57,10 @@ pub fn submission(
                 client.echo(&tokens, None, sink);
                 return match crate::commands::parse_args(&tokens[1..], Some(&spec)) {
                     Ok(args) => {
+                        // The window's own commands take the sticky entries too: a
+                        // session left open is the sticky one, as for a server command.
+                        let mut args = args;
+                        state.sticky().fill(Some(&spec), &mut args);
                         if let Done::Moved(addr) = command::run(client, state, &head, &args, sink) {
                             *moved = Some(addr);
                         }
@@ -265,7 +269,10 @@ pub fn follow(
     let crate::protocol::ClientMessage::Command { id, name, args, .. } = msg else {
         return;
     };
-    let named = client.session_named(name, args).map(str::to_string);
+    let named = client
+        .session_named(name, args)
+        .map(str::to_string)
+        .filter(|session| !session.is_empty());
     if let Some(session) = &named {
         if !state.is_shown(session) {
             let _ = state.set_shown(session, true);

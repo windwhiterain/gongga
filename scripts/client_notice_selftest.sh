@@ -90,6 +90,7 @@ if [[ -d "$main_repo/ship" ]]; then
   git clone -q --local "$main_repo/ship" "$home/ship" 2>/dev/null
 fi
 : > "$log"
+: > "$work/notice-dump.jsonl"
 
 python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/notice-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/notice-fake.log" 2>&1 &
@@ -148,7 +149,7 @@ for name in own sub/agent @monitor/disk; do
 done
 
 cat > "$work/notice-drive.py" <<'PY'
-import base64, json, os, queue, re, subprocess, sys, threading, time
+import json, os, queue, re, subprocess, sys, threading, time
 
 root, work, home, client_home, addr, key, client_bin = sys.argv[1:8]
 checks = []
@@ -177,13 +178,13 @@ def wait_for(pred, timeout=20):
 class Client:
     def __init__(self):
         self.err = open(os.path.join(work, "notice-client.err"), "ab", buffering=0)
+        env = dict(os.environ, GONGGA_NOTICE_DUMP=os.path.join(work, "notice-dump.jsonl"))
         self.p = subprocess.Popen(
             [client_bin, "--client_only", "--home", home, "--client-home", client_home,
              "--server", addr, "--key", key, "--parent", "990009"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err)
-        self.q = queue.Queue(); self.frames = []; self.toasts = []
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, env=env)
+        self.q = queue.Queue(); self.frames = []
         threading.Thread(target=self._read, daemon=True).start()
-        threading.Thread(target=self._watch_toasts, daemon=True).start()
 
     def _read(self):
         for raw in self.p.stdout:
@@ -191,30 +192,16 @@ class Client:
             if line: self.q.put(line)
         self.q.put(None)
 
-    def _watch_toasts(self):
-        # The notice is a powershell child of this client. Read its payload, then
-        # kill it: a verification observes the notice without popping a desktop toast.
-        while self.p.poll() is None:
-            script = ("Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
-                      "Where-Object { $_.ParentProcessId -eq %d } | "
-                      "ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }" % self.p.pid)
-            out = subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                                 capture_output=True, text=True).stdout
-            for line in out.splitlines():
-                line = line.strip()
-                if "|" not in line: continue
-                pid, cmd = line.split("|", 1)
-                if not pid.isdigit() or "-EncodedCommand" not in cmd: continue
-                payload = cmd.split("-EncodedCommand", 1)[1].strip().strip('"')
-                try:
-                    text = base64.b64decode(payload).decode("utf-16-le")
-                except Exception:
-                    continue
-                texts = re.findall(r"<text id=\"\d\">(.*?)</text>", text)
-                if texts:
-                    self.toasts.append(tuple(texts))
-                    subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True)
-            time.sleep(0.2)
+    @property
+    def toasts(self):
+        # The client writes each notice here (GONGGA_NOTICE_DUMP): deterministic,
+        # and no desktop toast is raised.
+        out = []
+        for line in read(os.path.join(work, "notice-dump.jsonl")).splitlines():
+            try: d = json.loads(line)
+            except ValueError: continue
+            out.append((d.get("title"), d.get("body")))
+        return out
 
     def submit(self, line):
         self.p.stdin.write((json.dumps({"intent": "submit", "line": line}) + "\n").encode())
@@ -312,6 +299,32 @@ try:
     ok("set_client_session false silences a session that was marked",
        end is not None and not any(t[0] == "own" for t in ui.toasts[n:]),
        json.dumps(marks()))
+
+    # A client command takes the sticky session, and a spaced JSON config reads whole.
+    subprocess.run(["bash", os.path.join(home, "bin", "gongga-cli"), "--home", home,
+                    "--server", addr,
+                    json.dumps({"name": "set_session",
+                                "args": {"id": "sticky-mark", "model": "fake/flash-fake"}})],
+                   capture_output=True)
+    ui.submit('/set_sticky --type session --value sticky-mark')
+    ui.wait(lambda f: f.get("type") == "line" and "sticky-mark" in f.get("text", ""), 10)
+    ui.submit('/set_client_session --config {"client": true}')
+    ok("a client command fills the session from sticky and reads a spaced JSON config",
+       wait_for(lambda: marks().get("sticky-mark") is True, 10), json.dumps(marks()))
+    n = len(ui.toasts)
+    ui.submit('/send_message --session "sticky-mark" --message "work"')
+    ok("the sticky-marked session's turn end raises the notice",
+       wait_for(lambda: any(t[0] == "sticky-mark" for t in ui.toasts[n:]), 30),
+       json.dumps(ui.toasts[n:]))
+
+    # No session named and no sticky: a clear refusal, never an empty mark.
+    ui.submit('/del_sticky --type session')
+    ui.drain(0.5)
+    ui.submit('/set_client_session --config {"client": true}')
+    err = ui.wait(lambda f: f.get("type") == "line" and f.get("kind") == "error"
+                  and "name a session" in f.get("text", ""), 10)
+    ok("no session and no sticky is refused, not marked empty",
+       err is not None and "" not in marks(), json.dumps(marks()))
 finally:
     ui.close()
 

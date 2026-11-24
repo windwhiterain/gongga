@@ -213,6 +213,20 @@ fn render(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dyn
     Done::Local
 }
 
+/// The session a window command names, or a refusal said: an empty name is no session.
+fn named_session(client: &crate::Client, args: &Args, sink: &mut dyn Sink) -> Option<String> {
+    let name = args.word("session").unwrap_or_default().to_string();
+    if name.is_empty() {
+        client.say(
+            LineKind::Error,
+            "name a session, or set a sticky session first",
+            sink,
+        );
+        return None;
+    }
+    Some(name)
+}
+
 /// `set_client_session`: whether one session belongs to this client, and is drawn.
 ///
 /// # Invariant
@@ -227,7 +241,9 @@ fn client_session(
     args: &Args,
     sink: &mut dyn Sink,
 ) -> Done {
-    let name = args.word("session").unwrap_or_default().to_string();
+    let Some(name) = named_session(client, args, sink) else {
+        return Done::Local;
+    };
     let (client_mark, show) = match args.value("config") {
         None => (None, None),
         Some(value) => match parse_client_config(value) {
@@ -305,7 +321,9 @@ fn render_session(
     args: &Args,
     sink: &mut dyn Sink,
 ) -> Done {
-    let name = args.word("session").unwrap_or_default().to_string();
+    let Some(name) = named_session(client, args, sink) else {
+        return Done::Local;
+    };
     let Some(raw) = args.word("show") else {
         let show = state.is_shown(&name);
         client.say(LineKind::Result, &format!("render {name} = {show}"), sink);

@@ -89,3 +89,11 @@ into the operator's screen would be worse than no toast.
 The module is one function on Windows and a no-op elsewhere, so the crate builds
 and runs the same everywhere. A machine that is not Windows has no notification
 centre to answer, and a client that says nothing is the honest answer there.
+
+## Reading it in a verification
+
+`GONGGA_NOTICE_DUMP=<path>` turns the notice into one JSON line appended to that
+file (`{"title", "body"}`) instead of a desktop toast. A selftest reads the file:
+watching the real powershell child is a race it can lose, and a verification must
+not pop notifications on the operator's desktop. `scripts/client_notice_selftest.sh`
+sets it for the client child it drives.

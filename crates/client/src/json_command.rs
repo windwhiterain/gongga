@@ -34,6 +34,58 @@ pub fn is_json(tail: &str) -> bool {
     tail.starts_with('{')
 }
 
+/// A command line's tokens, every JSON value read whole.
+///
+/// # Invariant
+///
+/// A JSON object or array outside shell quotes is measured by the JSON parser to
+/// its end and kept as one token, so the spaces inside it stay inside it; quoted
+/// text is left as the shell reads it. The parser, not a brace count, decides
+/// where a JSON value ends. See `docs/notes/client-window-input.md`.
+pub fn split_tokens(command: &str) -> Result<Vec<String>, String> {
+    let mut protected = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut iter = command.char_indices();
+    while let Some((at, c)) = iter.next() {
+        if let Some(q) = quote {
+            protected.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' && q == '"' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                protected.push(c);
+            }
+            '{' | '[' => {
+                let rest = &command[at..];
+                let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+                match stream.next() {
+                    Some(Ok(_)) => {
+                        let end = at + stream.byte_offset();
+                        protected.push_str(&shell_words::quote(&command[at..end]));
+                        for (j, ch) in iter.by_ref() {
+                            if j + ch.len_utf8() >= end {
+                                break;
+                            }
+                        }
+                    }
+                    _ => protected.push(c),
+                }
+            }
+            _ => protected.push(c),
+        }
+    }
+    shell_words::split(&protected).map_err(|e| format!("unparsable input: {e}"))
+}
+
 /// Parses the argument text as the one object it must be.
 ///
 /// # Invariant

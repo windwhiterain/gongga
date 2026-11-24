@@ -19,6 +19,23 @@ The input line's grammar and the window's sticky entries, lifted out of
 a front-end in another language can pass its own `Sink`. `shell-words` moved out
 of `crates/tui/Cargo.toml`; the client library already depended on it.
 
+## A JSON value reads whole
+
+`classified` splits the line with `json_command::split_tokens`, not bare
+`shell_words`: a value that opens a JSON object or array outside shell quotes is
+measured by the JSON parser to its end and kept as one token, so `--config
+{"client": true}` keeps the space inside the braces. The parser, not a brace
+count, decides where the value ends; quoted text is left as the shell reads it.
+
+## The window's own commands take the sticky entries
+
+A Client-target command (`set_client_session`, `set_render_session`) is filled
+from the sticky entries just as a server command is: a session left open is the
+sticky one, so the operator never types a name the window already holds. A
+session still empty after the fill is refused with a line, never written as an
+empty mark (`window_command::named_session`), and `follow` ignores an empty name
+the same way.
+
 ## One substitution
 
 `submission` used to call `TuiSink::say`, an inherent method. `TuiSink::note` is

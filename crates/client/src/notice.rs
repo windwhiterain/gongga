@@ -9,6 +9,19 @@
 
 /// The toast as the notification centre shows it: the name and the sentence.
 pub fn toast(title: &str, body: &str) -> anyhow::Result<()> {
+    // A verification reads the notice from a file, not a desktop toast.
+    if let Ok(path) = std::env::var("GONGGA_NOTICE_DUMP") {
+        use anyhow::Context;
+        use std::io::Write;
+        let line = serde_json::json!({"title": title, "body": body});
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .context("opening the notice dump")?;
+        writeln!(file, "{line}").context("writing the notice dump")?;
+        return Ok(());
+    }
     show(title, body)
 }
 
