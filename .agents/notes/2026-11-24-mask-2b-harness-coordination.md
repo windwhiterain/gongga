@@ -188,3 +188,44 @@ GONGGA_HOME=…/bench-new/home GONGGA_PROVIDERS_CATALOG=…/bench2b/providers.to
 python .dev/swebench/drive.py --instance sympy__sympy-13091 --session bench2b/syN \
   --model rig-lan/minicpm5-2b --mode mask --interval 4000 --ctx-limit 100% …
 ```
+
+## Diff mode: file re-reads become a recalled block plus a patch (user design, 2026-11-24)
+
+The user's idea, approved and implemented on `feature/mask-2b`: a third `live_compact.mode`
+beside `cut`/`mask`, named `diff`. It **uses the mask machinery but no agent `memorize`/`recall`**:
+the harness drives blocks automatically from file reads.
+
+- A whole-file `read` registers a maskable block whose source span is that read row, and stores
+  the text as a *base* snapshot keyed by `(session, machine, path)` (`file_snapshots` table).
+- A re-read of the same key computes `diff::patch(base, current, 0.9)`. The patch is **cumulative
+  against the base the recalled block holds** (the prefix-plan rule: measured against the text
+  the provider holds), never against the last patch. The harness auto-unmasks the base block
+  (`recall_file_block`, the recall core without an agent call) and appends the patch as the read
+  result; the model sees the recalled full text plus the patch. The base snapshot is unchanged.
+- A change over tolerance re-sends the whole file and registers a **new** base block.
+- Diff mode shares Mask's machinery (`CompactMode::uses_mask`): mask-capable provider required,
+  `memory_view` projection, `unmasked_ctx_limit` eviction. It issues **no agent checkpoint ask**
+  and refuses `memorize`/`recall`/`live_compact` (the harness manages memory itself).
+
+Wheels reused: `diff::patch` (reproduce-or-drop), the `memory_blocks`/`memory_view`/recall core.
+New: `file_snapshots`, `register_file_block`, `recall_file_block`, `file_snapshot` (memory.rs);
+`plan_read_diff` + `read_envelope` (agent.rs — the read tool is the `file` skill whose answer rides
+a channel Result, so the envelope is unwrapped); `CompactMode::Diff` + `uses_mask`.
+
+**Verified at L3** (`.dev/probe/diff_mode_probe.sh`, mask-capable fake `mask_fake.py`, build
+`68d501d9`): a read registers 1 snapshot + 1 block; an edited re-read appends a patch (`@@` hunk,
+"Apply this patch", not the read envelope), the base stays the original text, recall advances
+`view_generation`. PASS, 8/8 checks. The masked→recall unmask path is the shared recall core
+(proven by `recall_probe.py`); the probe's block was never masked (ceiling not exceeded), so its
+recall is idempotent (no unmask event) — the patch appearing proves recall ran.
+
+Commits: `834300cc` (mode wiring), `ffbc5a1d` (file-block path), `68d501d9` (Result unwrap + schema).
+
+**Pre-existing red test, not from this work:** `memory::tests::a_stated_capacity_refusal_counts`
+expects "too many queued requests"/bare 507 to count as capacity refusals, but `f30a35b8` narrowed
+`capacity_refusal` to device-memory/KV-cache/window words. The test predates the fix and was not
+updated (tests are not edited without permission). The other three adaptive-limit tests pass.
+
+**Open for diff mode:** behaviour on the real 2B (does original+patch help or confuse it); the
+masked→recall cycle under a real ceiling; partial reads (offset/limit) bypass diffing in v1;
+`exec cat` re-reads are not intercepted (only the `read` tool).
