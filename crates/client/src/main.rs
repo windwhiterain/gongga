@@ -268,15 +268,10 @@ impl PipeFrontend {
                 return;
             }
             self.layout = Some(layout.clone());
-            // A window leaving the frame keeps nothing, one joining has no tree: both are
-            // empty, so the next frame asks for a page.
+            // A leaving window forgets; a joining one keeps its journal stamp, the
+            // scrollback a restart restores from disk.
             for name in &self.shown {
                 if !layout.shown.contains(name) {
-                    self.journal.forget_held(name);
-                }
-            }
-            for name in &layout.shown {
-                if !self.shown.contains(name) {
                     self.journal.forget_held(name);
                 }
             }

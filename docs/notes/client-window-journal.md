@@ -101,3 +101,15 @@ replaces the stamp and the floor with it -- an extension is not enough, because 
 narrows -- and `Client::declare_held` replaces `Sync::held` with the same run, so
 `behind_one` answers nothing for a window that stops short on purpose (`Sync::short`).
 Without that flag the client would re-fetch the tail it had just trimmed, once per step.
+
+## A joining window keeps its stamp (2026-11-24)
+
+`PipeFrontend::send` forgets held only for a window **leaving** the shown set, not one
+joining it. A restart is a new client process whose `shown` starts empty, so the first
+layout frame used to treat every shown window as joining and `forget_held` it -- rewriting
+the journal stamp at seq 0. `answer_transcripts`'s disk restore guards on
+`drawn >= visible_floor`, so a zeroed stamp skipped the restore and every restart re-fetched
+the tail from the server, never reading the cached scrollback the journal exists to keep.
+Keeping the stamp on join lets the restore run; the refill is still owed because
+`Client::set_shown` marks the joining window's copy empty (`loaded = false`). A stale or
+foreign stamp still falls back to the server: `declare` validates it against the greeting.
