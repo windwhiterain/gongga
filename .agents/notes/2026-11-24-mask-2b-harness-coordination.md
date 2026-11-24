@@ -229,3 +229,29 @@ updated (tests are not edited without permission). The other three adaptive-limi
 **Open for diff mode:** behaviour on the real 2B (does original+patch help or confuse it); the
 masked→recall cycle under a real ceiling; partial reads (offset/limit) bypass diffing in v1;
 `exec cat` re-reads are not intercepted (only the `read` tool).
+
+## Diff mode v2 — file-range ledger (user directive, PENDING confirmation)
+
+The user asked: "do you consider the ranged read?" — v1 does **not**: `plan_read_diff` fires only
+on `whole == true`, so `offset`/`limit` reads bypass diffing. Then the directive: **drop the
+memory-block concept in this mode; instead append or drop the unmasked tokens all by file range.**
+
+Proposed v2 (not yet built; awaiting the user's "go"):
+
+- The unit is a **file range** `(machine, path, start_line, end_line)`; a whole-file read is
+  `[0, total_lines)`, an `offset`/`limit` read is its own range. Ranged reads become first-class.
+- A `file_ranges` ledger replaces `memory_blocks`/checkpoints for this mode: per range, its base
+  content, the row(s) carrying it, a token count, and a visibility order.
+- **Append**: a new/dropped range appends its full text; a visible re-read appends a
+  `diff::patch` against that range's base and moves the range to the tail.
+- **Drop**: over the ceiling, mask the oldest visible ranges whole; a dropped range read again
+  appends a fresh full base (old rows stay masked).
+- Diff mode's `memory_view` projects masked spans from the ledger (rows of dropped ranges), not
+  from `memory_blocks`. Append-only tape and the mask projection stay.
+
+**Pending question to the user:** "drop" = **mask** (rows stay on the tape, hidden from the view,
+recallable by re-read), not a cut that deletes rows — confirm. Then rework v1: replace
+`register_file_block`/`recall_file_block` with the range ledger, make `plan_read_diff` range-keyed,
+and point diff mode's `memory_view` at the ledger. L3 probe gains ranged-read + forced-drop cases.
+
+v1 (block-based) is committed and merged (`667a899e`); v2 reworks it. Nothing of v2 is built yet.
