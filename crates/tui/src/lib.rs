@@ -122,10 +122,9 @@ pub enum Part {
     List,
     /// The two columns that fold one row of the list away.
     Fold,
-    /// One session's header: its name and the figures beside it.
+    /// One session's top bar: its header rows and the seam under them. A click folds
+    /// it, and makes it the sticky session.
     Header,
-    /// The marker cell that folds a session's header to one line, or opens it.
-    HeaderFold,
     /// One session's events.
     Pane,
     /// The way back to the newest row, drawn over a pane's last row.
@@ -285,13 +284,10 @@ impl Screen {
                 part,
             });
         }
-        if let Some((name, on_marker)) = render::header_at(&slots, column, row) {
+        if let Some(name) = render::header_at(&slots, column, row) {
             return Some(Hit {
                 name: name.to_string(),
-                part: match on_marker {
-                    true => Part::HeaderFold,
-                    false => Part::Header,
-                },
+                part: Part::Header,
             });
         }
         render::pane_at(&slots, column, row).map(|name| Hit {
@@ -1690,10 +1686,11 @@ impl Tui {
             self.screen.panes.pin(&hit.name);
             return;
         }
-        // SPEC's clicks: a name selects a window, a header points the reading
-        // at it.
+        // SPEC's clicks: a name selects a window, the top bar of one folds it and
+        // points the reading at it.
         match hit.part {
             Part::Header => {
+                self.screen.panes.toggle_header(&hit.name);
                 self.clicked = Some(client::protocol::Operation::StickySession {
                     session: hit.name.clone(),
                 })
@@ -1701,7 +1698,6 @@ impl Tui {
             // A row that names no session is only a group, and the only thing that
             // can happen to it is folding.
             Part::Fold => self.screen.panes.toggle_row(&hit.name),
-            Part::HeaderFold => self.screen.panes.toggle_header(&hit.name),
             Part::List => {
                 if !self.is_session_row(&hit.name) {
                     self.screen.panes.toggle_row(&hit.name);

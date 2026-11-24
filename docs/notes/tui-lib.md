@@ -95,6 +95,12 @@ headers, then the events. The hint is drawn over the last row of the window it b
 to, so asking the window first is how a click on the button became a click on the
 session -- which asked the command layer for a `set_sticky` nobody pressed.
 
+A header is a top bar, not a row of text with a fold target beside it: the header's
+rows and the seam under them answer one part, and one click on any cell of the bar
+folds it or opens it and sets the sticky session. The marker `▸`/`▾` only says which
+way the next click goes -- aiming at one character to open a title was a hit test the
+operator could not see, and the seam under the title used to answer nothing at all.
+
 ## Screen::item_at
 
 The item under a cell of a window, as the key a press toggles. The slot gives the
@@ -551,9 +557,9 @@ scroll of its own (SPEC gives it one) because a list is not a session. Neither l
 state behind: the keys still act on the sticky session.
 
 A press is different, and it is the only reason a click does anything at all: on a
-name it toggles the session's window, on a header it sets the sticky session, each as
-the command that does so. No click is an action on the conversation, because
-everything that changes state is a command.
+name it toggles the session's window, on a header it folds that header and sets the
+sticky session, each as the command that does so. No click is an action on the
+conversation, because everything that changes state is a command.
 
 ## Tui::wheel_rows
 

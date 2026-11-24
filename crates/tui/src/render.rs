@@ -461,22 +461,22 @@ pub fn list_at(area: Rect, panes: &Panes, column: u16, row: u16) -> Option<ListH
     })
 }
 
-/// The session whose header covers this cell, for a click.
+/// The session whose top bar covers this cell, for a click.
 ///
 /// # Invariant
 ///
-/// Headers only: SPEC's click sets the sticky session from a session's own name
-/// and figures, and the events under them are read, not clicked.
-pub fn header_at(slots: &[Slot], column: u16, row: u16) -> Option<(&str, bool)> {
+/// The top bar is one target: the header's rows and the seam `Slot::rule` draws under
+/// them. No cell of it is the events' -- SPEC's click makes a session sticky from its
+/// name and figures, and the fold is the same gesture wherever on the bar it lands, so
+/// an operator aims at the title rather than at one marker cell of it.
+pub fn header_at(slots: &[Slot], column: u16, row: u16) -> Option<&str> {
     slots
         .iter()
-        .find(|slot| slot.header.is_some_and(|head| covers(&head, column, row)))
-        .map(|slot| {
-            // The marker's own cell folds; every other cell of the header is the
-            // click SPEC gives to the sticky session.
-            let marker = slot.header.is_some_and(|head| column == head.x);
-            (slot.name.as_str(), marker)
+        .find(|slot| {
+            slot.header.is_some_and(|head| covers(&head, column, row))
+                || slot.rule.is_some_and(|rule| covers(&rule, column, row))
         })
+        .map(|slot| slot.name.as_str())
 }
 
 /// The pane that covers screen row `row`, for the wheel and a click.
@@ -487,6 +487,7 @@ pub fn pane_at(slots: &[Slot], column: u16, row: u16) -> Option<&str> {
             slot.frame.is_some_and(|frame| covers(&frame, column, row))
                 || covers(&slot.body, column, row)
                 || slot.header.is_some_and(|head| covers(&head, column, row))
+                || slot.rule.is_some_and(|rule| covers(&rule, column, row))
         })
         .map(|slot| slot.name.as_str())
 }

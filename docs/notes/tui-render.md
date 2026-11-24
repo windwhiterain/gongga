@@ -471,10 +471,13 @@ The cell, not the row: with the windows side by side, one row of the window hold
 several of them, so `covers` checks both coordinates and `pane_at` is one function the
 wheel and the click share.
 
-`pane_at` answers for a window's whole column -- header, rows and box -- because the
-wheel over any of them scrolls that window. `header_at` answers for the header alone,
-because SPEC's click makes a session sticky from its name and figures, while a click in
-the events is a click on text the operator is reading. The earlier shape had one hit
+`pane_at` answers for a window's whole column -- header, seam, rows and box -- because
+the wheel over any of them scrolls that window. `header_at` answers for the top bar
+alone -- the header's rows and the seam under them -- because SPEC's click makes a
+session sticky from its name and figures, while a click in the events is a click on
+text the operator is reading. The seam belongs to the bar and not to the events: a
+click on the line under a title was a click on nothing, and the wheel over it scrolled
+no window. The earlier shape had one hit
 test for both jobs and a second click that walked the render modes; the modes are gone
 and the two gestures now have their own answers.
 
