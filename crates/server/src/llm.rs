@@ -583,6 +583,23 @@ impl LlmClient {
                         *again = false;
                     }
                 }
+                // A shrunk budget that completed empty is the view's refusal, not a bad
+                // minute. `docs/notes/server-llm.md`.
+                if output_corrected && completed && !produced {
+                    let _ = tx
+                        .send(LlmEvent::Failed {
+                            message: with_size_hint(
+                                crate::prompts::shared(),
+                                "unmasked input left no room for an answer: the output \
+                                 reservation was already shrunk to fit and the response \
+                                 completed empty"
+                                    .to_string(),
+                            ),
+                            retryable: false,
+                        })
+                        .await;
+                    return;
+                }
                 // Empty completion or cut-short stream: both are retryable, so
                 // long as nothing said this attempt can never work.
                 let refused = failure.as_ref().is_some_and(|(_, again)| !*again);

@@ -624,3 +624,29 @@ and the failure is the monitor's -- which is the same path a refusal always took
 stops the turn with a `ProviderFailure` naming the pattern. That is the case the retry
 must not hide: a provider that keeps refusing is not a bad minute, and only the monitor
 (and the person reading it) can decide about the tier.
+
+## A budget that fits is not a budget that answers
+
+`reserved_output_refusal` reads the input a mask backend named and resends the same view
+with `ceiling - input` of answer. That fits **by construction** -- and that is the whole
+problem: when the input sits two tokens under the ceiling, the budget that fits is two
+tokens, which cannot hold an answer.
+
+Measured on the rig (`minicpm5-2b`, ceiling 20000), A/B run `general-3`: input 19998, the
+asked 4096 refused, the budget shrunk to 226, and the response came back `incomplete`
+with `reason=max_output_tokens` and **nothing in it**. An empty completion is normally a
+bad minute, so it was retried -- nine attempts, delays reaching 256 s, the view never
+masked and the turn never ending. The session sat at the wall for a quarter of an hour.
+
+The rule now: **a budget already shrunk to fit, whose response then completed empty, is
+the view's refusal.** `ceiling - input` was tried and did not leave room for an answer, so
+resending the same view can only repeat it. It is reported as a capacity refusal, which
+the agent answers by halving the visible limit and evicting -- or, when the view is
+already at the ordinary tail, by failing the turn. Mask more, or fail; never spin.
+
+No threshold is invented for "too small to answer": the evidence is the provider's own
+empty completion after the correction, not a guessed minimum.
+
+L3: `.dev/probe/wall_probe.sh` pins the fake to that wall (stated input 19998 of 20000)
+and asserts the turn ends, the reservation was tried first, a capacity decision was
+reached, and no exponential-backoff resend of the same view occurred.
