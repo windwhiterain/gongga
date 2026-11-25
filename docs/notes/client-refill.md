@@ -50,3 +50,15 @@ A write below the end is announced as a range-write `Transcript { first, seq }` 
 interval the copy does not hold; `ask_owed_range`, fired by `answer_transcripts` before
 the ordinary tail ask, fetches it as one Older page. One interval event and one range
 fetch per re-stamp; the head content travels once.
+
+## The restore declares the newest restored row, not the stamp (2026-11-24)
+
+`answer_transcripts`'s disk restore used to `declare_drawn` with the journal *stamp*.
+The stamp can outrun the cached events: `sink.transcript` advances it as the live
+watermark without journaling agent rows, so a journal commonly holds rows only up to
+some seq below its stamp. Declaring the stamp made the copy believe it was current
+(`drawn == server`), so the tail after the cached rows was never fetched -- a window
+restored old rows and the newest messages vanished. The restore now declares the newest
+seq it actually drew (`held.last()`), leaving the rows above it to the ordinary tail ask.
+This path runs on a restart or a click since a joining window keeps its stamp
+(`client-window-journal.md`, 2026-11-24).

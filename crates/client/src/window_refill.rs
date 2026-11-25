@@ -146,6 +146,9 @@ pub async fn answer_transcripts(
             held.reverse();
             if let Some((floor, _)) = held.first() {
                 let floor = *floor as i64;
+                // Declare the newest restored row, not the stamp the watermark outruns,
+                // so the tail after it is still fetched.
+                let newest = held.last().map(|(seq, _)| *seq as i64).unwrap_or(floor);
                 {
                     let mut sink = ui.sink();
                     sink.clear(&name);
@@ -153,7 +156,7 @@ pub async fn answer_transcripts(
                         client.handle_event(event, &mut *sink);
                     }
                 }
-                client.declare_drawn(&name, created, drawn, Some(floor));
+                client.declare_drawn(&name, created, newest, Some(floor));
             }
         }
         let message = match client.ask_owed_range(&name) {
