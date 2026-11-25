@@ -10,8 +10,10 @@ absent key never reaches the handler: `model_config` and `workspace` are objects
 optional fields, and `SessionConfig` is an object of optional objects. A delta that
 names `workspace.cwd` and nothing else changes the directory and nothing else.
 
-A stated `null` is a value, not an absence, for the two fields that take it: `remote`
-and `cache_tier` are cleared by saying `none` (the one string spelling) or `null`.
+A stated `null` is a value, not an absence, for the field that takes it: `cache_tier`
+is cleared by saying `none` (the one string spelling) or `null`. There is no `remote`
+field to clear: a machine is stated in `workspace.cwd` (`remote://<name>/<path>`), so a
+config that names one where a machine used to go is refused as an unknown field.
 
 Every object in the document refuses a key it does not have. This is typed by hand, and
 the shapes have moved before (`live_compact` and `prefix_cache_plan` sat beside
