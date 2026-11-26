@@ -27,12 +27,16 @@ loop = model chasing NON-EXISTENT identity.py (Identity class is in matexpr.py, 
 model navigation error. (6) anti-narration head with quoted examples PRIMED narration; positive
 head (head-v1.toml now) restores tool calling.
 
-RUNNING SUBAGENTS (committing WIP, check their notes): benchmark/mask-fix -- live compact never
-fires in benches (0 requests), optimizing the notice prompt + ask logic (.dev/probe/
-livecompact-orthogonal-wip.md). benchmark/tui-resume -- resume mark invisible in TUI (folded dim
-Inject), making it prominent (.dev/probe/tui-resume-wip.md). Uncommitted crates WIP is theirs.
-Idle subagents: rag-recall, resume-infinite, transcript-analysis, mask-exp, progress-tool,
-container-build, rig-fix (notes under .dev/probe/).
+RUNNING SUBAGENTS (check their notes): benchmark/mask-fix COMMITTED bd67240e (tracing); found
+live compact asks QUEUE but are DROPPED at delivery: (A) ordinary_round None gate drops every ask
+in reasoning loops (home-35268: 77 notices, 0 requests); (B) when delivered the 2B ignores the
+notice + doubling backoff stops asking after ~2. REMAINS: relax round gate (store.rs ~3531),
+gentler backoff (agent.rs ~775, SPEC 'doubles' deviation needs user ok), real-bench verify.
+notice-lc.toml strengthened (imperative literal command). benchmark/tui-resume WIP UNSTAGED
+(crates/bridge/chat.rs, client/lib.rs, protocol/message.rs, agent.rs, commands.rs, tui/render.rs):
+resume mark now a prominent banner (frames .dev/probe/resume-before.txt vs resume-after.txt);
+commit pending. Idle subagents: rag-recall, resume-infinite, transcript-analysis, mask-exp,
+progress-tool, container-build, rig-fix (notes under .dev/probe/).
 
 CLEANUP OWED: target-side/ (rag-recall side build, rebuildable, ~1.5G); old bench homes under
 .dev/verify/bench-ctn/; ship drift (8440106 progress row + offered=false unpushed; scripts/ship.sh
