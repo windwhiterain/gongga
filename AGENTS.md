@@ -233,8 +233,23 @@ bundle 的 retire 会让旧 build 的服务端 `cancel`（除非那个程序自�
 
 **内容不再有 pin。** 二进制里只有内容仓库的 URL 和它读的 `protocol`；服务端把内容仓当成
 `fork` 那种 checkout（官方 `main` + 本机 `local`，见 `docs/notes/server-fork.md`），从这个 checkout
-里取「说它读的那个 protocol 的最新 commit」。所以发布 = **一次 push**，不产生本仓库的提交、
-不重新编译。
+里取「说它读的那个 protocol 的最新 commit」。不产生本仓库的提交、不重新编译。
+
+**到达一台机器的是那台 home 自己的 origin，不是 GitHub。** 每台 home 在自己的
+`config/config.toml` 里写着 `[ship] url`，本机是本地路径 `C:/resource/gongga/ship`；home 的 checkout
+在启动时和每小时 `fetch` 一次，把 `local` rebase 到那个仓库的 `main` 上。所以**提交落到那个
+`main` 上就算发布了**；push 到 GitHub 只是把同一个提交也给远端，与这台机器读不读得到无关。
+
+四条，少一条内容就到不了任何一台机器：
+
+1. 在 `ship/` 里改，并**在 `ship/` 里提交**（`scripts/ship.sh -m` 替你提交）；
+2. 那个提交落到 home 的 origin 仓库的 `main` 上（本机就是本仓库 `ship/` 的 `main`）；
+3. home 下一次 `fetch` 把它 rebase 进 `local`；
+4. **判据**：`git -C <home>/ship log --oneline -1` 是你的提交，且
+   `git -C <home>/ship show HEAD:skills/<name>/__init__.py` 已是新内容。skill 是**每次调用就地读**
+   `<home>/ship/skills/<name>` 的，不需要重启服务端。
+
+`scripts/ship.sh --check` 只回答「本仓库与它推的远端一致吗」，**不回答哪台 home 读到了**。
 
 ```bash
 scripts/ship.sh -m "handoff: 把 mentor 写进指引"   # 提交 → rebase 到 main → push 到 main（站在 main 或 local 上都行）
@@ -249,10 +264,18 @@ scripts/ship.sh --dry-run -m "..."               # 会做什么（不写不推�
   什么都不推——自己手动解完再跑一次。
 - `--check` 的退出码是契约：`0` 一致、`1` 内容说的 protocol 与本 build 读的不一致（真漂移）、`2` 用法、
   `3` **远端没应答**（"推上去没有"还没法判断）。第三种不是不一致，别当成不一致处理。
-- **protocol 什么时候动**：只有内容的**形状**变了（新增强制字段、换布局）才在本仓库
-  `crates/server/ship.toml` 里加一；一处 prose 修正、加一个 skill、退役一个路径都是内容，
-  都不该碰它。动的时候一次只切一档：先发内容、再发读得懂它的服务端，老 build 会沿着
-  first-parent 往回走，继续装它读得懂的那个 commit。
+- **protocol 什么时候动**：判据是**「一个老 build 装上这份内容会怎样」**，不是「能不能解析」。
+  形状变了（新增强制字段、换布局）要动；内容开始**要求一个老 build 没有的服务端行为**
+  （skill 的运行时前提变了，它会写出老服务端处理不了的 transcript）同样要动——那种情况下
+  「没有新字段」不等于兼容。切法是一次一档：内容仓 `ship.toml` 与本仓库 `crates/server/ship.toml`
+  同时加一，老 build 沿着 first-parent 往回走、继续装它读得懂的那个 commit，新 build 才拿到
+  新内容。一处 prose 修正、加一个 skill、退役一个路径都不该碰它。
+- **绝不拿「先发哪个」的人工顺序当发布机制。** 顺序记不住，也不会有人去核对：上一轮就是
+  这样坏的——改动被判成「没有新字段，不用切 protocol」，于是改成「先等新服务端上线」，然后
+  既没切 protocol，也没把提交放进 home 读的那个 `main`，运行时读到的还是旧 skill。要拦老
+  build 只有 protocol 这一种拦法：它在机器上执行，不依赖谁记得。
+- **合并 ≠ 上线，两端都是。** 主仓合并只改服务端，要重启（`mbx build` + 起新进程）才跑；内容
+  合进 `ship/` 的 `main` 才算发布。两边各查一次，别拿一边的状态推另一边。
 - 它自己有测试：`bash scripts/ship_selftest.sh`（`--keep` 留住现场）。整条流程跑在临时仓库 +
   临时 home + 真服务端上，不碰 GitHub。改内容仓解析这件事必须跑它——`--check` 通过不代表
   装上去了。
