@@ -408,18 +408,44 @@ async fn drawn(d: &Dispatch, kind: Kind) -> Result<String, String> {
     if !outcome.ok {
         return Err(outcome.output.trim().to_string());
     }
-    // One line is the answer; anything else it printed is not a model name.
-    let model = outcome
-        .output
+    // Two answer shapes, one document: the bare name, or the explanation object.
+    drawn_name(&outcome.output).ok_or_else(|| {
+        format!(
+            "{MODEL_POOL} {MODEL_FUNCTION} printed no model: {}",
+            outcome.output.trim()
+        )
+    })
+}
+
+/// The model name inside whatever `model_pool pick` answered with.
+///
+/// # Invariant
+///
+/// The name is taken out of the answer, never cut out of it: a line lifted out of a
+/// JSON document is not a model name, and passing one to `set_session` reads as a
+/// provider nobody has. Both shapes are read here so a change of shape in the skill
+/// cannot silently leave the monitor on the fallback model.
+fn drawn_name(output: &str) -> Option<String> {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(output.trim()) {
+        if let Some(model) = value.get("model").and_then(serde_json::Value::as_str) {
+            if model.contains('/') {
+                return Some(model.to_string());
+            }
+        }
+        if let (Some(provider), Some(id)) = (
+            value.get("provider").and_then(serde_json::Value::as_str),
+            value.get("id").and_then(serde_json::Value::as_str),
+        ) {
+            return Some(format!("{provider}/{id}"));
+        }
+        return None;
+    }
+    // The bare form: one line, and it is already the argument.
+    output
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_string();
-    if model.is_empty() {
-        return Err(format!("{MODEL_POOL} {MODEL_FUNCTION} printed no model"));
-    }
-    Ok(model)
+        .find(|line| !line.is_empty() && line.contains('/'))
+        .map(str::to_string)
 }
 
 /// What the error report says: enough to start work without reading anything first.
