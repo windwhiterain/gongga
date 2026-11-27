@@ -14,6 +14,10 @@
 # A build that reads an older protocol still installs: it takes the newest commit
 # that speaks its own, so an upstream which has moved on leaves it the prose it was
 # tested with instead of a server that cannot start.
+#
+# 18: a tool row may pin its own arguments (`preset`), so `bash` is `exec` with the
+# shell already assembled. A row naming a key a server does not know is refused, not
+# ignored, so that server walks back instead of exiting while it starts.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 17
+protocol = 18
