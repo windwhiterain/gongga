@@ -1272,6 +1272,8 @@ impl Agent {
         let mut ends_turn = false;
         let mut failure: Option<String> = None;
         let mut saw_completion = false;
+        // A provider-side tool ran inside this step: its usage sums the passes.
+        let mut provider_tool = false;
 
         while let Some(event) = rx.recv().await {
             match event {
@@ -1376,6 +1378,7 @@ impl Agent {
                     item,
                     replayable,
                 } => {
+                    provider_tool = true;
                     said.insert(item_id.clone());
                     streamed.remove(&item_id);
                     self.settle_item(session, &item_id);
@@ -1483,6 +1486,7 @@ impl Agent {
                 LlmEvent::Completed {
                     usage,
                     window: stream,
+                    sent_bytes,
                 } => {
                     saw_completion = true;
                     // The plan it carried is warm again -- and only that one. The
@@ -1579,23 +1583,42 @@ impl Agent {
                             measurement.gongga_unmasked_input_tokens.unwrap_or(0),
                         )?;
                     }
-                    let context = usage
-                        .as_ref()
-                        .and_then(|u| {
-                            if compact_mode.uses_mask() {
-                                u.gongga_unmasked_input_tokens
-                            } else {
-                                u.input_tokens
-                            }
-                        })
-                        .or_else(|| self.store.context_tokens(id).ok())
-                        .unwrap_or(0);
+                    let reported = usage.as_ref().and_then(|u| {
+                        if compact_mode.uses_mask() {
+                            u.gongga_unmasked_input_tokens
+                        } else {
+                            u.input_tokens
+                        }
+                    });
+                    let kept = self.store.context_tokens(id).ok().unwrap_or(0);
+                    let kept_tape = self.store.measured_tape_tokens(id).ok().unwrap_or(kept);
+                    // Invariant: a measurement this body cannot hold is billed, never
+                    // stored. See `docs/notes/server-llm.md`.
+                    let suspect = reported.is_some_and(|tokens| {
+                        provider_tool || (sent_bytes > 0 && tokens.saturating_mul(2) > sent_bytes)
+                    });
+                    if suspect {
+                        self.log_event(
+                            Some(id),
+                            "usage_suspect",
+                            &json!({
+                                "reported": reported,
+                                "sent_bytes": sent_bytes,
+                                "provider_tool": provider_tool,
+                                "kept": kept,
+                            }),
+                        );
+                    }
+                    let context = match (suspect, reported) {
+                        (false, Some(tokens)) => tokens,
+                        _ => kept,
+                    };
                     // A share of one request's context says nothing about the next
                     // one's, so an unreported count is not carried over.
                     let cached = usage.as_ref().and_then(|u| u.cached_tokens());
                     let measured = protocol::Usage {
                         context_tokens: context,
-                        tape_tokens: usage.as_ref().and_then(|u| u.input_tokens),
+                        tape_tokens: if suspect { Some(kept_tape) } else { reported },
                         cached_tokens: cached,
                         tps,
                         ttft_ms,
@@ -1603,7 +1626,7 @@ impl Agent {
                     let _ = self
                         .store
                         .set_usage_for_generation(id, generation, measured);
-                    if let Some(input_tokens) = usage.as_ref().and_then(|u| u.input_tokens) {
+                    if !suspect && let Some(input_tokens) = reported {
                         if let Err(e) =
                             self.store
                                 .set_live_compact_baseline(id, generation, input_tokens)

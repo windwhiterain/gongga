@@ -650,3 +650,40 @@ empty completion after the correction, not a guessed minimum.
 L3: `.dev/probe/wall_probe.sh` pins the fake to that wall (stated input 19998 of 20000)
 and asserts the turn ends, the reservation was tried first, a capacity decision was
 reached, and no exponential-backoff resend of the same view occurred.
+
+## The answer budget is the model's window; a refusal is the measurement
+
+`wanted_output` used to ask for `window - last measured input`. That made a request whose
+content fits unsendable, and it did so in the two ways a measurement can be wrong.
+
+**A provider sometimes reports the sum of several passes.** `benchmark` turn 182 step 4 ->
+turn 183 step 0: the body grew 0.3% (1,129,696 -> 1,135,271 bytes) and `input_tokens` went
+296,224 -> **890,646**, with `cached` 883,968 = exactly `3 x 294,656`. The step's SSE carried
+`response.web_search_call.in_progress/searching/completed`: the gateway ran the request three
+times and summed it. The next step, with no search, read 298,680 again. The same shape
+appears on `qwen-token-plan` and `kimi-coding` sessions with no provider-side tool at all
+(`lichen-vm` 146,590 -> 292,326, `net` 230,927 -> 462,922, `linux` 69,534 -> 136,896), so it
+is not one vendor's quirk -- 17 such spikes over 5 sessions, every one with the body within
+6% of the step before.
+
+**A measurement above the window has no remainder.** With `spent` at the inflated 1,349,618
+and a 1,000,000 window, `window - spent` is negative, so the old code returned the model's
+whole output window (384,000). The provider then refused: `674688 in the messages, 384000 in
+the completion`, over its own 1,048,576 -- a request at 64% of the window that could not be
+sent. The recovery path knew only the mask face's wording and resent the identical body
+twenty times.
+
+The rules now:
+
+- **The budget is the model's `max_output`, every request.** It never moves with a
+  measurement, so no measurement can spoil a request.
+- **A measurement a body cannot hold is billed, never stored** (`usage_suspect`): a token is
+  at least one byte, and no text is denser than two, so `input_tokens * 2 > sent_bytes` is
+  not this body's size. A step whose provider-side tool ran is suspect for the same reason.
+  The session keeps the last position it trusted, the row keeps its `tps`/`ttft`/cache, and
+  `set_live_compact_baseline` is skipped so the compaction clock is not poisoned either.
+  Measured separation: every spike is 0.66-1.81 bytes per token, and the 0.1st percentile of
+  33,867 healthy requests is 2.57.
+- **A window that refuses halves the answer** (`context_overflow_refusal`), four times at
+  most, down to 4,096. A picture-bearing step is charged by its route rather than its bytes,
+  so it reads as suspect too; the cost is one stale step, not a lost turn.

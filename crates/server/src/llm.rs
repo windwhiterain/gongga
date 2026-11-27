@@ -179,33 +179,38 @@ impl RequestSource {
 }
 
 impl LlmClient {
-    /// The answer length to ask for: the stated one, never more than the window has left.
+    /// The answer a window leaves after an input the provider named.
     ///
     /// # Invariant
     ///
-    /// The provider checks input plus this number against the window, and reserves the
-    /// model's whole output when given none: 664,898 in, 384,000 reserved, 322 over a
-    /// 1,048,576 window, which is a request that fits refused. The measurement is the
-    /// last step's input for this session, so the sum lands inside the window by the
-    /// provider's own arithmetic. See `docs/notes/server-llm.md`.
-    fn wanted_output(&self, spent: u64) -> u32 {
-        let stated = self.max_output_tokens;
+    /// Only a refusal that states the input is answered this way: that number is exact
+    /// for the body that was refused, so the remainder fits by construction.
+    fn fit_answer(&self, input: u64) -> u32 {
         let window = if self.memory_mask {
             self.unmasked_context.or(self.context)
         } else {
             self.context
         };
-        let Some(window) = window else {
-            return stated;
-        };
-        // No roster ceiling leaves the number to the provider: capping by what is left
-        // would ask for more than it can answer.
-        if stated == 0 || spent == 0 || window <= spent {
-            return stated;
+        match window {
+            Some(window) => window
+                .saturating_sub(input)
+                .min(u64::from(self.max_output_tokens)) as u32,
+            None => self.max_output_tokens,
         }
-        (window - spent).min(u64::from(stated)) as u32
     }
 }
+
+/// The answer budget a request states: the model's own output window, every time.
+///
+/// # Invariant
+///
+/// It never moves with a measurement. A budget of "what is left" turns one refusal into
+/// another, and a measurement wrong by a factor makes a request that fits unsendable.
+/// See `docs/notes/server-llm.md`.
+const MIN_ANSWER_TOKENS: u32 = 4_096;
+
+/// Halvings one request may take before it stops trying: 384,000 down to 24,000.
+const MAX_HALVINGS: u32 = 4;
 
 impl LlmClient {
     pub fn new(cfg: &crate::config::ModelConfig) -> anyhow::Result<Self> {
@@ -350,11 +355,6 @@ impl LlmClient {
         // One per-conversation id -- the stable database id -- for every affinity field:
         // body key and headers alike.
         let session_id = format!("{SESSION_ID_PREFIX}{}", source.session_id);
-        let spent = self
-            .measure
-            .as_ref()
-            .and_then(|store| store.measured_input_tokens(source.session_id).ok())
-            .unwrap_or(0);
         let memory_mask = self.memory_mask && source.memory.is_some();
         // Owned for the attempt loop: an output-reservation refusal rebuilds the head past these borrows.
         let client = self.clone();
@@ -375,7 +375,7 @@ impl LlmClient {
             tools,
             effort,
             cache_tier,
-            spent,
+            self.max_output_tokens,
             source.memory.as_ref(),
         );
         let session_headers: Vec<(String, String)> = self
@@ -409,6 +409,9 @@ impl LlmClient {
             let mut attempt: u32 = 0;
             // One corrected resend per request: the named input is exact for this body.
             let mut output_corrected = false;
+            // What this request asks for, and how far a refusal has lowered it so far.
+            let mut answer = client.max_output_tokens;
+            let mut halvings: u32 = 0;
             // A dead file id is answered once by forgetting it, not through `retryable`.
             let mut recovered_file = false;
             // Counted on its own: a moderation verdict is retried under a small budget.
@@ -558,6 +561,7 @@ impl LlmClient {
                         && input < client.unmasked_context().unwrap_or(u64::MAX)
                     {
                         output_corrected = true;
+                        answer = client.fit_answer(input);
                         head = client.build_head(
                             &instructions_owned,
                             plan_owned.as_deref(),
@@ -568,13 +572,41 @@ impl LlmClient {
                             &tools_owned,
                             effort_sent.as_deref(),
                             cache_tier_owned.as_deref(),
-                            input,
+                            answer,
                             source.memory.as_ref(),
                         );
                         head_bytes = head.len();
                         tracing::warn!(
-                            input,
+                            answer,
                             "output reservation refused; resending the same view with a smaller answer budget"
+                        );
+                        continue;
+                    }
+                    // The window holds neither half: halve the answer and resend.
+                    if halvings < MAX_HALVINGS
+                        && answer > MIN_ANSWER_TOKENS
+                        && context_overflow_refusal(message)
+                    {
+                        halvings += 1;
+                        answer = (answer / 2).max(MIN_ANSWER_TOKENS);
+                        head = client.build_head(
+                            &instructions_owned,
+                            plan_owned.as_deref(),
+                            parameters_owned.as_deref(),
+                            parameters_before_card_owned.as_deref(),
+                            tail_owned.as_deref(),
+                            &session_id,
+                            &tools_owned,
+                            effort_sent.as_deref(),
+                            cache_tier_owned.as_deref(),
+                            answer,
+                            source.memory.as_ref(),
+                        );
+                        head_bytes = head.len();
+                        tracing::warn!(
+                            answer,
+                            halvings,
+                            "the window holds no room for the answer it was offered; resending it with a smaller one"
                         );
                         continue;
                     }
@@ -731,7 +763,7 @@ impl LlmClient {
         tools: &Value,
         effort: Option<&str>,
         cache_tier: Option<&str>,
-        spent: u64,
+        answer: u32,
         memory: Option<&MemoryView>,
     ) -> Vec<u8> {
         // The plan travels as a message, never in the system text.
@@ -743,7 +775,7 @@ impl LlmClient {
             let offered = self.offered(tools);
             return crate::anthropic::head(
                 &self.model_name,
-                self.max_output_tokens,
+                answer,
                 instructions,
                 &offered,
                 effort,
@@ -782,10 +814,10 @@ impl LlmClient {
         if let Some(t) = self.temperature {
             body["temperature"] = json!(t);
         }
-        // The provider reserves the whole output window unless told otherwise; ask for the rest.
-        let wanted = self.wanted_output(spent);
-        if wanted > 0 {
-            body["max_output_tokens"] = json!(wanted);
+        // The provider reserves the whole output window unless told otherwise; state the one
+        // this request is willing to pay for.
+        if answer > 0 {
+            body["max_output_tokens"] = json!(answer);
         }
         if let Some(effort) = effort {
             // The roster's per-model name for this field is
@@ -1164,6 +1196,8 @@ pub enum LlmEvent {
         usage: Option<Usage>,
         /// Measured by the reader, so the step's own clock cannot touch it.
         window: StreamWindow,
+        /// Bytes of request body written: what a token count is checked against.
+        sent_bytes: u64,
     },
     /// Aggregated measurements for one HTTP attempt, emitted after its last event.
     Attempt {
@@ -1315,6 +1349,14 @@ pub fn reserved_output_refusal(message: &str) -> Option<u64> {
     let after = said.split("unmasked input ").nth(1)?;
     let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
+}
+
+/// Whether the provider refused because the window holds neither half.
+///
+/// See `docs/notes/server-llm.md`.
+pub fn context_overflow_refusal(message: &str) -> bool {
+    let said = message.to_ascii_lowercase();
+    said.contains("in the messages") && said.contains("in the completion")
 }
 
 /// Whether resending the same request could succeed: a bad minute could, a
@@ -1669,7 +1711,7 @@ async fn read_stream_inner(
     let mut items: HashMap<String, ItemMeta> = HashMap::new();
     // The other face keeps its own running state; only one of the two is ever read.
     let mut face_state = crate::anthropic::Stream::default();
-    let mut out = Outbox::new(tx, started);
+    let mut out = Outbox::new(tx, started, bytes.clone());
     // Silence of content is failure: not "time since the request started", which would
     // cut a long answer mid-sentence.
     let idle = tokio::time::sleep(idle_timeout);
@@ -2189,15 +2231,22 @@ pub(crate) struct Outbox<'a> {
     started: Instant,
     /// When this attempt first said anything; `None` is an attempt that said nothing.
     first_delta_ms: Option<u64>,
+    /// What the request body has cost so far, shared with the writer.
+    bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl<'a> Outbox<'a> {
-    pub(crate) fn new(tx: &'a mpsc::Sender<LlmEvent>, started: Instant) -> Self {
+    pub(crate) fn new(
+        tx: &'a mpsc::Sender<LlmEvent>,
+        started: Instant,
+        bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Self {
         Self {
             tx,
             content: false,
             started,
             first_delta_ms: None,
+            bytes,
         }
     }
 
@@ -2228,7 +2277,13 @@ impl<'a> Outbox<'a> {
             first_delta_ms: self.first_delta_ms,
             end_ms: self.ms(),
         };
-        self.send(LlmEvent::Completed { usage, window }).await
+        let sent_bytes = self.bytes.load(std::sync::atomic::Ordering::Relaxed) as u64;
+        self.send(LlmEvent::Completed {
+            usage,
+            window,
+            sent_bytes,
+        })
+        .await
     }
 
     fn ms(&self) -> u64 {
