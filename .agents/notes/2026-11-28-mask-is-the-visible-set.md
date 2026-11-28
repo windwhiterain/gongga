@@ -69,12 +69,14 @@ ttft.
 
 ## Found while verifying: a pool leak that predates this change
 
-At blocks=16 the probe dies with `pool memory leak detected! [full] total=23323,
-available=20772, evictable=3001, protected=0` — 450 slots counted twice. It reproduces
-identically on the pre-change code, so it is not this change's; it is the handoff's open
-item 2 (the second request's decode, `on_idle`), and it blocks the bench. Its own
-investigation starts from `595e3b2` ("one owner per slot"), which is exactly the
-invariant that fired.
+At blocks=16 the probe died with `pool memory leak detected! [full] total=23323,
+available=20772, evictable=3001, protected=0` — 450 slots counted twice. It reproduced
+identically on the pre-change code, so it was not this change's; it is the handoff's open
+item 2. **Root-caused and fixed the same day**: a split moved a node's start while keeping
+its id, `gongga_keys` fell back to the request's own mask for those positions, and the
+insert published the first node's slots a second time. See
+`@file(.agents/notes/2026-11-28-a-split-moved-the-node-and-the-key-followed.md)` (rig
+`4df988a`).
 
 The probe corpus in `~/kv-mask/exp/2b-rig/` now builds its payload through `rigview.visible`
 so every probe states the same geometry; a stale probe that still sends `masked` fails
