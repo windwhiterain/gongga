@@ -23,14 +23,8 @@ pub struct Wait {
 /// SPEC's `exec`: starts a program as a channel, or speaks to the one `id` names.
 pub struct ExecTool {
     pub wait: Wait,
-    /// A stateless row's calls keep nothing: one program, read until it ends, its whole
-    /// output, and no channel left for a later call to speak to.
-    ///
-    /// # Invariant
-    ///
-    /// The name is this call's own, so nothing a previous call left can answer for it, and
-    /// it is stopped before the answer. There is no `input`, no `until` and no ceiling but
-    /// the turn's own cancel: the wait is a poll, not a bound. See `docs/notes/server-channel.md`.
+    /// One program, read to its end, stopped before the answer. See
+    /// `docs/notes/server-channel.md`.
     pub stateless: bool,
 }
 
