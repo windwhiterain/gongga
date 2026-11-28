@@ -166,6 +166,16 @@ pub struct ToolSpec {
     /// Arguments the row supplies itself, so a tool can be a filled-in face of a command.
     #[serde(default)]
     pub preset: serde_json::Map<String, Value>,
+    /// Whether a call of this row is one stateless act: only the arguments the row
+    /// declares, and no state a later call could speak to.
+    ///
+    /// # Invariant
+    ///
+    /// The row's own list is the whole surface. The function may take an `input`, an `id`
+    /// or a `wait`; a stateless row neither shows them nor lets a call state them, because
+    /// what the call starts is gone when it answers. See `docs/notes/server-tools-spec.md`.
+    #[serde(default)]
+    pub stateless: bool,
 }
 
 /// What an argument is completed against and shown as, by what it is called.
@@ -235,6 +245,13 @@ impl ToolSpec {
                     "this argument is not one the function takes: the row's is dropped"
                 );
             }
+        }
+        if self.stateless {
+            let only: Vec<Argument> = self.parameters.clone();
+            return Self {
+                parameters: only,
+                ..self
+            };
         }
         Self { parameters, ..self }
     }

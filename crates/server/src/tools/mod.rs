@@ -759,6 +759,7 @@ impl ToolRegistry {
                     wait: exec::Wait {
                         default: exec::DEFAULT_WAIT,
                     },
+                    stateless: row.stateless,
                 })
             }
             // SPEC's `fn gongga_cli(cmd: Cmd)`: a call that names its own command.

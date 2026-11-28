@@ -23,6 +23,15 @@ pub struct Wait {
 /// SPEC's `exec`: starts a program as a channel, or speaks to the one `id` names.
 pub struct ExecTool {
     pub wait: Wait,
+    /// A stateless row's calls keep nothing: one program, read until it ends, its whole
+    /// output, and no channel left for a later call to speak to.
+    ///
+    /// # Invariant
+    ///
+    /// The name is this call's own, so nothing a previous call left can answer for it, and
+    /// it is stopped before the answer. There is no `input`, no `until` and no ceiling but
+    /// the turn's own cancel: the wait is a poll, not a bound. See `docs/notes/server-channel.md`.
+    pub stateless: bool,
 }
 
 impl Cmd for ExecTool {
@@ -33,7 +42,16 @@ impl Cmd for ExecTool {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ToolOutcome> + Send + 'a>> {
         Box::pin(async move {
             let bin = text(&args, "bin");
-            let asked = text(&args, "id");
+            // A stateless row names its channel after the call, so no earlier program is
+            // met and nothing outlives the answer.
+            let asked: Option<String> = match self.stateless {
+                true => Some(format!(
+                    "{}/{}",
+                    crate::tools::channel::stem(bin.unwrap_or("run")),
+                    ctx.call_id
+                )),
+                false => text(&args, "id").map(str::to_string),
+            };
             // A path in a namespace, however it is spelled: Git Bash rewrites a leading
             // `/` into one of this machine's.
             let asked = asked.map(|id| id.trim_start_matches('/').to_string());
@@ -176,6 +194,9 @@ impl Cmd for ExecTool {
                 sink,
                 call_id: &ctx.call_id,
             });
+            if self.stateless {
+                return read_to_end(ctx, &id, tail.as_ref()).await;
+            }
             let outcome = ctx
                 .channels
                 .talk(
@@ -210,6 +231,61 @@ fn wait_of(args: &Value, default: Duration) -> Duration {
         None => default,
     }
 }
+
+/// Reads one program until it ends, then stops it and answers with everything it said.
+///
+/// # Invariant
+///
+/// A poll, never a ceiling: each round asks for whatever has arrived and the loop ends
+/// with the program, so a long build is not cut short and a runaway one is the turn's
+/// cancel to stop. The channel is stopped before the answer, because a stateless call
+/// leaves nothing behind. See `docs/notes/server-channel.md`.
+async fn read_to_end(
+    ctx: &ToolContext,
+    id: &str,
+    tail: Option<&crate::tools::channel::Tail<'_>>,
+) -> ToolOutcome {
+    let mut said = String::new();
+    let mut spent = std::time::Instant::now();
+    loop {
+        let outcome = ctx
+            .channels
+            .talk(
+                &ctx.session,
+                id,
+                None,
+                POLL,
+                None,
+                Some(&ctx.cancel),
+                Some(&ctx.inbox),
+                tail,
+            )
+            .await;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(why) => {
+                let _ = ctx.channels.stop(&ctx.session, id).await;
+                return ToolOutcome::err(why);
+            }
+        };
+        said.push_str(&outcome.output);
+        if outcome.exit.is_some() {
+            let mut answer = outcome.to_json();
+            answer["output"] = Value::String(std::mem::take(&mut said));
+            answer["waited"] = Value::String(format!("{:?}", spent.elapsed()));
+            let _ = ctx.channels.stop(&ctx.session, id).await;
+            return ToolOutcome::ok(answer.to_string());
+        }
+        if ctx.cancel.is_cancelled() {
+            let _ = ctx.channels.stop(&ctx.session, id).await;
+            return ToolOutcome::err("the call was cancelled before the program ended");
+        }
+        spent = spent;
+    }
+}
+
+/// How long one round of a stateless read waits before it looks again.
+const POLL: Duration = Duration::from_millis(200);
 
 /// What a call answers, as JSON; the call layer caps it, not this tool.
 fn answer(outcome: Result<crate::tools::channel::Outcome, String>) -> ToolOutcome {

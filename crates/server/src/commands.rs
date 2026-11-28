@@ -1608,6 +1608,17 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         Ok(spec) => spec,
         Err(refusal) => return refusal,
     };
+    // A row the model is not offered is not the model's to reach either: `gongga_cli`
+    // names its own command, so the tool list alone would let a call past itself. The
+    // operator still reaches every row -- this refuses only a call the model made.
+    if origin.call_id().is_some()
+        && let Some(tool) = d.agent.tools().get(name)
+        && !tool.offered()
+    {
+        return Outcome::err(format!(
+            "`{name}` is not one of the tools a model call has: it is the operator's"
+        ));
+    }
     if spec.target == CommandTarget::ServerScript {
         return d.scripts.run(name, args).await;
     }
