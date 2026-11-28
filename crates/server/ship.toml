@@ -18,6 +18,10 @@
 # 18: a tool row may pin its own arguments (`preset`), so `bash` is `exec` with the
 # shell already assembled. A row naming a key a server does not know is refused, not
 # ignored, so that server walks back instead of exiting while it starts.
+#
+# 19: `goal_notice` is one of the templates the server requires (`prompts::REQUIRED`), so
+# content that does not carry it cannot serve a build that reads this protocol. A build
+# reading 18 installs the last commit that speaks 18 instead of refusing to start.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 18
+protocol = 19

@@ -1369,6 +1369,8 @@ impl SessionManager {
                 dream_of: None,
                 mentor_of: None,
                 dreamed_checkpoint_id: None,
+                // A session that just came into existence holds no goal.
+                goal: None,
             },
             &mut live,
         )

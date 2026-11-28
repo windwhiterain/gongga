@@ -33,6 +33,7 @@ you are about to touch.
 | run the browser window | [`webui-main.md`](webui-main.md), [`webui-window.md`](webui-window.md), [`webui-server.md`](webui-server.md) |
 | change the page the browser draws | [`webui-web.md`](webui-web.md), `crates/client/src/render_wire.rs` |
 | change what crosses the language boundary | [`client-render-wire.md`](client-render-wire.md), [`client-pipe.md`](client-pipe.md), `DESIGN.md` §1 "形态 2" |
+| add or change a command a session drives itself with | [`server-commands.md`](server-commands.md), [`server-goal.md`](server-goal.md) |
 | change what the window remembers (`client.toml`) | [`tui-state.md`](tui-state.md), [`tui-command.md`](tui-command.md) |
 
 ## Naming debt (2026-11-07)
@@ -157,6 +158,7 @@ The Python files are the content repository's `python/` tree, installed under
 | [`server-body.md`](server-body.md) | `crates/server/src/body.rs` |
 | [`server-channel.md`](server-channel.md) | `crates/server/src/tools/channel.rs`, and `crates/relay/src/relay.rs` |
 | [`server-dream.md`](server-dream.md) | dreaming on `keep_alive` (feature prose, no one source file) |
+| [`server-goal.md`](server-goal.md) | SPEC's Goal: `crates/server/src/goal.rs`, the `goals` table, and the epilogue that starts the next turn |
 | [`server-fork.md`](server-fork.md) | `crates/server/src/fork.rs` |
 | [`server-handover.md`](server-handover.md) | the handover, and what the server measures of it |
 | [`server-live-compact.md`](server-live-compact.md) | live compaction as the server implements it |
