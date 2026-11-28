@@ -216,47 +216,12 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         )?;
     }
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS file_ranges (
-            range_id      INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            machine       TEXT NOT NULL,
-            path          TEXT NOT NULL,
-            start_line    INTEGER NOT NULL,
-            end_line      INTEGER NOT NULL,
-            base_content  TEXT NOT NULL,
-            base_seq      INTEGER NOT NULL,
-            latest_seq    INTEGER NOT NULL,
-            visible_order INTEGER,
-            token_count   INTEGER,
-            updated_at    INTEGER NOT NULL,
-            UNIQUE(session_id, machine, path, start_line, end_line)
-        );
-        CREATE TABLE IF NOT EXISTS file_reads (
-            session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            seq         INTEGER NOT NULL,
-            range_id    INTEGER NOT NULL REFERENCES file_ranges(range_id) ON DELETE CASCADE,
-            token_count INTEGER,
-            PRIMARY KEY (session_id, seq)
-        );
-        CREATE TABLE IF NOT EXISTS call_memories (
-            memory_id     INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            call_key      INTEGER NOT NULL,
-            call_seq      INTEGER NOT NULL,
-            visible_order INTEGER,
-            token_count   INTEGER,
-            updated_at    INTEGER NOT NULL,
-            UNIQUE(session_id, call_seq)
-        );
-        CREATE INDEX IF NOT EXISTS call_memories_by_key
-            ON call_memories(session_id, call_key);
-        CREATE TABLE IF NOT EXISTS call_memory_rows (
-            session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            seq         INTEGER NOT NULL,
-            memory_id   INTEGER NOT NULL REFERENCES call_memories(memory_id) ON DELETE CASCADE,
-            token_count INTEGER,
-            PRIMARY KEY (session_id, seq)
-        );",
+        // Diff mode is gone: its tables are dropped where a home still carries
+        // them, so a removed feature leaves no rows nothing reads.
+        "DROP TABLE IF EXISTS call_memory_rows;
+         DROP TABLE IF EXISTS call_memories;
+         DROP TABLE IF EXISTS file_reads;
+         DROP TABLE IF EXISTS file_ranges;",
     )?;
     Ok(())
 }
@@ -895,23 +860,36 @@ impl crate::store::Store {
                 row.get::<_, i64>(2)?,
             ))
         })?;
-        let mut masked = Vec::new();
+        let mut hidden = Vec::new();
+        let mut blocks = Vec::new();
         for row in rows {
             let (checkpoint_id, source_after_seq, cutoff_seq) = row?;
             let start_seq = source_after_seq
                 .checked_add(1)
                 .ok_or_else(|| anyhow!("memory source range overflow"))?;
-            masked.push(crate::llm::MemoryMaskSpan {
-                memory_id: public_id(session_id, checkpoint_id),
-                start_seq,
-                end_seq: cutoff_seq,
-            });
+            hidden.push([start_seq.max(1), cutoff_seq]);
+            blocks.push(checkpoint_id);
         }
-        Ok(crate::llm::MemoryView {
+        let view = crate::llm::MemoryView {
             upto_seq: tape_end,
             view_generation: nonnegative(generation, "memory view generation")?,
-            masked,
-        })
+            visible: crate::llm::complement(&hidden, tape_end),
+            blocks,
+        };
+        // # Invariant
+        //
+        // A provider reports one measurement per masked gap, and those are
+        // attributed here by position. Two blocks that touch would share one gap
+        // and their sizes would swap; the summary artifact between two blocks is
+        // a row of its own, so this can only fail if the tape lost it.
+        if view.gaps().len() != view.blocks.len() {
+            bail!(
+                "session {session_id} has {} memory blocks in {} masked gaps",
+                view.blocks.len(),
+                view.gaps().len()
+            );
+        }
+        Ok(view)
     }
 
     /// Applies the visible-token limit without appending a tool result.
@@ -924,7 +902,6 @@ impl crate::store::Store {
         session_id: i64,
         max_unmasked_tokens: Option<u64>,
         cause: &str,
-        mode: crate::live_compact::CompactMode,
     ) -> anyhow::Result<LimitEnforced> {
         let maximum_tokens = max_unmasked_tokens
             .map(|value| crate::memory::maximum(value))
@@ -933,24 +910,6 @@ impl crate::store::Store {
         let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
         let tx = connection.transaction()?;
         ensure_state(&tx, session_id)?;
-        if mode == crate::live_compact::CompactMode::Diff {
-            let state = read_state(&tx, session_id)?;
-            let visible = projected_unmasked_tokens(&tx, session_id)?;
-            if !maximum_tokens.is_some_and(|limit| visible.unwrap_or(0) > limit) {
-                return Ok(LimitEnforced {
-                    auto_masked: Vec::new(),
-                    view_generation: nonnegative(state.view_generation, "memory view generation")?,
-                });
-            }
-            let generation = advance_generation(&tx, session_id)?;
-            let auto_masked = enforce_diff_limit(&tx, session_id, maximum_tokens)?;
-            let view_generation = nonnegative(generation, "memory view generation")?;
-            tx.commit()?;
-            return Ok(LimitEnforced {
-                auto_masked,
-                view_generation,
-            });
-        }
         let state = read_state(&tx, session_id)?;
         let unmasked_tokens = if maximum_tokens.is_some() {
             projected_unmasked_tokens(&tx, session_id)?
@@ -1009,7 +968,6 @@ impl crate::store::Store {
         &self,
         session_id: i64,
         ceiling: u64,
-        mode: crate::live_compact::CompactMode,
     ) -> anyhow::Result<RefusalEnforced> {
         let ceiling_tokens = maximum(ceiling)?;
         let connection = self.picture_conn();
@@ -1024,29 +982,24 @@ impl crate::store::Store {
         let mut auto_masked = Vec::new();
         if visible.is_some_and(|visible| visible > target) {
             generation = advance_generation(&tx, session_id)?;
-            if mode == crate::live_compact::CompactMode::Diff {
-                auto_masked = enforce_diff_limit(&tx, session_id, Some(target))?;
-                visible = projected_unmasked_tokens(&tx, session_id)?;
-            } else {
-                loop {
-                    let Some((id, tokens)) =
-                        mask_fifo_head(&tx, session_id, REFUSAL_CAUSE, generation)?
-                    else {
-                        break;
-                    };
-                    if let (Some(visible), Some(tokens)) = (visible.as_mut(), tokens) {
-                        *visible = visible.saturating_sub(tokens).max(0);
-                    }
-                    auto_masked.push(id);
-                    if visible.is_some_and(|visible| visible <= target) {
-                        break;
-                    }
+            loop {
+                let Some((id, tokens)) =
+                    mask_fifo_head(&tx, session_id, REFUSAL_CAUSE, generation)?
+                else {
+                    break;
+                };
+                if let (Some(visible), Some(tokens)) = (visible.as_mut(), tokens) {
+                    *visible = visible.saturating_sub(tokens).max(0);
                 }
-                tx.execute(
-                    "UPDATE memory_state SET unmasked_tokens = ?2 WHERE session_id = ?1",
-                    params![session_id, visible],
-                )?;
+                auto_masked.push(id);
+                if visible.is_some_and(|visible| visible <= target) {
+                    break;
+                }
             }
+            tx.execute(
+                "UPDATE memory_state SET unmasked_tokens = ?2 WHERE session_id = ?1",
+                params![session_id, visible],
+            )?;
         }
         let limit = halved_limit(current, visible.unwrap_or(0));
         let lowered = limit < current;
@@ -1119,12 +1072,27 @@ impl crate::store::Store {
     }
 
     /// Persists provider-tokenized block sizes for later recall-budget arithmetic.
+    ///
+    /// # Invariant
+    ///
+    /// `blocks` and `measurements` are the same view read from both ends: the
+    /// request stated its masked gaps as geometry only, so a measurement finds its
+    /// block by position and nothing else. A count that disagrees is a view the
+    /// request never sent.
     pub fn note_memory_tokens(
         &self,
         session_id: i64,
-        measurements: &[crate::llm::MemoryTokenUsage],
+        blocks: &[i64],
+        measurements: &[u64],
         unmasked_tokens: u64,
     ) -> anyhow::Result<()> {
+        if blocks.len() != measurements.len() {
+            bail!(
+                "session {session_id} has {} memory blocks but the provider measured {}",
+                blocks.len(),
+                measurements.len()
+            );
+        }
         let connection = self.picture_conn();
         let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
         let tx = connection.transaction()?;
@@ -1133,474 +1101,17 @@ impl crate::store::Store {
             "UPDATE memory_state SET unmasked_tokens = ?2 WHERE session_id = ?1",
             params![session_id, maximum(unmasked_tokens)?],
         )?;
-        for measurement in measurements {
-            let tokens = maximum(measurement.tokens)?;
-            if let Some(rest) = measurement.memory_id.strip_prefix("file:") {
-                let (range_id, seq) = file_span_id(rest)?;
-                tx.execute(
-                    "UPDATE file_reads SET token_count = ?3
-                     WHERE session_id = ?1 AND seq = ?2 AND range_id = ?4",
-                    params![session_id, seq, tokens, range_id],
-                )?;
-                tx.execute(
-                    "UPDATE file_ranges SET token_count = (
-                         SELECT COALESCE(SUM(fr.token_count), 0) FROM file_reads fr
-                         WHERE fr.range_id = file_ranges.range_id
-                           AND fr.seq IN (file_ranges.base_seq, file_ranges.latest_seq))
-                     WHERE range_id = ?1",
-                    params![range_id],
-                )?;
-                continue;
-            }
-            if let Some(rest) = measurement.memory_id.strip_prefix("call:") {
-                let (memory_id, seq) = file_span_id(rest)?;
-                tx.execute(
-                    "UPDATE call_memory_rows SET token_count = ?3
-                     WHERE session_id = ?1 AND seq = ?2 AND memory_id = ?4",
-                    params![session_id, seq, tokens, memory_id],
-                )?;
-                tx.execute(
-                    "UPDATE call_memories SET token_count = (
-                         SELECT COALESCE(SUM(cr.token_count), 0) FROM call_memory_rows cr
-                         WHERE cr.memory_id = call_memories.memory_id)
-                     WHERE memory_id = ?1",
-                    params![memory_id],
-                )?;
-                continue;
-            }
-            let checkpoint_id = checkpoint_from_public_id(session_id, &measurement.memory_id)?;
+        for (checkpoint_id, measurement) in blocks.iter().zip(measurements) {
             let changed = tx.execute(
                 "UPDATE memory_blocks SET token_count = ?3
                  WHERE session_id = ?1 AND checkpoint_id = ?2",
-                params![session_id, checkpoint_id, tokens],
+                params![session_id, checkpoint_id, maximum(*measurement)?],
             )?;
             if changed != 1 {
-                bail!(
-                    "provider reported memory id {:?}, which session {session_id} does not own",
-                    measurement.memory_id
-                );
+                bail!("session {session_id} does not own memory block {checkpoint_id}");
             }
         }
         tx.commit()?;
         Ok(())
     }
-
-    /// The base text a file range last sent in full, and whether the range is visible.
-    pub fn file_range_base(
-        &self,
-        session_id: i64,
-        machine: &str,
-        path: &str,
-        start_line: i64,
-        end_line: i64,
-    ) -> anyhow::Result<Option<(String, bool)>> {
-        let connection = self.picture_conn();
-        let connection = connection.lock().unwrap_or_else(|error| error.into_inner());
-        let row = connection
-            .query_row(
-                "SELECT base_content, visible_order IS NOT NULL FROM file_ranges
-                 WHERE session_id = ?1 AND machine = ?2 AND path = ?3
-                   AND start_line = ?4 AND end_line = ?5",
-                params![session_id, machine, path, start_line, end_line],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
-            )
-            .optional()?;
-        Ok(row)
-    }
-
-    /// Appends a full read of a range: a new range, or a fresh base for a dropped one.
-    ///
-    /// # Invariant
-    ///
-    /// The tape is append-only. Re-basing moves `base_seq` forward, so the range's older
-    /// rows fall below it and the view masks them; the new base joins the unmasked tail.
-    pub fn register_file_range(
-        &self,
-        session_id: i64,
-        seq: i64,
-        machine: &str,
-        path: &str,
-        start_line: i64,
-        end_line: i64,
-        content: &str,
-        max_unmasked_tokens: Option<u64>,
-    ) -> anyhow::Result<LimitEnforced> {
-        let maximum_tokens = max_unmasked_tokens.map(maximum).transpose()?;
-        let connection = self.picture_conn();
-        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
-        let tx = connection.transaction()?;
-        ensure_state(&tx, session_id)?;
-        let tokens = estimate_tokens(content);
-        tx.execute(
-            "INSERT INTO file_ranges
-             (session_id, machine, path, start_line, end_line, base_content, base_seq,
-              latest_seq, visible_order, token_count, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL, ?8, ?9)
-             ON CONFLICT(session_id, machine, path, start_line, end_line) DO UPDATE SET
-               base_content = excluded.base_content, base_seq = excluded.base_seq,
-               latest_seq = excluded.latest_seq,
-               token_count = excluded.token_count, updated_at = excluded.updated_at",
-            params![
-                session_id,
-                machine,
-                path,
-                start_line,
-                end_line,
-                content,
-                seq,
-                tokens,
-                crate::store::now_millis()
-            ],
-        )?;
-        let range_id = range_id_of(&tx, session_id, machine, path, start_line, end_line)?;
-        tx.execute(
-            "INSERT INTO file_reads (session_id, seq, range_id, token_count) VALUES (?1, ?2, ?3, ?4)",
-            params![session_id, seq, range_id, tokens],
-        )?;
-        let generation = advance_generation(&tx, session_id)?;
-        let next_order = read_state(&tx, session_id)?.next_unmasked_order;
-        tx.execute(
-            "UPDATE file_ranges SET visible_order = ?2 WHERE range_id = ?1",
-            params![range_id, next_order],
-        )?;
-        tx.execute(
-            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
-            params![session_id, next_order.saturating_add(1)],
-        )?;
-        let auto_masked = enforce_diff_limit(&tx, session_id, maximum_tokens)?;
-        let view_generation = nonnegative(generation, "memory view generation")?;
-        tx.commit()?;
-        Ok(LimitEnforced {
-            auto_masked,
-            view_generation,
-        })
-    }
-
-    /// Appends a diff row to a visible range and moves the range to the unmasked tail.
-    pub fn record_file_diff(
-        &self,
-        session_id: i64,
-        seq: i64,
-        machine: &str,
-        path: &str,
-        start_line: i64,
-        end_line: i64,
-        diff_text: &str,
-        max_unmasked_tokens: Option<u64>,
-    ) -> anyhow::Result<LimitEnforced> {
-        let maximum_tokens = max_unmasked_tokens.map(maximum).transpose()?;
-        let connection = self.picture_conn();
-        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
-        let tx = connection.transaction()?;
-        ensure_state(&tx, session_id)?;
-        let range_id = range_id_of(&tx, session_id, machine, path, start_line, end_line)?;
-        let tokens = estimate_tokens(diff_text);
-        tx.execute(
-            "INSERT INTO file_reads (session_id, seq, range_id, token_count) VALUES (?1, ?2, ?3, ?4)",
-            params![session_id, seq, range_id, tokens],
-        )?;
-        tx.execute(
-            "UPDATE file_ranges SET latest_seq = ?2, updated_at = ?3,
-               token_count = (SELECT COALESCE(SUM(fr.token_count), 0) FROM file_reads fr
-                              WHERE fr.range_id = file_ranges.range_id
-                                AND fr.seq IN (file_ranges.base_seq, ?2))
-             WHERE range_id = ?1",
-            params![range_id, seq, crate::store::now_millis()],
-        )?;
-        let generation = advance_generation(&tx, session_id)?;
-        let next_order = read_state(&tx, session_id)?.next_unmasked_order;
-        tx.execute(
-            "UPDATE file_ranges SET visible_order = ?2 WHERE range_id = ?1",
-            params![range_id, next_order],
-        )?;
-        tx.execute(
-            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
-            params![session_id, next_order.saturating_add(1)],
-        )?;
-        let auto_masked = enforce_diff_limit(&tx, session_id, maximum_tokens)?;
-        let view_generation = nonnegative(generation, "memory view generation")?;
-        tx.commit()?;
-        Ok(LimitEnforced {
-            auto_masked,
-            view_generation,
-        })
-    }
-
-    /// Attaches the reasoning that led to a call to that call, as one maskable block.
-    ///
-    /// # Invariant
-    ///
-    /// The call row is the handle and stays visible; only reasoning rows mask. Repeating a
-    /// call unmasks the thought attached to its earlier occurrence, so thinking is recovered
-    /// by redoing the act it produced. The block just registered is never an eviction head:
-    /// the current round's tail is not evictable.
-    pub fn register_call_memory(
-        &self,
-        session_id: i64,
-        call_seq: i64,
-        call_key: u64,
-        max_unmasked_tokens: Option<u64>,
-    ) -> anyhow::Result<LimitEnforced> {
-        let maximum_tokens = max_unmasked_tokens.map(maximum).transpose()?;
-        let connection = self.picture_conn();
-        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
-        let tx = connection.transaction()?;
-        ensure_state(&tx, session_id)?;
-        let boundary: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM messages
-             WHERE session_id = ?1 AND kind = 'tool_call' AND seq < ?2",
-            params![session_id, call_seq],
-            |row| row.get(0),
-        )?;
-        let mut statement = tx.prepare(
-            "SELECT seq, content FROM messages
-             WHERE session_id = ?1 AND kind = 'reasoning' AND seq > ?2 AND seq < ?3
-               AND content IS NOT NULL ORDER BY seq",
-        )?;
-        let thoughts: Vec<(i64, i64)> = statement
-            .query_map(params![session_id, boundary, call_seq], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })?
-            .map(|row| row.map(|(seq, text)| (seq, estimate_tokens(&text))))
-            .collect::<rusqlite::Result<_>>()?;
-        drop(statement);
-        let mut order = read_state(&tx, session_id)?.next_unmasked_order;
-        if !thoughts.is_empty() {
-            let total: i64 = thoughts.iter().map(|(_, tokens)| tokens).sum();
-            tx.execute(
-                "INSERT INTO call_memories
-                 (session_id, call_key, call_seq, visible_order, token_count, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    session_id,
-                    call_key as i64,
-                    call_seq,
-                    order,
-                    total,
-                    crate::store::now_millis()
-                ],
-            )?;
-            order = order.saturating_add(1);
-            let memory_id = tx.last_insert_rowid();
-            for (seq, tokens) in &thoughts {
-                tx.execute(
-                    "INSERT INTO call_memory_rows (session_id, seq, memory_id, token_count)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![session_id, seq, memory_id, tokens],
-                )?;
-            }
-        }
-        // The same act again: its earlier thought returns at the tail of the queue.
-        let mut recall = tx.prepare(
-            "SELECT memory_id FROM call_memories
-             WHERE session_id = ?1 AND call_key = ?2 AND call_seq != ?3
-               AND visible_order IS NULL ORDER BY call_seq",
-        )?;
-        let returning: Vec<i64> = recall
-            .query_map(params![session_id, call_key as i64, call_seq], |row| {
-                row.get(0)
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        drop(recall);
-        for memory_id in returning {
-            tx.execute(
-                "UPDATE call_memories SET visible_order = ?2 WHERE memory_id = ?1",
-                params![memory_id, order],
-            )?;
-            order = order.saturating_add(1);
-        }
-        tx.execute(
-            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
-            params![session_id, order],
-        )?;
-        let generation = advance_generation(&tx, session_id)?;
-        let auto_masked = enforce_diff_limit(&tx, session_id, maximum_tokens)?;
-        let view_generation = nonnegative(generation, "memory view generation")?;
-        tx.commit()?;
-        Ok(LimitEnforced {
-            auto_masked,
-            view_generation,
-        })
-    }
-
-    /// Diff mode's masked view: a dropped range's rows and any re-base-superseded row.
-    pub fn diff_memory_view(
-        &self,
-        session_id: i64,
-        upto_seq: i64,
-    ) -> anyhow::Result<crate::llm::MemoryView> {
-        let connection = self.picture_conn();
-        let connection = connection.lock().unwrap_or_else(|error| error.into_inner());
-        let generation = connection
-            .query_row(
-                "SELECT view_generation FROM memory_state WHERE session_id = ?1",
-                params![session_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?
-            .unwrap_or(0);
-        let tape_end = connection.query_row(
-            &format!(
-                "SELECT COALESCE(MAX(seq), 0) FROM messages
-                  WHERE session_id = ?1 AND seq <= ?2 AND {}",
-                crate::store::SENDABLE_ROW
-            ),
-            params![session_id, upto_seq],
-            |row| row.get::<_, i64>(0),
-        )?;
-        let mut statement = connection.prepare(
-            "SELECT fr.seq, fr.range_id FROM file_reads fr
-             JOIN file_ranges r ON r.range_id = fr.range_id
-             WHERE r.session_id = ?1 AND fr.seq <= ?2
-               AND (r.visible_order IS NULL
-                    OR (fr.seq != r.base_seq AND fr.seq != r.latest_seq))
-             ORDER BY fr.seq",
-        )?;
-        let rows = statement.query_map(params![session_id, upto_seq], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        let mut masked = Vec::new();
-        for row in rows {
-            let (seq, range_id) = row?;
-            masked.push(crate::llm::MemoryMaskSpan {
-                memory_id: format!("file:{range_id}:{seq}"),
-                start_seq: seq,
-                end_seq: seq,
-            });
-        }
-        let mut thoughts = connection.prepare(
-            "SELECT cr.seq, cr.memory_id FROM call_memory_rows cr
-             JOIN call_memories m ON m.memory_id = cr.memory_id
-             WHERE m.session_id = ?1 AND cr.seq <= ?2 AND m.visible_order IS NULL
-             ORDER BY cr.seq",
-        )?;
-        let thought_rows = thoughts.query_map(params![session_id, upto_seq], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        for row in thought_rows {
-            let (seq, memory_id) = row?;
-            masked.push(crate::llm::MemoryMaskSpan {
-                memory_id: format!("call:{memory_id}:{seq}"),
-                start_seq: seq,
-                end_seq: seq,
-            });
-        }
-        Ok(crate::llm::MemoryView {
-            upto_seq: tape_end,
-            view_generation: nonnegative(generation, "memory view generation")?,
-            masked,
-        })
-    }
-}
-
-/// A range's stable rowid, by its key.
-fn range_id_of(
-    conn: &Connection,
-    session_id: i64,
-    machine: &str,
-    path: &str,
-    start_line: i64,
-    end_line: i64,
-) -> anyhow::Result<i64> {
-    conn.query_row(
-        "SELECT range_id FROM file_ranges
-         WHERE session_id = ?1 AND machine = ?2 AND path = ?3 AND start_line = ?4 AND end_line = ?5",
-        params![session_id, machine, path, start_line, end_line],
-        |row| row.get(0),
-    )
-    .optional()?
-    .ok_or_else(|| anyhow!("file range {machine}:{path}[{start_line},{end_line}) is not registered"))
-}
-
-/// A cheap token estimate for a range's text; the provider's measurement refines it.
-fn estimate_tokens(text: &str) -> i64 {
-    (text.len() as i64 / 4).max(1)
-}
-
-/// Parses a diff-mode span id's `range_id:seq` tail (the `file:` prefix is stripped).
-fn file_span_id(rest: &str) -> anyhow::Result<(i64, i64)> {
-    let (range, seq) = rest
-        .split_once(':')
-        .ok_or_else(|| anyhow!("invalid file span id {rest:?}"))?;
-    Ok((
-        range
-            .parse()
-            .with_context(|| format!("invalid file span id {rest:?}"))?,
-        seq.parse()
-            .with_context(|| format!("invalid file span id {rest:?}"))?,
-    ))
-}
-
-/// Drops the oldest visible file ranges until the visible token count fits the limit.
-///
-/// # Invariant
-///
-/// One implementation serves every diff-mode eviction cause; a dropped range keeps its
-/// rows on the tape and the view masks them. The generation is advanced by the caller.
-fn enforce_diff_limit(
-    conn: &Connection,
-    session_id: i64,
-    maximum_tokens: Option<i64>,
-) -> anyhow::Result<Vec<String>> {
-    let mut auto_masked = Vec::new();
-    let Some(limit) = maximum_tokens else {
-        return Ok(auto_masked);
-    };
-    let mut visible = projected_unmasked_tokens(conn, session_id)?;
-    while visible.unwrap_or(0) > limit {
-        // One queue, two sources. The newest thought is the round in progress, never a head.
-        let head = conn
-            .query_row(
-                "SELECT kind, id, token_count FROM (
-                   SELECT 'file' AS kind, range_id AS id, token_count, visible_order
-                     FROM file_ranges WHERE session_id = ?1 AND visible_order IS NOT NULL
-                   UNION ALL
-                   SELECT 'call', memory_id, token_count, visible_order
-                     FROM call_memories WHERE session_id = ?1 AND visible_order IS NOT NULL
-                      AND call_seq < (SELECT COALESCE(MAX(call_seq), 0)
-                                        FROM call_memories WHERE session_id = ?1)
-                 ) ORDER BY visible_order ASC LIMIT 1",
-                params![session_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, Option<i64>>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((kind, id, tokens)) = head else {
-            break;
-        };
-        let changed = if kind == "file" {
-            conn.execute(
-                "UPDATE file_ranges SET visible_order = NULL
-                 WHERE range_id = ?1 AND visible_order IS NOT NULL",
-                params![id],
-            )?
-        } else {
-            conn.execute(
-                "UPDATE call_memories SET visible_order = NULL
-                 WHERE memory_id = ?1 AND visible_order IS NOT NULL",
-                params![id],
-            )?
-        };
-        if changed != 1 {
-            bail!("diff FIFO head changed while enforcing session {session_id}'s limit");
-        }
-        auto_masked.push(format!("{kind}:{id}"));
-        match (visible.as_mut(), tokens) {
-            (Some(total), Some(tokens)) => *total = total.saturating_sub(tokens).max(0),
-            _ => {
-                visible = None;
-                break;
-            }
-        }
-    }
-    conn.execute(
-        "UPDATE memory_state SET unmasked_tokens = ?2 WHERE session_id = ?1",
-        params![session_id, visible],
-    )?;
-    Ok(auto_masked)
 }

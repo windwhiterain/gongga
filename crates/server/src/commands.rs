@@ -2547,10 +2547,7 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
                             .unwrap_or(config.agent.context_limit_percent),
                     )
                 });
-                match d
-                    .store
-                    .enforce_limit(session.id(), token_limit, "config", compact_mode_now)
-                {
+                match d.store.enforce_limit(session.id(), token_limit, "config") {
                     Ok(enforced) => {
                         if !enforced.auto_masked.is_empty() {
                             d.agent.log_event(

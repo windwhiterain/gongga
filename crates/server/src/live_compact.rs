@@ -13,8 +13,6 @@ pub enum CompactMode {
     #[default]
     Cut,
     Mask,
-    /// Auto file memory: a read registers a block; a re-read recalls it plus a diff.
-    Diff,
 }
 
 impl CompactMode {
@@ -22,7 +20,6 @@ impl CompactMode {
         match value {
             "cut" => Some(Self::Cut),
             "mask" => Some(Self::Mask),
-            "diff" => Some(Self::Diff),
             _ => None,
         }
     }
@@ -31,13 +28,12 @@ impl CompactMode {
         match self {
             Self::Cut => "cut",
             Self::Mask => "mask",
-            Self::Diff => "diff",
         }
     }
 
-    /// Whether this mode projects a masked memory view (mask and diff share the machinery).
+    /// Whether this mode projects a masked memory view.
     pub fn uses_mask(self) -> bool {
-        matches!(self, Self::Mask | Self::Diff)
+        matches!(self, Self::Mask)
     }
 }
 

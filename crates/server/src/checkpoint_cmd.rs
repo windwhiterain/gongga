@@ -91,12 +91,7 @@ pub async fn live_compact(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome
         .live_compact_mode
         .unwrap_or(d.agent.config.now().agent.live_compact_mode);
     if compact_mode != CompactMode::Cut {
-        return Outcome::err(match compact_mode {
-            CompactMode::Diff => {
-                "diff mode manages file memory automatically; no manual checkpoint"
-            }
-            _ => "this session uses mask checkpoints; call memorize instead",
-        });
+        return Outcome::err("this session uses mask checkpoints; call memorize instead");
     }
     let settled = args.word("settled").unwrap_or("").trim();
     if settled.is_empty() {
