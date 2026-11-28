@@ -238,6 +238,19 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_by_status ON sessions(status);
 
+-- SPEC's Goal: the standing instruction a session keeps answering. One row per
+-- session, so the table's primary key is the session and a second `set_goal` is an
+-- update of the same goal rather than a second one. No foreign key: `del_session`
+-- drops the row in its own transaction, with the rows keyed by the session's name.
+-- See `docs/notes/server-goal.md`.
+CREATE TABLE IF NOT EXISTS goals (
+    session_id INTEGER PRIMARY KEY,
+    prompt     TEXT NOT NULL,
+    state      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
 -- A session's rows can still be deleted -- by the agent, from a shell, through the
 -- `handoff` skill, and only after the whole transcript has been copied into a mentor
 -- session and the copy checked row for row. The server's own hands stay off the
@@ -1412,6 +1425,8 @@ impl Store {
                 params![name],
             )?;
         }
+        // SPEC's Goal: the standing instruction the session was answering.
+        tx.execute("DELETE FROM goals WHERE session_id = ?1", params![id])?;
         let n = tx.execute("DELETE FROM sessions WHERE name = ?1", params![name])?;
         tx.commit()?;
         Ok(n > 0)
@@ -1485,7 +1500,8 @@ impl Store {
                     s.worktree_merged, s.worktree_changed,
                     s.dream_of, s.dreamed_checkpoint_id, s.mentor_of,
                     s.live_compact_mode,
-                    s.prefix_cache_plan, s.tape_tokens
+                    s.prefix_cache_plan, s.tape_tokens,
+                    (SELECT g.state FROM goals g WHERE g.session_id = s.id) AS goal
              FROM sessions s";
 
     /// Every session in `error` because of a provider, with what a monitor turn
@@ -1632,6 +1648,9 @@ impl Store {
                 .get::<_, Option<String>>(27)?
                 .and_then(|mode| crate::live_compact::CompactMode::parse(&mode)),
             prefix_cache_plan: r.get::<_, Option<i64>>(28)?.map(|stated| stated != 0),
+            goal: r
+                .get::<_, Option<String>>(30)?
+                .map(|word| crate::goal::State::of(Some(&word))),
         })
     }
 
@@ -4185,6 +4204,95 @@ impl Store {
             params![session],
         )?)
     }
+
+    // -- goals -------------------------------------------------------------
+
+    /// Writes one session's goal, replacing the one it already holds.
+    ///
+    /// # Invariant
+    ///
+    /// One row per session, so a second `set_goal` is this update: a table that grew a
+    /// row per call would make "which goal is in force" a question the schema answers.
+    pub fn set_goal(
+        &self,
+        session_id: i64,
+        prompt: &str,
+        state: crate::goal::State,
+    ) -> anyhow::Result<()> {
+        if prompt.trim().is_empty() {
+            anyhow::bail!("a goal needs a prompt");
+        }
+        let now = now_millis();
+        self.lock().execute(
+            "INSERT INTO goals (session_id, prompt, state, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT (session_id) DO UPDATE SET prompt = ?2, state = ?3, updated_at = ?4",
+            params![session_id, prompt, state.as_str(), now],
+        )?;
+        Ok(())
+    }
+
+    /// Changes a stored goal's state, and answers whether there was one to change.
+    ///
+    /// # Invariant
+    ///
+    /// The prompt is left as written: a state is the switch, and a caller that wanted a
+    /// new prompt would be setting a goal, not pausing one.
+    pub fn set_goal_state(
+        &self,
+        session_id: i64,
+        state: crate::goal::State,
+    ) -> anyhow::Result<bool> {
+        let changed = self.lock().execute(
+            "UPDATE goals SET state = ?2, updated_at = ?3 WHERE session_id = ?1",
+            params![session_id, state.as_str(), now_millis()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// One session's goal, when it holds one.
+    pub fn goal_of(&self, session_id: i64) -> anyhow::Result<Option<crate::goal::Goal>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT s.name, g.prompt, g.state, g.updated_at
+               FROM goals g JOIN sessions s ON s.id = g.session_id
+              WHERE g.session_id = ?1",
+        )?;
+        let row = stmt.query_row(params![session_id], goal_row).optional()?;
+        Ok(row)
+    }
+
+    /// Every goal this home holds, the one changed longest ago first.
+    pub fn goals(&self) -> anyhow::Result<Vec<crate::goal::Goal>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT s.name, g.prompt, g.state, g.updated_at
+               FROM goals g JOIN sessions s ON s.id = g.session_id
+              ORDER BY g.updated_at, s.name",
+        )?;
+        let rows = stmt
+            .query_map([], goal_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Drops one session's goal.
+    pub fn clear_goal(&self, session_id: i64) -> anyhow::Result<usize> {
+        Ok(self.lock().execute(
+            "DELETE FROM goals WHERE session_id = ?1",
+            params![session_id],
+        )?)
+    }
+}
+
+/// One goal row, as both readings of the table map it.
+fn goal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::goal::Goal> {
+    Ok(crate::goal::Goal {
+        session: row.get(0)?,
+        prompt: row.get(1)?,
+        state: crate::goal::State::of(row.get::<_, Option<String>>(2)?.as_deref()),
+        updated_at: row.get(3)?,
+    })
 }
 
 /// What one session asked to be told about, as the database keeps it.
@@ -4390,6 +4498,14 @@ pub struct SessionRow {
     pub dreamed_checkpoint_id: Option<i64>,
     /// The session this row is an archive of; `None` is an ordinary one.
     pub mentor_of: Option<i64>,
+    /// SPEC's Goal, when this row holds one: `None` is a session with no standing
+    /// instruction.
+    ///
+    /// # Invariant
+    ///
+    /// Read by the subquery in `SESSION_SELECT`, so the list a client is sent and the
+    /// row a command reads answer one goal the same way.
+    pub goal: Option<crate::goal::State>,
 }
 
 /// A dream clone: keep_alive off, live compact explicitly off, mode `work`.

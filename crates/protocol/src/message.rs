@@ -1044,6 +1044,15 @@ pub struct SessionInfo {
     /// SPEC's `LiveCompact` as this session states it; every `None` follows `[agent]`.
     #[serde(default)]
     pub live_compact: Option<LiveCompactState>,
+    /// SPEC's Goal state, when this session holds one; `None` is no standing instruction.
+    ///
+    /// # Invariant
+    ///
+    /// A field and not only a column of `state`: a window draws the goal next to the model
+    /// and the mode, and a reader that had to look for a row named `goal` in a map of the
+    /// session's columns would be guessing which of them matter.
+    #[serde(default)]
+    pub goal: Option<String>,
     /// Every column of the session's own row, by its column name.
     ///
     /// # Invariant

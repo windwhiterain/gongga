@@ -3095,6 +3095,7 @@ fn drawn_by_a_field(key: &str) -> bool {
             | "live_compact_interval_tokens"
             | "live_compact_mode"
             | "live_compact_interval_effective"
+            | "goal"
     )
 }
 
@@ -3171,6 +3172,9 @@ fn title_note(session: &protocol::SessionInfo) -> String {
     }
     if let Some(mode) = &session.mode {
         parts.push(format!("mode {mode}"));
+    }
+    if let Some(goal) = &session.goal {
+        parts.push(format!("goal {goal}"));
     }
     if let Some(live) = &session.live_compact {
         let mut said: Vec<String> = Vec::new();

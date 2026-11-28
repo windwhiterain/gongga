@@ -121,6 +121,15 @@ pub const LIVE_COMPACT_NOTICE: &str = "live_compact_notice";
 /// What asks a mask-mode session to commit a memory block.
 pub const MEMORY_MASK_NOTICE: &str = "memory_mask_notice";
 
+/// What a goal turn opens with; `{{prompt}}` is the goal as it was stated.
+///
+/// # Invariant
+///
+/// In [`REQUIRED`]: a goal turn with no words is a chain that spends a request saying
+/// nothing, so a home without this template refuses to start rather than loop in silence.
+/// That is what makes its arrival a protocol step of its own -- see `ship/ship.toml`.
+pub const GOAL_NOTICE: &str = "goal_notice";
+
 /// What a keep_alive fire asks a session to decide: dream, hand off, or mute.
 ///
 /// # Invariant
@@ -201,6 +210,7 @@ pub const REQUIRED: &[&str] = &[
     LOST_NOTICES,
     LIVE_COMPACT_NOTICE,
     MEMORY_MASK_NOTICE,
+    GOAL_NOTICE,
     THINKING_MARK,
 ];
 

@@ -18,6 +18,7 @@ mod diff;
 mod disk;
 mod explore;
 mod fork;
+mod goal;
 mod image;
 mod instance;
 pub mod live;
@@ -553,6 +554,11 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     clock.step("resume");
     if resumed > 0 {
         tracing::info!(resumed, "resuming turns left pending by the last run");
+    }
+    // SPEC's Goal: a running goal a stop left idle is owed its next turn.
+    let goals_resumed = commands::resume_goals(&dispatch).await;
+    if goals_resumed > 0 {
+        tracing::info!(goals_resumed, "continuing goals a stop left running");
     }
     // No heartbeat is armed at boot: a turn's end arms one.
 

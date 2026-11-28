@@ -160,6 +160,13 @@ fn send_message(session: Session, message: str, continue: bool = true)
   # inject message when step end.
   # interrupt if tool waiting.
   # continue=false only builds context: no agent loop is started.
+Goal := {prompt: str, state: "running" | "paused"} # one per session
+fn set_goal(prompt: optional[str] = none, paused: bool = false, session: Session = caller())
+  # `prompt` omitted re-states the state of the goal already there and keeps it.
+  # A goal whose turn failed or was interrupted is paused; nothing else pauses one.
+fn ls_goal(path: path, session: Session = caller())
+  # one row per goal below `path`; a session with none is not a row.
+fn del_goal(session: Session = caller())
 fn mute_keepalive(session: Session = caller(), mute: bool = true)
   # mute the keepalive timer until a message arrives; mute=false clears it.
 fn interrupt_session(id: Session):
@@ -249,6 +256,14 @@ for the first user message to a empty session, find all meta references recursiv
 - every `recall` and automatic displacement commits its cause and advances `view_generation` before the next request; a `memorize` changes no view and advances nothing. A request pins `(upto_seq, view_generation)` and every retry sends the same pair and view.
 - a mask-capable provider receives the full projected tape and declarative seq ranges; physical block ids and tokenization are the provider's. An endpoint that does not declare this capability uses cut mode; silently treating a mask view as an ordinary prompt is forbidden.
 - masking reduces attention work and offload reduces resident KV; neither makes the tape's last position smaller. The roster's `context` is the full-tape input+output ceiling and `unmasked_context` is the visible input+output ceiling, falling back to `context` when unstated. In mask mode `ctx_limit` and output-space calculation use the visible ceiling, while live-compact growth counts the tape, which a mask never shrinks. A mask-capable provider reports standard `input_tokens` as the full tape, plus `gongga_unmasked_input_tokens` and `gongga_memory_tokens`; context reporting states visible tokens and tape position separately, and cache ratios use the full tape.
+
+## Goal
+a standing instruction a session keeps answering until somebody stops it.
+- a session holds at most one goal: `{prompt, state}` with `state` in `running`/`paused`.
+- setting a goal writes it, delivers `prompt` as a user turn, and lets the turn run. Whenever that turn ends and the goal is still `running` and the session is idle, the server starts the next one with a goal notice instead of a user line: the prompt is stated once, the notice carries it, and the round repeats until it is paused.
+- a goal whose turn failed, or whose turn `interrupt_session` ended, is paused rather than repeated: a failure is the provider's or the harness's to explain before another turn spends the same thing again. `cancel` is not that -- it continues the turn it cut, and the goal that turn serves stays running.
+- `paused` is the switch, never a token count: `set_goal --paused false` continues at once with a fresh turn, and a goal already running is not restarted.
+- a goal is deleted with its session, and `del_session` takes both.
 
 ## Keep Alive
 when a session turn end, a timer start to count, when step into the dangerous zone that cache is nearing cold, ask the session to decide whether fork a dreamer(organize documentation) or handoff without continue.

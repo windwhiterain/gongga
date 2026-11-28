@@ -240,6 +240,10 @@ fn spawn_turn(d: &Dispatch, work: TurnWork) {
                 return;
             }
         }
+        // SPEC's Goal owns the next turn while it runs, so it is asked first.
+        if goal_after_turn(&keepalive_d, &keepalive_session, outcome, interrupted).await {
+            return;
+        }
         // Each turn schedules the next notice, so the chain has no last one.
         arm_keepalive(keepalive_d, keepalive_session);
     });
@@ -648,6 +652,80 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 "id",
                 "Session whose turn should stop.",
                 true,
+                "session",
+                Some("name"),
+                CompletionSource::Sessions,
+            )],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "set_goal".into(),
+            description: "Give a session a standing instruction, or change the state of the \
+                      one it holds. A running goal is a chain the server keeps going: every \
+                      turn it ends starts the next one until somebody pauses it, deletes it, \
+                      or its session's turn fails or is interrupted. SPEC's `## Goal`."
+                .into(),
+            args: vec![
+                // SPEC: `prompt` leads, and a call that omits it re-states the state of
+                // the goal already there.
+                arg(
+                    "prompt",
+                    "The standing instruction to keep answering -- what to do, not how to \
+                     start. It is stated once: the turns after the first one carry the goal \
+                     notice, which asks where the goal stands and what is left of it.",
+                    false,
+                    Some("text"),
+                    CompletionSource::None,
+                ),
+                kind_arg(
+                    "session",
+                    "The session whose goal this is. Omitted means the caller's session.",
+                    false,
+                    "session",
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+                kind_arg(
+                    "paused",
+                    "Whether the goal is paused. `true` keeps the prompt and starts no turn; \
+                     `false` continues a paused goal at once with a fresh turn. Omitted with \
+                     `prompt` is a new goal, running.",
+                    false,
+                    "bool",
+                    Some("true|false"),
+                    CompletionSource::Static(vec!["true".into(), "false".into()]),
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "ls_goal".into(),
+            description: "List the goals whose session names sit under a path, as `{session, \
+                      prompt, state, updated_at}`. A session with no goal is not a row."
+                .into(),
+            args: vec![kind_pos(
+                "path",
+                "Only goals of sessions named under this path, e.g. `work/` for every one \
+                 of that subtree. Omitted lists every goal this home holds.",
+                false,
+                "path",
+                Some("path"),
+                CompletionSource::Sessions,
+            )],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "del_goal".into(),
+            description: "Drop a session's goal and stop continuing it. The turns it already \
+                      answered stay in the transcript."
+                .into(),
+            args: vec![kind_arg(
+                "session",
+                "The session whose goal to drop. Omitted means the caller's session.",
+                false,
                 "session",
                 Some("name"),
                 CompletionSource::Sessions,
@@ -1662,6 +1740,10 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "del_subscription" => del_subscription(d, args, origin.session()).await,
         "ls_subscription" => ls_subscription(d, args, origin.session()).await,
         "trigger_event" => trigger_event(d, args).await,
+        // SPEC's Goal: the standing instruction a session keeps answering.
+        "set_goal" => set_goal(d, args, origin).await,
+        "ls_goal" => ls_goal(d, args).await,
+        "del_goal" => del_goal(d, args, origin).await,
         // Checkpoints are server cmds; the command commits and stores its own row.
         "live_compact" => crate::checkpoint_cmd::live_compact(d, args, origin).await,
         "memorize" => crate::checkpoint_cmd::memorize(d, args, origin).await,
@@ -3766,6 +3848,243 @@ async fn trigger_event(d: &Dispatch, args: &Args) -> Outcome {
     Outcome::ok(format!("event `{event}` published"))
 }
 
+/// `set_goal`: writes a session's standing instruction and starts the turn that answers it.
+///
+/// # Invariant
+///
+/// One goal per session, so a second call is the same goal re-stated: a prompt stated now
+/// replaces the one in force, and a call that states none changes only the state. See
+/// `SPEC.md` `## Goal`.
+async fn set_goal(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
+    let name = match caller_session("set_goal", args, origin.session()) {
+        Ok(name) => name,
+        Err(refusal) => return refusal,
+    };
+    let stated = args
+        .word("prompt")
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
+    let paused = match flag_of(args, "paused") {
+        Ok(value) => value,
+        Err(e) => return Outcome::err(format!("--paused: {e}")),
+    };
+    let Ok(Some(row)) = d.store.get_session(&name) else {
+        return Outcome::err(format!("no session named {name}"));
+    };
+    let existing = match d.store.goal_of(row.id) {
+        Ok(goal) => goal,
+        Err(e) => return Outcome::err(format!("could not read the goal of {name}: {e}")),
+    };
+    let prompt = match (stated, &existing) {
+        (Some(prompt), _) => prompt,
+        (None, Some(goal)) => goal.prompt.clone(),
+        (None, None) => {
+            return Outcome::err(format!(
+                "{name} holds no goal: name the prompt this one keeps"
+            ));
+        }
+    };
+    // A new goal runs; an existing one keeps its state unless this call states one.
+    let state = match paused {
+        Some(true) => crate::goal::State::Paused,
+        Some(false) => crate::goal::State::Running,
+        None => existing
+            .as_ref()
+            .map_or(crate::goal::State::Running, |goal| goal.state),
+    };
+    if let Err(e) = d.store.set_goal(row.id, &prompt, state) {
+        return Outcome::err(format!("could not save the goal: {e}"));
+    }
+    d.agent
+        .log_event(Some(row.id), "goal_set", &json!({"state": state.as_str()}));
+    publish_sessions(d);
+    let session = match d.sessions.get(&name) {
+        Ok(session) => session,
+        Err(e) => return Outcome::err(e.to_string()),
+    };
+    // A paused goal starts nothing; a running one starts the next turn if the session is free.
+    let started = state == crate::goal::State::Running && turn_for_goal(d, &session, &name).await;
+    let said = match (state, started) {
+        (crate::goal::State::Paused, _) => format!("goal of {name} is paused"),
+        (crate::goal::State::Running, true) => format!("goal of {name} is running"),
+        (crate::goal::State::Running, false) => {
+            format!("goal of {name} is running; its next turn starts when the one it owes ends")
+        }
+    };
+    Outcome::ok_with(said, json!({"session": name, "state": state.as_str()}))
+}
+
+/// `ls_goal`: the goals whose sessions sit under a path.
+async fn ls_goal(d: &Dispatch, args: &Args) -> Outcome {
+    let prefix = path_of(args.word("path").unwrap_or_default());
+    let rows = match d.store.goals() {
+        Ok(rows) => rows,
+        Err(e) => return Outcome::err(format!("could not read the goals: {e}")),
+    };
+    let listed: Vec<serde_json::Value> = rows
+        .into_iter()
+        .filter(|goal| under(&goal.session, &prefix))
+        .map(|goal| goal.to_json())
+        .collect();
+    if listed.is_empty() {
+        return Outcome::ok(if prefix.is_empty() {
+            "no session holds a goal".to_string()
+        } else {
+            format!("no goal below {prefix:?}")
+        });
+    }
+    Outcome::ok(serde_json::Value::Array(listed).to_string())
+}
+
+/// `del_goal`: drops a session's goal, and the turns it already answered stay.
+async fn del_goal(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
+    let name = match caller_session("del_goal", args, origin.session()) {
+        Ok(name) => name,
+        Err(refusal) => return refusal,
+    };
+    let Ok(Some(row)) = d.store.get_session(&name) else {
+        return Outcome::err(format!("no session named {name}"));
+    };
+    match d.store.clear_goal(row.id) {
+        Ok(0) => Outcome::ok(format!("{name} holds no goal")),
+        Ok(_) => {
+            d.agent.log_event(Some(row.id), "goal_deleted", &json!({}));
+            publish_sessions(d);
+            Outcome::ok(format!("deleted the goal of {name}"))
+        }
+        Err(e) => Outcome::err(format!("could not delete the goal: {e}")),
+    }
+}
+
+/// The one sentence a goal turn opens with: the prompt, and how the chain ends.
+///
+/// # Invariant
+///
+/// The prompt rides here rather than in the goal's own row alone, because the turn a
+/// goal continues reads a message and not the database: SPEC's Goal states the prompt
+/// in the notice, and one shape serves the first turn and every turn after it.
+fn goal_notice(prompt: &str) -> String {
+    crate::prompts::harness_wrap(
+        crate::prompts::shared().render(crate::prompts::GOAL_NOTICE, &[("prompt", prompt)]),
+    )
+}
+
+/// Starts one goal turn when the session is free, and says whether one started.
+///
+/// # Invariant
+///
+/// The gate is claimed before anything is written, and a busy session starts nothing: a
+/// goal notice is the opening of a turn, never an inject into one, so the chain never
+/// hands the same notice to two turns.
+async fn turn_for_goal(d: &Dispatch, session: &SessionHandle, name: &str) -> bool {
+    if session.busy() || session.is_deleted() || session.dream_of().is_some() {
+        return false;
+    }
+    if d.shutting_down.load(Ordering::SeqCst) || d.shutdown.is_cancelled() {
+        return false;
+    }
+    let Ok(goal) = d.store.goal_of(session.id()) else {
+        return false;
+    };
+    let Some(goal) = goal else {
+        return false;
+    };
+    if goal.state != crate::goal::State::Running {
+        return false;
+    }
+    let Some(gate) = session.try_claim() else {
+        return false;
+    };
+    // The gate can stop being free between the two checks: this one is the claim.
+    if session.is_deleted() {
+        return false;
+    }
+    let text = goal_notice(&goal.prompt);
+    let message = match expand_message(d, session, text).await {
+        Ok(message) => message,
+        Err(e) => {
+            tracing::warn!(session = %name, error = %e, "the goal notice was not expanded");
+            return false;
+        }
+    };
+    d.agent.log_event(
+        Some(session.id()),
+        "goal_turn",
+        &json!({"state": goal.state.as_str()}),
+    );
+    let said = turn_under_gate(d, session.clone(), name, &message, gate);
+    if !said.ok {
+        tracing::warn!(session = %name, answer = %said.message, "the goal turn was not recorded");
+    }
+    said.ok
+}
+
+/// Pauses a session's goal, and answers whether it was running.
+///
+/// # Invariant
+///
+/// Only a running goal is paused, so a second reason for the same end records one event:
+/// `interrupt_session` pauses before the turn's epilogue runs, and both would otherwise
+/// write the same fact.
+fn pause_goal(d: &Dispatch, session_id: i64, name: &str, why: &str) -> bool {
+    let Ok(Some(goal)) = d.store.goal_of(session_id) else {
+        return false;
+    };
+    if goal.state != crate::goal::State::Running {
+        return false;
+    }
+    if !d
+        .store
+        .set_goal_state(session_id, crate::goal::State::Paused)
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    d.agent.log_event(
+        Some(session_id),
+        "goal_paused",
+        &json!({"why": why, "goal": name}),
+    );
+    tracing::info!(session = %name, why, "the goal was paused");
+    publish_sessions(d);
+    true
+}
+
+/// The epilogue's half of SPEC's Goal: pause on a bad end, continue on a good one.
+///
+/// # Invariant
+///
+/// A failed turn and an interrupted turn pause the goal; a `cancel` does not, because the
+/// next start continues the turn it cut and that turn's end is what decides. Returns
+/// whether a turn started, so the caller arms no heartbeat behind a busy session.
+async fn goal_after_turn(
+    d: &Dispatch,
+    session: &SessionHandle,
+    outcome: TurnOutcome,
+    interrupted: bool,
+) -> bool {
+    match outcome {
+        TurnOutcome::Done => turn_for_goal(d, session, session.name()).await,
+        TurnOutcome::Failed => {
+            let Ok(Some(row)) = d.store.get_session(session.name()) else {
+                return false;
+            };
+            pause_goal(d, row.id, session.name(), "the turn failed");
+            false
+        }
+        // Only `interrupt_session` marks a turn interrupted: a `cancel` leaves it owed.
+        TurnOutcome::Cancelled if interrupted => {
+            let Ok(Some(row)) = d.store.get_session(session.name()) else {
+                return false;
+            };
+            pause_goal(d, row.id, session.name(), "the turn was interrupted");
+            false
+        }
+        TurnOutcome::Cancelled => false,
+    }
+}
+
 /// The log, after a cursor: what a subscriber reads, and what a watcher polls.
 ///
 /// # Invariant
@@ -4274,11 +4593,19 @@ async fn interrupt_session(d: &Dispatch, args: &Args) -> Outcome {
         };
     }
     let (was_busy, dropped) = interrupt(d, &name, Stop::Interrupt);
+    // SPEC's Goal: an interrupt is the operator saying stop, so its goal is paused too.
+    let paused = match d.store.get_session(&name) {
+        Ok(Some(row)) => pause_goal(d, row.id, &name, "interrupt_session"),
+        _ => false,
+    };
     let mut message = if was_busy {
         format!("interrupted {name}; what it received is in its context")
     } else {
         format!("{name} is idle")
     };
+    if paused {
+        message.push_str("; its goal is paused");
+    }
     if dropped > 0 {
         message.push_str(&format!("; dropped {dropped} pending task(s)"));
     }
@@ -4721,6 +5048,36 @@ pub async fn resume_pending(d: &Dispatch) -> usize {
     resumed
 }
 
+/// Starts the turn each running goal is owed, for the sessions a start left idle.
+///
+/// # Invariant
+///
+/// Only at a start, and only for a session that is idle: SPEC's Goal continues at every
+/// turn's end, so an idle session holding a running goal is one whose chain a stop cut.
+/// A turn already here is not a second one -- `turn_for_goal` claims the same gate.
+pub async fn resume_goals(d: &Dispatch) -> usize {
+    if d.shutting_down.load(Ordering::SeqCst) || d.shutdown.is_cancelled() {
+        return 0;
+    }
+    let Ok(goals) = d.store.goals() else {
+        return 0;
+    };
+    let mut started = 0;
+    for goal in goals {
+        if goal.state != crate::goal::State::Running {
+            continue;
+        }
+        let Ok(session) = d.sessions.get(&goal.session) else {
+            continue;
+        };
+        if turn_for_goal(d, &session, &goal.session).await {
+            tracing::info!(session = %goal.session, "continuing a goal left running");
+            started += 1;
+        }
+    }
+    started
+}
+
 /// Fills the published picture from the database, announcing nothing.
 ///
 /// # Invariant
@@ -4861,6 +5218,7 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
             mode: row.live_compact_mode.map(|mode| mode.as_str().to_string()),
         }),
         state: d.store.session_state(&row.name).unwrap_or_default(),
+        goal: row.goal.map(|state| state.as_str().to_string()),
     }
 }
 
