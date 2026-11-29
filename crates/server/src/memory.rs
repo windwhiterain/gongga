@@ -104,6 +104,25 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             [],
         )?;
     }
+    // A round is two blocks -- its result and the reasoning after it -- so the unique
+    // key names the block (`start_seq`), not the call. SQLite cannot alter a constraint,
+    // so an older table is set aside here, recreated by the batch below, and refilled
+    // after it. Its indexes go first: their names are reused by the new table.
+    let legacy = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'call_memories'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .map(|sql| !sql.contains("call_seq, start_seq"))
+        .unwrap_or(false);
+    if legacy {
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS call_memories_by_key;
+             ALTER TABLE call_memories RENAME TO call_memories_legacy;",
+        )?;
+    }
+
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS memory_state (
             session_id          INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -146,7 +165,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             visible_order INTEGER,
             token_count   INTEGER,
             updated_at    INTEGER NOT NULL,
-            UNIQUE(session_id, call_seq)
+            UNIQUE(session_id, call_seq, start_seq)
         );
         CREATE INDEX IF NOT EXISTS call_memories_by_key
             ON call_memories(session_id, call_key);
@@ -234,6 +253,30 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              WHERE session_id = NEW.session_id;
         END;",
     )?;
+    // Rows a previous build wrote come back into the table that replaced theirs, with
+    // their ids, so a block a recall still names keeps its identity. The count is
+    // recomputed rather than trusted: the copy fires the triggers, which cannot know
+    // what the state already held.
+    if conn
+        .prepare("SELECT memory_id FROM call_memories_legacy LIMIT 1")
+        .is_ok()
+    {
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO call_memories
+                 (memory_id, session_id, call_key, call_seq, start_seq, end_seq,
+                  visible_order, token_count, updated_at)
+             SELECT memory_id, session_id, call_key, call_seq, start_seq, end_seq,
+                    visible_order, token_count, updated_at FROM call_memories_legacy;
+             DROP TABLE call_memories_legacy;
+             UPDATE memory_state SET unmasked_count =
+                 (SELECT COUNT(*) FROM memory_blocks b
+                   WHERE b.session_id = memory_state.session_id
+                     AND b.unmasked_order IS NOT NULL)
+               + (SELECT COUNT(*) FROM call_memories c
+                   WHERE c.session_id = memory_state.session_id
+                     AND c.visible_order IS NOT NULL);",
+        )?;
+    }
     if conn
         .prepare("SELECT token_count FROM memory_blocks LIMIT 1")
         .is_err()
@@ -968,7 +1011,7 @@ impl crate::store::Store {
         // the first thought through the call itself. The result row after it is
         // the newest material and stays in view.
         let mut calls = connection.prepare(
-            "SELECT memory_id, start_seq, end_seq FROM call_memories
+            "SELECT memory_id, call_key, start_seq, end_seq FROM call_memories
              WHERE session_id = ?1 AND visible_order IS NULL AND end_seq <= ?2
              ORDER BY start_seq",
         )?;
@@ -977,10 +1020,21 @@ impl crate::store::Store {
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
                 row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
             ))
         })?;
+        // A call's blocks are one run: they are adjacent, and they are recalled
+        // together, so the run is what a measurement belongs to and what the
+        // tape shows as hidden.
+        let mut grouped: Vec<(i64, i64, i64, i64)> = Vec::new();
         for row in call_rows {
-            let (memory_id, start_seq, end_seq) = row?;
+            let (memory_id, call_key, start_seq, end_seq) = row?;
+            match grouped.last_mut() {
+                Some(last) if last.1 == call_key => last.3 = last.3.max(end_seq),
+                _ => grouped.push((memory_id, call_key, start_seq, end_seq)),
+            }
+        }
+        for (memory_id, _key, start_seq, end_seq) in grouped {
             hidden.push((
                 [start_seq.max(1), end_seq],
                 crate::llm::MemoryBlock {
@@ -1239,12 +1293,46 @@ impl crate::store::Store {
                 params![session_id, boundary, call_seq],
                 |row| row.get(0),
             )?;
+            let prev_result: Option<i64> = tx.query_row(
+                "SELECT MAX(seq) FROM messages
+             WHERE session_id = ?1 AND kind = 'tool_result' AND seq < ?2",
+                params![session_id, call_seq],
+                |row| row.get(0),
+            )?;
             let mut order = read_state(&tx, session_id)?.next_unmasked_order;
+            // A round is two blocks that are recalled together: the result it
+            // produced, and the reasoning that follows it. The `tool_call` row
+            // between two rounds is never masked, so the pairs never touch.
+            if let Some(result_seq) = prev_result {
+                let chars: i64 = tx.query_row(
+                    "SELECT COALESCE(SUM(length(content)), 0) FROM messages
+                 WHERE session_id = ?1 AND seq = ?2 AND content IS NOT NULL",
+                    params![session_id, result_seq],
+                    |row| row.get(0),
+                )?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO call_memories
+                 (session_id, call_key, call_seq, start_seq, end_seq,
+                  visible_order, token_count, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        session_id,
+                        call_key as i64,
+                        call_seq,
+                        result_seq,
+                        result_seq,
+                        order,
+                        (chars / 4).max(1),
+                        crate::store::now_millis()
+                    ],
+                )?;
+                order = order.saturating_add(1);
+            }
             if let Some(start_seq) = first {
                 let chars: i64 = tx.query_row(
                     "SELECT COALESCE(SUM(length(content)), 0) FROM messages
                  WHERE session_id = ?1 AND seq >= ?2 AND seq <= ?3 AND content IS NOT NULL",
-                    params![session_id, start_seq, call_seq],
+                    params![session_id, start_seq, (call_seq - 1).max(start_seq)],
                     |row| row.get(0),
                 )?;
                 tx.execute(
@@ -1257,7 +1345,7 @@ impl crate::store::Store {
                         call_key as i64,
                         call_seq,
                         start_seq,
-                        call_seq,
+                        (call_seq - 1).max(start_seq),
                         order,
                         (chars / 4).max(1),
                         crate::store::now_millis()
