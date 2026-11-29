@@ -314,6 +314,16 @@ impl LlmClient {
 
     /// The model this client asks for, `provider/model_name`; logged at the start
     /// of every turn.
+    /// The answer budget every request reserves, in tokens.
+    ///
+    /// # Invariant
+    ///
+    /// A visible window and this reservation must fit the provider's ceiling together:
+    /// a request that leaves with less room than this is refused before it is read.
+    pub fn output_reserve(&self) -> u64 {
+        u64::from(self.max_output_tokens)
+    }
+
     pub fn model(&self) -> &str {
         &self.model
     }

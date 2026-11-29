@@ -437,11 +437,15 @@ impl Agent {
         tuning: &crate::session::Tuning,
     ) -> Option<u64> {
         let ceiling = self.unmasked_ceiling(llm, tuning)?;
+        // The request reserves its answer out of the same window, so the visible rows it
+        // may leave with are the ceiling minus that reservation. Masking to the ceiling
+        // itself sends a request that is refused for a budget it can never have.
+        let reserve = llm.output_reserve();
         match self.store.unmasked_ctx_limit(session_id, ceiling) {
-            Ok(limit) => Some(limit.min(ceiling)),
+            Ok(limit) => Some(limit.min(ceiling).saturating_sub(reserve).max(1)),
             Err(e) => {
                 tracing::warn!(session = session_id, error = %e, "could not read the visible limit");
-                Some(ceiling)
+                Some(ceiling.saturating_sub(reserve).max(1))
             }
         }
     }
