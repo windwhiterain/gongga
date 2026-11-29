@@ -1608,15 +1608,10 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         Ok(spec) => spec,
         Err(refusal) => return refusal,
     };
-    // A model call reaches only rows it is offered. The operator reaches all.
-    if origin.call_id().is_some()
-        && let Some(tool) = d.agent.tools().get(name)
-        && !tool.offered()
-    {
-        return Outcome::err(format!(
-            "`{name}` is not one of the tools a model call has: it is the operator's"
-        ));
-    }
+    // SPEC's `gongga_cli` routes a `Cmd`; it names no command a model call may not
+    // reach. A row's `offered` decides what the tool list advertises, never what the
+    // command refuses: a model that starts a channel has to be able to end it, and
+    // the one that could not also could not free its own shell.
     if spec.target == CommandTarget::ServerScript {
         return d.scripts.run(name, args).await;
     }
