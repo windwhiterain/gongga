@@ -156,7 +156,10 @@ interrupt with `HTTP 400 input[41].summary: expected an array` -- index 41 being
 later request replays that row, so the session cannot recover by itself: the builder
 (`store::reasoning_item`) writes both arrays unconditionally, and
 `repair_reasoning_items` adds the missing `[]` to rows an older build wrote, at open,
-additively and idempotently.
+additively and idempotently. It drops `context_no_update` for that rewrite and the same
+open puts the guard back, the way the python migrators do for their own rewrites -- a
+home already at version 9 runs none of them, so a repair that cannot drop the guard
+cannot start on any home that has been open once.
 
 `open_calls` answers "what would a provider find unpaired" from the rows themselves, by
 `call_id`, because that is what a provider pairs on. Measured over this machine's

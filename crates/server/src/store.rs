@@ -1128,6 +1128,13 @@ fn repair_reasoning_items(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    // The append-only guard refuses every UPDATE of a row, which is what this is. Dropped
+    // for the rewrite and put back by the batch at the end of this same open, the way the
+    // python migrators do for their own rewrites.
+    conn.execute_batch("DROP TRIGGER IF EXISTS context_no_update")?;
     for (id, content) in rows {
         let Ok(mut item) = serde_json::from_str::<serde_json::Value>(&content) else {
             continue;
