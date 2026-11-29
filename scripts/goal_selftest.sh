@@ -196,6 +196,19 @@ done
 [[ "${resumed:-0}" -gt $after ]]
 ok "(c) paused=false starts the next turn ($after -> ${resumed:-0})" $?
 
+# --- (c2) the switch defaults to false: a call that omits it starts the next turn ---
+cli '{"name":"set_goal","args":{"session":"goal/a","paused":true}}' >/dev/null
+sleep 1
+[[ "$(goal_state goal/a)" == "paused" ]]
+ok "(c2) a stated true pauses the goal" $?
+paused_at=$(goal_turns goal/a)
+cli '{"name":"set_goal","args":{"session":"goal/a","prompt":"count to ten, one number per turn"}}' >/dev/null
+for _ in $(seq 1 60); do [[ "$(goal_turns goal/a)" -gt "$paused_at" ]] && break; sleep 0.5; done
+[[ "$(goal_state goal/a)" == "running" ]]
+ok "(c2) omitting paused resumes it" $?
+[[ "$(goal_turns goal/a)" -gt "$paused_at" ]]
+ok "(c2) and starts a turn ($paused_at -> $(goal_turns goal/a))" $?
+
 # --- (d) interrupt_session pauses the goal instead of letting it start again ---
 cli '{"name":"interrupt_session","args":{"id":"goal/a"}}' >/dev/null
 for _ in $(seq 1 30); do [[ "$(goal_state goal/a)" == "paused" ]] && break; sleep 0.5; done

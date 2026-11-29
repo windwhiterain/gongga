@@ -28,7 +28,14 @@ for the sessions a stop left idle while their goal was running.
 
 `goals.session_id` is the primary key: a goal is not a history, it is what the session is
 answering now. A second `set_goal` with a `prompt` replaces the prompt; without one it
-changes only the state, which is the shape `mute_keepalive` has.
+keeps the prompt the goal already carries.
+
+`paused` is written on every call and defaults to `false`, so the state a goal has is the
+state its last `set_goal` asked for. A call that mentions no switch asks for a running
+goal: keeping a goal paused is something a caller says each time, not something the row
+remembers on its behalf. This is where it parts from `mute_keepalive`, whose switch
+defaults to `true` because a mute is the quiet side -- here the quiet side is the one
+that would silently stop work the operator asked for.
 
 The session's own list carries the state through a subquery in `Store::SESSION_SELECT`,
 so a client that draws the session list sees a paused goal without asking for the table,

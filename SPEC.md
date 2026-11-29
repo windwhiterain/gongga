@@ -162,7 +162,8 @@ fn send_message(session: Session, message: str, continue: bool = true)
   # continue=false only builds context: no agent loop is started.
 Goal := {prompt: str, state: "running" | "paused"} # one per session
 fn set_goal(prompt: optional[str] = none, paused: bool = false, session: Session = caller())
-  # `prompt` omitted re-states the state of the goal already there and keeps it.
+  # `prompt` omitted keeps the prompt the goal already carries, and `paused` omitted is
+  # `false`: the state is written every time, so a goal pauses only while a call says so.
   # A goal whose turn failed or was interrupted is paused; nothing else pauses one.
 fn ls_goal(path: path, session: Session = caller())
   # one row per goal below `path`; a session with none is not a row.
@@ -262,7 +263,7 @@ a standing instruction a session keeps answering until somebody stops it.
 - a session holds at most one goal: `{prompt, state}` with `state` in `running`/`paused`.
 - setting a goal writes it, delivers `prompt` as a user turn, and lets the turn run. Whenever that turn ends and the goal is still `running` and the session is idle, the server starts the next one with a goal notice instead of a user line: the prompt is stated once, the notice carries it, and the round repeats until it is paused.
 - a goal whose turn failed, or whose turn `interrupt_session` ended, is paused rather than repeated: a failure is the provider's or the harness's to explain before another turn spends the same thing again. `cancel` is not that -- it continues the turn it cut, and the goal that turn serves stays running.
-- `paused` is the switch, never a token count: `set_goal --paused false` continues at once with a fresh turn, and a goal already running is not restarted.
+- `paused` is the switch, never a token count, and it is `false` unless a call states it: `set_goal --paused false` continues at once with a fresh turn. A call that says nothing about the switch asks for a running goal.
 - a goal is deleted with its session, and `del_session` takes both.
 
 ## Keep Alive
