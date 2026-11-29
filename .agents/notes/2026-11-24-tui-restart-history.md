@@ -2,27 +2,62 @@
 
 ## HANDOFF (read this first; detailed history below)
 
-**Objective**: fix 「当模型输出 output 时我 scroll，输出会跑到之前的 reasoning 前面 / 准确说是很多行以前」 — a new streaming answer renders at an OLD block's position (above / many rows before), during streaming+scroll, repaired by scrolling after the stream ends.
+**Objective**: 「当模型输出 output 时我 scroll，输出会跑到之前的 reasoning 前面 /
+准确说是很多行以前」 -- a new streaming item drew into an OLD block's position.
 
-**Approved design (user, NOT yet implemented)**: allocate the DB row seq at item START, carry it in the streaming delta, write the draft continuously (already done), finalize the messages row at the reserved seq, and key the client block by that seq.
+**DELIVERED (main `315261cf`)**: the item's transcript row is reserved when its
+stream begins, and the client names the block by that number.
 
-**Why**: streaming deltas are `ServerMessage::Event` (EventBus cursor per event, NOT the DB row seq). The DB row seq is assigned only at item END (`store.append_message` = MAX(seq)+1). Streaming text IS persisted (`drafts` table, `save_draft` per delta). So a streaming block has no fixed DB seq; the client keys blocks by `item_id` via `block_of` (lib.rs), whose slot is cleared only on `done`. A repeated item_id (provider reuses, e.g. the fake's `msg_1`) plus a turn whose answer never got `done` → the next answer reuses the old block → appears many rows before. `crates/protocol/src/message.rs` ResponseEvent.item_id comment forbids keying by `(turn,step,part)` (a restart resets turn).
+- `ResponseEvent.seq` (`crates/protocol/src/message.rs`): the row this item is
+  written as, fixed before the first chunk; `0` = a part with no row (a tool call's
+  arguments, whose block is its call id).
+- `store.save_draft` reserves `MAX(messages.seq, drafts.seq) + 1` on its first write
+  and returns it, keeping it on every rewrite; plain appends count the reservations
+  too, so no row takes a number a stream is already drawn as; `append_message_at`
+  writes the settling row at that number; `settle_drafts` writes each draft at the
+  number it reserved.
+- `agent.rs` carries the number on every delta and on the item's `PartDone`, and
+  finalizes the `Reasoning`/`Output` row at it. `OpenPart.seq` carries it too, so a
+  window that reconnects mid-item draws into the block it already has.
+- `client::handle_response` keys the block `row:{seq}` when `seq > 0`, falling back
+  to `item_id` only when nothing was reserved.
 
-**Plan (steps, none implemented yet)**:
-1. `crates/protocol/src/message.rs` ResponseEvent: add `#[serde(default)] pub seq: i64` (0 = not stated).
-2. `crates/server/src/store.rs`: `drafts` += `seq INTEGER NOT NULL DEFAULT 0` (add to the ALTER migrations list ~745); `save_draft` (~2405) allocates seq on FIRST insert = `MAX(messages.seq, drafts.seq)+1` for the session, keeps it on conflict, and RETURNS the seq; `settle_drafts` (~2452) appends interrupted rows at their reserved seq; add `append_message_at(session_id, seq, kind, content)` inserting at a specific seq.
-3. `crates/server/src/agent.rs`: the streaming loop's `save_draft` (~1316) captures the returned seq and publishes `Event::Response` (~1331/1347/1398, and PartDone) with `seq`; at item end (Reasoning ~1371, Output ~1415) finalize the messages row AT the draft's seq then `drop_draft`. Tool calls/results keep `append_message` (call_id keyed).
-4. `crates/client/src/lib.rs` `handle_response` (~1958): key the block by `e.seq` when > 0 (fallback to item_id when 0); position by it too.
-5. TUI: pure append (already on main `da1870bc`) — contiguous interval, no sort.
+**Why the first plan was not enough**: keying by the reserved number still collides
+when the *same* provider id comes back for a new item, because `drafts` was keyed
+`(session_id, item_id)` -- the new item inherited the old number, and the row it
+settled into landed BELOW the transcript the client already had (the client's
+"seq < server" path forgets the window and refetches). A draft is now keyed
+`(session_id, item_id, turn, step)`: a new turn's or a new request's item reserves
+a number of its own, and an abandoned draft stays a draft until the next start
+settles it (unchanged behaviour).
 
-**Real state (main `da1870bc`)**:
-- Two earlier client fixes are GOOD and kept: `dd89f9de` (a joining window keeps its journal stamp → disk restore runs after restart) and `93ef448a` (the disk restore declares the newest restored row, not the stamp). Both verified with repros.
-- ALL TUI reordering attempts reverted: 60e96d0b (revert ab5bc718), f5b90ea0 (revert c6179fa9), 0e33dea3+a95f1aaa (revert cc622dfc/da1870bc). TUI `attach` is pure append; `target/debug/gongga-tui.exe` rebuilt 14:33.
-- `.held*` in target/debug are old renamed running exes (locked); delete after their windows close. No worktrees/branches left from me.
+**Evidence** (`.dev/verify/315261cf-stream-seq.json`):
+- `.dev/verify/stream-seq/reuse.py` -- real server + real client + a fake that
+  reuses `rs_1` across two turns and never finishes the first. HEAD's client drew
+  turn 2's thought into turn 1's block (`probe#0` both times, 12/13); this build
+  draws it into a new one (`probe#0` then `probe#3`, 13/13).
+- `.dev/verify/stream-seq/migrate.py` -- a copy of a home an older build wrote:
+  the `drafts` key becomes `(session, item, turn, step)`, every row survives, the
+  half thought becomes an interrupted row (6/6).
+- `scripts/draft_selftest.sh` 8/8; TUI `turn-end.script` and `stream-long2.script`
+  draw every turn below the one before it.
 
-**Repro harness** (`.dev/verify/restart-older/`): `turn-end.script` (turn 1 then send to idle; new turn must render below), `stream-long2.script` + `answer_lines.json` (long slow answer + scroll). `tui_live` needs a protocol-matching ship in the home (pre-seed `home/ship` from `~/.gongga/ship` main) and `--server-exe/--client-exe` from ONE worktree so tui+client+server match. The fake emits `output_text.done` each turn, so it does NOT trigger the item_id reuse — to reproduce the real bug the fake must omit `done` or repeat item_id without done.
+**Do NOT** re-introduce a TUI sort: every ordering attempt (`f5b90ea0`, `c6179fa9`,
+`ab5bc718`, `0e33dea3`, `a95f1aaa`) was wrong and reverted. `attach` is pure
+append, and the block identity is what was wrong, not the placement.
 
-**Next action**: implement steps 1–5, `mbx build`, run both repros, verify, merge, rebuild main `gongga-tui.exe` (rename the running exe aside if locked), tell the user to verify on restart. Do NOT ship a TUI sort again (all were wrong).
+**Still unproven**: the operator's exact scroll-time flicker is not reproduced by
+the fake (it needs an item id that repeats with the earlier block left open, which
+`reuse.py` now models at the wire level, not in a scrolled window). They verify on
+restart.
+
+**Kept from before**: `dd89f9de` (a joining window keeps its journal stamp) and
+`93ef448a` (the disk restore declares the newest restored row).
+
+**Repro harness**: `.dev/verify/restart-older/` (`turn-end.script`,
+`stream-long2.script` + `answer_lines.json`). `tui_live` needs a protocol-matching
+ship in the home (pre-seed `home/ship` from `~/.gongga/ship`) and one build's
+binaries (`--server-exe/--client-exe` default to `target/debug`).
 
 ---
 
