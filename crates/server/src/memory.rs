@@ -1216,11 +1216,18 @@ impl crate::store::Store {
         call_key: u64,
         max_unmasked_tokens: Option<u64>,
     ) -> anyhow::Result<LimitEnforced> {
-        let connection = self.picture_conn();
-        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
-        let tx = connection.transaction()?;
-        ensure_state(&tx, session_id)?;
-        let boundary: i64 = tx.query_row(
+        // # Invariant
+        //
+        // The connection is let go before the limit is enforced: `enforce_limit`
+        // takes the same lock, so asking for it while this guard is alive is this
+        // process deadlocking on itself. Measured: the block row committed, then
+        // the tool call sat there until the turn was killed.
+        let generation = {
+            let connection = self.picture_conn();
+            let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
+            let tx = connection.transaction()?;
+            ensure_state(&tx, session_id)?;
+            let boundary: i64 = tx.query_row(
             "SELECT COALESCE(MAX(seq), 0) FROM messages
              WHERE session_id = ?1 AND kind = 'tool_call' AND seq < ?2",
             params![session_id, call_seq],
@@ -1278,12 +1285,14 @@ impl crate::store::Store {
                 order = order.saturating_add(1);
             }
         }
-        tx.execute(
-            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
-            params![session_id, order],
-        )?;
-        let generation = read_state(&tx, session_id)?.view_generation;
-        tx.commit()?;
+            tx.execute(
+                "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
+                params![session_id, order],
+            )?;
+            let generation = read_state(&tx, session_id)?.view_generation;
+            tx.commit()?;
+            generation
+        };
         let enforced = self.enforce_limit(session_id, max_unmasked_tokens, "call")?;
         Ok(LimitEnforced {
             auto_masked: enforced.auto_masked,
