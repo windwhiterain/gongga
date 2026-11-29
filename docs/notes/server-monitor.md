@@ -123,9 +123,11 @@ by allowance and no `Catalog::speaks_responses` gate here, because re-deciding w
 `pick` decided is how the two come to disagree.
 
 A draw that cannot answer -- no pool on this machine, nothing left in the tier, a wall
-it cannot see past, a name `set_session` then refuses -- leaves the session on
-`DEFAULT_SESSION_MODEL` and logs why (`no model drawn: ...`). The monitor still gets
-its report: one that goes silent because it could not choose is the worse failure.
+it cannot see past, an answer that does not parse, a name `set_session` then refuses --
+is the answer, not a reason to keep something else: the session created a moment ago is
+removed again and the refusal is handed back, so `report_failure` publishes it as an
+error and marks the failure delivered. No fallback to `DEFAULT_SESSION_MODEL`: a monitor
+on a model nobody drew reports on a machine nobody configured, and does it silently.
 
 Nothing re-draws it. Not a later handover, not a failure of the monitor's own model:
 what stands in for a switch is a session in `error`, drawn by the window like any

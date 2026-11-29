@@ -92,9 +92,10 @@ impl Skills {
         }
         let text = text;
         let code = outcome.code;
-        // The skill's own exit code is this call's: a non-zero one is the skill
-        // failing, not the command that asked for it.
-        let report = if text.is_empty() {
+        // The skill's exit code is this call's, and a successful answer is one document.
+        let report = if code == 0 {
+            text
+        } else if text.is_empty() {
             format!("[exit status {code}]")
         } else {
             format!(

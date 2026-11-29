@@ -325,7 +325,11 @@ async fn ensure(d: &Dispatch, kind: Kind) -> Result<String, String> {
         return Ok(row.model);
     }
     crate::commands::create_session(d, kind.session, None).await?;
-    draw_model(d, kind).await;
+    if let Err(why) = draw_model(d, kind).await {
+        // No fallback: the half-made session goes and the refusal is handed back.
+        let _ = d.store.delete_session(kind.session);
+        return Err(why);
+    }
     d.store
         .get_session(kind.session)
         .map_err(|e| e.to_string())?
@@ -341,21 +345,13 @@ const MODEL_FUNCTION: &str = "pick";
 ///
 /// # Invariant
 ///
-/// The draw decides only which model. A draw that cannot answer — no pool on this
-/// machine, no candidate inside the tier, a wall it cannot see past — leaves the
-/// session on what creation gave it and says so in the log: a monitor that will not
-/// speak because it could not choose is a worse failure than an unpooled model.
-async fn draw_model(d: &Dispatch, kind: Kind) {
-    let model = match drawn(d, kind).await {
-        Ok(model) => model,
-        Err(why) => {
-            tracing::warn!(monitor = kind.session, "no model drawn: {why}");
-            return;
-        }
-    };
-    if let Err(why) = crate::commands::retune_session(d, kind.session, &model).await {
-        tracing::warn!(monitor = kind.session, %model, "the drawn model was refused: {why}");
-    }
+/// No fallback. An answer that cannot be read, or a name `set_session` refuses, is the
+/// answer: the caller removes the session rather than keeping whatever creation left.
+/// A monitor on a model nobody chose reports on a machine nobody configured, and it
+/// does it silently, which is the one failure this monitor exists to prevent.
+async fn draw_model(d: &Dispatch, kind: Kind) -> Result<(), String> {
+    let model = drawn(d, kind).await?;
+    crate::commands::retune_session(d, kind.session, &model).await
 }
 
 /// Asks `model_pool` for `<provider>/<model id>`, or says why it named none.
@@ -426,26 +422,47 @@ async fn drawn(d: &Dispatch, kind: Kind) -> Result<String, String> {
 /// provider nobody has. Both shapes are read here so a change of shape in the skill
 /// cannot silently leave the monitor on the fallback model.
 fn drawn_name(output: &str) -> Option<String> {
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(output.trim()) {
-        if let Some(model) = value.get("model").and_then(serde_json::Value::as_str) {
-            if model.contains('/') {
-                return Some(model.to_string());
+    for line in output.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+            if let Some(model) = value.get("model").and_then(serde_json::Value::as_str) {
+                if model.contains('/') {
+                    return Some(model.to_string());
+                }
             }
+            if let (Some(provider), Some(id)) = (
+                value.get("provider").and_then(serde_json::Value::as_str),
+                value.get("id").and_then(serde_json::Value::as_str),
+            ) {
+                return Some(format!("{provider}/{id}"));
+            }
+            continue;
         }
-        if let (Some(provider), Some(id)) = (
-            value.get("provider").and_then(serde_json::Value::as_str),
-            value.get("id").and_then(serde_json::Value::as_str),
-        ) {
-            return Some(format!("{provider}/{id}"));
+        if bare_name(line) {
+            return Some(line.to_string());
         }
-        return None;
     }
-    // The bare form: one line, and it is already the argument.
-    output
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty() && line.contains('/'))
-        .map(str::to_string)
+    None
+}
+
+/// `<provider>/<model id>` and nothing else: no braces, quotes or spaces.
+///
+/// # Invariant
+///
+/// A JSON document is never a name. A line that carries one fails this test, so an
+/// answer this build cannot read is reported as no answer instead of being handed to
+/// `set_session` as a provider nobody has.
+fn bare_name(line: &str) -> bool {
+    let mut parts = line.split('/');
+    let (Some(provider), Some(model), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let named = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    };
+    named(provider) && named(model)
 }
 
 /// What the error report says: enough to start work without reading anything first.

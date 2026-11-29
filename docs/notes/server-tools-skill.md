@@ -45,11 +45,15 @@ operator's line spells `cmd` as text.
 
 ## What it answers
 
-What the skill printed, then `[exit status N]`, and `ok` is `code == 0` -- the skill's
-answer *is* the call's answer, unparsed. Re-encoding it (into JSON, into rows) would be
-a second copy of a contract every one of these scripts already keeps, and `jq`-ability
-is why they print what they print. The cap is the call layer's one cap: over
-`max_output` the text is spilled to a file and the answer names it.
+What the skill printed, and `ok` is `code == 0` -- the skill's answer *is* the call's
+answer, unparsed. A **successful** call answers with the document the skill printed and
+nothing else: appending `[exit status 0]` would make one JSON document into two, and a
+caller that parses the answer would fail for a reason that has nothing to do with the
+skill. A non-zero code is not an answer, so it carries `[exit status N]` after the text.
+Re-encoding the text (into JSON, into rows) would be a second copy of a contract every
+one of these scripts already keeps, and `jq`-ability is why they print what they print.
+The cap is the call layer's one cap: over `max_output` the text is spilled to a file and
+the answer names it.
 
 A package's return value is rendered by `gongga_skill.py`: `None` prints nothing, a
 string prints as it is, an `int` is an exit code, anything else prints as JSON.
