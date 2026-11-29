@@ -347,12 +347,9 @@ pub fn pane_header_rows(name: &str, note: Option<&str>, width: u16, expanded: bo
     };
     let room = width.saturating_sub(1).max(1);
     if !expanded {
-        // Folded: one row, and the marker says the rest is one click away.
-        let first = wrap_words(&text, room)
-            .into_iter()
-            .next()
-            .unwrap_or_default();
-        return vec![folded_row(&first, width)];
+        // Folded: one row, cut where the column ends. A fold is a line, so no word
+        // boundary may decide what it shows.
+        return vec![folded_row(&text, width)];
     }
     wrap_words(&text, room)
         .into_iter()
@@ -364,15 +361,28 @@ pub fn pane_header_rows(name: &str, note: Option<&str>, width: u16, expanded: bo
         .collect()
 }
 
-/// The one row a folded header draws: its marker, then the line as it fits, then an
-/// ellipsis.
-fn folded_row(row: &str, width: u16) -> String {
+/// The one row a folded header draws: its marker, the title cut where the column ends,
+/// and an ellipsis when it was cut.
+///
+/// # Invariant
+///
+/// A cut, never a wrap: the row holds the marker and as many columns of the title as
+/// the pane has, so two titles break in the same place whatever words they are made
+/// of. Wrapping first ends the row at a space -- one column short, sometimes many, and
+/// silently, because the row then had nothing left to mark as cut.
+fn folded_row(text: &str, width: u16) -> String {
     let keep = (width as usize).saturating_sub(3);
-    let mut kept = row.to_string();
-    while UnicodeWidthStr::width(kept.as_str()) > keep {
-        kept.pop();
+    let mut kept = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let advance = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + advance > keep {
+            break;
+        }
+        kept.push(ch);
+        used += advance;
     }
-    match kept.len() < row.len() {
+    match kept.len() < text.len() {
         true => format!("▸ {kept}…"),
         false => format!("▸ {kept}"),
     }

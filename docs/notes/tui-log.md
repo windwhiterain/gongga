@@ -87,6 +87,12 @@ fixes, because a call's summary is its args and its description, and a descripti
 that ended in `…` was a row the reader could not finish. `block_size` is what caps a
 fold, and `visible` already does that for every block.
 
+The wrap a folded block breaks on is the character that no longer fits, never a space:
+`hanging_indent` counts columns and keeps the row's indent, so what a collapsed entry
+shows depends on its text and the window's width and on nothing else. A word boundary
+is not a place a fold may end a row -- the same rule the folded header follows with a
+cut, and the reason neither of them reads the text the way prose is read.
+
 The text is not the label. `layout` cuts the label to the one row it rides on -- it is
 drawn on a box's top rule and on the first body row -- so a call folds from
 `Head::summary` itself rather than from that cut label; otherwise the cut would be

@@ -398,6 +398,14 @@ A header never takes the column's last row: a title that needs more room than th
 column has is cut by the column's own height, and `pane_slots` keeps one row for the
 events, which are what the window is for.
 
+A folded header is one row and is cut, never wrapped: `folded_row` fills the column
+with the title's characters up to its last column and marks a cut with `…`. Wrapping
+first -- taking the first row of `wrap_words` -- ended the row at the last space that
+fit, so a title showed less than its column could hold, broke in a different place for every title of the same length, and left no `…` behind because the dropped text was
+never part of the row it drew. A fold is a line: the operator reads it as the title, and
+where a word ends is not a fact about the title. Only the opened header wraps, because
+then every row is read as prose.
+
 ## draw_command
 
 One row, under the `active_quota` block and above the prompt, and only when the command
