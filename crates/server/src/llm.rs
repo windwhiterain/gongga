@@ -137,8 +137,16 @@ pub struct MemoryView {
     pub upto_seq: i64,
     pub view_generation: u64,
     pub visible: Vec<[i64; 2]>,
-    /// The checkpoint ids behind the gaps, ascending. Never sent.
-    pub blocks: Vec<i64>,
+    /// The blocks behind the gaps, ascending. Never sent.
+    pub blocks: Vec<MemoryBlock>,
+}
+
+/// One block behind one masked gap: which table owns it.
+#[derive(Clone, Copy, Debug)]
+pub struct MemoryBlock {
+    pub id: i64,
+    /// A tool call's block rather than a checkpoint's.
+    pub call: bool,
 }
 
 impl MemoryView {

@@ -1445,7 +1445,11 @@ impl Agent {
                         &json!({"call_id": call_id, "name": tool, "arguments": arguments,
                                 "turn": turn, "step": step, "started_at": started_at}),
                     );
+                    let call_seq = call_row.as_ref().ok().copied();
                     self.announce_row(name, call_row);
+                    if let Some(seq) = call_seq {
+                        self.attach_call_reasoning(session, id, seq, &tool, &arguments, llm);
+                    }
                     let _ = self
                         .store
                         .start_tool_call(id, &call_id, &tool, &arguments, started_at);
@@ -1784,6 +1788,38 @@ impl Agent {
             out.push(image);
         }
         out
+    }
+
+    /// The thought that produced a call is glued to it, so both mask together.
+    ///
+    /// # Invariant
+    ///
+    /// The handle is the act, not the words: the same tool with the same arguments
+    /// is the same call, and repeating it is what brings the attached reasoning
+    /// back. A block is born from the act itself, never from the agent remembering
+    /// to say so: see `SPEC.md` "Memory Mask" and the model it is drawn from, where
+    /// a mask is declared on the newest tokens.
+    fn attach_call_reasoning(
+        &self,
+        session: &SessionHandle,
+        id: i64,
+        call_seq: i64,
+        tool: &str,
+        arguments: &str,
+        llm: &LlmClient,
+    ) {
+        let tuning = session.tuning();
+        let mode = tuning
+            .live_compact_mode
+            .unwrap_or(self.config.now().agent.live_compact_mode);
+        if !mode.uses_mask() {
+            return;
+        }
+        let limit = self.memory_token_limit(id, llm, &tuning);
+        let key = crate::prefix_cache::digest(&format!("{tool}\u{0}{arguments}"));
+        if let Err(e) = self.store.register_call_memory(id, call_seq, key, limit) {
+            tracing::warn!(session = id, error = %e, "could not attach the reasoning to its call");
+        }
     }
 
     /// Runs the one call the model just asked for, and says what the step does next.

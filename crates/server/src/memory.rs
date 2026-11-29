@@ -132,6 +132,61 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             ON memory_blocks(session_id, unmasked_order)
             WHERE unmasked_order IS NOT NULL;
 
+        -- A tool call and the reasoning that produced it are one memory block:
+        -- masking it hides why the call was made, and the result row after it
+        -- stays visible. `visible_order` shares `memory_state.next_unmasked_order`
+        -- with `memory_blocks`, so one FIFO spans both sources.
+        CREATE TABLE IF NOT EXISTS call_memories (
+            memory_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            call_key      INTEGER NOT NULL,
+            call_seq      INTEGER NOT NULL,
+            start_seq     INTEGER NOT NULL,
+            end_seq       INTEGER NOT NULL,
+            visible_order INTEGER,
+            token_count   INTEGER,
+            updated_at    INTEGER NOT NULL,
+            UNIQUE(session_id, call_seq)
+        );
+        CREATE INDEX IF NOT EXISTS call_memories_by_key
+            ON call_memories(session_id, call_key);
+
+        CREATE TRIGGER IF NOT EXISTS call_memories_count_insert
+        AFTER INSERT ON call_memories
+        WHEN NEW.visible_order IS NOT NULL
+        BEGIN
+            UPDATE memory_state
+               SET unmasked_count = unmasked_count + 1
+             WHERE session_id = NEW.session_id;
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS call_memories_count_delete
+        AFTER DELETE ON call_memories
+        WHEN OLD.visible_order IS NOT NULL
+        BEGIN
+            UPDATE memory_state
+               SET unmasked_count = unmasked_count - 1
+             WHERE session_id = OLD.session_id;
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS call_memories_count_mask
+        AFTER UPDATE OF visible_order ON call_memories
+        WHEN OLD.visible_order IS NOT NULL AND NEW.visible_order IS NULL
+        BEGIN
+            UPDATE memory_state
+               SET unmasked_count = unmasked_count - 1
+             WHERE session_id = OLD.session_id;
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS call_memories_count_unmask
+        AFTER UPDATE OF visible_order ON call_memories
+        WHEN OLD.visible_order IS NULL AND NEW.visible_order IS NOT NULL
+        BEGIN
+            UPDATE memory_state
+               SET unmasked_count = unmasked_count + 1
+             WHERE session_id = OLD.session_id;
+        END;
+
         CREATE TABLE IF NOT EXISTS memory_view_events (
             id            INTEGER PRIMARY KEY,
             session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -216,11 +271,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         )?;
     }
     conn.execute_batch(
-        // Diff mode is gone: its tables are dropped where a home still carries
-        // them, so a removed feature leaves no rows nothing reads.
-        "DROP TABLE IF EXISTS call_memory_rows;
-         DROP TABLE IF EXISTS call_memories;
-         DROP TABLE IF EXISTS file_reads;
+        // The file-range ledger belonged to the removed diff mode; the call blocks
+        // above do not, because they are what a tool call and its reasoning become.
+        "DROP TABLE IF EXISTS file_reads;
          DROP TABLE IF EXISTS file_ranges;",
     )?;
     Ok(())
@@ -441,26 +494,56 @@ fn mask_fifo_head(
 ) -> anyhow::Result<Option<(String, Option<i64>)>> {
     let head = conn
         .query_row(
-            "SELECT checkpoint_id, token_count FROM memory_blocks
-             WHERE session_id = ?1 AND unmasked_order IS NOT NULL
-             ORDER BY unmasked_order ASC LIMIT 1",
+            "SELECT kind, id, tokens FROM (
+               SELECT 'checkpoint' AS kind, checkpoint_id AS id,
+                      token_count AS tokens, unmasked_order AS ordering
+                 FROM memory_blocks
+                WHERE session_id = ?1 AND unmasked_order IS NOT NULL
+               UNION ALL
+               SELECT 'call' AS kind, memory_id AS id,
+                      token_count AS tokens, visible_order AS ordering
+                 FROM call_memories
+                WHERE session_id = ?1 AND visible_order IS NOT NULL
+             ) ORDER BY ordering ASC LIMIT 1",
             params![session_id],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((checkpoint_id, tokens)) = head else {
+    let Some((kind, id, tokens)) = head else {
         return Ok(None);
     };
-    let changed = conn.execute(
-        "UPDATE memory_blocks SET unmasked_order = NULL
-         WHERE session_id = ?1 AND checkpoint_id = ?2 AND unmasked_order IS NOT NULL",
-        params![session_id, checkpoint_id],
-    )?;
+    // # Invariant
+    //
+    // Both queues are ordered in the one space `memory_state.next_unmasked_order`
+    // hands out, so the oldest entry of either table is the head.
+    let changed = if kind == "call" {
+        conn.execute(
+            "UPDATE call_memories SET visible_order = NULL
+             WHERE session_id = ?1 AND memory_id = ?2 AND visible_order IS NOT NULL",
+            params![session_id, id],
+        )?
+    } else {
+        conn.execute(
+            "UPDATE memory_blocks SET unmasked_order = NULL
+             WHERE session_id = ?1 AND checkpoint_id = ?2 AND unmasked_order IS NOT NULL",
+            params![session_id, id],
+        )?
+    };
     if changed != 1 {
         bail!("memory FIFO head changed while enforcing session {session_id}'s limit");
     }
-    record_view_event(conn, session_id, checkpoint_id, MASK, cause, generation)?;
-    Ok(Some((public_id(session_id, checkpoint_id), tokens)))
+    if kind == "call" {
+        // A call block has no checkpoint row, so it has no place in that ledger.
+        return Ok(Some((format!("call:{id}"), tokens)));
+    }
+    record_view_event(conn, session_id, id, MASK, cause, generation)?;
+    Ok(Some((public_id(session_id, id), tokens)))
 }
 
 /// Masks the FIFO head until the configured count holds, at one pinned generation.
@@ -602,6 +685,13 @@ impl crate::store::Store {
             ],
         )?;
         let checkpoint_id = tx.last_insert_rowid();
+        // A checkpoint folds the segment into one block; the finer call blocks
+        // inside it are superseded, so no two blocks share a hidden span.
+        tx.execute(
+            "DELETE FROM call_memories
+             WHERE session_id = ?1 AND start_seq > ?2 AND end_seq <= ?3",
+            params![session_id, segment_after_seq, round.cutoff_seq],
+        )?;
         let next_order = read_state(&tx, session_id)?.next_unmasked_order;
         tx.execute(
             "INSERT INTO memory_blocks
@@ -860,16 +950,52 @@ impl crate::store::Store {
                 row.get::<_, i64>(2)?,
             ))
         })?;
-        let mut hidden = Vec::new();
-        let mut blocks = Vec::new();
+        let mut hidden: Vec<([i64; 2], crate::llm::MemoryBlock)> = Vec::new();
         for row in rows {
             let (checkpoint_id, source_after_seq, cutoff_seq) = row?;
             let start_seq = source_after_seq
                 .checked_add(1)
                 .ok_or_else(|| anyhow!("memory source range overflow"))?;
-            hidden.push([start_seq.max(1), cutoff_seq]);
-            blocks.push(checkpoint_id);
+            hidden.push((
+                [start_seq.max(1), cutoff_seq],
+                crate::llm::MemoryBlock {
+                    id: checkpoint_id,
+                    call: false,
+                },
+            ));
         }
+        // A tool call and the reasoning that produced it: one block, masked from
+        // the first thought through the call itself. The result row after it is
+        // the newest material and stays in view.
+        let mut calls = connection.prepare(
+            "SELECT memory_id, start_seq, end_seq FROM call_memories
+             WHERE session_id = ?1 AND visible_order IS NULL AND end_seq <= ?2
+             ORDER BY start_seq",
+        )?;
+        let call_rows = calls.query_map(params![session_id, upto_seq], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        for row in call_rows {
+            let (memory_id, start_seq, end_seq) = row?;
+            hidden.push((
+                [start_seq.max(1), end_seq],
+                crate::llm::MemoryBlock {
+                    id: memory_id,
+                    call: true,
+                },
+            ));
+        }
+        drop(calls);
+        // One order for both sources: the provider reports one size per gap, and a
+        // gap is the block that owns it, so the list must be the gaps' own order.
+        hidden.sort_by_key(|(span, _)| *span);
+        let blocks: Vec<crate::llm::MemoryBlock> =
+            hidden.iter().map(|(_, block)| *block).collect();
+        let hidden: Vec<[i64; 2]> = hidden.into_iter().map(|(span, _)| span).collect();
         let view = crate::llm::MemoryView {
             upto_seq: tape_end,
             view_generation: nonnegative(generation, "memory view generation")?,
@@ -1071,6 +1197,100 @@ impl crate::store::Store {
         Ok(())
     }
 
+    /// Registers one tool call and the reasoning that produced it as a block.
+    ///
+    /// # Invariant
+    ///
+    /// The block is the span from the first reasoning row of that step through the
+    /// call row itself: masking it hides why the call was made, and the result row
+    /// after it stays visible, which is the material the next step reads. The same
+    /// act again recalls its earlier block to the tail of the queue -- that is the
+    /// agent re-reading, and it needs no behaviour from the model.
+    ///
+    /// The view does not change here: a new block joins the visible set, and only
+    /// the ceiling masks one.
+    pub fn register_call_memory(
+        &self,
+        session_id: i64,
+        call_seq: i64,
+        call_key: u64,
+        max_unmasked_tokens: Option<u64>,
+    ) -> anyhow::Result<LimitEnforced> {
+        let connection = self.picture_conn();
+        let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
+        let tx = connection.transaction()?;
+        ensure_state(&tx, session_id)?;
+        let boundary: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM messages
+             WHERE session_id = ?1 AND kind = 'tool_call' AND seq < ?2",
+            params![session_id, call_seq],
+            |row| row.get(0),
+        )?;
+        let first: Option<i64> = tx.query_row(
+            "SELECT MIN(seq) FROM messages
+             WHERE session_id = ?1 AND kind = 'reasoning' AND seq > ?2 AND seq < ?3
+               AND content IS NOT NULL",
+            params![session_id, boundary, call_seq],
+            |row| row.get(0),
+        )?;
+        let mut order = read_state(&tx, session_id)?.next_unmasked_order;
+        if let Some(start_seq) = first {
+            let chars: i64 = tx.query_row(
+                "SELECT COALESCE(SUM(length(content)), 0) FROM messages
+                 WHERE session_id = ?1 AND seq >= ?2 AND seq <= ?3 AND content IS NOT NULL",
+                params![session_id, start_seq, call_seq],
+                |row| row.get(0),
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO call_memories
+                 (session_id, call_key, call_seq, start_seq, end_seq,
+                  visible_order, token_count, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    session_id,
+                    call_key as i64,
+                    call_seq,
+                    start_seq,
+                    call_seq,
+                    order,
+                    (chars / 4).max(1),
+                    crate::store::now_millis()
+                ],
+            )?;
+            order = order.saturating_add(1);
+            // The same act again: its earlier thought returns at the tail of the queue.
+            let returning: Vec<i64> = {
+                let mut recall = tx.prepare(
+                    "SELECT memory_id FROM call_memories
+                     WHERE session_id = ?1 AND call_key = ?2 AND call_seq != ?3
+                       AND visible_order IS NULL ORDER BY call_seq",
+                )?;
+                let rows = recall.query_map(params![session_id, call_key as i64, call_seq], |row| {
+                    row.get(0)
+                })?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for memory_id in returning {
+                tx.execute(
+                    "UPDATE call_memories SET visible_order = ?2 WHERE memory_id = ?1",
+                    params![memory_id, order],
+                )?;
+                order = order.saturating_add(1);
+            }
+        }
+        tx.execute(
+            "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
+            params![session_id, order],
+        )?;
+        let generation = read_state(&tx, session_id)?.view_generation;
+        tx.commit()?;
+        let enforced = self.enforce_limit(session_id, max_unmasked_tokens, "call")?;
+        Ok(LimitEnforced {
+            auto_masked: enforced.auto_masked,
+            view_generation: nonnegative(generation, "memory view generation")?,
+        })
+    }
+
     /// Persists provider-tokenized block sizes for later recall-budget arithmetic.
     ///
     /// # Invariant
@@ -1082,7 +1302,7 @@ impl crate::store::Store {
     pub fn note_memory_tokens(
         &self,
         session_id: i64,
-        blocks: &[i64],
+        blocks: &[crate::llm::MemoryBlock],
         measurements: &[u64],
         unmasked_tokens: u64,
     ) -> anyhow::Result<()> {
@@ -1101,14 +1321,23 @@ impl crate::store::Store {
             "UPDATE memory_state SET unmasked_tokens = ?2 WHERE session_id = ?1",
             params![session_id, maximum(unmasked_tokens)?],
         )?;
-        for (checkpoint_id, measurement) in blocks.iter().zip(measurements) {
-            let changed = tx.execute(
-                "UPDATE memory_blocks SET token_count = ?3
-                 WHERE session_id = ?1 AND checkpoint_id = ?2",
-                params![session_id, checkpoint_id, maximum(*measurement)?],
-            )?;
+        for (block, measurement) in blocks.iter().zip(measurements) {
+            let tokens = maximum(*measurement)?;
+            let changed = if block.call {
+                tx.execute(
+                    "UPDATE call_memories SET token_count = ?3
+                     WHERE session_id = ?1 AND memory_id = ?2",
+                    params![session_id, block.id, tokens],
+                )?
+            } else {
+                tx.execute(
+                    "UPDATE memory_blocks SET token_count = ?3
+                     WHERE session_id = ?1 AND checkpoint_id = ?2",
+                    params![session_id, block.id, tokens],
+                )?
+            };
             if changed != 1 {
-                bail!("session {session_id} does not own memory block {checkpoint_id}");
+                bail!("session {session_id} does not own memory block {}", block.id);
             }
         }
         tx.commit()?;
