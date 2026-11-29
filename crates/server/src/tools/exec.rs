@@ -91,12 +91,9 @@ impl Cmd for ExecTool {
                     ));
                 }
             };
-            if running.is_some() && args.get("args").is_some_and(|a| !a.is_null()) {
-                return ToolOutcome::err(format!(
-                    "channel {id:?} is already running {bin:?}: `args` shape a program about \
-                     to start, and this call speaks to one that did"
-                ));
-            }
+            // SPEC's `exec`: `args` shape a program about to start, and a name that is
+            // already running is spoken to. A channel is not restarted by repeating the
+            // words that started it -- `del_channel` is how one ends.
             // SPEC's `args` is a list of words: one element is one word.
             let words = match args.get("args") {
                 None | Some(Value::Null) => Vec::new(),
