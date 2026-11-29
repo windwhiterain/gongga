@@ -3835,17 +3835,14 @@ fn parse_cmds(value: &serde_json::Value) -> Result<crate::subscriptions::Action,
     Ok(crate::subscriptions::Action { cmds })
 }
 
-/// One entry of `cmds`: a command's name, or the whole call as an object.
 /// A job's commands, with the session they belong to named where a command leaves it out.
 ///
 /// # Invariant
 ///
-/// SPEC's Sticky rule, run once by the server because a job has no client to run it: an
-/// argument the catalog declares with the sticky kind `session`, which the call does not
-/// state, is filled with the session the job belongs to. Filled here, at registration and
-/// never at a fire, so the row is the whole record of what will run and a later catalog
-/// edit cannot change a job that is already armed. A name this catalog does not know is
-/// left as written: the fire's own refusal is where a command that cannot run says so.
+/// SPEC's Sticky rule, run once at registration because a job has no client to run it:
+/// an argument the catalog declares sticky `session`, which the call leaves out, is
+/// filled with the job's own session. A name this catalog does not know is left as
+/// written -- the fire's own refusal is where a command that cannot run says so.
 fn named_for(
     session: &str,
     mut action: crate::subscriptions::Action,
