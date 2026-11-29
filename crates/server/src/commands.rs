@@ -67,6 +67,8 @@ pub struct Dispatch {
     pub bus: EventBus,
     /// What sessions asked to be told about, and the matcher that tells them.
     pub subscriptions: Arc<crate::subscriptions::Subscriptions>,
+    /// The jobs scheduled to run commands at a wall-clock instant.
+    pub schedules: Arc<crate::schedule::Schedules>,
     /// Commands registered by scripts, and the way to run one.
     pub scripts: Arc<crate::script::Scripts>,
     /// Commands the content declares: a skill's function, published under its own name.
@@ -915,6 +917,85 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "set_schedule".into(),
+            description: "State a job that runs commands at a wall-clock instant, and again \
+                      every `days`. The id is the job: calling this again with the same id \
+                      states that job again rather than adding a second one. The job \
+                      outlives this call, a restart and a `cancel`, until `del_schedule` \
+                      stops it. SPEC's `## Server Cmd`."
+                .into(),
+            args: vec![
+                pos(
+                    "id",
+                    "The job's own name: a path, so `/wake/1` and `wake/1/` are one job. It \
+                     is the id `ls_schedule` lists and `del_schedule` stops by.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "time",
+                    "Milliseconds from this call until the first fire. The job stores the \
+                     instant it names, so a restart waits only what is left of it.",
+                    true,
+                    Some("ms"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "days",
+                    "The period in whole days. `0` fires once and the job is done.",
+                    true,
+                    Some("days"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "cmds",
+                    "What a fire runs, in order: one command, or a list of them, each a \
+                     command's name or the whole call as an object. The commands run in the \
+                     caller's session, and an argument of sticky kind `session` one leaves \
+                     out is stated as that session; the first refusal stops the rest -- the \
+                     same rule `subscribe` gives its own list.",
+                    true,
+                    Some("cmds"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "ls_schedule".into(),
+            description: "List the scheduled jobs whose own id is below a path: each \
+                      job's id, its session, when it next fires, its period, and the \
+                      commands it runs."
+                .into(),
+            args: vec![pos(
+                "path",
+                "The jobs whose id starts this way -- what is *below* the path, so `/wake` \
+                 names `/wake/1`. Omitted is every job.",
+                false,
+                Some("path"),
+                CompletionSource::None,
+            )],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "del_schedule".into(),
+            description: "Stop the one scheduled job *at* an id: no job below it goes with \
+                      it, and a fire already running is not undone, only a later one."
+                .into(),
+            args: vec![pos(
+                "id",
+                "The job's id, as `set_schedule` and `ls_schedule` report it.",
+                true,
+                Some("path"),
+                CompletionSource::None,
+            )],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "trigger_event".into(),
             description: "Publish one event under a chosen name, so the subscriptions whose \
                       pattern matches it fire. The row lands in the event log like any 
@@ -1525,6 +1606,7 @@ fn type_of(name: &str) -> &'static str {
         | "block_size"
         | "box_edge"
         | "time"
+        | "days"
         | "live_compact_interval_tokens" => "int",
         "cmd" => "Cmd",
         "ids" => "list[str]",
@@ -1734,6 +1816,10 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "subscribe" => subscribe(d, args, origin.session()).await,
         "del_subscription" => del_subscription(d, args, origin.session()).await,
         "ls_subscription" => ls_subscription(d, args, origin.session()).await,
+        // SPEC's `set_schedule`: commands that run at a wall-clock instant.
+        "set_schedule" => set_schedule(d, args, origin).await,
+        "ls_schedule" => ls_schedule(d, args).await,
+        "del_schedule" => del_schedule(d, args).await,
         "trigger_event" => trigger_event(d, args).await,
         // SPEC's Goal: the standing instruction a session keeps answering.
         "set_goal" => set_goal(d, args, origin).await,
@@ -2209,7 +2295,7 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
     let args = &owned;
     let name = path_of(args.word("id").unwrap_or_default());
     // Whether the name is a name at all: the list draws one row per prefix.
-    if let Some(refusal) = crate::session::checked_name(&name) {
+    if let Some(refusal) = checked_path("session name", &name) {
         return Outcome::err(refusal);
     }
     // SPEC's `Workspace.worktree`, spelled `none` for a session that makes none.
@@ -2920,6 +3006,26 @@ fn parse_seq_slice(raw: &str, last_seq: i64) -> Result<SeqWindow, String> {
 /// This is the same reading `exec` gives its `id`.
 fn path_of(raw: &str) -> String {
     raw.trim().trim_matches('/').to_string()
+}
+
+/// Why `name` may not be a `what`'s, or `None` when it may.
+///
+/// # Invariant
+///
+/// A name is `/`-separated segments with none of them empty, because the client draws one
+/// row per prefix: `a//b` and `a/` have no row to be drawn on. One rule for every
+/// path-keyed noun this catalog names -- a session, a schedule id -- so two of them cannot
+/// disagree about which spellings are one name. See `docs/notes/server-session.md`.
+pub fn checked_path(what: &str, name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some(format!("a {what} must not be empty"));
+    }
+    name.split('/').any(str::is_empty).then(|| {
+        format!(
+            "`{name}` has an empty segment: a {what} is `/`-separated segments \
+             (`a/b/c`), with none of them empty"
+        )
+    })
 }
 
 /// Whether `name` is `path` itself or below it.
@@ -3730,6 +3836,34 @@ fn parse_cmds(value: &serde_json::Value) -> Result<crate::subscriptions::Action,
 }
 
 /// One entry of `cmds`: a command's name, or the whole call as an object.
+/// A job's commands, with the session they belong to named where a command leaves it out.
+///
+/// # Invariant
+///
+/// SPEC's Sticky rule, run once by the server because a job has no client to run it: an
+/// argument the catalog declares with the sticky kind `session`, which the call does not
+/// state, is filled with the session the job belongs to. Filled here, at registration and
+/// never at a fire, so the row is the whole record of what will run and a later catalog
+/// edit cannot change a job that is already armed. A name this catalog does not know is
+/// left as written: the fire's own refusal is where a command that cannot run says so.
+fn named_for(
+    session: &str,
+    mut action: crate::subscriptions::Action,
+    catalog: &[CommandSpec],
+) -> crate::subscriptions::Action {
+    for cmd in &mut action.cmds {
+        let Some(spec) = catalog.iter().find(|spec| spec.name == cmd.name) else {
+            continue;
+        };
+        for arg in &spec.args {
+            if arg.kind.as_deref() == Some("session") && !cmd.args.contains_key(&arg.name) {
+                cmd.args.insert(arg.name.clone(), json!(session));
+            }
+        }
+    }
+    action
+}
+
 fn parse_one_cmd(value: &serde_json::Value) -> Result<crate::subscriptions::Command, String> {
     if let Some(text) = value.as_str() {
         let text = text.trim();
@@ -3828,6 +3962,178 @@ async fn del_subscription(d: &Dispatch, args: &Args, caller: Option<&str>) -> Ou
     Outcome::ok(format!(
         "dropped {dropped} subscription(s) under {path:?}: {}",
         doomed.join(", ")
+    ))
+}
+
+/// `set_schedule`: states a job that runs commands at an instant, and again every `days`.
+///
+/// # Invariant
+///
+/// The id is the job: a second call with the same id states the same job again -- new
+/// `time`, `days` and `cmds` -- and never adds a second row, which is what `set_` means
+/// across this catalog. The row is written before the wait is armed, so a stop between
+/// the two loses no job. The commands run in the caller's session, because a command
+/// runs as somebody and the caller is who asked.
+async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
+    let name = match caller_session("set_schedule", args, origin.session()) {
+        Ok(name) => name,
+        Err(refusal) => return refusal,
+    };
+    let id = path_of(args.word("id").unwrap_or_default());
+    if let Some(refusal) = checked_path("schedule id", &id) {
+        return Outcome::err(refusal);
+    }
+    let time = match count_of(args, "time") {
+        Ok(Some(time)) => time,
+        Ok(None) => {
+            return Outcome::err(
+                "set_schedule needs `time`: how many milliseconds from now the first fire is",
+            );
+        }
+        Err(e) => return Outcome::err(format!("--time: {e}")),
+    };
+    if time < 0 {
+        return Outcome::err(format!(
+            "`time` counts forward from this call, and {time} milliseconds is before it"
+        ));
+    }
+    let days = match count_of(args, "days") {
+        Ok(Some(days)) => days,
+        Ok(None) => return Outcome::err("set_schedule needs `days`: 0 fires once, 1 fires daily"),
+        Err(e) => return Outcome::err(format!("--days: {e}")),
+    };
+    if days < 0 {
+        return Outcome::err(format!(
+            "`days` is a period, and {days} is not one: 0 fires once"
+        ));
+    }
+    let action = match args.value("cmds") {
+        Some(raw) => match parse_cmds(raw) {
+            Ok(action) => action,
+            Err(why) => return Outcome::err(why),
+        },
+        None => {
+            return Outcome::err(format!(
+                "set_schedule runs commands: `set_schedule <id> <time> <days> <cmds>` in {name}"
+            ));
+        }
+    };
+    let action = named_for(&name, action, &d.catalog().await);
+    let row = match d.store.get_session(&name) {
+        Ok(Some(row)) => row,
+        Ok(None) => return Outcome::err(format!("no session named {name} to run the job in")),
+        Err(e) => return Outcome::err(e.to_string()),
+    };
+    // Whether this states a job or states it again: the answer and the log both say which.
+    let restated = match d.store.schedule(&id) {
+        Ok(job) => job.is_some(),
+        Err(e) => return Outcome::err(format!("could not read schedule {id:?}: {e}")),
+    };
+    let fire_at = crate::store::now_millis().saturating_add(time);
+    let job = match d.schedules.set(&name, &id, fire_at, days, &action) {
+        Ok(job) => job,
+        Err(e) => return Outcome::err(e),
+    };
+    d.agent.log_event(
+        Some(row.id),
+        "schedule_set",
+        &json!({
+            "id": job.id,
+            "session": job.session,
+            "fire_at": job.fire_at,
+            "days": job.days,
+            "restated": restated,
+        }),
+    );
+    let what = job
+        .names()
+        .iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(" then ");
+    let when = crate::clock::at(job.fire_at.max(0) as u64 / 1000);
+    let repeat = if days == 0 {
+        "once".to_string()
+    } else {
+        format!("every {days} day(s)")
+    };
+    Outcome::ok_with(
+        format!(
+            "schedule {:?} {}: a fire runs {what} in {}, first at {when}, {repeat}",
+            job.id,
+            if restated { "restated" } else { "set" },
+            job.session
+        ),
+        job.to_json(),
+    )
+}
+
+/// `ls_schedule`: the jobs whose own id sits under a path -- a prefix listing.
+///
+/// # Invariant
+///
+/// The prefix is the job's **id**, never the session that owns it: the id is the job's own
+/// name, so `/wake` names `/wake/1` and `/wake/2` whatever session each runs in. The row
+/// states its session, which is who a fire runs in and is not the same question.
+async fn ls_schedule(d: &Dispatch, args: &Args) -> Outcome {
+    let prefix = path_of(args.word("path").unwrap_or_default());
+    let rows = match d.store.schedules() {
+        Ok(rows) => rows,
+        Err(e) => return Outcome::err(format!("could not read the schedules: {e}")),
+    };
+    let listed: Vec<serde_json::Value> = rows
+        .into_iter()
+        .filter(|job| under(&job.id, &prefix))
+        .map(|job| job.to_json())
+        .collect();
+    if listed.is_empty() {
+        return Outcome::ok(if prefix.is_empty() {
+            "no schedule is set".to_string()
+        } else {
+            format!("no schedule below {prefix:?}")
+        });
+    }
+    Outcome::ok(serde_json::Value::Array(listed).to_string())
+}
+
+/// `del_schedule`: stops the one job **at** an id, and the fires it already ran stay.
+///
+/// # Invariant
+///
+/// The path names one job exactly and never a subtree: unlike `ls_schedule`, which asks
+/// what is *below* a path, this asks what *is* that path. A job whose id only starts the
+/// same way -- `/wake/1` when the call says `/wake` -- is a different job and stays.
+async fn del_schedule(d: &Dispatch, args: &Args) -> Outcome {
+    let id = path_of(args.word("id").unwrap_or_default());
+    if let Some(refusal) = checked_path("schedule id", &id) {
+        return Outcome::err(refusal);
+    }
+    let job = match d.store.schedule(&id) {
+        Ok(Some(job)) => job,
+        Ok(None) => return Outcome::ok(format!("no schedule {id:?}")),
+        Err(e) => return Outcome::err(format!("could not read schedule {id:?}: {e}")),
+    };
+    match d.store.delete_schedule(&id) {
+        Ok(true) => {}
+        Ok(false) => return Outcome::ok(format!("no schedule {id:?}")),
+        Err(e) => return Outcome::err(format!("could not drop schedule {id:?}: {e}")),
+    }
+    let session_id = d
+        .store
+        .get_session(&job.session)
+        .ok()
+        .flatten()
+        .map(|r| r.id);
+    d.agent.log_event(
+        session_id,
+        "schedule_deleted",
+        &json!({"id": job.id, "session": job.session}),
+    );
+    Outcome::ok(format!(
+        "dropped schedule {:?} of {}: {}",
+        job.id,
+        job.session,
+        job.names().join(", ")
     ))
 }
 

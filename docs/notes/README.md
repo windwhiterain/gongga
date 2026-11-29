@@ -33,7 +33,7 @@ you are about to touch.
 | run the browser window | [`webui-main.md`](webui-main.md), [`webui-window.md`](webui-window.md), [`webui-server.md`](webui-server.md) |
 | change the page the browser draws | [`webui-web.md`](webui-web.md), `crates/client/src/render_wire.rs` |
 | change what crosses the language boundary | [`client-render-wire.md`](client-render-wire.md), [`client-pipe.md`](client-pipe.md), `DESIGN.md` §1 "形态 2" |
-| add or change a command a session drives itself with | [`server-commands.md`](server-commands.md), [`server-goal.md`](server-goal.md) |
+| add or change a command a session drives itself with | [`server-commands.md`](server-commands.md), [`server-goal.md`](server-goal.md), [`server-schedule.md`](server-schedule.md) |
 | change what the window remembers (`client.toml`) | [`tui-state.md`](tui-state.md), [`tui-command.md`](tui-command.md) |
 
 ## Naming debt (2026-11-07)
@@ -141,6 +141,7 @@ The Python files are the content repository's `python/` tree, installed under
 | [`server-ship.md`](server-ship.md) | `crates/server/src/ship.rs` |
 | [`server-store.md`](server-store.md) | `crates/server/src/store.rs` |
 | [`server-subscriptions.md`](server-subscriptions.md) | `crates/server/src/subscriptions.rs` |
+| [`server-schedule.md`](server-schedule.md) | SPEC's `set_schedule`: `crates/server/src/schedule.rs`, the `schedules` table, and the waits a start re-arms |
 | [`server-supervise.md`](server-supervise.md) | `crates/server/src/supervise.rs` |
 | [`server-tools-mod.md`](server-tools-mod.md) | `crates/server/src/tools/mod.rs` |
 | [`server-base64.md`](server-base64.md) | `crates/relay/src/base64.rs` (the server's copy went with it) |

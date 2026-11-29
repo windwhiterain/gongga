@@ -39,6 +39,7 @@ pub use ::relay::relay;
 pub mod remote;
 pub mod remotes;
 mod retired_python;
+mod schedule;
 mod script;
 mod session;
 mod session_config;
@@ -489,12 +490,16 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let subscriptions = crate::subscriptions::Subscriptions::load(store.clone(), bus.clone());
     clock.step("subscriptions");
 
+    // The jobs a previous run left; their waits start once the layer below exists.
+    let schedules = crate::schedule::Schedules::new(agent.clone());
+
     let dispatch = Arc::new(Dispatch {
         agent,
         sessions: sessions.clone(),
         store: store.clone(),
         bus: bus.clone(),
         subscriptions: subscriptions.clone(),
+        schedules: schedules.clone(),
         scripts: scripts.clone(),
         declared,
         providers: providers::Handle,
@@ -602,6 +607,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     }
     if !crate::commands::install_layer(std::sync::Arc::new(Layer(Arc::downgrade(&dispatch)))) {
         tracing::warn!("a command layer was already installed; a tool runs the first one");
+    }
+
+    // SPEC's `set_schedule`: an overdue job fires at once, so this waits for the layer.
+    let armed_schedules = schedules.arm_all();
+    if armed_schedules > 0 {
+        tracing::info!(armed_schedules, "schedules re-armed from the previous run");
     }
 
     let detached_watch = detached.watch(dispatch.shutdown.clone());

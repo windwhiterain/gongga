@@ -184,7 +184,7 @@ impl Subscriptions {
     ) {
         let referent = referent(&event);
         let names: Vec<&str> = action.cmds.iter().map(|cmd| cmd.name.as_str()).collect();
-        let (ok, said, ran) = self.run_cmds(&row.session, &action, &referent).await;
+        let (ok, said, ran) = action.run_in(&row.session, &referent).await;
         let payload = json!({
             "subscription": row.name,
             "session": row.session,
@@ -195,60 +195,6 @@ impl Subscriptions {
             "output": said,
         });
         self.log(&row, &payload);
-    }
-
-    /// Runs an action's commands in order, and answers how far it got.
-    ///
-    /// # Invariant
-    ///
-    /// `ran` counts the commands that finished, so `ran < cmds.len()` says the one at
-    /// index `ran` stopped the sequence -- by a refusal, or by naming a field the
-    /// matched event does not have. What that command said is the output.
-    async fn run_cmds(
-        &self,
-        session: &str,
-        action: &Action,
-        referent: &serde_json::Value,
-    ) -> (bool, String, usize) {
-        let mut said = String::new();
-        for (ran, cmd) in action.cmds.iter().enumerate() {
-            let args = match expand_args(&cmd.args, referent) {
-                Ok(args) => args,
-                Err(why) => return (false, why, ran),
-            };
-            match self
-                .run_cmd(
-                    session,
-                    protocol::Cmd {
-                        name: cmd.name.clone(),
-                        args,
-                        skill: cmd.skill.clone(),
-                    },
-                )
-                .await
-            {
-                Ok(outcome) if outcome.ok => said = outcome.message,
-                Ok(outcome) => return (false, outcome.message, ran),
-                Err(why) => return (false, why, ran),
-            }
-        }
-        (true, said, action.cmds.len())
-    }
-
-    /// Runs one subscription's command in the session that armed it.
-    ///
-    /// # Invariant
-    ///
-    /// The command layer is the whole door: a name the catalog does not know is
-    /// refused there, so a subscription cannot reach past what its session can call.
-    async fn run_cmd(
-        &self,
-        session: &str,
-        cmd: protocol::Cmd,
-    ) -> Result<crate::commands::Outcome, String> {
-        let layer = crate::commands::layer()
-            .ok_or_else(|| "this process has no command layer to run a match in".to_string())?;
-        Ok(layer.run(session, cmd, None).await)
     }
 
     /// Writes one outcome row and announces it, in that order.
@@ -302,7 +248,18 @@ impl Action {
     /// list, and a bare array is the list too. A command with no name is dropped -- it
     /// would fire and do nothing, which is the one failure a registry cannot notice.
     fn of(row: &SubscriptionRow) -> Option<Action> {
-        let stored = row.action.as_deref()?.trim();
+        Action::from_stored(row.action.as_deref())
+    }
+
+    /// The same reading, from the one column a stored action lives in.
+    ///
+    /// # Invariant
+    ///
+    /// One reader for every row that carries commands: a subscription's `action` and a
+    /// schedule's `cmds` are the same text, so a shape an older home wrote reads the
+    /// same way wherever it is found.
+    pub fn from_stored(stored: Option<&str>) -> Option<Action> {
+        let stored = stored?.trim();
         if stored.is_empty() {
             return None;
         }
@@ -315,6 +272,46 @@ impl Action {
             .filter(|cmd| !cmd.name.trim().is_empty())
             .collect();
         (!cmds.is_empty()).then_some(Action { cmds })
+    }
+
+    /// Runs the commands in order in `session`, and answers how far it got.
+    ///
+    /// # Invariant
+    ///
+    /// A sequence, not a batch, and one door for every caller: the command layer is what
+    /// a subscription's match and a schedule's fire run through, so neither can reach past
+    /// what the session itself can call. `ran` counts the commands that finished, so
+    /// `ran < cmds.len()` says the one at index `ran` stopped the rest -- by a refusal, or
+    /// by naming a field the referent does not have.
+    pub async fn run_in(
+        &self,
+        session: &str,
+        referent: &serde_json::Value,
+    ) -> (bool, String, usize) {
+        let Some(layer) = crate::commands::layer() else {
+            return (
+                false,
+                "this process has no command layer to run these commands in".to_string(),
+                0,
+            );
+        };
+        let mut said = String::new();
+        for (ran, cmd) in self.cmds.iter().enumerate() {
+            let args = match expand_args(&cmd.args, referent) {
+                Ok(args) => args,
+                Err(why) => return (false, why, ran),
+            };
+            let call = protocol::Cmd {
+                name: cmd.name.clone(),
+                args,
+                skill: cmd.skill.clone(),
+            };
+            match layer.run(session, call, None).await {
+                outcome if outcome.ok => said = outcome.message,
+                outcome => return (false, outcome.message, ran),
+            }
+        }
+        (true, said, self.cmds.len())
     }
 }
 
