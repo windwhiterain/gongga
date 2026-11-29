@@ -94,6 +94,59 @@ let limit = halved_limit(current, visible.unwrap_or(0));   // memory.rs:1004
 当前普通尾巴」以及「视图已经在尾巴上时的拒绝应当以失败结束这一回合」——这里两条都没做到：它
 既不认尾巴，也不认"再折也没用"，只是把同一份请求重发十几遍。
 
+
+## 尾部未命中的原因：是 token，不是 mask（2026-11-29 定位）
+
+在 rig 的 `_select_prefill_admission` 里临时记一行（`KVMASK_MISS_DEBUG`，跑完已撤）：match 停在
+`prefix_len` 时，把**树里那一格的键**、**本次请求那一格的 token**、以及本次会派生出的键并排打出来。
+
+```
+at=7818  tape=10312 req_token=130064 tree_key=130063  tree_masked=False derived_masked=False
+at=10366 tape=10499 req_token=130064 tree_key=130063  tree_masked=False derived_masked=False
+at=14187 tape=14247 req_token=25765  tree_key=4945    tree_masked=False derived_masked=False
+at=14533 tape=16866 req_token=130064 tree_key=130063  tree_masked=False derived_masked=False
+at=17658 tape=17793 req_token=130064 tree_key=130063  tree_masked=False derived_masked=False
+at=2235  tape=2768  req_token=53     tree_key=330     tree_masked=False derived_masked=False
+```
+
+用 rig 自己的分词器把那些 id 解出来：
+
+```
+130063 '
+
+'      130064 '
+
+
+'
+4945   '{"'        25765  "{'"
+330    'ct'         53     '@'
+```
+
+**每一次停下都是"两边的 token 不同"，没有一次是"同一个 token、mask 位不同"**（`tree_masked` 与
+`derived_masked` 全 False）。所以：
+
+- **不是 mask 的问题**：视图、键的 append-only 都成立。
+- 停下的位置是上一条 tape 的**末尾**：那条 tape 以 `
+
+` 结束，新请求把工具结果接上去之后，
+  分词器把这几个换行并成了 `
+
+
+` —— 上一条 tape 的最后一个 token 因此换了 id，match 就停在
+  那里。这是"解成文本再重新分词"在边界上的固有差异，代价是 1 个 token。
+- 另有一处停在更早的 14187/14247（`{"` 对 `{'`），是同一类：那个位置上请求里的字节和缓存里的
+  不一样（同一段内容两种引号写法）。
+
+也就是说：**尾部未命中 = 请求文本在该位置与缓存时的文本不同**，不是缓存键被改写。要彻底消掉，
+得让 wire 带上"上一条 tape 的 token 边界"（或者让 rig 接受一个显式的结尾 token），那是协议层的
+改动，不在这一轮。
+
+## 顺带：`at=2235` 那次是会话命名空间撞车
+
+`at=2235` 正好是 head 的末尾，树上那格是 `ct`、请求是 `@`（第一条用户消息的开头 `@file(...)`）。
+这是两个 home 的第一号会话共用 `extra_key = gongga-1` 造成的（交接里第 4 条记过），不是本次
+请求自己的问题。
+
 ## 这一轮没做的
 
 - 没有动「驱逐之后要��要保住尾巴的缓存」这个设计问题（要改就得让 mask 边界不动，或让 rig 接受
