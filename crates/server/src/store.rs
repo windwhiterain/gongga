@@ -411,6 +411,24 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 );
 CREATE INDEX IF NOT EXISTS subscriptions_by_session ON subscriptions(session);
 
+-- SPEC's `set_schedule`: commands at an instant, again every `days`, in the
+-- session that stated them. `id` is the job's own name -- a path, and the primary key,
+-- so a second `set_schedule` with one id is an update of that row. `generation` counts
+-- the statements of a job, and a wait fires only if the row still says the number it was
+-- armed for. `fire_at` is an epoch instant, not a delay, so a restart re-arms what is
+-- left of the wait. See `docs/notes/server-schedule.md`.
+CREATE TABLE IF NOT EXISTS schedules (
+    id         TEXT PRIMARY KEY,
+    session    TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    fire_at    INTEGER NOT NULL,
+    days       INTEGER NOT NULL,
+    cmds       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS schedules_by_session ON schedules(session);
+
 -- The pictures a message named, copied into this home: the row names the copy by
 -- id, and the bytes live beside the database. See `docs/notes/server-pictures.md`.
 CREATE TABLE IF NOT EXISTS channels (
@@ -1481,7 +1499,7 @@ impl Store {
         // A draft left behind is settled at the next start into a row of a dead session.
         tx.execute("DELETE FROM drafts WHERE session_id = ?1", params![id])?;
         // The work it was owed, the jobs it started, and the answers it never read.
-        for table in ["pending_tasks", "detached_jobs"] {
+        for table in ["pending_tasks", "detached_jobs", "schedules"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE session = ?1"),
                 params![name],
@@ -4348,6 +4366,106 @@ impl Store {
         )?)
     }
 
+    // -- schedules ---------------------------------------------------------
+
+    /// States one job: writes it, or states the job that id already names again.
+    ///
+    /// # Invariant
+    ///
+    /// The id is the job, so this is an upsert and never a second row. `generation` is
+    /// bumped by every statement, which is what tells a wait already sleeping for this id
+    /// that the row it was armed for is gone; `created_at` stays the first statement's.
+    /// The commands are the one column `cmds` holds, so the row is the whole of what a
+    /// fire needs.
+    pub fn set_schedule(
+        &self,
+        session: &str,
+        id: &str,
+        fire_at: i64,
+        days: i64,
+        action: &crate::subscriptions::Action,
+    ) -> anyhow::Result<crate::schedule::ScheduleRow> {
+        let cmds = serde_json::to_string(action)?;
+        let now = now_millis();
+        self.lock().execute(
+            "INSERT INTO schedules (id, session, generation, fire_at, days, cmds, \
+             created_at, updated_at)
+             VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT (id) DO UPDATE SET session = ?2, generation = generation + 1, \
+             fire_at = ?3, days = ?4, cmds = ?5, updated_at = ?6",
+            params![id, session, fire_at, days, cmds, now],
+        )?;
+        self.schedule(id)?
+            .ok_or_else(|| anyhow::anyhow!("schedule {id:?} was written and is not there"))
+    }
+
+    /// Every job this home holds, the next one due first.
+    pub fn schedules(&self) -> anyhow::Result<Vec<crate::schedule::ScheduleRow>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, session, generation, fire_at, days, cmds, created_at, updated_at
+               FROM schedules ORDER BY fire_at, id",
+        )?;
+        let rows = stmt
+            .query_map([], schedule_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// One job, when it is still there.
+    pub fn schedule(&self, id: &str) -> anyhow::Result<Option<crate::schedule::ScheduleRow>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, session, generation, fire_at, days, cmds, created_at, updated_at
+               FROM schedules WHERE id = ?1",
+        )?;
+        Ok(stmt.query_row(params![id], schedule_row).optional()?)
+    }
+
+    /// Moves one job's next fire, when the row still says `generation`; answers whether
+    /// it did.
+    ///
+    /// # Invariant
+    ///
+    /// The generation is part of the write, not a read before it: a `set_schedule` or a
+    /// `del_schedule` that landed while the previous fire ran moves the row on, and this
+    /// then changes nothing rather than overwriting the statement that followed it.
+    pub fn set_schedule_fire_at(
+        &self,
+        id: &str,
+        generation: i64,
+        fire_at: i64,
+    ) -> anyhow::Result<bool> {
+        let changed = self.lock().execute(
+            "UPDATE schedules SET fire_at = ?3, updated_at = ?4
+              WHERE id = ?1 AND generation = ?2",
+            params![id, generation, fire_at, now_millis()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Retires a one-shot, when the row is still the statement that fired.
+    ///
+    /// # Invariant
+    ///
+    /// A one-shot's delete is a fire's write like any other, so it names the generation it
+    /// fired for: a job stated again during that fire is a new job and must not go.
+    pub fn retire_schedule(&self, id: &str, generation: i64) -> anyhow::Result<bool> {
+        let gone = self.lock().execute(
+            "DELETE FROM schedules WHERE id = ?1 AND generation = ?2",
+            params![id, generation],
+        )?;
+        Ok(gone > 0)
+    }
+
+    /// Drops one job; answers whether there was one to drop.
+    pub fn delete_schedule(&self, id: &str) -> anyhow::Result<bool> {
+        let gone = self
+            .lock()
+            .execute("DELETE FROM schedules WHERE id = ?1", params![id])?;
+        Ok(gone > 0)
+    }
+
     // -- goals -------------------------------------------------------------
 
     /// Writes one session's goal, replacing the one it already holds.
@@ -4435,6 +4553,20 @@ fn goal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::goal::Goal> {
         prompt: row.get(1)?,
         state: crate::goal::State::of(row.get::<_, Option<String>>(2)?.as_deref()),
         updated_at: row.get(3)?,
+    })
+}
+
+/// One scheduled job, as the database keeps it.
+fn schedule_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::schedule::ScheduleRow> {
+    Ok(crate::schedule::ScheduleRow {
+        id: row.get(0)?,
+        session: row.get(1)?,
+        generation: row.get(2)?,
+        fire_at: row.get(3)?,
+        days: row.get(4)?,
+        cmds: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
     })
 }
 

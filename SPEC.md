@@ -181,6 +181,25 @@ fn subscribe(id: option[Subscription] = none, pattern: Pattern, cmds: list[Cmd],
   # payload sits at that level, and every event has `name` and `session`.
 fn del_subscription(path: path, session: Session = caller())
 fn ls_subsscription(path: path, session: Session = caller())
+Schedule := path
+fn set_schedule(id: path, time: time, days: int, cmds: list[Cmd]) -> Schedule
+  # `id` is the job's own name: a second call with it states that job again -- a new
+  # `time`, `days` and `cmds` -- and never adds a second one.
+  # `time` is milliseconds from this call until the first fire; the row stores the instant
+  # it names, so a restart waits what is left of it and a fire missed while the server was
+  # down is owed one fire, not one per period.
+  # `days` is the period in whole days; `days = 0` fires once and the job is done.
+  # A fire runs `cmds` in the caller's session, in order, stopping at the first refusal --
+  # the same rule `subscribe` gives its own list. The job belongs to the caller, so an
+  # argument of sticky kind `session` a command leaves out is stated once, here, as the
+  # caller's session. No budget: a job ends only when `del_schedule` stops it, and its
+  # session's delete takes it along.
+fn ls_schedule(path: path)
+  # every job whose own id is *below* `path` -- a prefix listing, so `/wake` names
+  # `/wake/1`. Each row states the session a fire runs in, which is not the job's name.
+fn del_schedule(path: path)
+  # stops the one job *at* this id, and the fires it already ran stay: a job whose id
+  # merely starts the same way is another job and goes untouched.
 cancel(keep_alive: bool = false):
   # queue following notices.
   # for running sessions that are not waiting, set canceled flag to them, restart will auto continue session with cancel flag.
