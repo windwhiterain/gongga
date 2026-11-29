@@ -993,8 +993,7 @@ impl crate::store::Store {
         // One order for both sources: the provider reports one size per gap, and a
         // gap is the block that owns it, so the list must be the gaps' own order.
         hidden.sort_by_key(|(span, _)| *span);
-        let blocks: Vec<crate::llm::MemoryBlock> =
-            hidden.iter().map(|(_, block)| *block).collect();
+        let blocks: Vec<crate::llm::MemoryBlock> = hidden.iter().map(|(_, block)| *block).collect();
         let hidden: Vec<[i64; 2]> = hidden.into_iter().map(|(span, _)| span).collect();
         let view = crate::llm::MemoryView {
             upto_seq: tape_end,
@@ -1228,63 +1227,64 @@ impl crate::store::Store {
             let tx = connection.transaction()?;
             ensure_state(&tx, session_id)?;
             let boundary: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM messages
+                "SELECT COALESCE(MAX(seq), 0) FROM messages
              WHERE session_id = ?1 AND kind = 'tool_call' AND seq < ?2",
-            params![session_id, call_seq],
-            |row| row.get(0),
-        )?;
-        let first: Option<i64> = tx.query_row(
-            "SELECT MIN(seq) FROM messages
-             WHERE session_id = ?1 AND kind = 'reasoning' AND seq > ?2 AND seq < ?3
-               AND content IS NOT NULL",
-            params![session_id, boundary, call_seq],
-            |row| row.get(0),
-        )?;
-        let mut order = read_state(&tx, session_id)?.next_unmasked_order;
-        if let Some(start_seq) = first {
-            let chars: i64 = tx.query_row(
-                "SELECT COALESCE(SUM(length(content)), 0) FROM messages
-                 WHERE session_id = ?1 AND seq >= ?2 AND seq <= ?3 AND content IS NOT NULL",
-                params![session_id, start_seq, call_seq],
+                params![session_id, call_seq],
                 |row| row.get(0),
             )?;
-            tx.execute(
-                "INSERT OR IGNORE INTO call_memories
+            let first: Option<i64> = tx.query_row(
+                "SELECT MIN(seq) FROM messages
+             WHERE session_id = ?1 AND kind = 'reasoning' AND seq > ?2 AND seq < ?3
+               AND content IS NOT NULL",
+                params![session_id, boundary, call_seq],
+                |row| row.get(0),
+            )?;
+            let mut order = read_state(&tx, session_id)?.next_unmasked_order;
+            if let Some(start_seq) = first {
+                let chars: i64 = tx.query_row(
+                    "SELECT COALESCE(SUM(length(content)), 0) FROM messages
+                 WHERE session_id = ?1 AND seq >= ?2 AND seq <= ?3 AND content IS NOT NULL",
+                    params![session_id, start_seq, call_seq],
+                    |row| row.get(0),
+                )?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO call_memories
                  (session_id, call_key, call_seq, start_seq, end_seq,
                   visible_order, token_count, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    session_id,
-                    call_key as i64,
-                    call_seq,
-                    start_seq,
-                    call_seq,
-                    order,
-                    (chars / 4).max(1),
-                    crate::store::now_millis()
-                ],
-            )?;
-            order = order.saturating_add(1);
-            // The same act again: its earlier thought returns at the tail of the queue.
-            let returning: Vec<i64> = {
-                let mut recall = tx.prepare(
-                    "SELECT memory_id FROM call_memories
-                     WHERE session_id = ?1 AND call_key = ?2 AND call_seq != ?3
-                       AND visible_order IS NULL ORDER BY call_seq",
-                )?;
-                let rows = recall.query_map(params![session_id, call_key as i64, call_seq], |row| {
-                    row.get(0)
-                })?;
-                rows.collect::<rusqlite::Result<_>>()?
-            };
-            for memory_id in returning {
-                tx.execute(
-                    "UPDATE call_memories SET visible_order = ?2 WHERE memory_id = ?1",
-                    params![memory_id, order],
+                    params![
+                        session_id,
+                        call_key as i64,
+                        call_seq,
+                        start_seq,
+                        call_seq,
+                        order,
+                        (chars / 4).max(1),
+                        crate::store::now_millis()
+                    ],
                 )?;
                 order = order.saturating_add(1);
+                // The same act again: its earlier thought returns at the tail of the queue.
+                let returning: Vec<i64> = {
+                    let mut recall = tx.prepare(
+                        "SELECT memory_id FROM call_memories
+                     WHERE session_id = ?1 AND call_key = ?2 AND call_seq != ?3
+                       AND visible_order IS NULL ORDER BY call_seq",
+                    )?;
+                    let rows = recall
+                        .query_map(params![session_id, call_key as i64, call_seq], |row| {
+                            row.get(0)
+                        })?;
+                    rows.collect::<rusqlite::Result<_>>()?
+                };
+                for memory_id in returning {
+                    tx.execute(
+                        "UPDATE call_memories SET visible_order = ?2 WHERE memory_id = ?1",
+                        params![memory_id, order],
+                    )?;
+                    order = order.saturating_add(1);
+                }
             }
-        }
             tx.execute(
                 "UPDATE memory_state SET next_unmasked_order = ?2 WHERE session_id = ?1",
                 params![session_id, order],
@@ -1346,7 +1346,10 @@ impl crate::store::Store {
                 )?
             };
             if changed != 1 {
-                bail!("session {session_id} does not own memory block {}", block.id);
+                bail!(
+                    "session {session_id} does not own memory block {}",
+                    block.id
+                );
             }
         }
         tx.commit()?;

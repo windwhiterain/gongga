@@ -36,7 +36,8 @@ pub struct ProviderFailure(pub String);
 /// How many of one turn's requests the provider's inspection may refuse before it stops.
 const MODERATION_PER_TURN: u32 = 3;
 
-/// Reasoning-only half-steps one turn resumes before accepting silence: a repair bound, not a work budget.
+/// Reasoning-only half-steps in a row one turn resumes before accepting silence: a repair
+/// bound, not a work budget.
 const RESUME_ROUNDS: u32 = 3;
 
 impl std::fmt::Display for ProviderFailure {
@@ -238,7 +239,9 @@ impl Agent {
         let mut step: u32 = 0;
         // The step whose refusal was already answered with a row.
         let mut repaired: Option<u32> = None;
-        // Reasoning-only half-steps resumed this turn; bounded so a model that never acts stops.
+        // Reasoning-only half-steps since the last step that ran a tool: bounded so a model
+        // that never acts stops, reset by work so a turn that does act is not killed by its
+        // own hiccups.
         let mut resumed: u32 = 0;
         // Read once, so a turn sends one tier on every step; a set_session that
         // lands mid-turn is meant for the next one.
@@ -304,6 +307,9 @@ impl Agent {
                 }
                 Ok(StepResult::RanTools) => {
                     self.count_accepted_request(session, &llm);
+                    // The bound counts silence, not work: this step ended the silence, so the
+                    // next half-step is the first of a new run.
+                    resumed = 0;
                 }
                 Ok(StepResult::Resumed) => {
                     self.count_accepted_request(session, &llm);
