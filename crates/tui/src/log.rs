@@ -1201,6 +1201,7 @@ impl Log {
     /// The ledger's order is the order the pane draws: a live block joins at the
     /// end, and every block keeps the position it is summed at.
     fn attach(&mut self, at: usize) {
+        let rows = self.contributions(at);
         // The name is the ledger's key: the block takes that copy, not its own.
         let shared = self
             .views
@@ -1212,29 +1213,11 @@ impl Log {
         let window = self.entries[at].window.clone();
         // A block made now is the row this window's sink is on.
         self.stamp_block(at);
-        let from = self.entries[at].from;
-        let block_size = self.block_size;
-        let Log { entries, views, .. } = self;
-        let ledger = views.entry(window).or_default();
-        // Place by the block's first row (`from`), not its arrival order.
-        let pos = match from {
-            0 => ledger.blocks.len(),
-            _ => ledger.blocks.partition_point(|&b| {
-                let start = entries[b].from;
-                start != 0 && start <= from
-            }),
-        };
-        ledger.blocks.insert(pos, at);
-        let cap = ledger.cap;
-        let mut index = RowIndex::default();
-        for &b in &ledger.blocks {
-            let entry = &entries[b];
-            index.push(entry.visible(room(entry.kind, cap, block_size)));
-        }
-        ledger.index = index;
-        for (i, &b) in ledger.blocks.iter().enumerate() {
-            entries[b].at = i;
-        }
+        let ledger = self.views.entry(window).or_default();
+        let pos = ledger.blocks.len();
+        ledger.blocks.push(at);
+        ledger.index.push(rows);
+        self.entries[at].at = pos;
     }
 
     /// Where the block `key` currently names is: the open one, else the newest.
