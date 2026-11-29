@@ -1,7 +1,18 @@
-# The `bash` tool
+# The `bash` tool -- the bench's arm, not a shipped one
 
 `bash` is a **config row over `exec`**, not a Rust tool. There is no `tools/bash.rs`: the
 row supplies the arguments a shell call always has, so the model states only the line.
+
+## It is the bench's row
+
+Shipped content offers `exec`, not this row. The reason it exists at all is a measurement
+on one small model (below), and an agent that can spell `bin` + `args` gains nothing from
+it while losing what `exec` alone gives: an `id` to name another channel with, to read one
+that is already running, and to speak to it while a call's wait has run out. A tool with no
+`id` can only ever reach `/bash/default`, so one blocked channel blocks every shell call.
+
+`bench_target.sh` therefore appends the row from `.dev/probe/bash-row.toml` to the bench
+home, pointing `bin` at the container's `bash` wrapper and stating `machine = "remote"`.
 
 ```toml
 [tool.bash]
