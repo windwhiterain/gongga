@@ -368,6 +368,8 @@ struct SessionInner {
 pub struct OpenPart {
     /// The provider's id for the item, so a row landing can retire its part.
     pub item: String,
+    /// The row this item reserved, so a window that reconnects draws into it.
+    pub seq: i64,
     pub turn: u64,
     pub part: protocol::ResponsePart,
     pub call_id: Option<String>,
@@ -382,13 +384,20 @@ impl SessionHandle {
         turn: u64,
         part: protocol::ResponsePart,
         call_id: Option<String>,
+        seq: i64,
         text: &str,
     ) {
         let mut open = self.inner.open.lock().unwrap_or_else(|e| e.into_inner());
         match open.iter_mut().find(|open| open.item == item) {
-            Some(entry) => entry.text.push_str(text),
+            Some(entry) => {
+                entry.text.push_str(text);
+                if seq > 0 {
+                    entry.seq = seq;
+                }
+            }
             None => open.push(OpenPart {
                 item: item.to_string(),
+                seq,
                 turn,
                 part,
                 call_id,

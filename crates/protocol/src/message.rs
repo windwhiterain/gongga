@@ -703,6 +703,17 @@ pub struct ResponseEvent {
     /// block the next item's text. Empty is a row that cannot say; a reader falls back.
     #[serde(default)]
     pub item_id: String,
+    /// The transcript row this item is written as, reserved when it began.
+    ///
+    /// # Invariant
+    ///
+    /// The number is fixed before the first chunk is sent, so the block a part draws
+    /// into is keyed by it: `item_id` is the provider's and repeats -- a reused id, or
+    /// a restart that starts its turn count over -- while a row's number is never
+    /// handed out twice. `0` is a part with no row reserved: a tool call's arguments,
+    /// whose block is its call id.
+    #[serde(default)]
+    pub seq: i64,
     pub part: ResponsePart,
     pub text: String,
     /// True on the final chunk for this part of this turn.

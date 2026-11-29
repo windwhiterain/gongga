@@ -1967,10 +1967,11 @@ impl Client {
             sink.line(&window, kind, &e.text);
             return;
         }
-        // A block belongs to the item: labels repeat across a restart, so a reused
-        // slot gave a killed block the next one text.
+        // A block belongs to the row its item is written as: the provider reuses
+        // `item_id`, and a row number is handed out once.
         let key = match (&e.call_id, e.part) {
             (Some(call_id), ResponsePart::ToolCall) => format!("c:{call_id}"),
+            _ if e.seq > 0 => self.block_of(&e.session, format!("row:{}", e.seq), e.done),
             _ if !e.item_id.is_empty() => self.block_of(&e.session, e.item_id.clone(), e.done),
             _ => {
                 let part = format!("{}:{}:{:?}", e.turn, e.step, e.part);

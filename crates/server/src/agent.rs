@@ -1265,6 +1265,8 @@ impl Agent {
             Default::default();
         // When each draft was last written, so a fast stream is not one write per chunk.
         let mut drafted: std::collections::HashMap<String, std::time::Instant> = Default::default();
+        // The row each item's stream was given. See `ResponseEvent::seq`.
+        let mut reserved: std::collections::HashMap<String, i64> = Default::default();
         let mut ran_tools = false;
         // Whether this step said anything to the reader, not only to itself.
         let mut produced_text = false;
@@ -1306,26 +1308,31 @@ impl Agent {
                         Some(_) => whole.1.push_str(&text),
                         None => {}
                     }
-                    // The draft is what survives a process that never finishes this
-                    // item: the reader has already seen these chunks.
+                    // What a killed process leaves is this draft; its first write
+                    // reserves the row these chunks are drawn as.
                     let due = drafted
                         .get(&item_id)
                         .is_none_or(|at| at.elapsed() >= DRAFT_FLUSH);
-                    if due && text_worth_keeping(part) {
+                    let mut seq = reserved.get(&item_id).copied().unwrap_or(0);
+                    if text_worth_keeping(part) && (due || seq == 0) {
                         drafted.insert(item_id.clone(), std::time::Instant::now());
-                        let _ = self.store.save_draft(
+                        if let Ok(at) = self.store.save_draft(
                             id,
                             &item_id,
+                            u64::from(step),
                             turn,
                             part_name(part),
                             &whole.1,
                             &whole.2,
-                        );
+                        ) {
+                            seq = at;
+                            reserved.insert(item_id.clone(), at);
+                        }
                     }
                     // The text and the chunk that carries it are one step: a
                     // snapshot read afterwards sees both, never one of them.
                     self.bus.step(|_| {
-                        session.open_push(&item_id, turn, part, call_id.clone(), &text);
+                        session.open_push(&item_id, turn, part, call_id.clone(), seq, &text);
                         (
                             (),
                             Some(Event::Response(ResponseEvent {
@@ -1336,6 +1343,7 @@ impl Agent {
                                 text: text.clone(),
                                 done: false,
                                 item_id: item_id.clone(),
+                                seq,
                                 call_id,
                             })),
                         )
@@ -1352,6 +1360,7 @@ impl Agent {
                         text: String::new(),
                         done: true,
                         item_id: item_id.clone(),
+                        seq: reserved.get(&item_id).copied().unwrap_or(0),
                         call_id,
                     }));
                 }
@@ -1365,11 +1374,9 @@ impl Agent {
                                          "turn": turn, "step": step});
                     said.insert(item_id.clone());
                     streamed.remove(&item_id);
-                    self.settle_item(session, &item_id);
-                    self.announce_row(
-                        name,
-                        self.store.append_message(id, Kind::Reasoning, &payload),
-                    );
+                    let at = reserved.remove(&item_id);
+                    self.settle_item(session, &item_id, turn, u64::from(step));
+                    self.announce_row(name, self.write_row_at(id, at, Kind::Reasoning, &payload));
                 }
                 // The provider executed this one; keeping the item verbatim is
                 // what lets the next request carry the same transcript.
@@ -1381,7 +1388,7 @@ impl Agent {
                     provider_tool = true;
                     said.insert(item_id.clone());
                     streamed.remove(&item_id);
-                    self.settle_item(session, &item_id);
+                    self.settle_item(session, &item_id, turn, u64::from(step));
                     self.announce_row(
                         name,
                         self.store.append_message(
@@ -1403,6 +1410,7 @@ impl Agent {
                         text: text.clone(),
                         done: true,
                         item_id: String::new(),
+                        seq: 0,
                         call_id: None,
                     }));
                     // Operator-only: the model keeps its text, not the annotation.
@@ -1414,13 +1422,15 @@ impl Agent {
                 }
                 LlmEvent::Output { item_id, text } => {
                     streamed.remove(&item_id);
-                    self.settle_item(session, &item_id);
+                    let at = reserved.remove(&item_id);
+                    self.settle_item(session, &item_id, turn, u64::from(step));
                     if !text.trim().is_empty() {
                         produced_text = true;
                         self.announce_row(
                             name,
-                            self.store.append_message(
+                            self.write_row_at(
                                 id,
+                                at,
                                 Kind::Text,
                                 &json!({"role":"assistant","text":text,
                                         "turn": turn, "step": step}),
@@ -1438,7 +1448,7 @@ impl Agent {
                 } => {
                     // Its own text is the arguments, which this event stores.
                     streamed.remove(&item_id);
-                    self.settle_item(session, &item_id);
+                    self.settle_item(session, &item_id, turn, u64::from(step));
                     // One start for the row, the event and the timing.
                     let started_at = crate::store::now_millis();
                     // Before it runs: this id is what the result carries, which
@@ -1682,7 +1692,16 @@ impl Agent {
                 // SPEC: nothing a cancel interrupts is lost. The chunks were
                 // already handed to the reader, so the store gets them too.
                 LlmEvent::Cancelled => {
-                    self.keep_streamed(session, id, &name, turn, &mut streamed, &calls);
+                    self.keep_streamed(
+                        session,
+                        id,
+                        &name,
+                        turn,
+                        step,
+                        &mut streamed,
+                        &calls,
+                        &mut reserved,
+                    );
                     return Ok(StepResult::Stopped);
                 }
             }
@@ -1700,6 +1719,7 @@ impl Agent {
                     text: String::new(),
                     done: true,
                     item_id: item_id.clone(),
+                    seq: reserved.get(&item_id).copied().unwrap_or(0),
                     call_id,
                 }));
             }
@@ -1727,7 +1747,16 @@ impl Agent {
             )));
         }
         if cancel.is_cancelled() {
-            self.keep_streamed(session, id, &name, turn, &mut streamed, &calls);
+            self.keep_streamed(
+                session,
+                id,
+                &name,
+                turn,
+                step,
+                &mut streamed,
+                &calls,
+                &mut reserved,
+            );
             return Ok(StepResult::Stopped);
         }
         if !ran_tools {
@@ -2246,10 +2275,38 @@ impl Agent {
     /// Called wherever a real row is appended, so a draft never outlives the row it
     /// became: a leftover draft would be a second copy of the same answer, appended at
     /// the next start under a `canceled` flag that is no longer true.
-    fn settle_item(&self, session: &SessionHandle, item_id: &str) {
-        let _ = self.store.drop_draft(session.id(), item_id);
+    fn settle_item(&self, session: &SessionHandle, item_id: &str, turn: u64, step: u64) {
+        let _ = self.store.drop_draft(session.id(), item_id, turn, step);
         // The row says it now, so the part stops being one a refill sends.
         session.open_done(item_id);
+    }
+
+    /// Writes a finished item's row where its stream reserved it, or at the end when
+    /// it reserved nothing.
+    ///
+    /// # Invariant
+    ///
+    /// The row carries the number the chunks carried, so a front-end that drew the
+    /// item as it streamed settles that block instead of opening a second one for the
+    /// same words. A number something else has written in the meantime is reported and
+    /// the row appended: a second copy of the answer is worse than its number.
+    fn write_row_at(
+        &self,
+        id: i64,
+        at: Option<i64>,
+        kind: Kind,
+        payload: &serde_json::Value,
+    ) -> anyhow::Result<i64> {
+        if let Some(seq) = at.filter(|seq| *seq > 0) {
+            match self.store.append_message_at(id, seq, kind, payload) {
+                Ok(()) => return Ok(seq),
+                Err(e) => tracing::warn!(
+                    session = id, seq, error = %e,
+                    "a row's reserved number was taken; appending it"
+                ),
+            }
+        }
+        self.store.append_message(id, kind, payload)
     }
 
     /// Publishes the operator's own lines, then where the transcript now ends.
@@ -2276,6 +2333,7 @@ impl Agent {
                 text: line.text.clone(),
                 done: true,
                 item_id: String::new(),
+                seq: 0,
                 call_id: None,
             }));
         }
@@ -2316,10 +2374,13 @@ impl Agent {
         id: i64,
         name: &str,
         turn: u64,
+        step: u32,
         streamed: &mut std::collections::HashMap<String, (ResponsePart, String, String)>,
         calls: &std::collections::HashMap<String, String>,
+        reserved: &mut std::collections::HashMap<String, i64>,
     ) {
         for (item_id, (part, text, summary)) in streamed.drain() {
+            let at = reserved.remove(&item_id);
             if !text.trim().is_empty() || !summary.trim().is_empty() {
                 let stored = match part {
                     ResponsePart::Output => Some((
@@ -2350,7 +2411,7 @@ impl Agent {
                     | ResponsePart::Inject => None,
                 };
                 if let Some((kind, payload)) = stored {
-                    self.announce_row(name, self.store.append_message(id, kind, &payload));
+                    self.announce_row(name, self.write_row_at(id, at, kind, &payload));
                 }
             }
             self.bus.publish(Event::Response(ResponseEvent {
@@ -2361,9 +2422,10 @@ impl Agent {
                 text: String::new(),
                 done: true,
                 item_id: item_id.clone(),
+                seq: at.unwrap_or(0),
                 call_id: calls.get(&item_id).cloned(),
             }));
-            self.settle_item(session, &item_id);
+            self.settle_item(session, &item_id, turn, u64::from(step));
         }
     }
 

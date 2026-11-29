@@ -322,14 +322,22 @@ CREATE TABLE IF NOT EXISTS monitor_state (
 CREATE TABLE IF NOT EXISTS drafts (
     session_id INTEGER NOT NULL,
     item_id    TEXT NOT NULL,
+    -- The turn and the request within it that streamed this item. A provider reuses an
+    -- id, so the id alone would be one row for two items -- and the second item would
+    -- inherit the first's number, and the block drawn under it.
     turn       INTEGER NOT NULL,
+    step       INTEGER NOT NULL DEFAULT 0,
+    -- The transcript row this item is written as, reserved when its stream began: a
+    -- reader keys the block by it, and the row that settles the item takes the same
+    -- number. 0 is a draft written before numbers were reserved.
+    seq        INTEGER NOT NULL DEFAULT 0,
     part       TEXT NOT NULL,
     text       TEXT NOT NULL,
     -- The provider's own summary of the thought, when it streamed one: a different
     -- field of the same item, never merged into `text`.
     summary    TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (session_id, item_id)
+    PRIMARY KEY (session_id, item_id, turn, step)
 );
 
 -- Work that was in flight when the process stopped. `cancel` leaves these rows
@@ -544,8 +552,62 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
         .is_ok()
 }
 
+/// Whether `column` is part of `table`'s primary key.
+///
+/// # Invariant
+///
+/// A draft's key is what makes two items two items, and a `CREATE TABLE IF NOT EXISTS`
+/// cannot widen one: the table is rebuilt when this says the key is the old shape.
+fn is_key_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(row.get::<_, i64>(5)? > 0);
+        }
+    }
+    Ok(false)
+}
+
 /// Adds columns a `CREATE TABLE IF NOT EXISTS` cannot add to an old database.
 fn migrate(conn: &Connection) -> anyhow::Result<()> {
+    // A draft reserves the row its item becomes; every append below counts them.
+    add_column_if_missing(
+        conn,
+        "drafts",
+        "seq",
+        "ALTER TABLE drafts ADD COLUMN seq INTEGER NOT NULL DEFAULT 0",
+    )?;
+    // A draft is one item, not one id: a provider reuses an id across turns.
+    add_column_if_missing(
+        conn,
+        "drafts",
+        "step",
+        "ALTER TABLE drafts ADD COLUMN step INTEGER NOT NULL DEFAULT 0",
+    )?;
+    if !is_key_column(conn, "drafts", "turn")? {
+        conn.execute_batch(
+            "CREATE TABLE drafts_by_item (
+                 session_id INTEGER NOT NULL,
+                 item_id    TEXT NOT NULL,
+                 turn       INTEGER NOT NULL,
+                 step       INTEGER NOT NULL DEFAULT 0,
+                 seq        INTEGER NOT NULL DEFAULT 0,
+                 part       TEXT NOT NULL,
+                 text       TEXT NOT NULL,
+                 summary    TEXT NOT NULL DEFAULT '',
+                 updated_at INTEGER NOT NULL,
+                 PRIMARY KEY (session_id, item_id, turn, step)
+             );
+             INSERT INTO drafts_by_item
+                 (session_id, item_id, turn, step, seq, part, text, summary, updated_at)
+                 SELECT session_id, item_id, turn, step, seq, part, text, summary, updated_at
+                   FROM drafts;
+             DROP TABLE drafts;
+             ALTER TABLE drafts_by_item RENAME TO drafts;",
+        )?;
+    }
     // Renamed twice as the words settled: `llm` -> the model, `model` -> `model_name`.
     if has_column(conn, "sessions", "llm") && !has_column(conn, "sessions", "provider") {
         conn.execute("ALTER TABLE sessions RENAME COLUMN llm TO provider", [])?;
@@ -1880,30 +1942,17 @@ impl Store {
         kind: Kind,
         content: &serde_json::Value,
     ) -> anyhow::Result<i64> {
-        // A result exists only where its call does; a cut takes both.
-        // See `docs/notes/server-handover.md`.
-        if matches!(kind, Kind::ToolResult)
-            && let Some(call_id) = content.get("call_id").and_then(|value| value.as_str())
-        {
-            let held: bool = conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM messages
-                                 WHERE session_id = ?1 AND kind = 'tool_call' AND call_id = ?2)",
-                params![session_id, call_id],
-                |row| row.get(0),
-            )?;
-            if !held {
-                anyhow::bail!(
-                    "call {call_id} is not in this transcript, so its answer is not a row"
-                );
-            }
-        }
+        check_tool_result(conn, session_id, kind, content)?;
         let seq: i64 = conn.query_row(
             "INSERT INTO messages
                  (session_id, seq, kind, content, display, call_id, turn, step, created_at)
              VALUES (
                 ?1,
                 -- Slots 1 through 5 are reserved for the head; the first transcript row is 6.
-                (SELECT MAX(COALESCE(MAX(seq), 5), 5) + 1 FROM messages WHERE session_id = ?1),
+                -- A draft that reserved a number keeps it, so this row goes after every
+                -- reservation: no append may take a row a stream is already drawn as.
+                (SELECT MAX(COALESCE((SELECT MAX(seq) FROM messages WHERE session_id = ?1), 5),
+                            COALESCE((SELECT MAX(seq) FROM drafts  WHERE session_id = ?1), 5)) + 1),
                 ?2,
                 ?3,
                 ?4,
@@ -1932,6 +1981,56 @@ impl Store {
             |r| r.get(0),
         )?;
         Ok(seq)
+    }
+
+    /// Writes a row at the number its item's stream reserved.
+    ///
+    /// # Invariant
+    ///
+    /// Only a caller that kept a reservation uses this: the number is the one the
+    /// deltas carried, so the row that settles an item is the row a front-end has been
+    /// drawing, not a second copy beside it. A number already written is an error,
+    /// never a second row on it.
+    pub fn append_message_at(
+        &self,
+        session_id: i64,
+        seq: i64,
+        kind: Kind,
+        content: &serde_json::Value,
+    ) -> anyhow::Result<()> {
+        let conn = self.lock();
+        check_tool_result(&conn, session_id, kind, content)?;
+        let taken: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1 AND seq = ?2)",
+            params![session_id, seq],
+            |row| row.get(0),
+        )?;
+        if taken {
+            anyhow::bail!("row {seq} of this session is already written");
+        }
+        conn.execute(
+            "INSERT INTO messages
+                 (session_id, seq, kind, content, display, call_id, turn, step, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                session_id,
+                seq,
+                kind.as_str(),
+                wire_item(kind, content).map(|item| item.to_string()),
+                serde_json::to_string(content)?,
+                content.get("call_id").and_then(|v| v.as_str()),
+                content
+                    .get("turn")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as i64),
+                content
+                    .get("step")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as i64),
+                now_millis()
+            ],
+        )?;
+        Ok(())
     }
 
     /// Drops every row after `seq`, returning how many went.
@@ -2384,51 +2483,82 @@ impl Store {
 
     // -- what a stream has said so far -------------------------------------
 
-    /// Records the text of an item still being streamed.
+    /// Records the text of an item still being streamed, and answers the transcript
+    /// row the item is written as.
     ///
     /// # Invariant
     ///
     /// Overwritten, not appended: this is a draft, and the row it becomes is written
     /// once when the item finishes (or at the next start, if it never does). The
     /// transcript is append-only; this table is not part of it.
+    ///
+    /// # Invariant
+    ///
+    /// The number is reserved on the first write and kept on every rewrite, so the
+    /// chunks a reader is drawn and the row that settles them are one row: a front-end
+    /// keys a block by it, and a number is never handed out twice. The reservation
+    /// counts the session's drafts too, so no row appended meanwhile takes it.
     pub fn save_draft(
         &self,
         session_id: i64,
         item_id: &str,
+        step: u64,
         turn: u64,
         part: &str,
         text: &str,
         summary: &str,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<i64> {
         let conn = self.lock();
-        conn.execute(
-            "INSERT INTO drafts (session_id, item_id, turn, part, text, summary, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(session_id, item_id) DO UPDATE SET
+        let seq: i64 = conn.query_row(
+            "INSERT INTO drafts
+                 (session_id, item_id, turn, step, seq, part, text, summary, updated_at)
+             VALUES (
+                ?1,
+                ?2,
+                ?3,
+                ?4,
+                -- The first row after the head, or after the last reservation.
+                (SELECT MAX(COALESCE((SELECT MAX(seq) FROM messages WHERE session_id = ?1), 5),
+                            COALESCE((SELECT MAX(seq) FROM drafts  WHERE session_id = ?1), 5)) + 1),
+                ?5,
+                ?6,
+                ?7,
+                ?8
+             )
+             ON CONFLICT(session_id, item_id, turn, step) DO UPDATE SET
                  text = excluded.text,
                  summary = excluded.summary,
                  part = excluded.part,
-                 turn = excluded.turn,
-                 updated_at = excluded.updated_at",
+                 updated_at = excluded.updated_at
+             RETURNING seq",
             params![
                 session_id,
                 item_id,
                 turn as i64,
+                step as i64,
                 part,
                 text,
                 summary,
                 now_millis()
             ],
+            |row| row.get(0),
         )?;
-        Ok(())
+        Ok(seq)
     }
 
     /// Forgets an item's draft: its finished row is the record now.
-    pub fn drop_draft(&self, session_id: i64, item_id: &str) -> anyhow::Result<()> {
+    pub fn drop_draft(
+        &self,
+        session_id: i64,
+        item_id: &str,
+        turn: u64,
+        step: u64,
+    ) -> anyhow::Result<()> {
         let conn = self.lock();
         conn.execute(
-            "DELETE FROM drafts WHERE session_id = ?1 AND item_id = ?2",
-            params![session_id, item_id],
+            "DELETE FROM drafts
+              WHERE session_id = ?1 AND item_id = ?2 AND turn = ?3 AND step = ?4",
+            params![session_id, item_id, turn as i64, step as i64],
         )?;
         Ok(())
     }
@@ -2447,23 +2577,31 @@ impl Store {
     /// # Invariant
     ///
     /// The text is stored as it stood, `interrupted: true`, and in the order the
-    /// drafts were last touched. Half a message is what the reader was shown, and a
-    /// transcript that dropped it would say the model said nothing at all.
+    /// drafts were reserved (a draft written before numbers were kept follows the
+    /// numbered ones, so it cannot take a number one of them is owed). Half a message
+    /// is what the reader was shown, and a transcript that dropped it would say the
+    /// model said nothing at all.
+    ///
+    /// # Invariant
+    ///
+    /// A draft that reserved a number is written at it: the reader keyed its block by
+    /// that number, and a row beside it would be the same words twice.
     pub fn settle_drafts(&self, session_id: i64) -> anyhow::Result<usize> {
-        let pending: Vec<(String, u64, String, String, String)> = {
+        let pending: Vec<(String, i64, u64, String, String, String)> = {
             let conn = self.lock();
             let mut stmt = conn.prepare(
-                "SELECT item_id, turn, part, text, summary FROM drafts
+                "SELECT item_id, seq, turn, part, text, summary FROM drafts
                   WHERE session_id = ?1 AND (text <> '' OR summary <> '')
-                  ORDER BY updated_at, item_id",
+                  ORDER BY (seq = 0), seq, updated_at, item_id",
             )?;
             let rows = stmt.query_map(params![session_id], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)? as u64,
-                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)? as u64,
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
                 ))
             })?;
             let mut out = Vec::new();
@@ -2473,38 +2611,46 @@ impl Store {
             out
         };
         let mut settled = 0;
-        for (item_id, turn, part, text, summary) in pending {
-            // Appended last; see `docs/notes/server-store.md`.
-            let stored = match part.as_str() {
-                "output" => Some((
-                    Kind::Text,
-                    json!({"role": "assistant", "text": text, "interrupted": true,
-                           "item_id": item_id, "turn": turn}),
-                )),
-                // The item itself: a row a kill interrupted is one a request can send.
-                "reasoning" => reasoning_item(&item_id, &text, &summary).map(|item| {
-                    let shown = if text.trim().is_empty() {
-                        summary
-                    } else {
-                        text
-                    };
-                    (
-                        Kind::Reasoning,
-                        json!({"item": item, "summary": shown, "interrupted": true,
-                               "item_id": item_id, "turn": turn}),
-                    )
-                }),
-                // A call's text is its arguments, which the call row carries; an
-                // activity is progress, never an answer.
-                _ => None,
-            };
-            if let Some((kind, payload)) = stored {
-                self.append_message(session_id, kind, &payload)?;
+        for (item_id, at, turn, part, text, summary) in pending {
+            if self.settle_draft_row(session_id, at, &item_id, turn, &part, &text, &summary)? {
                 settled += 1;
             }
         }
         self.drop_drafts(session_id)?;
         Ok(settled)
+    }
+
+    /// The one way a draft becomes a row, at the number it reserved.
+    fn settle_draft_row(
+        &self,
+        session_id: i64,
+        at: i64,
+        item_id: &str,
+        turn: u64,
+        part: &str,
+        text: &str,
+        summary: &str,
+    ) -> anyhow::Result<bool> {
+        if text.trim().is_empty() && summary.trim().is_empty() {
+            return Ok(false);
+        }
+        let Some((kind, payload)) = draft_row(part, item_id, turn, text, summary) else {
+            return Ok(false);
+        };
+        let written = match (at > 0).then_some(at) {
+            Some(at) => self.append_message_at(session_id, at, kind, &payload),
+            None => self.append_message(session_id, kind, &payload).map(|_| ()),
+        };
+        if let Err(e) = written {
+            // The row's number is gone from the table (or was never reserved):
+            // kept at the end is still better than lost.
+            tracing::warn!(
+                session = session_id, seq = at, error = %e,
+                "a draft's reserved row could not be written; appending it"
+            );
+            self.append_message(session_id, kind, &payload)?;
+        }
+        Ok(true)
     }
 
     /// The calls the step this session stops in left unanswered.
@@ -4871,6 +5017,43 @@ pub(crate) fn images_of(value: &serde_json::Value) -> Vec<ImageRef> {
         .unwrap_or_default()
 }
 
+/// The row a draft becomes when its item never finished.
+///
+/// # Invariant
+///
+/// Only what a request can send is stored: an answer, or the thought item itself. A
+/// call's text is its arguments, which the call row carries, and an activity is
+/// progress, never an answer -- both are `None`.
+fn draft_row(
+    part: &str,
+    item_id: &str,
+    turn: u64,
+    text: &str,
+    summary: &str,
+) -> Option<(Kind, serde_json::Value)> {
+    match part {
+        "output" => Some((
+            Kind::Text,
+            json!({"role": "assistant", "text": text, "interrupted": true,
+                   "item_id": item_id, "turn": turn}),
+        )),
+        // The item itself: a row a kill interrupted is one a request can send.
+        "reasoning" => reasoning_item(item_id, text, summary).map(|item| {
+            let shown = if text.trim().is_empty() {
+                summary
+            } else {
+                text
+            };
+            (
+                Kind::Reasoning,
+                json!({"item": item, "summary": shown, "interrupted": true,
+                       "item_id": item_id, "turn": turn}),
+            )
+        }),
+        _ => None,
+    }
+}
+
 /// The item a row is sent as: one standard Responses input item, decided once, here.
 ///
 /// # Invariant
@@ -4933,6 +5116,30 @@ fn user_row(expanded: &crate::meta::Expanded) -> serde_json::Value {
 /// The walk and a mask request's tape end must agree on this set, so both read it here.
 /// See `docs/notes/server-llm.md`.
 pub(crate) const SENDABLE_ROW: &str = "content IS NOT NULL";
+
+/// A result exists only where its call does; a cut takes both.
+/// See `docs/notes/server-handover.md`.
+fn check_tool_result(
+    conn: &rusqlite::Connection,
+    session_id: i64,
+    kind: Kind,
+    content: &serde_json::Value,
+) -> anyhow::Result<()> {
+    if matches!(kind, Kind::ToolResult)
+        && let Some(call_id) = content.get("call_id").and_then(|value| value.as_str())
+    {
+        let held: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages
+                             WHERE session_id = ?1 AND kind = 'tool_call' AND call_id = ?2)",
+            params![session_id, call_id],
+            |row| row.get(0),
+        )?;
+        if !held {
+            anyhow::bail!("call {call_id} is not in this transcript, so its answer is not a row");
+        }
+    }
+    Ok(())
+}
 
 fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value> {
     let text_of = |key: &str| {

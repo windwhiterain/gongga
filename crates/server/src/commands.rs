@@ -3308,6 +3308,7 @@ fn replay_transcript(
                 text: part.text.clone(),
                 done: false,
                 item_id: part.item.clone(),
+                seq: part.seq,
                 call_id: part.call_id.clone(),
             }),
         ));
@@ -4218,8 +4219,10 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
             part,
             text: row.text.clone(),
             done: true,
-            // A row that kept its item's id names the block it belongs to.
+            // A row that kept its item's id names the block it belongs to; its own
+            // number names it whether or not the id was kept.
             item_id: row.item_id.clone().unwrap_or_default(),
+            seq: row.seq,
             call_id,
         })
     };
