@@ -155,7 +155,14 @@ impl Cmd for ExecTool {
                     None => (ctx.remote.clone(), std::path::PathBuf::from("."), false),
                 };
                 // Refused by name here: a missing directory is never the program's failure.
-                if remote == ctx.remote && !cwd.is_dir() {
+                //
+                // # Invariant
+                //
+                // The test is this machine's. A peer's path is not on this filesystem,
+                // so asking `is_dir` about one answers false for every directory a
+                // remote session has -- which refused every call that omitted `cwd`.
+                // What a peer has is the peer's to say, when the channel starts there.
+                if remote.is_none() && !cwd.is_dir() {
                     return ToolOutcome::err(if from_session {
                         format!(
                             "this session's directory {:?} is not on this machine, so this \n                             call has nowhere to start; state a `cwd` for it",
