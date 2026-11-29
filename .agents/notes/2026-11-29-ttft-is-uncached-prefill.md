@@ -40,17 +40,26 @@ ttft 是一两百毫秒，说明排队、head 构建、传输都不贡献。
 - 分裂把节点的起点挪走、而 `gongga_positions` 还记着旧 id，`gongga_keys` 于是按本请求的 mask
   重算这一格的键 → 一个位置两个键 → 缓存停在那里（rig `4df988a`）。
 
-## 还剩下什么：视图一变，尾巴就全部重算
+## 第 12 步那 4608 个 token 不是缓存断了
 
-第 12 步的 4608 是这么来的：请求 84915 字节、可见 18302 撞上 rig 的 `KVMASK_UNMASKED_CONTEXT=20000`
-→ **503**（`llm_attempt` seq 63）→ harness 按 SPEC 把 `unmasked_ctx_limit` 折半（`memory_limit`
-事件 `cause=refusal, unmasked_ctx_limit=18302`，`view_generation` 1→2）→ 下一次请求带着新的
-可见区间重发（seq 67，200，ttft 1990ms），而**从第一个被遮住的位置往后，键都变了**，所以那一段
-只能重算。
+先看两个数：第 11 步 `input=13322, out=372`，所以第 12 步这条 tape 的"上一条总长"是
+`13322+372 = 13694`；而第 12 步 `cached=13694`。**`#cached-token` 正好等于上一条请求的总长，
+`#new-token` 正好是本轮新加的那 4608（一次 read 的输出）。** 这正是文章给的 ACCEPT 判据，
+一步没漏。
 
-紧接 seq 69、72 又各吃一个 503，turn 以 `origin=provider` 失败结束。也就是说：在 rig 上，
-可见上限（20000）与 KV 池（`total=23323` 个 token）几乎一样大，tape 一旦接近上限，每次驱逐都
-要付一整条尾巴的 prefill，连吃几次驱逐就结束回合。
+我先前在这里写"视图一变、从第一个被遮住的位置往后键都变了、只能重算"，那是错的，而且正
+是文章判为 bug 的那种解释。按下限折半那件事也没有改任何键：`memory_limit` 事件里
+`auto_masked: []`、`unmasked_ctx_limit=18302`——一个块都没遮，重发的是同一份几何，seq 67 依旧
+命中 13694。那 29 秒是生成 1479 个 token（55 tps），不是 prefill。
+
+## 缓存真正断在哪里
+
+按文章的模型（(token, mask) 逐位置 append-only，老位置永不改键，miss 即 bug），这个 build 上
+这一轮**一次都没断**：13 步全部满足"cached == 上一条总长"。
+
+唯一量到过的断裂是旧 home 那个：`cached` 冻在 35754、input 一路长到 50730。那是
+`gongga_keys` 在分裂之后按本请求的 mask 重算了一格的键（一个位置两个键），也就是文章判为 bug
+的那一类，已由 rig `4df988a` 修掉。
 
 ## 这一轮没做的
 
