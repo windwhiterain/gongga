@@ -688,9 +688,9 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 ),
                 kind_arg(
                     "paused",
-                    "Whether the goal is paused. `true` keeps the prompt and starts no turn; \
-                     `false` continues a paused goal at once with a fresh turn. Omitted with \
-                     `prompt` is a new goal, running.",
+                    "Whether the goal is paused. Omitted is `false`: the goal runs, and a \
+                     paused one continues at once with a fresh turn. `true` keeps the prompt \
+                     and starts no turn.",
                     false,
                     "bool",
                     Some("true|false"),
@@ -3865,8 +3865,9 @@ async fn set_goal(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_string);
+    // SPEC: omitted is `false`, so a call that names no switch asks for a running goal.
     let paused = match flag_of(args, "paused") {
-        Ok(value) => value,
+        Ok(value) => value.unwrap_or(false),
         Err(e) => return Outcome::err(format!("--paused: {e}")),
     };
     let Ok(Some(row)) = d.store.get_session(&name) else {
@@ -3885,13 +3886,10 @@ async fn set_goal(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
             ));
         }
     };
-    // A new goal runs; an existing one keeps its state unless this call states one.
-    let state = match paused {
-        Some(true) => crate::goal::State::Paused,
-        Some(false) => crate::goal::State::Running,
-        None => existing
-            .as_ref()
-            .map_or(crate::goal::State::Running, |goal| goal.state),
+    let state = if paused {
+        crate::goal::State::Paused
+    } else {
+        crate::goal::State::Running
     };
     if let Err(e) = d.store.set_goal(row.id, &prompt, state) {
         return Outcome::err(format!("could not save the goal: {e}"));
