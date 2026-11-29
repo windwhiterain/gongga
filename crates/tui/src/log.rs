@@ -1212,17 +1212,31 @@ impl Log {
         let window = self.entries[at].window.clone();
         // A block made now is the row this window's sink is on.
         self.stamp_block(at);
+        let from = self.entries[at].from;
         let block_size = self.block_size;
         let Log { entries, views, .. } = self;
         let ledger = views.entry(window).or_default();
+        let cap = ledger.cap;
+        // The next row appends (O(log n)); only a refill's older row is out of order.
+        let in_order = ledger.blocks.last().map_or(true, |&last| {
+            let start = entries[last].from;
+            start != 0 && start <= from
+        });
+        if in_order {
+            let entry = &entries[at];
+            let rows = entry.visible(room(entry.kind, cap, block_size));
+            let pos = ledger.blocks.len();
+            ledger.blocks.push(at);
+            ledger.index.push(rows);
+            entries[at].at = pos;
+            return;
+        }
+        // Out of order: place it by its first row (`from`, its turn/step position).
         ledger.blocks.push(at);
-        // Draw in row order (`from` = the block's turn/step), not arrival: a refill can
-        // redraw an older row late.
         ledger.blocks.sort_by_key(|&b| {
             let from = entries[b].from;
             (from == 0, from)
         });
-        let cap = ledger.cap;
         let mut index = RowIndex::default();
         for &b in &ledger.blocks {
             let entry = &entries[b];
@@ -1950,7 +1964,29 @@ impl Log {
             ledger.index = RowIndex::default();
         }
         for at in 0..self.entries.len() {
-            self.attach(at);
+            let window = self.entries[at].window.clone();
+            if let Some(ledger) = self.views.get_mut(&window) {
+                ledger.blocks.push(at);
+            }
+        }
+        let block_size = self.block_size;
+        let Log { entries, views, .. } = self;
+        for ledger in views.values_mut() {
+            // One sort and one index, not one per block: the order is the row (`from`).
+            ledger.blocks.sort_by_key(|&b| {
+                let from = entries[b].from;
+                (from == 0, from)
+            });
+            let cap = ledger.cap;
+            let mut index = RowIndex::default();
+            for &b in &ledger.blocks {
+                let entry = &entries[b];
+                index.push(entry.visible(room(entry.kind, cap, block_size)));
+            }
+            ledger.index = index;
+            for (i, &b) in ledger.blocks.iter().enumerate() {
+                entries[b].at = i;
+            }
         }
     }
 
