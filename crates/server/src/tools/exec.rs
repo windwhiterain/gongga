@@ -91,10 +91,7 @@ impl Cmd for ExecTool {
                     ));
                 }
             };
-            // SPEC's `exec`: `args` shape a program about to start, and a name that is
-            // already running is spoken to. A channel is not restarted by repeating the
-            // words that started it -- `del_channel` is how one ends.
-            // SPEC's `args` is a list of words: one element is one word.
+            // SPEC: `args` are words that start a program; a name already running is spoken to.
             let words = match args.get("args") {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Array(words)) => {
@@ -151,14 +148,7 @@ impl Cmd for ExecTool {
                     }
                     None => (ctx.remote.clone(), std::path::PathBuf::from("."), false),
                 };
-                // Refused by name here: a missing directory is never the program's failure.
-                //
-                // # Invariant
-                //
-                // The test is this machine's. A peer's path is not on this filesystem,
-                // so asking `is_dir` about one answers false for every directory a
-                // remote session has -- which refused every call that omitted `cwd`.
-                // What a peer has is the peer's to say, when the channel starts there.
+                // `is_dir` is this machine's: a peer's directory is the peer's to refuse.
                 if remote.is_none() && !cwd.is_dir() {
                     return ToolOutcome::err(if from_session {
                         format!(
