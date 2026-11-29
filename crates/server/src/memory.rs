@@ -93,12 +93,19 @@ pub fn public_id(session_id: i64, checkpoint_id: i64) -> String {
 }
 
 /// Adds memory masks after live compaction has created its checkpoint tables.
+///
+/// # Invariant
+///
+/// The whole act is one transaction: a statement that is refused leaves the schema
+/// exactly as the previous build wrote it, so the next open starts from the same
+/// place instead of from half of this act.
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    if conn
+    let tx = conn.unchecked_transaction()?;
+    if tx
         .prepare("SELECT kind FROM live_compact_checkpoints LIMIT 1")
         .is_err()
     {
-        conn.execute(
+        tx.execute(
             "ALTER TABLE live_compact_checkpoints
              ADD COLUMN kind TEXT NOT NULL DEFAULT 'cut'",
             [],
@@ -117,13 +124,13 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         .map(|sql| !sql.contains("call_seq, start_seq"))
         .unwrap_or(false);
     if legacy {
-        conn.execute_batch(
+        tx.execute_batch(
             "DROP INDEX IF EXISTS call_memories_by_key;
              ALTER TABLE call_memories RENAME TO call_memories_legacy;",
         )?;
     }
 
-    conn.execute_batch(
+    tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS memory_state (
             session_id          INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
             view_generation     INTEGER NOT NULL DEFAULT 0 CHECK (view_generation >= 0),
@@ -169,6 +176,13 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         );
         CREATE INDEX IF NOT EXISTS call_memories_by_key
             ON call_memories(session_id, call_key);
+
+        -- A rename moves the triggers with the table, and a trigger that exists
+        -- is not created again, so the names are let go before they are reused.
+        DROP TRIGGER IF EXISTS call_memories_count_insert;
+        DROP TRIGGER IF EXISTS call_memories_count_delete;
+        DROP TRIGGER IF EXISTS call_memories_count_mask;
+        DROP TRIGGER IF EXISTS call_memories_count_unmask;
 
         CREATE TRIGGER IF NOT EXISTS call_memories_count_insert
         AFTER INSERT ON call_memories
@@ -257,16 +271,32 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     // their ids, so a block a recall still names keeps its identity. The count is
     // recomputed rather than trusted: the copy fires the triggers, which cannot know
     // what the state already held.
-    if conn
+    //
+    // Invariant: the table set aside has no `start_seq` or `end_seq` -- that is why
+    // it was set aside -- so the range is found again from the transcript, the way
+    // the previous build found it: the reasoning before the call, through the call.
+    if tx
         .prepare("SELECT memory_id FROM call_memories_legacy LIMIT 1")
         .is_ok()
     {
-        conn.execute_batch(
+        tx.execute_batch(
             "INSERT OR IGNORE INTO call_memories
                  (memory_id, session_id, call_key, call_seq, start_seq, end_seq,
                   visible_order, token_count, updated_at)
-             SELECT memory_id, session_id, call_key, call_seq, start_seq, end_seq,
-                    visible_order, token_count, updated_at FROM call_memories_legacy;
+             WITH round AS (
+                 SELECT l.memory_id, l.session_id, l.call_key, l.call_seq,
+                        COALESCE((
+                            SELECT MIN(m.seq) FROM messages m
+                             WHERE m.session_id = l.session_id AND m.kind = 'reasoning'
+                               AND m.content IS NOT NULL
+                               AND m.seq > (SELECT COALESCE(MAX(seq), 0) FROM messages
+                                             WHERE session_id = l.session_id
+                                               AND kind = 'tool_call' AND seq < l.call_seq)
+                               AND m.seq < l.call_seq), l.call_seq) AS start_seq,
+                        l.visible_order, l.token_count, l.updated_at
+                   FROM call_memories_legacy l)
+             SELECT memory_id, session_id, call_key, call_seq, start_seq, call_seq,
+                    visible_order, token_count, updated_at FROM round;
              DROP TABLE call_memories_legacy;
              UPDATE memory_state SET unmasked_count =
                  (SELECT COUNT(*) FROM memory_blocks b
@@ -281,7 +311,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         .prepare("SELECT token_count FROM memory_blocks LIMIT 1")
         .is_err()
     {
-        conn.execute(
+        tx.execute(
             "ALTER TABLE memory_blocks ADD COLUMN token_count INTEGER",
             [],
         )?;
@@ -290,7 +320,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         .prepare("SELECT unmasked_tokens FROM memory_state LIMIT 1")
         .is_err()
     {
-        conn.execute(
+        tx.execute(
             "ALTER TABLE memory_state ADD COLUMN unmasked_tokens INTEGER",
             [],
         )?;
@@ -299,7 +329,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         .prepare("SELECT unmasked_ctx_limit FROM memory_state LIMIT 1")
         .is_err()
     {
-        conn.execute(
+        tx.execute(
             "ALTER TABLE memory_state ADD COLUMN unmasked_ctx_limit INTEGER",
             [],
         )?;
@@ -308,18 +338,18 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         .prepare("SELECT unmasked_ctx_streak FROM memory_state LIMIT 1")
         .is_err()
     {
-        conn.execute(
+        tx.execute(
             "ALTER TABLE memory_state ADD COLUMN unmasked_ctx_streak INTEGER NOT NULL DEFAULT 0",
             [],
         )?;
     }
-    conn.execute_batch(
+    tx.execute_batch(
         // The file-range ledger belonged to the removed diff mode; the call blocks
         // above do not, because they are what a tool call and its reasoning become.
         "DROP TABLE IF EXISTS file_reads;
          DROP TABLE IF EXISTS file_ranges;",
     )?;
-    Ok(())
+    tx.commit()
 }
 
 #[derive(Debug)]
