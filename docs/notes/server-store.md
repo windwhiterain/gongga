@@ -148,6 +148,16 @@ thinking mode rejects (`reasoning_text must be passed back`, `.agents/notes/`
 `2026-10-30-tool-call-replay-is-reordered.md`), and a resumed turn handed one re-thought
 its whole step.
 
+**Both arrays are always there.** A stream that said nothing contributes `[]` rather
+than an absent field, because an endpoint may read the one the thought omits: on
+2026-11-29 `Rusd/split` (opencode-go/deepseek-v4.1-flash) answered the request after an
+interrupt with `HTTP 400 input[41].summary: expected an array` -- index 41 being the
+`interrupted` thought a user message had cut, whose item carried `content` alone. Every
+later request replays that row, so the session cannot recover by itself: the builder
+(`store::reasoning_item`) writes both arrays unconditionally, and
+`repair_reasoning_items` adds the missing `[]` to rows an older build wrote, at open,
+additively and idempotently.
+
 `open_calls` answers "what would a provider find unpaired" from the rows themselves, by
 `call_id`, because that is what a provider pairs on. Measured over this machine's
 transcripts: of 2,870 calls, two had no following row at all -- both from a run killed

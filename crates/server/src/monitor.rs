@@ -422,7 +422,11 @@ async fn drawn(d: &Dispatch, kind: Kind) -> Result<String, String> {
 /// provider nobody has. Both shapes are read here so a change of shape in the skill
 /// cannot silently leave the monitor on the fallback model.
 fn drawn_name(output: &str) -> Option<String> {
-    for line in output.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
             if let Some(model) = value.get("model").and_then(serde_json::Value::as_str) {
                 if model.contains('/') {

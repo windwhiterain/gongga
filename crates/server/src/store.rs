@@ -902,6 +902,7 @@ fn migrate(conn: &Connection) -> anyhow::Result<()> {
         add_column_if_missing(conn, "subscriptions", column, ddl)?;
     }
     backfill_wire_items(conn)?;
+    repair_reasoning_items(conn)?;
     crate::live_compact::migrate(conn)?;
     crate::memory::migrate(conn)?;
     conn.execute_batch(
@@ -1100,6 +1101,49 @@ fn backfill_wire_items(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
                 value.get("call_id").and_then(|v| v.as_str()),
                 id
             ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Gives every reasoning row already on disk the two arrays an input item has.
+///
+/// # Invariant
+///
+/// Additive and idempotent: a field the item already states as an array keeps its
+/// bytes, no text moves between the two streams, and no row is dropped. A row that
+/// omits one was written by a build that omitted it, and re-sending that row is what a
+/// session cannot recover from on its own. See `docs/notes/server-store.md`.
+fn repair_reasoning_items(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    if !has_column(conn, "messages", "content") {
+        return Ok(());
+    }
+    let rows: Vec<(i64, String)> = conn
+        .prepare(
+            "SELECT id, content FROM messages
+              WHERE kind = 'reasoning' AND content IS NOT NULL
+                AND json_extract(content, '$.type') = 'reasoning'
+                AND (COALESCE(json_type(content, '$.content'), '') <> 'array'
+                     OR COALESCE(json_type(content, '$.summary'), '') <> 'array')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, content) in rows {
+        let Ok(mut item) = serde_json::from_str::<serde_json::Value>(&content) else {
+            continue;
+        };
+        for key in ["content", "summary"] {
+            if !item
+                .get(key)
+                .map(serde_json::Value::is_array)
+                .unwrap_or(false)
+            {
+                item[key] = json!([]);
+            }
+        }
+        conn.execute(
+            "UPDATE messages SET content = ?1 WHERE id = ?2",
+            params![item.to_string(), id],
         )?;
     }
     Ok(())
@@ -5195,25 +5239,31 @@ fn draft_row(
 ///
 /// # Invariant
 ///
-/// The text goes into the field its deltas came from -- `content` with `reasoning_text`
-/// for the thought itself, `summary` with `summary_text` for a provider's own summary --
-/// so what a killed stream left on disk is already a sendable item. Guessing the field
-/// is what made a resumed turn re-think its whole step. See `docs/notes/server-store.md`.
+/// Both arrays are always there: `content` holds the thought with `reasoning_text`,
+/// `summary` the provider's own summary with `summary_text`, and a stream that said
+/// nothing contributes `[]`. An endpoint refuses an input item that omits the one it
+/// reads. The text still goes where its deltas came from, never guessed.
+/// See `docs/notes/server-store.md`.
 pub(crate) fn reasoning_item(
     item_id: &str,
     text: &str,
     summary: &str,
 ) -> Option<serde_json::Value> {
-    let mut item = json!({"type": "reasoning"});
-    if !text.trim().is_empty() {
-        item["content"] = json!([{"type": "reasoning_text", "text": text}]);
-    }
-    if !summary.trim().is_empty() {
-        item["summary"] = json!([{"type": "summary_text", "text": summary}]);
-    }
-    if item.get("content").is_none() && item.get("summary").is_none() {
+    if text.trim().is_empty() && summary.trim().is_empty() {
         return None;
     }
+    let parts = |part: &str, text: &str| {
+        if text.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({"type": part, "text": text})]
+        }
+    };
+    let mut item = json!({
+        "type": "reasoning",
+        "content": parts("reasoning_text", text),
+        "summary": parts("summary_text", summary),
+    });
     if !item_id.is_empty() {
         item["id"] = json!(item_id);
     }
@@ -5307,7 +5357,7 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
             if let Some(item) = value.get("item").filter(|item| item.is_object()) {
                 return Some(item.clone());
             }
-            let mut item = json!({"type": "reasoning", "summary": []});
+            let mut item = json!({"type": "reasoning", "content": [], "summary": []});
             match value.get("encrypted").and_then(|v| v.as_str()) {
                 Some(encrypted) => item["encrypted_content"] = json!(encrypted),
                 // No blob -- an interrupted thought. The text is all there is, so it
