@@ -122,21 +122,59 @@ pub struct LlmClient {
 /// once and a retry has to send the same bytes as the attempt it follows. The window
 /// is closed before the request is sent, so a row landing while the network is still
 /// writing belongs to the next request, not to a retry of this one.
-/// One original memory span hidden in a pinned view.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct MemoryMaskSpan {
-    pub memory_id: String,
-    pub start_seq: i64,
-    pub end_seq: i64,
-}
-
 /// The complete memory view a request and every retry must send.
+///
+/// # Invariant
+///
+/// `visible` is the request's whole geometry: ascending, disjoint seq ranges that
+/// cover every seq through `upto_seq`, so what is not in it is exactly what the
+/// request hides. Block identity never travels: a masked gap is one block, and
+/// `blocks` names them in the same ascending order, so a provider's per-gap
+/// measurement is attributed here without an id on the wire.
 #[derive(Clone, Debug)]
 pub struct MemoryView {
     /// Where the tape ends: the last row this request carries, never the last stored.
     pub upto_seq: i64,
     pub view_generation: u64,
-    pub masked: Vec<MemoryMaskSpan>,
+    pub visible: Vec<[i64; 2]>,
+    /// The blocks behind the gaps, ascending. Never sent.
+    pub blocks: Vec<MemoryBlock>,
+}
+
+/// One block behind one masked gap: which table owns it.
+#[derive(Clone, Copy, Debug)]
+pub struct MemoryBlock {
+    pub id: i64,
+    /// A tool call's block rather than a checkpoint's.
+    pub call: bool,
+}
+
+impl MemoryView {
+    /// The masked gaps this view declares, ascending: what the provider hides.
+    pub fn gaps(&self) -> Vec<[i64; 2]> {
+        complement(&self.visible, self.upto_seq)
+    }
+}
+
+/// The ranges `ranges` leave out of `1..=upto_seq`, ascending and disjoint.
+///
+/// One function for both directions: a view states what it keeps, and a gap is the
+/// same subtraction read from the other side.
+pub fn complement(ranges: &[[i64; 2]], upto_seq: i64) -> Vec<[i64; 2]> {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_unstable();
+    let mut out = Vec::new();
+    let mut next = 1;
+    for [start, end] in sorted {
+        if start > next {
+            out.push([next, start - 1]);
+        }
+        next = next.max(end.saturating_add(1));
+    }
+    if next <= upto_seq {
+        out.push([next, upto_seq]);
+    }
+    out
 }
 
 #[derive(Clone)]
@@ -833,7 +871,7 @@ impl LlmClient {
             body["gongga_memory"] = json!({
                 "upto_seq": memory.upto_seq,
                 "view_generation": memory.view_generation,
-                "masked": memory.masked,
+                "visible": memory.visible,
             });
         }
         // Reopened at `input`, whose array the body fills as the network asks: the
@@ -1803,20 +1841,14 @@ pub struct Usage {
     pub input_tokens: Option<u64>,
     /// Visible positions after the provider applies the pinned memory view.
     pub gongga_unmasked_input_tokens: Option<u64>,
-    /// Provider-tokenized sizes of the masked blocks; a provider with none may
-    /// spell it `null`.
+    /// Provider-tokenized sizes of the masked gaps, in the ascending order the
+    /// view declares them; a provider with none may spell it `null`.
     #[serde(default, deserialize_with = "null_as_empty")]
-    pub gongga_memory_tokens: Vec<MemoryTokenUsage>,
+    pub gongga_memory_tokens: Vec<u64>,
     pub output_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
     /// How much of `input_tokens` the provider served from its own prefix cache.
     pub input_tokens_details: Option<InputTokens>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct MemoryTokenUsage {
-    pub memory_id: String,
-    pub tokens: u64,
 }
 
 /// Reads a list a provider spells as `null` when it has nothing to report.
@@ -1826,11 +1858,11 @@ pub struct MemoryTokenUsage {
 /// One field that cannot be read costs that field, never the whole measurement: a
 /// `null` list is an empty one, and the input counts beside it still reach the
 /// session. See `docs/notes/server-llm.md`.
-fn null_as_empty<'de, D>(deserializer: D) -> Result<Vec<MemoryTokenUsage>, D::Error>
+fn null_as_empty<'de, D>(deserializer: D) -> Result<Vec<u64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    Ok(Option::<Vec<MemoryTokenUsage>>::deserialize(deserializer)?.unwrap_or_default())
+    Ok(Option::<Vec<u64>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// The nested half of `usage`, spelled the way the Responses API spells it.

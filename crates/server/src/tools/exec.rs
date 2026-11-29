@@ -91,13 +91,7 @@ impl Cmd for ExecTool {
                     ));
                 }
             };
-            if running.is_some() && args.get("args").is_some_and(|a| !a.is_null()) {
-                return ToolOutcome::err(format!(
-                    "channel {id:?} is already running {bin:?}: `args` shape a program about \
-                     to start, and this call speaks to one that did"
-                ));
-            }
-            // SPEC's `args` is a list of words: one element is one word.
+            // SPEC: `args` are words that start a program; a name already running is spoken to.
             let words = match args.get("args") {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Array(words)) => {
@@ -154,8 +148,8 @@ impl Cmd for ExecTool {
                     }
                     None => (ctx.remote.clone(), std::path::PathBuf::from("."), false),
                 };
-                // Refused by name here: a missing directory is never the program's failure.
-                if remote == ctx.remote && !cwd.is_dir() {
+                // `is_dir` is this machine's: a peer's directory is the peer's to refuse.
+                if remote.is_none() && !cwd.is_dir() {
                     return ToolOutcome::err(if from_session {
                         format!(
                             "this session's directory {:?} is not on this machine, so this \n                             call has nowhere to start; state a `cwd` for it",

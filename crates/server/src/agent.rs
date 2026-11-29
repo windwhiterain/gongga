@@ -36,7 +36,8 @@ pub struct ProviderFailure(pub String);
 /// How many of one turn's requests the provider's inspection may refuse before it stops.
 const MODERATION_PER_TURN: u32 = 3;
 
-/// Reasoning-only half-steps one turn resumes before accepting silence: a repair bound, not a work budget.
+/// Reasoning-only half-steps in a row one turn resumes before accepting silence: a repair
+/// bound, not a work budget.
 const RESUME_ROUNDS: u32 = 3;
 
 impl std::fmt::Display for ProviderFailure {
@@ -238,7 +239,9 @@ impl Agent {
         let mut step: u32 = 0;
         // The step whose refusal was already answered with a row.
         let mut repaired: Option<u32> = None;
-        // Reasoning-only half-steps resumed this turn; bounded so a model that never acts stops.
+        // Reasoning-only half-steps since the last step that ran a tool: bounded so a model
+        // that never acts stops, reset by work so a turn that does act is not killed by its
+        // own hiccups.
         let mut resumed: u32 = 0;
         // Read once, so a turn sends one tier on every step; a set_session that
         // lands mid-turn is meant for the next one.
@@ -304,6 +307,9 @@ impl Agent {
                 }
                 Ok(StepResult::RanTools) => {
                     self.count_accepted_request(session, &llm);
+                    // The bound counts silence, not work: this step ended the silence, so the
+                    // next half-step is the first of a new run.
+                    resumed = 0;
                 }
                 Ok(StepResult::Resumed) => {
                     self.count_accepted_request(session, &llm);
@@ -470,13 +476,7 @@ impl Agent {
         let Some(ceiling) = self.unmasked_ceiling(llm, &tuning) else {
             return false;
         };
-        let mode = tuning
-            .live_compact_mode
-            .unwrap_or(self.config.now().agent.live_compact_mode);
-        match self
-            .store
-            .record_capacity_refusal(session.id(), ceiling, mode)
-        {
+        match self.store.record_capacity_refusal(session.id(), ceiling) {
             Ok(enforced) if enforced.lowered => {
                 tracing::info!(
                     session = %session.name(),
@@ -708,8 +708,6 @@ impl Agent {
         let message = match mode {
             crate::live_compact::CompactMode::Cut => live_compact_notice(),
             crate::live_compact::CompactMode::Mask => memory_mask_notice(),
-            // Diff mode manages file memory automatically; the agent is never asked to checkpoint.
-            crate::live_compact::CompactMode::Diff => return,
         };
         match self.store.request_live_compact(
             id,
@@ -1181,9 +1179,7 @@ impl Agent {
         }
         if compact_mode.uses_mask() {
             let token_limit = self.memory_token_limit(id, llm, &tuning);
-            let enforced = self
-                .store
-                .enforce_limit(id, token_limit, "request", compact_mode)?;
+            let enforced = self.store.enforce_limit(id, token_limit, "request")?;
             if !enforced.auto_masked.is_empty() {
                 self.log_event(
                     Some(id),
@@ -1465,7 +1461,6 @@ impl Agent {
                         &json!({"call_id": call_id, "name": tool, "arguments": arguments,
                                 "turn": turn, "step": step, "started_at": started_at}),
                     );
-                    // The row holding the arguments: a write's payload is masked here.
                     let call_seq = call_row.as_ref().ok().copied();
                     self.announce_row(name, call_row);
                     if let Some(seq) = call_seq {
@@ -1477,7 +1472,7 @@ impl Agent {
                     match self
                         .run_one_call(
                             session, id, name, turn, step, cancel, llm, call_id, tool, arguments,
-                            started_at, call_seq,
+                            started_at,
                         )
                         .await
                     {
@@ -1576,19 +1571,14 @@ impl Agent {
                                 "memory-mask provider omitted gongga_unmasked_input_tokens"
                             );
                         }
-                        let masked = source
+                        let blocks = source
                             .memory
                             .as_ref()
-                            .map(|view| view.masked.len())
-                            .unwrap_or(0);
-                        if measurement.gongga_memory_tokens.len() != masked {
-                            anyhow::bail!(
-                                "memory-mask provider reported {} block measurements for {masked} masked blocks",
-                                measurement.gongga_memory_tokens.len()
-                            );
-                        }
+                            .map(|view| view.blocks.clone())
+                            .unwrap_or_default();
                         self.store.note_memory_tokens(
                             id,
+                            &blocks,
                             &measurement.gongga_memory_tokens,
                             measurement.gongga_unmasked_input_tokens.unwrap_or(0),
                         )?;
@@ -1835,90 +1825,15 @@ impl Agent {
         out
     }
 
-    /// Diff mode: decide what a whole-file read result becomes before it is stored.
+    /// The thought that produced a call is glued to it, so both mask together.
     ///
     /// # Invariant
     ///
-    /// The patch is measured against the base text the recalled block holds, never a
-    /// version this server did not send (the prefix-plan rule). A change over tolerance
-    /// re-sends the whole file and registers a new base; the snapshot is that base.
-    fn plan_read_diff(
-        &self,
-        id: i64,
-        tool: &str,
-        machine: &str,
-        output: &str,
-        mode: crate::live_compact::CompactMode,
-    ) -> ReadDiff {
-        if mode != crate::live_compact::CompactMode::Diff || tool != "read" {
-            return ReadDiff::Ignore;
-        }
-        let Some(value) = tool_envelope(output, "whole") else {
-            return ReadDiff::Ignore;
-        };
-        let (Some(path), Some(text)) = (
-            value.get("path").and_then(serde_json::Value::as_str),
-            value.get("text").and_then(serde_json::Value::as_str),
-        ) else {
-            return ReadDiff::Ignore;
-        };
-        let first = value
-            .get("first")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-        let returned = value
-            .get("returned")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-        let whole = value
-            .get("whole")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        let range = FileRange {
-            machine: machine.to_string(),
-            path: path.to_string(),
-            start: first,
-            end: if whole { -1 } else { first + returned },
-        };
-        let base = match self
-            .store
-            .file_range_base(id, machine, path, range.start, range.end)
-        {
-            Ok(base) => base,
-            Err(e) => {
-                tracing::warn!(session = id, error = %e, "could not read the file range");
-                return ReadDiff::Ignore;
-            }
-        };
-        // A visible range diffs against its base; a new or dropped range re-sends the whole text.
-        if let Some((base_text, true)) = base {
-            if let Some(patch) = crate::diff::patch(&base_text, text, READ_DIFF_TOLERANCE) {
-                let span = if whole {
-                    "the whole file".to_string()
-                } else {
-                    format!("lines [{},{})", range.start, range.end)
-                };
-                return ReadDiff::Patched {
-                    output: format!(
-                        "`{path}` ({span}) changed since your read; the full text is recalled \
-                         above. Apply this patch to it:\n{patch}"
-                    ),
-                    range,
-                };
-            }
-        }
-        ReadDiff::Full {
-            range,
-            content: text.to_string(),
-        }
-    }
-
-    /// Diff mode: the thought that produced a call is attached to it, and masks with it.
-    ///
-    /// # Invariant
-    ///
-    /// The handle is the act, not the words: the same tool with the same arguments is the
-    /// same call, and repeating it is what brings the attached reasoning back.
+    /// The handle is the act, not the words: the same tool with the same arguments
+    /// is the same call, and repeating it is what brings the attached reasoning
+    /// back. A block is born from the act itself, never from the agent remembering
+    /// to say so: see `SPEC.md` "Memory Mask" and the model it is drawn from, where
+    /// a mask is declared on the newest tokens.
     fn attach_call_reasoning(
         &self,
         session: &SessionHandle,
@@ -1932,49 +1847,13 @@ impl Agent {
         let mode = tuning
             .live_compact_mode
             .unwrap_or(self.config.now().agent.live_compact_mode);
-        if mode != crate::live_compact::CompactMode::Diff {
+        if !mode.uses_mask() {
             return;
         }
         let limit = self.memory_token_limit(id, llm, &tuning);
         let key = crate::prefix_cache::digest(&format!("{tool}\u{0}{arguments}"));
         if let Err(e) = self.store.register_call_memory(id, call_seq, key, limit) {
             tracing::warn!(session = id, error = %e, "could not attach the reasoning to its call");
-        }
-    }
-
-    /// A write's content is the file's new text: its call row becomes the range's base.
-    ///
-    /// # Invariant
-    ///
-    /// The masked row is the call, whose arguments hold the content; the result row keeps
-    /// the resolved path, so a masked write still says where to read. The path is the
-    /// result's, not the argument's: a relative argument would key a different range than
-    /// the read that follows it.
-    fn register_written_range(
-        &self,
-        id: i64,
-        call_seq: Option<i64>,
-        machine: &str,
-        content: &str,
-        output: &str,
-        session: &SessionHandle,
-        llm: &LlmClient,
-    ) {
-        let Some(seq) = call_seq else { return };
-        let Some(path) = tool_envelope(output, "replaced").and_then(|env| {
-            env.get("path")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        }) else {
-            return;
-        };
-        let tuning = session.tuning();
-        let limit = self.memory_token_limit(id, llm, &tuning);
-        if let Err(e) = self
-            .store
-            .register_file_range(id, seq, machine, &path, 0, -1, content, limit)
-        {
-            tracing::warn!(session = id, error = %e, "could not record the write in the range ledger");
         }
     }
 
@@ -1992,7 +1871,6 @@ impl Agent {
         tool: String,
         arguments_given: String,
         started_at: i64,
-        call_seq: Option<i64>,
     ) -> CallEnd {
         let started = std::time::Instant::now();
         if cancel.is_cancelled() {
@@ -2048,19 +1926,6 @@ impl Agent {
         let run_started = std::time::Instant::now();
         tracing::info!(session = %name, tool = %tool, "tool start");
         let printed_on = self.tools().machine_of(&tool, &arguments, &ctx);
-        let compact_mode = session
-            .tuning()
-            .live_compact_mode
-            .unwrap_or(self.config.now().agent.live_compact_mode);
-        // The run consumes the arguments, so a write's payload is taken before it does.
-        let written = if compact_mode == crate::live_compact::CompactMode::Diff && tool == "write" {
-            arguments
-                .get("content")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        } else {
-            None
-        };
         // Held for the whole run: the table a call started in is the one it finishes in.
         let table = self.tools();
         let outcome = table.run(&tool, arguments, &ctx).await;
@@ -2080,18 +1945,6 @@ impl Agent {
         };
         // What the tool said: the duration rides the head, not the text. `server-agent.md`.
         let mut output = capped;
-        // Diff mode: a whole-file re-read becomes a recalled block plus a patch.
-        let machine_key = match printed_on {
-            crate::session::Machine::Local => "local",
-            crate::session::Machine::Remote => "remote",
-        };
-        let read_diff = self.plan_read_diff(id, &tool, machine_key, &output, compact_mode);
-        if let ReadDiff::Patched { output: text, .. } = &read_diff {
-            output = text.clone();
-            if sent.load(Ordering::Relaxed) == 0 {
-                tail = text.clone();
-            }
-        }
         drop(ctx);
         // A shell on an endpoint starts in a directory only that endpoint knows.
         session.adopt_reported_cwd();
@@ -2123,36 +1976,6 @@ impl Agent {
             },
             None => {
                 let appended = self.store.append_message(id, Kind::ToolResult, &content);
-                if let Ok(seq) = &appended {
-                    let tuning = session.tuning();
-                    let limit = self.memory_token_limit(id, llm, &tuning);
-                    let recorded = match &read_diff {
-                        ReadDiff::Full { range, content } => Some(self.store.register_file_range(
-                            id,
-                            *seq,
-                            &range.machine,
-                            &range.path,
-                            range.start,
-                            range.end,
-                            content,
-                            limit,
-                        )),
-                        ReadDiff::Patched { range, output } => Some(self.store.record_file_diff(
-                            id,
-                            *seq,
-                            &range.machine,
-                            &range.path,
-                            range.start,
-                            range.end,
-                            output,
-                            limit,
-                        )),
-                        ReadDiff::Ignore => None,
-                    };
-                    if let Some(Err(e)) = recorded {
-                        tracing::warn!(session = %name, error = %e, "could not record the file read in the range ledger");
-                    }
-                }
                 match appended {
                     Ok(seq) => self.announce_row(name, Ok(seq)),
                     Err(e) => {
@@ -2166,10 +1989,6 @@ impl Agent {
                     }
                 }
             }
-        }
-        // Diff mode: a write's payload joins the ledger at its call row; the result keeps the path.
-        if let Some(content) = written.as_deref().filter(|_| status == "ok") {
-            self.register_written_range(id, call_seq, machine_key, content, &output, session, llm);
         }
         let tool_ok = status == "ok";
         tracing::info!(
@@ -2566,41 +2385,6 @@ enum CallEnd {
     EndsTurn,
     /// Cancellation: the step stops at once.
     Stopped,
-}
-
-/// What diff mode does with a whole-file read result before it is stored.
-enum ReadDiff {
-    /// Not a diff-mode read: store the output unchanged.
-    Ignore,
-    /// A patch against the range's recalled base: store this text, record a diff row.
-    Patched { output: String, range: FileRange },
-    /// Store the full output, then register its row as the range's new base.
-    Full { range: FileRange, content: String },
-}
-
-/// A file range key: a whole-file read is `end == -1`, a ranged read its line span.
-struct FileRange {
-    machine: String,
-    path: String,
-    start: i64,
-    end: i64,
-}
-
-/// How much of the base text a re-read may change before the whole file is re-sent.
-const READ_DIFF_TOLERANCE: f64 = 0.9;
-
-/// A file skill envelope, bare or inside a channel Result. `marker` is the field only that tool's payload carries.
-fn tool_envelope(output: &str, marker: &str) -> Option<serde_json::Value> {
-    let value: serde_json::Value = serde_json::from_str(output).ok()?;
-    if let Some(inner) = value.get("output").and_then(serde_json::Value::as_str) {
-        let trimmed = inner.split("\n[exit status").next().unwrap_or(inner);
-        if let Ok(env) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if env.get(marker).is_some() {
-                return Some(env);
-            }
-        }
-    }
-    value.get(marker).is_some().then_some(value)
 }
 
 /// One model request: which round of the turn it is, and how to make it.

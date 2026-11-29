@@ -428,13 +428,16 @@ delta or a key that means “query the current view again”:
   "gongga_memory": {
     "upto_seq": 1200,
     "view_generation": 9,
-    "masked": [{"memory_id": "mem:4:3", "start_seq": 410, "end_seq": 688}]
+    "visible": [[1, 409], [689, 1200]]
   }
 }
 ```
 
-Every stored input item also has `"gongga_seq": <seq>`; seq endpoints are inclusive,
-unlisted items are visible, and the masked list is sorted by source span and memory id.
+Every stored input item also has `"gongga_seq": <seq>`; seq endpoints are inclusive and
+`visible` is the request's whole geometry: ascending, disjoint, covering every seq
+through `upto_seq`, so what is not in it is exactly what the request hides. Block
+identity never travels -- a masked gap is one block, and the session holds them in the
+same ascending order, which is what a provider's per-gap measurement is attributed by.
 Head-generated cards and plan rows have no database seq and stay unannotated. Wire
 order is not seq order because one step's calls precede its outputs. `upto_seq` is the
 tape's end, so it is the last item the request **carries**, never the last row the
@@ -449,11 +452,13 @@ map by the annotation, consume the fields out of band, and never render them as 
 text. Both fields are absent in cut mode and on ordinary Responses endpoints.
 
 The response's standard `usage.input_tokens` remains the full tape. A mask response also
-carries `gongga_unmasked_input_tokens` and `gongga_memory_tokens`, the latter naming each
-masked block and its provider-tokenized size. The harness persists those sizes for FIFO
-eviction and reports visible context and tape position separately. Cached-token ratios
-continue to use full-tape `input_tokens`. A mask response that omits these measurements
-is a protocol error, not a license to estimate token sizes from characters.
+carries `gongga_unmasked_input_tokens` and `gongga_memory_tokens`, the latter one size per
+masked gap in the ascending order the view declares them; the harness attributes those to
+its own ordered block list, so the request never had to name a block. It persists the
+sizes for FIFO eviction and reports visible context and tape position separately.
+Cached-token ratios continue to use full-tape `input_tokens`. A mask response that omits
+these measurements is a protocol error, not a license to estimate token sizes from
+characters.
 
 `build_head` sends `prompt_cache_options` only when the configured tier appears
 in the roster's `cache_ttl_tiers` for that provider, and `prompt_cache_key` only
