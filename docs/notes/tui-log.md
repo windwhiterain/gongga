@@ -782,14 +782,3 @@ clock -- and a width change mid-call is exactly when nobody is watching for it.
 `relabel` does, because a duration is columns: `1.2s` to `10.0s` can wrap a summary
 that sat on one row onto two, and every block below must move with it. Called only
 with the running calls -- a handful -- and only when the spelled duration changed.
-
-## A block is placed by its row (2026-11-28)
-
-A block's position in its window is its `seq`, not the moment it arrived.
-`attach` inserts a new block before the first block whose row is newer, and
-`reindex` sorts each ledger by `seq` (a block with no row yet stays at the end).
-Appending every new block was only right while rows always arrive newest-last: a
-refill replaying an older row mid-stream, or a late row, was put after newer
-blocks -- the streaming answer could draw ahead of the reasoning it answered.
-The row order now holds whatever the arrival order, so a scroll-triggered replay
-can no longer move a block past a newer one.

@@ -1201,6 +1201,7 @@ impl Log {
     /// The ledger's order is the order the pane draws: a live block joins at the
     /// end, and every block keeps the position it is summed at.
     fn attach(&mut self, at: usize) {
+        let rows = self.contributions(at);
         // The name is the ledger's key: the block takes that copy, not its own.
         let shared = self
             .views
@@ -1212,30 +1213,11 @@ impl Log {
         let window = self.entries[at].window.clone();
         // A block made now is the row this window's sink is on.
         self.stamp_block(at);
-        let seq = self.entries[at].seq;
-        let block_size = self.block_size;
-        let Log { entries, views, .. } = self;
-        let ledger = views.entry(window).or_default();
-        // A block belongs where its row says, not where it arrived: insert it
-        // before the first block whose row is newer.
-        let pos = match seq {
-            0 => ledger.blocks.len(),
-            _ => ledger.blocks.partition_point(|&b| {
-                let s = entries[b].seq;
-                s != 0 && s <= seq
-            }),
-        };
-        ledger.blocks.insert(pos, at);
-        let cap = ledger.cap;
-        let mut index = RowIndex::default();
-        for &b in &ledger.blocks {
-            let entry = &entries[b];
-            index.push(entry.visible(room(entry.kind, cap, block_size)));
-        }
-        ledger.index = index;
-        for (i, &b) in ledger.blocks.iter().enumerate() {
-            entries[b].at = i;
-        }
+        let ledger = self.views.entry(window).or_default();
+        let pos = ledger.blocks.len();
+        ledger.blocks.push(at);
+        ledger.index.push(rows);
+        self.entries[at].at = pos;
     }
 
     /// Where the block `key` currently names is: the open one, else the newest.
@@ -1954,30 +1936,7 @@ impl Log {
             ledger.index = RowIndex::default();
         }
         for at in 0..self.entries.len() {
-            let window = self.entries[at].window.clone();
-            if let Some(ledger) = self.views.get_mut(&window) {
-                ledger.blocks.push(at);
-            }
-        }
-        let block_size = self.block_size;
-        let Log { entries, views, .. } = self;
-        for ledger in views.values_mut() {
-            // The row each block belongs to, not the order they arrived in. A block
-            // with no seq yet stays at the end.
-            ledger.blocks.sort_by_key(|&b| {
-                let seq = entries[b].seq;
-                (seq == 0, seq, b)
-            });
-            let cap = ledger.cap;
-            let mut index = RowIndex::default();
-            for &b in &ledger.blocks {
-                let entry = &entries[b];
-                index.push(entry.visible(room(entry.kind, cap, block_size)));
-            }
-            ledger.index = index;
-            for (i, &b) in ledger.blocks.iter().enumerate() {
-                entries[b].at = i;
-            }
+            self.attach(at);
         }
     }
 
