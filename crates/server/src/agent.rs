@@ -440,7 +440,7 @@ impl Agent {
         // The request reserves its answer out of the same window, so the visible rows it
         // may leave with are the ceiling minus that reservation. Masking to the ceiling
         // itself sends a request that is refused for a budget it can never have.
-        let reserve = llm.output_reserve();
+        let reserve = u64::from(llm.output_reserve(Some(ceiling)));
         match self.store.unmasked_ctx_limit(session_id, ceiling) {
             Ok(limit) => Some(limit.min(ceiling).saturating_sub(reserve).max(1)),
             Err(e) => {
@@ -1248,6 +1248,13 @@ impl Agent {
             &tools.tools,
             effort,
             tier.as_deref(),
+            // The room the answer takes out of this window: exactly what the visible
+            // limit above left for it. Cut mode has no visible ceiling to take one from.
+            if compact_mode.uses_mask() {
+                llm.output_reserve(self.unmasked_ceiling(llm, &tuning))
+            } else {
+                llm.output_reserve(None)
+            },
             cancel.clone(),
         );
 

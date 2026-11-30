@@ -238,12 +238,13 @@ impl LlmClient {
     }
 }
 
-/// The answer budget a request states: the model's own output window, every time.
+/// The floor an answer budget is halved down to before a request stops trying.
 ///
 /// # Invariant
 ///
-/// It never moves with a measurement. A budget of "what is left" turns one refusal into
-/// another, and a measurement wrong by a factor makes a request that fits unsendable.
+/// The budget never moves with a measurement. A budget of "what is left" turns one
+/// refusal into another, and a measurement wrong by a factor makes a request that fits
+/// unsendable. It moves only with the ceiling it is reserved out of (`output_reserve`).
 /// See `docs/notes/server-llm.md`.
 const MIN_ANSWER_TOKENS: u32 = 4_096;
 
@@ -312,18 +313,28 @@ impl LlmClient {
         self
     }
 
-    /// The model this client asks for, `provider/model_name`; logged at the start
-    /// of every turn.
     /// The answer budget every request reserves, in tokens.
     ///
     /// # Invariant
     ///
     /// A visible window and this reservation must fit the provider's ceiling together:
-    /// a request that leaves with less room than this is refused before it is read.
-    pub fn output_reserve(&self) -> u64 {
-        u64::from(self.max_output_tokens)
+    /// a request that leaves with less room than this is refused before it is read. So
+    /// this is also the number the request states as its own answer budget -- what is
+    /// reserved and what is asked for are one room, never two.
+    ///
+    /// It is the model's own output budget, capped at a quarter of the ceiling it is
+    /// taken out of. A small ceiling would otherwise hand most of itself to an answer
+    /// that could not use it: at a 6 000-token ceiling the model's 4 096 left the
+    /// visible rows 1 904 tokens, and the session could not see its own tail.
+    pub fn output_reserve(&self, ceiling: Option<u64>) -> u32 {
+        match ceiling {
+            Some(ceiling) => self.max_output_tokens.min((ceiling / 4).max(1) as u32),
+            None => self.max_output_tokens,
+        }
     }
 
+    /// The model this client asks for, `provider/model_name`; logged at the start
+    /// of every turn.
     pub fn model(&self) -> &str {
         &self.model
     }
@@ -380,6 +391,11 @@ impl LlmClient {
     /// The wait for an answer grows the same way: each attempt allows the longer of the
     /// configured wait and twice this session's own longest, and doubles again for
     /// every attempt already spent. See `docs/notes/server-llm.md`.
+    ///
+    /// `answer_budget` is the room the caller reserved in this window (see
+    /// `output_reserve`): the request states it, so the body and the reservation cannot
+    /// disagree about how much of the ceiling the answer may take.
+    #[allow(clippy::too_many_arguments)]
     pub fn stream(
         &self,
         instructions: &str,
@@ -391,6 +407,7 @@ impl LlmClient {
         tools: &Value,
         effort: Option<&str>,
         cache_tier: Option<&str>,
+        answer_budget: u32,
         cancel: CancellationToken,
     ) -> mpsc::Receiver<LlmEvent> {
         // SPEC's `active_quota` is ordered by a provider's last request, so the
@@ -423,7 +440,7 @@ impl LlmClient {
             tools,
             effort,
             cache_tier,
-            self.max_output_tokens,
+            answer_budget,
             source.memory.as_ref(),
         );
         let session_headers: Vec<(String, String)> = self
@@ -458,7 +475,7 @@ impl LlmClient {
             // One corrected resend per request: the named input is exact for this body.
             let mut output_corrected = false;
             // What this request asks for, and how far a refusal has lowered it so far.
-            let mut answer = client.max_output_tokens;
+            let mut answer = answer_budget;
             let mut halvings: u32 = 0;
             // A dead file id is answered once by forgetting it, not through `retryable`.
             let mut recovered_file = false;
