@@ -1921,15 +1921,18 @@ async fn list_paths(d: &Dispatch, args: &Args) -> Outcome {
         }
     };
     match d.sessions.list_paths(remote.as_deref(), &path).await {
-        Ok(entries) => {
+        Ok((read, entries)) => {
             let rows: Vec<serde_json::Value> = entries
                 .into_iter()
                 .map(|(name, directory)| json!({"name": name, "dir": directory}))
                 .collect();
             let count = rows.len();
+            // The directory really read, and the machine that read it: an entry is one
+            // name after this directory's own slash.
+            let named = crate::space::landed(remote.as_deref(), &format!("{read}/"));
             Outcome::ok_with(
-                format!("{count} entries in {stated:?}"),
-                json!({"path": stated, "entries": rows}),
+                format!("{count} entries in {named:?}"),
+                json!({"path": named, "entries": rows}),
             )
         }
         Err(e) => Outcome::err(e.to_string()),

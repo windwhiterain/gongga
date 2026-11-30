@@ -85,6 +85,19 @@ One entry per remote rather than one per directory is deliberate: a queue keyed 
 directory asks for a listing per letter typed, answers them in order, and is always
 behind the cursor.
 
+## A machine and no directory
+
+`remote://<name>/` names a machine and no directory, and that machine answers with its
+own starting directory. A `remote://` tail has to be whole, so the machine's entries
+cannot stand where the operator typed nothing: that would write a relative path, which
+the server refuses. The listing is filed as a single candidate instead -- the directory
+really read, spelled by the machine that read it -- and accepting it descends into it,
+because the same listing is filed under that directory too.
+
+`list_paths` states the directory it read in the answer's `path`, and the candidates are
+built from that, never from the request: a question naming a machine and no directory is
+the one case where the two differ, and only the machine can spell where it started.
+
 ## skills
 
 The server's answer, not a walk of ours: `list_skills` names the session, the server

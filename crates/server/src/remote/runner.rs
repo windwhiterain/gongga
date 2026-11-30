@@ -846,8 +846,20 @@ async fn read(path: &str, offset: u64) -> Result<Value, String> {
 }
 
 /// One directory's entries, in name order so two calls read the same.
+///
+/// # Invariant
+///
+/// An empty `path` is the endpoint's own starting directory, the same reading an
+/// empty `cwd` gets on this machine: a `remote://<name>/` path names a machine and
+/// no directory, and `read_dir("")` is an error on every platform, so without this
+/// the machine a caller just named would answer with nothing at all.
 fn list(path: &str) -> Result<Value, String> {
-    let entries = std::fs::read_dir(path)
+    let root = match path.trim() {
+        "" => std::env::current_dir()
+            .map_err(|e| format!("no current directory on the endpoint: {e}"))?,
+        given => PathBuf::from(given),
+    };
+    let entries = std::fs::read_dir(&root)
         .map_err(|e| format!("could not list {path:?} on the endpoint: {e}"))?;
     let mut rows: Vec<Value> = entries
         .flatten()
@@ -862,7 +874,8 @@ fn list(path: &str) -> Result<Value, String> {
         })
         .collect();
     rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    Ok(json!({"path": path, "entries": rows}))
+    // The directory really read, which an empty request did not state.
+    Ok(json!({"path": spelling(&root), "entries": rows}))
 }
 
 /// Runs until the client's channel closes, then leaves nothing running.

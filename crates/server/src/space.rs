@@ -395,11 +395,23 @@ impl Space {
         }
     }
 
-    /// The names in one directory here, by a spelling [`Space::spell`] gave it.
-    pub async fn list(&self, path: &str) -> Option<Vec<DirEntry>> {
+    /// The names in one directory here, and the directory that was read, both by a
+    /// spelling [`Space::spell`] gave the path.
+    ///
+    /// # Invariant
+    ///
+    /// An empty `path` is this machine's starting directory; the second half is always
+    /// the directory really read, so a caller inserting an entry never has to join it
+    /// onto the nothing it sent.
+    pub async fn list(&self, path: &str) -> Option<(String, Vec<DirEntry>)> {
         match self.is_local() {
             true => {
-                let mut entries: Vec<DirEntry> = std::fs::read_dir(path)
+                let root = match path.trim() {
+                    "" => std::env::current_dir().ok()?,
+                    given => std::path::PathBuf::from(given),
+                };
+                let root = std::fs::canonicalize(&root).unwrap_or(root);
+                let mut entries: Vec<DirEntry> = std::fs::read_dir(&root)
                     .ok()?
                     .flatten()
                     .map(|entry| {
@@ -416,7 +428,8 @@ impl Space {
                     })
                     .collect();
                 entries.sort_by(|a, b| a.name.cmp(&b.name));
-                Some(entries)
+                let read = crate::session::stated(&root);
+                Some((read, entries))
             }
             false => self.link().await.ok()?.list(path).await.ok(),
         }

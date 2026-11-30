@@ -1107,21 +1107,23 @@ impl SessionManager {
     ///
     /// # Invariant
     ///
-    /// Answers bare names and whether each is a directory, never a path: the
-    /// caller keeps the part of the path already typed and formats the candidate,
-    /// so nothing here invents a spelling for a filesystem it cannot see.
+    /// Answers bare names and whether each is a directory, with the directory that was
+    /// really read: an empty `directory` is the machine's own starting directory, and a
+    /// caller that inserts a name it was given joins it onto the directory that came
+    /// back, not onto the nothing it sent. The names are bare, never paths.
     pub async fn list_paths(
         &self,
         remote: Option<&str>,
         directory: &str,
-    ) -> anyhow::Result<Vec<(String, bool)>> {
+    ) -> anyhow::Result<(String, Vec<(String, bool)>)> {
         let endpoint = self.endpoint_for(remote)?;
         if !endpoint.is_remote() {
             let root = match directory.trim() {
                 "" => std::env::current_dir()?,
                 path => PathBuf::from(path),
             };
-            let mut entries: Vec<(String, bool)> = std::fs::read_dir(root)?
+            let root = std::fs::canonicalize(&root).unwrap_or(root);
+            let mut entries: Vec<(String, bool)> = std::fs::read_dir(&root)?
                 .flatten()
                 .map(|entry| {
                     (
@@ -1131,20 +1133,21 @@ impl SessionManager {
                 })
                 .collect();
             entries.sort();
-            return Ok(entries);
+            return Ok((crate::session::stated(&root), entries));
         }
         // A peer's directory is one `read_dir` through the connection kept to it.
         let space = self.space_for(remote)?;
-        let mut entries: Vec<(String, bool)> = space
+        let (read, listed) = space
             .list(directory)
             .await
-            .ok_or_else(|| anyhow::anyhow!("remote {remote:?} did not list {directory:?}"))?
+            .ok_or_else(|| anyhow::anyhow!("remote {remote:?} did not list {directory:?}"))?;
+        let mut entries: Vec<(String, bool)> = listed
             .iter()
             .filter(|entry| entry.is_dir || entry.is_file)
             .map(|entry| (entry.name.clone(), entry.is_dir))
             .collect();
         entries.sort();
-        Ok(entries)
+        Ok((read, entries))
     }
 
     /// Refuses a directory the destination does not have.

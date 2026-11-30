@@ -493,8 +493,15 @@ still a move -- the card that says "on remote `x`" does not survive it.
 ## Listing a peer's directory
 
 `list_paths` exists for one caller: a front-end completing `--cwd`. It answers
-names and whether each is a directory, never a path — the part already typed
-belongs to the caller, and only it knows how the operator spelled it.
+names and whether each is a directory, and the directory it really read, never a
+candidate path — the part already typed belongs to the caller, and only it knows how
+the operator spelled it.
+
+**A `remote://<name>/` path names a machine and no directory**, and it lists that
+machine's own starting directory. `read_dir("")` is an error everywhere, so the runner
+reads its current directory for an empty path; the answer states it, because a
+`remote://` tail has to be whole and the caller cannot spell a directory on a machine it
+cannot see.
 
 The shell it runs in is kept per target and apart from every session's shells,
 because it answers while turns are running and a listing must not queue behind

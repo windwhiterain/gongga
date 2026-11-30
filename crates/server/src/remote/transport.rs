@@ -604,14 +604,22 @@ impl Runner {
         })
     }
 
-    /// The names in one endpoint directory.
-    pub async fn list(&self, path: &str) -> anyhow::Result<Vec<DirEntry>> {
+    /// The names in one endpoint directory, with the directory it read as the
+    /// endpoint spells it.
+    ///
+    /// # Invariant
+    ///
+    /// The second half is what the endpoint answered, never the request: an empty path
+    /// asks for that machine's own starting directory, and a caller that inserts an
+    /// entry it was given joins it onto the directory that was really read.
+    pub async fn list(&self, path: &str) -> anyhow::Result<(String, Vec<DirEntry>)> {
         let reply = self
             .request(Op::List {
                 path: path.to_string(),
             })
             .await?;
-        Ok(reply["entries"]
+        let read = reply["path"].as_str().unwrap_or(path).to_string();
+        let entries = reply["entries"]
             .as_array()
             .map(|rows| {
                 rows.iter()
@@ -622,7 +630,8 @@ impl Runner {
                     })
                     .collect()
             })
-            .unwrap_or_default())
+            .unwrap_or_default();
+        Ok((read, entries))
     }
 
     /// Whether the connection is still there.

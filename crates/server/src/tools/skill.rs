@@ -188,14 +188,14 @@ pub async fn installed_in(space: &crate::space::Space, cwd: &Path) -> Vec<Found>
 /// The skills whose `SKILL.md` one directory holds, sorted by directory.
 ///
 async fn read_layer(space: &crate::space::Space, dir: &str, bucket: &str) -> Vec<Found> {
-    let Some(entries) = space.list(dir).await else {
+    let Some((read, entries)) = space.list(dir).await else {
         return Vec::new();
     };
     // Sorted, so a table drawn twice is the same table.
     let mut dirs: Vec<String> = entries
         .iter()
         .filter(|entry| entry.is_dir)
-        .map(|entry| format!("{}/{}", dir.trim_end_matches(['/', '\\']), entry.name))
+        .map(|entry| format!("{}/{}", read.trim_end_matches(['/', '\\']), entry.name))
         .collect();
     dirs.sort();
     let mut out = Vec::new();

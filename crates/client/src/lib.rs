@@ -1598,7 +1598,13 @@ impl Client {
     }
 
     /// Records a `list_paths` answer, so the popup offers it on the next ask.
-    fn fill_listing(&mut self, data: &serde_json::Value) {
+    ///
+    /// # Invariant
+    ///
+    /// The answer's `path` is the directory really read, and the question's is the key it
+    /// is filed under: a question naming a machine and no directory is answered with that
+    /// machine's own starting directory, which it alone can spell.
+    fn fill_listing(&mut self, asked: &str, data: &serde_json::Value) {
         let field = |name: &str| data.get(name).and_then(|v| v.as_str()).unwrap_or_default();
         let Some(entries) = data.get("entries").and_then(|v| v.as_array()) else {
             return;
@@ -1612,7 +1618,8 @@ impl Client {
                 ))
             })
             .collect();
-        self.catalog.fill_paths(field("path"), rows);
+        let read = field("path");
+        self.catalog.fill_paths(asked, read, rows);
     }
 
     /// One event and its place in the stream.
@@ -1776,7 +1783,7 @@ impl Client {
                 }
                 if let Some(remote) = self.quiet.remove(&id) {
                     match (ok, data.as_ref()) {
-                        (true, Some(named)) => self.fill_listing(named),
+                        (true, Some(named)) => self.fill_listing(&remote, named),
                         // Asked again next time: a refusal is not an answer.
                         _ => self.catalog.fail_paths(&remote),
                     }

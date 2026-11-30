@@ -190,9 +190,23 @@ impl Catalog {
     }
 
     /// Records what a path's machine answered, so the next completion offers it.
-    pub fn fill_paths(&self, path: &str, entries: Vec<(String, bool)>) {
+    ///
+    /// # Invariant
+    ///
+    /// `path` is the key the question was filed under; `read` is the directory the answer
+    /// says was read, and is where the candidates stand. The two differ only when the
+    /// question named a machine and no directory: that machine answers with its own
+    /// starting directory, and only it can spell it. See `docs/notes/client-catalog.md`.
+    pub fn fill_paths(&self, path: &str, read: &str, entries: Vec<(String, bool)>) {
         let (typed, machine) = match typed_of(path) {
             Some(pair) => pair,
+            None => return,
+        };
+        // The candidates stand in the directory the answer says it read: only the
+        // machine can spell where it starts.
+        let answered = read.to_string();
+        let read = match typed_of(&answered) {
+            Some((tail, _)) => tail,
             None => return,
         };
         let named: Vec<Item> = entries
@@ -200,9 +214,9 @@ impl Catalog {
             .map(|(name, is_dir)| {
                 if is_dir {
                     // Descending is what a directory is for, so no space follows.
-                    Item::path(format!("{typed}{name}/"), "dir")
+                    Item::path(format!("{read}{name}/"), "dir")
                 } else {
-                    Item::word(format!("{typed}{name}"), "file")
+                    Item::word(format!("{read}{name}"), "file")
                 }
             })
             .collect();
@@ -211,9 +225,20 @@ impl Catalog {
         if inner.inflight.get(&machine).map(String::as_str) == Some(typed.as_str()) {
             inner.inflight.remove(&machine);
         }
+        // Filed here under the path asked, the next keystroke's key; an empty tail holds
+        // the machine's starting directory alone.
+        let held = match typed.is_empty() {
+            true => vec![Item::path(read.clone(), "start")],
+            false => named.clone(),
+        };
+        let asked_at = std::time::Instant::now();
         inner
             .remote_paths
-            .insert(path.to_string(), (named, std::time::Instant::now()));
+            .insert(path.to_string(), (held, asked_at));
+        if !typed.is_empty() {
+            // The same listing answers the answered path, so its own keystrokes hit it.
+            inner.remote_paths.insert(answered, (named, asked_at));
+        }
         inner.listings_version += 1;
     }
 
@@ -921,8 +946,8 @@ fn typed_of(path: &str) -> Option<(String, String)> {
 ///
 /// The key is the whole path, machine prefix included: `/home/a` here and `/home/a` on a
 /// peer are two listings, and a cache keyed by the directory alone would answer one with
-/// the other. Never waits for a peer: what has arrived is offered now, and the rest is
-/// asked for, so a completion never blocks the front-end on a network.
+/// the other. What has arrived is offered now and the rest is asked for. A token naming a
+/// machine and no directory offers that machine's starting directory alone.
 fn remote_paths(ctx: &Ctx, remote: &str, token: &str) -> Vec<Item> {
     let (typed_dir, prefix) = split_path_token(token);
     let asked = format!("{}{remote}/{typed_dir}", protocol::meta_prefix());
@@ -939,18 +964,23 @@ fn remote_paths(ctx: &Ctx, remote: &str, token: &str) -> Vec<Item> {
     let Some(entries) = cached else {
         return Vec::new();
     };
+    if typed_dir.is_empty() {
+        // The machine and no directory: one candidate, its starting directory.
+        return entries
+            .iter()
+            .find(|item| item.detail == "start")
+            .cloned()
+            .into_iter()
+            .collect();
+    }
     entries
         .into_iter()
         .filter(|item| {
-            let Some(name) = item.label.get(typed_dir.len()..) else {
-                return false;
-            };
-            let name = name.trim_end_matches('/');
-            // A dotfile stays out of the way until asked for, as it does locally.
-            if name.starts_with('.') && !prefix.starts_with('.') {
-                return false;
-            }
-            name.starts_with(&prefix)
+            item.label.get(typed_dir.len()..).is_some_and(|name| {
+                let name = name.trim_end_matches('/');
+                // A dotfile stays out of the way until asked for, as it does locally.
+                !(name.starts_with('.') && !prefix.starts_with('.')) && name.starts_with(&prefix)
+            })
         })
         .collect()
 }
