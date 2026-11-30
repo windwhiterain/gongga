@@ -36,6 +36,13 @@ adjacent rows, and it was never in SPEC. Removed with it: `CompactMode::Diff`,
 `attach_call_reasoning` hooks, `file_ranges` / `file_reads` / `call_memories` /
 `call_memory_rows` (the tables are dropped on migrate, so a removed feature leaves no rows
 nothing reads), and the `mode` parameters that existed only to branch on it.
+
+> Corrected 2026-11-30: `641e875f` restored `call_memories` and with it dropped the
+> `DROP TABLE IF EXISTS call_memory_rows` -- so that table stayed, and its foreign key,
+> rewritten to `call_memories_legacy` by the rename, then made every `del_session` fail.
+> The drop is back at the top of `migrate`; the failure and the rule are in
+> `docs/notes/server-live-compact.md`, "A table of a removed design is dropped, not left
+> behind".
 `crate::diff` stays: prefix-cache planning still diffs a range against its base.
 
 ## Observed

@@ -244,3 +244,25 @@ so `memory_state.unmasked_tokens` froze while the provider kept reporting real n
 The symptom looked like "recall does not work" -- the recalled block was evicted again in
 the same step -- and nothing about recall was wrong. Adding a mask source means teaching
 this function its id in the same change.
+
+## A table of a removed design is dropped, not left behind
+
+`641e875f` brought `call_memories` back and dropped the `DROP TABLE IF EXISTS
+call_memory_rows` that had gone with the diff mode. Not restoring a table is right; not
+dropping it is not, and this one bites twice over.
+
+`call_memory_rows.memory_id` named `call_memories` in its foreign key, so `migrate`'s
+`ALTER TABLE call_memories RENAME TO call_memories_legacy` rewrote that key to the legacy
+name -- SQLite rewrites a child's reference along with the rename. Dropping the legacy
+table afterwards then left a child pointing at a table that is gone. With
+`PRAGMA foreign_keys = ON`, the session cascade cannot resolve it, so **every**
+`del_session` failed, with `no such table: main.call_memories_legacy`, and nothing about
+deletion had changed. Observed on the live home 2026-11-30:
+`deleted 0 session(s) under "Rusd": ...; 7 session(s) were left in place: ... no such
+table: main.call_memories_legacy`.
+
+The table is now dropped at the top of `migrate`, before the rename, so the rewrite never
+happens, and unconditionally, so a home already left in that state is repaired by opening
+it. The rule for the next removal: a table nothing reads is dropped in the same change
+that stops reading it, because a rename elsewhere can turn its foreign key into a
+reference to a table a later migration drops.

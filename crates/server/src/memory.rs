@@ -101,6 +101,9 @@ pub fn public_id(session_id: i64, checkpoint_id: i64) -> String {
 /// place instead of from half of this act.
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
+    // The removed diff mode's table, and one the rename below would leave pointing
+    // at nothing. `server-live-compact.md`.
+    tx.execute_batch("DROP TABLE IF EXISTS call_memory_rows;")?;
     if tx
         .prepare("SELECT kind FROM live_compact_checkpoints LIMIT 1")
         .is_err()
