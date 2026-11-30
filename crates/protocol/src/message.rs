@@ -1278,6 +1278,14 @@ pub const SHOW_VALUES: &[&str] = &["true", "false"];
 /// never a default.
 pub const NONE_VALUE: &str = "none";
 
+/// The `SessionInfo.goal` word for a goal the server keeps continuing.
+///
+/// # Invariant
+///
+/// One spelling: the server writes it, and a client that reads `SessionInfo.goal` compares
+/// this word rather than repeating it. `paused` is the other state, and `None` is no goal.
+pub const GOAL_RUNNING: &str = "running";
+
 /// The `--thinking` value that names no level: the level a model uses by itself.
 ///
 /// # Invariant

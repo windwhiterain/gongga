@@ -20,7 +20,8 @@ pub enum State {
 }
 
 impl State {
-    pub const RUNNING: &'static str = "running";
+    /// The word a stored row keeps and a client compares (`protocol::GOAL_RUNNING`).
+    pub const RUNNING: &'static str = protocol::GOAL_RUNNING;
     pub const PAUSED: &'static str = "paused";
 
     pub fn as_str(self) -> &'static str {
