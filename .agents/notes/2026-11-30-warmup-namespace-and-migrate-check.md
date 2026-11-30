@@ -48,10 +48,30 @@ SQLite 改不了约束，于是「改名、重建、回填、重算计数」。*
 `end_seq`」**是错的**——上一版的表两个字段都有。回填时把它们的值丢掉、从 transcript 重算，
 语义上没错（重算出来的就是同一段），但注释与事实不符，谁读谁被误导。
 
+## 第 2 条：答案预留改成 ceiling/4 的上限（`e7d8b952`，已合 main）
+
+用户的裁决是 `min(max_output, ceiling/4)`。落地时多了一件事：**预留的那个数必须就是请求
+自己声明的答案预算**，否则每次请求都会送出一份 provider 必然拒绝的 body（`fit_answer`
+能纠正，但每一步都多一个来回）。所以两处共用一个 `LlmClient::output_reserve(ceiling)`：
+
+- `memory_token_limit`：可见上限 = `min(limit, ceiling) - reserve`；
+- `stream` 新增 `answer_budget` 参数，请求的 `max_output_tokens` 就是它。
+
+两侧都在 rig 上量了（同一份 roster、同一个问题、一条请求）：
+
+| build | rig 记下的 `requested_output` | 可见行留下的 |
+| --- | --- | --- |
+| 321fdc81（改前） | 4096 | 8000 − 4096 = 3904 |
+| e7d8b952（改后） | 2000 | 8000 − 2000 = 6000 |
+
+roster 声明 `unmasked_context = 8000`、`max_output = 4096`，所以 `8000/4 = 2000` 才是那个
+起作用的数；20000 的 provider 上这个改动**一个数都不变**（`min(4096, 5000) = 4096`）。
+
+没观测到的：遮罩本身。可见上限是同一个数、同一个式子减出来的，但要看见一次真的遮罩，
+需要一条可见 tape 超过 6000 的会话 —— 那是��轮 bench，不是一次探针。
+
 ## 没做、要用户裁决的
 
-- 交接单第 2 条：`45f2c8ed` 把完整的 `max_output_tokens` 从可见上限里扣掉，对
-  `unmasked_context` 小的 provider 等于砍半。候选是 `min(max_output, ceiling/4)`。
 - 交接单第 4 条：offload 释放的行下次要用时 `host_hit=0`，退化成整条 tape 重算。
 - `2026-11-29-why-the-tree-forks.md` 里那个「`gongga_positions` 账本是全局的」——真实
   会话全走 `extra_key=None`，两个 mask 不同的会话在同一位置会拿到对方的键。是潜在**正确性**
