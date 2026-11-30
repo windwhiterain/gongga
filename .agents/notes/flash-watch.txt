@@ -1,3 +1,0 @@
-watching from 09:14:21 for 300s; 4 console windows already open
-09:14:47 hidden class=PseudoConsoleWindow pid=488 powershell.exe(488) parent=svchost.exe(2656) title=''
-09:14:48 hidden class=ConsoleWindowClass pid=25968 powershell.exe(25968) parent=powershell.exe(488) title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'

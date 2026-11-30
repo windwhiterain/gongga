@@ -1,3 +1,0 @@
-watching from 09:27:37 for 400s; 254 windows already open
-09:33:22 hidden class=IME owner=23720 title='Default IME'
-    
