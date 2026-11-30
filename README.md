@@ -59,5 +59,5 @@ gongga tui
 ## Use
 type this command in the tui to create your fist session:
 ```tui
-/new_session{"id":"hello_world", "config":{"model_config":{"model":{"model":"deepseek-flash","provider":"deepseek-official"}}}}
+/new_session{"id":"hello_world", "config":{"model_config":{"model":{"model":"minicpm5-2B","provider":"gongga-official"}}}}
 ```
