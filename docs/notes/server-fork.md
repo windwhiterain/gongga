@@ -55,6 +55,8 @@ directory this module did not clone is somebody else's, and both roots are read 
 server, not owned by it. `sync` is best effort by construction — a machine with no
 route to the repository keeps what it has, and the caller decides what an unreadable
 root means for it (`agents` warns, `ship` refuses to start only when it has nothing).
+A silent network is the only thing tolerated: a mirror holding commits of its own is
+refused, because every read below it is from that branch.
 
 ## fast_forward_official
 
@@ -62,8 +64,16 @@ The official branch moves without being checked out: `fetch . origin/main:main` 
 the ref and leaves the worktree alone, because a refresh in the background must not
 move what a window is showing. A worktree already on that branch needs the ordinary
 `merge --ff-only` instead — a refspec cannot move a branch that is checked out. A
-non-fast-forward means somebody committed to the local official branch, and it is left
-alone: overwriting a person's branch is worse than a stale one.
+non-fast-forward means somebody committed to the local official branch, and that is a
+refusal rather than a stale branch: the mirror feeds every read below it, so leaving it
+behind serves content nobody published while every publish check still passes. The
+error names `reset --hard origin/main`; a machine's own commits belong on `local`,
+which is rebased onto this branch and never the other way round.
+
+The same refusal is made before any read, from `origin/main..main` alone
+(`refuse_ahead`), because the refresh that would notice it runs in the background and
+nothing reads its answer. A mirror merely behind the remote stays silent there: only a
+commit the remote does not have is a refusal.
 
 ## rebase_personal
 

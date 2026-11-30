@@ -5,6 +5,11 @@
 endpoint was refactored**; the numbers are about that deployment, not about whatever
 replaces it.
 
+Continued in `2026-11-24-mask-2b-harness-coordination.md`: the 2B endpoint, the mask/diff
+harness fixes, and the finding that the 2B's reasoning blowup is a protocol-induced repetition
+loop rather than deliberation. The bench infrastructure and the environment traps below are
+still current and are deliberately not repeated there.
+
 ## What is built (all under `.dev/`, none of it in the repo)
 
 | file | what it does |
@@ -92,16 +97,27 @@ view    (2, mask, cause request, gen 1)
 `memorize` never produced a mask event of its own, and no request ever failed while the
 visible count was under the limit.
 
-### Recall is still unproven
+### Recall is now proven — this section's claim is retired
 
-Every run stopped short of it. A `recall` needs a block that is masked **and** a step
-that needs its text; the only eviction we forced was immediately followed by an
-interrupt. `memory_view_events` has no `unmask` row anywhere.
+As written on 2026-11-23 this said "recall is still unproven": every run stopped short of it and
+`memory_view_events` had no `unmask` row. **That is no longer true**, and the plan below was
+carried out on the 2B rather than on a 60–100 K task:
 
-The next attempt should grow the tape to 60–100 K with a task that genuinely needs that
-much context (the user's own measurement: `sympy__sympy-13091` drives deepseek-v4.1-flash
-to 60–80 K), set `unmasked_ctx_limit` near 20 K (`ctx_limit 17%` of 115 776), and only
-then ask a question whose answer sits in a masked span.
+- `bench2b/sy2` hit a real capacity refusal, evicted both blocks (`cause=refusal`) and dropped
+  the visible set from 22042 to 10888 — see `2026-11-23-unmasked-ctx-limit.md`.
+- The automatic recall trigger fired unasked on the real model in diff mode: django-16560
+  repeated an identical call (`call_key 1753798196373418718` at call_seq 11 and 23) and the
+  harness brought its attached reasoning back. Data:
+  `.worktrees/mask-2b/.dev/verify/d6be6bdc-two-designs-real.json`.
+
+What is still unproven is narrower: the model has never called the `recall` **tool** on its own.
+It re-reads files instead. In diff mode the harness recalls for it, so the affordance question
+is now about the tool, not the mechanism.
+
+The original plan, kept as the record: grow the tape to 60–100 K with a task that genuinely needs
+that much context (the user's own measurement: `sympy__sympy-13091` drives deepseek-v4.1-flash
+to 60–80 K), set `unmasked_ctx_limit` near 20 K (`ctx_limit 17%` of 115 776), and only then ask a
+question whose answer sits in a masked span.
 
 ## Harness changes that came out of this session (merged into main)
 
@@ -125,11 +141,12 @@ these; `.agents/notes/2026-11-23-a-memorize-masks-nothing.md` holds the reasonin
 
 ## Open, in the order I would take them
 
-1. Re-point the bench at whatever the endpoint refactor produces. The driver needs only a
-   roster entry with `api = "openai-responses-memory-mask"` and a `base_url`; nothing in
-   it knows about 8312 or MiniCPM.
-2. Prove recall end to end (see above): a genuinely 60–100 K task, a 20 K visible ceiling,
-   and a question about a masked span.
+1. **DONE** — the bench was re-pointed at the rig's 2B (`rig-lan/minicpm5-2b`). As predicted,
+   only a roster entry with `api = "openai-responses-memory-mask"` and a `base_url` was needed.
+2. **DONE** — recall is proven end to end; see the retired section above.
 3. Decide whether the ask should force the tool (`tool_choice`) or stay advisory, and
-   publish the rewritten notice if advisory is the answer.
-4. Make the driver reset the checkout before it sends the issue.
+   publish the rewritten notice if advisory is the answer. Still open: the retuned notice
+   (`notice-v2.toml`) lives only in bench homes and has never been published.
+4. **DONE in the bench scripts, not in the driver** — `bench_two_designs.sh` and
+   `bench_notice.sh` reset the checkout before each run; `drive.py` itself still does not, so a
+   bare `drive.py` invocation can still inherit a patched tree.

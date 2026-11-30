@@ -4,6 +4,10 @@
 unmasked context, not the full masked tape, and harness memory-block eviction must use
 the provider's unmasked-context ceiling.
 
+This note is the **design origin and the measurements of that deployment**. The implementation
+record is `2026-11-23-unmasked-ctx-limit.md` (similar name, different job: branch, gates, e2e);
+the current contract is `docs/notes/server-live-compact.md` and SPEC's "Memory Mask".
+
 ## Measured starting point
 
 The peer MiniCPM5 endpoint published only `max_model_len = 55296`. An identical
@@ -12,7 +16,20 @@ with its first input item masked. The existing harness therefore measured full-t
 input, and its only autonomous visibility limit was the configured unmasked-block
 count.
 
-## Contract
+## Contract as stated on 2026-11-22 — four clauses since replaced
+
+The prose below is the original direction, kept as the record. **Do not read it as current.**
+These four clauses have been superseded:
+
+| clause below | what replaced it | where |
+|---|---|---|
+| "A block is masked when first created" | a `memorize` masks nothing; it registers an unmasked block, and only the visible ceiling masks it | SPEC "Memory Mask"; `2026-11-23-a-memorize-masks-nothing.md` |
+| "The existing FIFO block-count limit still applies" / "until both limits hold" | visibility has **one** limit, `unmasked_ctx_limit`; `max_unmasked_blocks` was removed from `LiveCompact` | SPEC "Memory Mask" |
+| "the session's configured percentage of the provider's unmasked window" | that percentage is only the **starting** value: it halves on every capacity refusal, rises one step per success streak, and lives in server state across a restart | `2026-11-23-unmasked-ctx-limit.md` |
+| "live-compact growth ... use[s] the unmasked values" | live-compact growth counts the **tape**, which a mask never shrinks; only `ctx_limit` and output-space use the visible ceiling | SPEC "Live Compact" / "Memory Mask" |
+
+The measurements further down are unchanged: they are what that peer deployment did on that
+day, and the endpoint has since been refactored.
 
 `input_tokens` remains the complete append-only tape. A memory-mask provider also
 reports `gongga_unmasked_input_tokens` and `gongga_memory_tokens`; the latter records

@@ -3,7 +3,7 @@
 //! See `docs/notes/server-fork.md`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 /// The branch a repository publishes on.
 pub const OFFICIAL: &str = "main";
@@ -76,9 +76,9 @@ impl Fork {
     ///
     /// # Invariant
     ///
-    /// Best effort by construction: a machine with no route to the repository keeps
-    /// what it has. Nothing here is refused because a network was silent, and the
-    /// caller decides what an unreadable root means for it.
+    /// A silent network is not a refusal: a machine with no route to the repository
+    /// keeps what it has, and the caller decides what an unreadable root means for it.
+    /// A mirror holding commits of its own is one, because every read below is from it.
     pub fn sync(&self) -> anyhow::Result<Sync> {
         if !self.exists() {
             anyhow::bail!("{} is not a clone", self.dir.display());
@@ -118,6 +118,43 @@ impl Fork {
     /// The commit the official branch is at here, after a fetch.
     pub fn official(&self) -> Option<String> {
         self.branch_commit(OFFICIAL)
+    }
+
+    /// Refuses a mirror that has taken commits of its own.
+    ///
+    /// # Invariant
+    ///
+    /// Counted against the remote-tracking ref, not a fetch: a commit of the mirror's
+    /// own is there whether or not this start has reached the network, and
+    /// `origin/main..main` is exactly those. A mirror merely *behind* is silent -- that
+    /// is what a fast-forward is for -- so the two failures stay distinguishable.
+    pub fn refuse_ahead(&self) -> anyhow::Result<()> {
+        let remote = format!("refs/remotes/origin/{OFFICIAL}");
+        if !git(&self.dir, &["rev-parse", "--verify", "-q", &remote])
+            .status
+            .success()
+        {
+            return Ok(());
+        }
+        let out = git(
+            &self.dir,
+            &["rev-list", "--count", &format!("{remote}..{OFFICIAL}")],
+        );
+        if !out.status.success() {
+            return Ok(());
+        }
+        let ahead = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if ahead == "0" || ahead.is_empty() {
+            return Ok(());
+        }
+        anyhow::bail!(
+            "{}: `{OFFICIAL}` is {ahead} commit(s) ahead of `origin/{OFFICIAL}`, so it is \
+             no longer a mirror; it feeds every read below it -- `git -C {} reset --hard \
+             origin/{OFFICIAL}` returns it, and `{PERSONAL}` is where this machine's own \
+             commits go",
+            self.dir.display(),
+            self.dir.display(),
+        )
     }
 
     /// The commit a branch names, if that branch exists.
@@ -179,6 +216,13 @@ impl Fork {
     }
 
     /// Moves the official branch to the remote's, out of the worktree's way.
+    ///
+    /// # Invariant
+    ///
+    /// A mirror that has taken commits of its own is a refusal, not a stale branch. It
+    /// feeds every read below it, so leaving it behind serves content nobody published
+    /// while looking like a working home -- the failure only shows as content that
+    /// "did not arrive", with every publish check passing.
     fn fast_forward_official(&self) -> anyhow::Result<Option<String>> {
         let remote = format!("refs/remotes/origin/{OFFICIAL}");
         if !git(&self.dir, &["rev-parse", "--verify", "-q", &remote])
@@ -191,11 +235,7 @@ impl Fork {
             // A checked-out branch cannot be moved by a refspec.
             let out = git(&self.dir, &["merge", "--ff-only", "-q", &remote]);
             if !out.status.success() {
-                tracing::warn!(
-                    fork = %self.dir.display(),
-                    said = %String::from_utf8_lossy(&out.stderr).trim(),
-                    "the official branch did not fast-forward"
-                );
+                return Err(self.refuse_mirror(&out));
             }
         } else {
             let spec = format!("{remote}:refs/heads/{OFFICIAL}");
@@ -203,15 +243,29 @@ impl Fork {
             let source = self.dir.to_string_lossy().to_string();
             let out = git(&self.dir, &["fetch", "-q", &source, &spec]);
             if !out.status.success() {
-                // Somebody committed locally: leave it rather than overwrite.
-                tracing::warn!(
-                    fork = %self.dir.display(),
-                    said = %String::from_utf8_lossy(&out.stderr).trim(),
-                    "the local official branch did not fast-forward"
-                );
+                return Err(self.refuse_mirror(&out));
             }
         }
         Ok(self.official())
+    }
+
+    /// The error a mirror that took commits of its own is refused with.
+    ///
+    /// # Invariant
+    ///
+    /// The command that clears it is in the message: the branch is a mirror, so the
+    /// answer is `reset --hard` to the remote, and a home's own commits belong on
+    /// `local`, where every refresh rebases them onto this branch.
+    fn refuse_mirror(&self, out: &Output) -> anyhow::Error {
+        anyhow::anyhow!(
+            "{}: `{OFFICIAL}` has commits the remote does not, so it cannot fast-forward \
+             ({}); it is a mirror and takes none of its own -- `git -C {} reset --hard \
+             origin/{OFFICIAL}` returns it, and `{PERSONAL}` is where this machine's own \
+             commits go",
+            self.dir.display(),
+            String::from_utf8_lossy(&out.stderr).trim(),
+            self.dir.display(),
+        )
     }
 
     /// Puts the personal branch back on top of `base`.

@@ -1,0 +1,99 @@
+watching from 09:31:01 for 900s; 254 windows open, 336 processes read
+09:32:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:32:57 hidden class=Chrome_WidgetWin_0 owner=3228 title=''
+    msedge.exe(3228)[C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe] <- msedge.exe(16696)[C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe] <- gone(15368)
+09:32:57 hidden class=Chrome_WidgetWin_1 owner=16696 title=''
+    msedge.exe(16696)[C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe] <- gone(15368)
+09:33:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:34:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:34:48 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='Terminal'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:34:48 hidden class=ConsoleWindowClass owner=25380 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    powershell.exe(25380)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(20952)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[]
+09:34:48 hidden class=PseudoConsoleWindow owner=20952 title=''
+    powershell.exe(20952)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:34:48 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:34:48 hidden class=IME owner=6012 title='Default IME'
+    conhost.exe(6012)[C:\Windows\system32\conhost.exe] <- powershell.exe(25380)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(20952)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[]
+09:35:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:36:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:36:13 hidden class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='Windows Terminal'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:36:13 hidden class=ConsoleWindowClass owner=5940 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    powershell.exe(5940)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(2836)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[]
+09:36:13 hidden class=PseudoConsoleWindow owner=2836 title=''
+    powershell.exe(2836)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:36:13 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:36:13 hidden class=IME owner=25236 title='Default IME'
+    conhost.exe(25236)[C:\Windows\system32\conhost.exe] <- powershell.exe(5940)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(2836)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[]
+09:37:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:37:01 hidden class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='Windows Terminal'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:37:02 hidden class=ConsoleWindowClass owner=11612 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    powershell.exe(11612)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(26292)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[]
+09:37:02 hidden class=PseudoConsoleWindow owner=26292 title=''
+    powershell.exe(26292)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:37:02 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:37:02 hidden class=IME owner=23500 title='Default IME'
+    conhost.exe(23500)[C:\Windows\system32\conhost.exe] <- powershell.exe(11612)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(26292)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[]
+09:37:04 hidden class=ASUS AsHotkeyExec App Class owner=25380 title='ASUS AsHotkeyExec App'
+    AsusHotkey.exe(25380)[] <- AsusOptimization.exe(4292)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:37:04 hidden class=IME owner=25380 title='Default IME'
+    AsusHotkey.exe(25380)[] <- AsusOptimization.exe(4292)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:38:00 hidden class=ConsoleWindowClass owner=24708 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    powershell.exe(24708)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(24668)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- bash.exe(20908)[C:\SoftWare\git\Git\usr\bin\bash.exe] <- gongga-relay.exe(23048)[C:\Users\17124\.gongga\bin\gongga-relay.exe] <- gongga-server.exe(21100)[C:\resource\gongga\target\debug\gongga-server.exe]
+09:38:00 hidden class=IME owner=26012 title='Default IME'
+    conhost.exe(26012)[C:\Windows\system32\conhost.exe] <- powershell.exe(24708)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(24668)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- bash.exe(20908)[C:\SoftWare\git\Git\usr\bin\bash.exe] <- gongga-relay.exe(23048)[C:\Users\17124\.gongga\bin\gongga-relay.exe]
+09:38:00 VISIBLE class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:39:00 VISIBLE class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:39:48 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='Terminal'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:39:48 hidden class=ConsoleWindowClass owner=22836 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    powershell.exe(22836)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(22608)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[]
+09:39:48 hidden class=PseudoConsoleWindow owner=22608 title=''
+    powershell.exe(22608)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:39:48 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:39:48 hidden class=IME owner=10532 title='Default IME'
+    conhost.exe(10532)[C:\Windows\system32\conhost.exe] <- powershell.exe(22836)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(22608)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[]
+09:40:00 VISIBLE class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:41:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:42:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:43:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:43:08 VISIBLE class=Xaml_WindowedPopupClass owner=15356 title='主机弹出窗口'
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:44:00 hidden class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:44:48 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='Terminal'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:44:48 hidden class=PseudoConsoleWindow owner=24760 title=''
+    powershell.exe(24760)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:44:48 hidden class=ConsoleWindowClass owner=19424 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    powershell.exe(19424)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(24760)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[] <- wininit.exe(1248)[]
+09:44:48 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS owner=25764 title='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    WindowsTerminal.exe(25764)[C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe] <- gone(25816)
+09:44:48 hidden class=IME owner=18696 title='Default IME'
+    conhost.exe(18696)[C:\Windows\system32\conhost.exe] <- powershell.exe(19424)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- powershell.exe(24760)[C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe] <- svchost.exe(2656)[] <- services.exe(1320)[]
+09:45:00 VISIBLE class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)
+09:45:59 hidden class=ASUS AsHotkeyExec App Class owner=7628 title='ASUS AsHotkeyExec App'
+    AsusHotkey.exe(7628)[] <- AsusOptimization.exe(4292)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:45:59 hidden class=IME owner=7628 title='Default IME'
+    AsusHotkey.exe(7628)[] <- AsusOptimization.exe(4292)[] <- services.exe(1320)[] <- wininit.exe(1248)[] <- gone(1064)
+09:46:00 VISIBLE class=WorkerW owner=15356 title=''
+    explorer.exe(15356)[C:\Windows\Explorer.EXE] <- gone(16028)

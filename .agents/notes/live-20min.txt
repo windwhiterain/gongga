@@ -1,0 +1,9 @@
+watching from 09:49:15 for 1200s, 252 windows present
+09:49:48.206 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS title=Terminal :: WindowsTerminal.exe(25764) cmd="C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe" -d "C:\resource\gongga" parent=gone
+09:50:00.335 VISIBLE class=WorkerW title= :: explorer.exe(15356) cmd=C:\Windows\Explorer.EXE parent=gone
+09:51:00.535 VISIBLE class=WorkerW title= :: explorer.exe(15356) cmd=C:\Windows\Explorer.EXE parent=gone
+09:54:48.179 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS title=Terminal :: WindowsTerminal.exe(25764) cmd="C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe" -d "C:\resource\gongga" parent=gone
+09:57:00.399 VISIBLE class=WorkerW title= :: explorer.exe(15356) cmd=C:\Windows\Explorer.EXE parent=gone
+09:59:48.151 VISIBLE class=CASCADIA_HOSTING_WINDOW_CLASS title=Terminal :: WindowsTerminal.exe(25764) cmd="C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe" -d "C:\resource\gongga" parent=gone
+10:00:07.793 VISIBLE class=Xaml_WindowedPopupClass title=主机弹出窗口 :: explorer.exe(15356) cmd=C:\Windows\Explorer.EXE parent=gone
+10:00:35.973 VISIBLE class=Xaml_WindowedPopupClass title=主机弹出窗口 :: explorer.exe(15356) cmd=C:\Windows\Explorer.EXE parent=gone

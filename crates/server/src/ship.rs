@@ -486,6 +486,8 @@ pub fn refresh(home: &Path) -> anyhow::Result<Option<String>> {
 /// `prepare` resolves before `follow` runs.
 fn resolve(home: &Path) -> anyhow::Result<Content> {
     let fork = Fork::at(&checkout(home));
+    // Before the walk: walking back is for content that advanced, not a written-on branch.
+    fork.refuse_ahead()?;
     let link = link();
     let tip = fork.content().ok_or_else(|| {
         anyhow::anyhow!(

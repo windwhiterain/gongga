@@ -1,0 +1,187 @@
+.NET Framework NGEN v4.0.30319           state=Ready      next= last= result=
+.NET Framework NGEN v4.0.30319 64        state=Ready      next= last= result=
+.NET Framework NGEN v4.0.30319 64 Critical state=Disabled   next= last= result=
+.NET Framework NGEN v4.0.30319 Critical  state=Disabled   next= last= result=
+Account Cleanup                          state=Disabled   next= last= result=
+AcPowerNotification                      state=Ready      next= last= result=
+AD RMS Rights Policy Template Management (Automated) state=Disabled   next= last= result=
+AD RMS Rights Policy Template Management (Manual) state=Ready      next= last= result=
+AnalyzeSystem                            state=Ready      next= last= result=
+ApplyUpdate                              state=Ready      next= last= result=
+appuriverifierdaily                      state=Ready      next= last= result=
+appuriverifierinstall                    state=Ready      next= last= result=
+ArmourySocketServer                      state=Ready      next= last= result=
+Automatic-Device-Join                    state=Disabled   next= last= result=
+Backup                                   state=Ready      next= last= result=
+Backup                                   state=Ready      next= last= result=
+BackupNonMaintenance                     state=Ready      next= last= result=
+BfeOnServiceStartTypeChange              state=Ready      next= last= result=
+BgTaskRegistrationMaintenanceTask        state=Ready      next= last= result=
+BitLocker Encrypt All Drives             state=Ready      next= last= result=
+BitLocker MDM policy Refresh             state=Ready      next= last= result=
+BootstrapUsageDataReporting              state=Disabled   next= last= result=
+CacheTask                                state=Running    next= last= result=
+Calibration Loader                       state=Ready      next= last= result=
+CDSSync                                  state=Ready      next= last= result=
+Cellular                                 state=Ready      next= last= result=
+CleanupTemporaryState                    state=Ready      next= last= result=
+Consolidator                             state=Ready      next= last= result=
+CreateObjectTask                         state=Ready      next= last= result=
+CreateObjectTask                         state=Ready      next= last= result=
+CreditDaddy Daemon                       state=Ready      next= last=22:39:39 result=0
+Data Integrity Check And Scan            state=Ready      next= last= result=
+Data Integrity Scan                      state=Ready      next= last= result=
+Data Integrity Scan for Crash Recovery   state=Ready      next= last= result=
+DeferredWork                             state=Disabled   next= last= result=
+DetectHardwareChange                     state=Disabled   next= last= result=
+Device                                   state=Ready      next= last= result=
+Device Install Group Policy              state=Ready      next= last= result=
+Device Install Reboot Required           state=Ready      next= last= result=
+Device User                              state=Ready      next= last= result=
+Device-Sync                              state=Disabled   next= last= result=
+Diagnostics                              state=Ready      next= last= result=
+DirectXDatabaseUpdater                   state=Ready      next= last= result=
+DmClient                                 state=Ready      next= last= result=
+DmClientOnScenarioDownload               state=Ready      next= last= result=
+DoubaoUpdateTaskMachineUA                state=Ready      next= last=00:00:00 result=267011
+dsh-notify-b                             state=Ready      next= last=22:39:39 result=0
+DsSvcCleanup                             state=Ready      next= last= result=
+dusmtask                                 state=Ready      next= last= result=
+DXGIAdapterCache                         state=Ready      next= last= result=
+EasyTier-Launch                          state=Running    next= last=22:39:39 result=267009
+EDP App Launch Task                      state=Ready      next= last= result=
+EDP Auth Task                            state=Ready      next= last= result=
+EDP Inaccessible Credentials Task        state=Ready      next= last= result=
+EduPrintProv                             state=Ready      next= last= result=
+EnableLicenseAcquisition                 state=Ready      next= last= result=
+ExploitGuard MDM policy Refresh          state=Ready      next= last= result=
+FamilySafetyMonitor                      state=Ready      next= last= result=
+FamilySafetyRefreshTask                  state=Ready      next= last= result=
+File History (maintenance mode)          state=Ready      next= last= result=
+ForceSynchronizeTime                     state=Ready      next= last= result=
+Framework Service                        state=Ready      next= last= result=
+GatherNetworkInfo                        state=Ready      next= last= result=
+harness-checkin                          state=Ready      next=10:05:05 last=10:05:05 result=1
+HybridDriveCachePrepopulate              state=Disabled   next= last= result=
+HybridDriveCacheRebalance                state=Disabled   next= last= result=
+IndexerAutomaticMaintenance              state=Ready      next= last= result=
+InputSettingsRestoreDataAvailable        state=Ready      next= last= result=
+Installation                             state=Ready      next= last= result=
+Interactive                              state=Ready      next= last= result=
+La57Cleanup                              state=Ready      next= last= result=
+LicenseAcquisition                       state=Disabled   next= last= result=
+LocalUserSyncDataAvailable               state=Ready      next= last= result=
+Logon                                    state=Ready      next= last= result=
+LPRemove                                 state=Ready      next= last= result=
+maintenancetasks                         state=Ready      next= last= result=
+MaintenanceTasks                         state=Ready      next= last= result=
+MapsToastTask                            state=Ready      next= last= result=
+MapsUpdateTask                           state=Disabled   next= last= result=
+MareBackup                               state=Ready      next= last= result=
+MdmDiagnosticsCleanup                    state=Disabled   next= last= result=
+Microsoft Compatibility Appraiser        state=Ready      next= last= result=
+Microsoft-Windows-DiskDiagnosticDataCollector state=Disabled   next= last= result=
+Microsoft-Windows-DiskDiagnosticResolver state=Disabled   next= last= result=
+Mihomo core                              state=Ready      next= last=22:39:39 result=0
+MoProfileManagement                      state=Ready      next= last= result=
+MouseSyncDataAvailable                   state=Ready      next= last= result=
+MsCtfMonitor                             state=Ready      next= last= result=
+NIUpdateServiceStartupTask               state=Ready      next= last=22:39:39 result=2147942402
+Notifications                            state=Running    next= last= result=
+NotificationTask                         state=Ready      next= last= result=
+NVIDIA App SelfUpdate_{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8} state=Ready      next= last=00:00:00 result=267011
+OobeDiscovery                            state=Ready      next= last= result=
+P508PowerAgent_sdk                       state=Ready      next= last= result=
+PcaPatchDbTask                           state=Ready      next= last= result=
+PcaWallpaperAppDetect                    state=Ready      next= last= result=
+PenSyncDataAvailable                     state=Ready      next= last= result=
+PlatformExperiencesHelper_Daily          state=Ready      next=12:02:02 last=12:01:01 result=0
+PlatformExperiencesHelper_Metrics        state=Ready      next=12:01:01 last=12:00:00 result=0
+PlatformExperiencesHelper_OnUnlock       state=Ready      next= last=00:00:00 result=267011
+PolicyConverter                          state=Disabled   next= last= result=
+Pre-staged app cleanup                   state=Disabled   next= last= result=
+PrinterCleanupTask                       state=Ready      next= last= result=
+PrintJobCleanupTask                      state=Disabled   next= last= result=
+ProactiveScan                            state=Ready      next= last= result=
+ProcessMemoryDiagnosticEvents            state=Ready      next= last= result=
+Proxy                                    state=Ready      next= last= result=
+Proxy node watchdog                      state=Ready      next=09:49:49 last=09:44:44 result=0
+Proxy subscription refresh               state=Ready      next=05:00:00 last=05:00:00 result=0
+QueueReporting                           state=Ready      next= last= result=
+RecommendedTroubleshootingScanner        state=Ready      next= last= result=
+ReconcileConfigs                         state=Ready      next= last= result=
+ReconcileFeatures                        state=Ready      next= last= result=
+ReconcileLanguageResources               state=Ready      next= last= result=
+Recovery-Check                           state=Disabled   next= last= result=
+RefreshCache                             state=Ready      next= last= result=
+RegIdleBackup                            state=Ready      next= last= result=
+RemediateHardwareChange                  state=Disabled   next= last= result=
+RemoteMouseSyncDataAvailable             state=Ready      next= last= result=
+RemotePenSyncDataAvailable               state=Ready      next= last= result=
+RemoteTouchpadSyncDataAvailable          state=Ready      next= last= result=
+ResolutionHost                           state=Running    next= last= result=
+ResPriStaticDbSync                       state=Ready      next= last= result=
+Restore                                  state=Ready      next= last= result=
+RestoreDevice                            state=Ready      next= last= result=
+Retry                                    state=Disabled   next= last= result=
+RunFullMemoryDiagnostic                  state=Disabled   next= last= result=
+RunOnReboot                              state=Disabled   next= last= result=
+RunUpdateNotificationMgr                 state=Disabled   next= last= result=
+ScanForUpdates                           state=Ready      next= last= result=
+ScanForUpdatesAsUser                     state=Ready      next= last= result=
+Scheduled                                state=Ready      next= last= result=
+Scheduled Start                          state=Ready      next= last= result=
+ScheduledDefrag                          state=Ready      next= last= result=
+SdbinstMergeDbTask                       state=Ready      next= last= result=
+SilentCleanup                            state=Ready      next= last= result=
+SpaceAgentTask                           state=Ready      next= last= result=
+SpaceManagerTask                         state=Ready      next= last= result=
+SR                                       state=Ready      next= last= result=
+StartComponentCleanup                    state=Ready      next= last= result=
+StartupAppTask                           state=Ready      next= last= result=
+Storage Tiers Management Initialization  state=Ready      next= last= result=
+Storage Tiers Optimization               state=Disabled   next= last= result=
+StorageCardEncryption Task               state=Ready      next= last= result=
+StorageSense                             state=Ready      next= last= result=
+SvcRestartTaskLogon                      state=Disabled   next= last= result=
+Synchronize Language Settings            state=Ready      next= last= result=
+SynchronizeTime                          state=Ready      next= last= result=
+SynchronizeTimeZone                      state=Ready      next= last= result=
+syncpensettings                          state=Ready      next= last= result=
+SyspartRepair                            state=Ready      next= last= result=
+Sysprep Generalize Drivers               state=Ready      next= last= result=
+SystemProxyFollow                        state=Running    next=09:47:47 last=09:45:45 result=2147946720
+SystemSoundsService                      state=Running    next= last= result=
+ThemesSyncedImageDownload                state=Ready      next= last= result=
+TouchpadSyncDataAvailable                state=Ready      next= last= result=
+UnifiedConsentSyncTask                   state=Ready      next= last= result=
+UninstallDeviceTask                      state=Ready      next= last= result=
+UpdateLibrary                            state=Ready      next= last= result=
+UPnPHostConfig                           state=Ready      next= last= result=
+UsageDataFlushing                        state=Ready      next= last= result=
+UsageDataReceiver                        state=Ready      next= last= result=
+UsageDataReporting                       state=Ready      next= last= result=
+UsbCeip                                  state=Ready      next= last= result=
+Usb-Notifications                        state=Ready      next= last= result=
+User_Feed_Synchronization-{7597AF02-24BA-499A-8E60-CD3FFB4F37E1} state=Ready      next=14:46:46 last=07:55:55 result=0
+UserTask                                 state=Ready      next= last= result=
+UserTask-Roam                            state=Ready      next= last= result=
+VerifiedPublisherCertStoreCheck          state=Disabled   next= last= result=
+VerifyWinRE                              state=Disabled   next= last= result=
+WakeUpAndContinueUpdates                 state=Disabled   next= last= result=
+WakeUpAndScanForUpdates                  state=Disabled   next= last= result=
+WiFiTask                                 state=Ready      next= last= result=
+WiFiTask                                 state=Ready      next= last= result=
+Windows Defender Cache Maintenance       state=Ready      next= last= result=
+Windows Defender Cleanup                 state=Ready      next= last= result=
+Windows Defender Scheduled Scan          state=Ready      next= last= result=
+Windows Defender Verification            state=Ready      next= last= result=
+WindowsActionDialog                      state=Ready      next= last= result=
+WinSAT                                   state=Ready      next= last= result=
+Work Folders Logon Synchronization       state=Ready      next= last= result=
+Work Folders Maintenance Work            state=Ready      next= last= result=
+WsSwapAssessmentTask                     state=Ready      next= last= result=
+XblGameSaveTask                          state=Ready      next= last= result=
+--- tasks due in the next ten minutes ---
+09:47:47  SystemProxyFollow  -> C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\Users\17124\.agents\skills\system-proxy-follow\follow.ps1"
+09:49:49  Proxy node watchdog  -> C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\Users\17124\.proxy\core\proxy-pass.ps1" -Verb watchdog

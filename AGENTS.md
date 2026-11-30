@@ -235,6 +235,9 @@ bundle 的 retire 会让旧 build 的服务端 `cancel`（除非那个程序自�
 `fork` 那种 checkout（官方 `main` + 本机 `local`，见 `docs/notes/server-fork.md`），从这个 checkout
 里取「说它读的那个 protocol 的最新 commit」。不产生本仓库的提交、不重新编译。
 
+本节有两个 `main`，指的不是一件事：**内容仓的 `main`**（本机 `ship/` 那个仓库）是发布目标；
+**home checkout 的 `main`**（`<home>/ship` 里的分支）是它的镜像，只许快进。
+
 **到达一台机器的是那台 home 自己的 origin，不是 GitHub。** 每台 home 在自己的
 `config/config.toml` 里写着 `[ship] url`，本机是本地路径 `C:/resource/gongga/ship`；home 的 checkout
 在启动时和每小时 `fetch` 一次，把 `local` rebase 到那个仓库的 `main` 上。所以**提交落到那个
@@ -243,11 +246,17 @@ bundle 的 retire 会让旧 build 的服务端 `cancel`（除非那个程序自�
 四条，少一条内容就到不了任何一台机器：
 
 1. 在 `ship/` 里改，并**在 `ship/` 里提交**（`scripts/ship.sh -m` 替你提交）；
-2. 那个提交落到 home 的 origin 仓库的 `main` 上（本机就是本仓库 `ship/` 的 `main`）；
+2. 那个提交落到 home 的 origin——**内容仓的 `main`**——上（本机就是本仓库 `ship/` 的 `main`）；
 3. home 下一次 `fetch` 把它 rebase 进 `local`；
 4. **判据**：`git -C <home>/ship log --oneline -1` 是你的提交，且
    `git -C <home>/ship show HEAD:skills/<name>/__init__.py` 已是新内容。skill 是**每次调用就地读**
    `<home>/ship/skills/<name>` 的，不需要重启服务端。
+
+**home checkout 的 `main` 是镜子，不接受任何本地提交。** 它只由 `fetch` 快进（在 `main` 上时
+`merge --ff-only`，不在时走 refspec），本机私有配置只属于 `local`。往上面提交会**让启动直接失败**：
+`fast_forward_official` 对 non-fast-forward 返回错误，错误里带着 `reset --hard origin/main`——
+它被容忍的那些日子里，症状是「内容发布了却读不到」，而上面四条判据全都通过。
+判据：`git -C <home>/ship rev-parse main origin/main` 必须相等。
 
 `scripts/ship.sh --check` 只回答「本仓库与它推的远端一致吗」，**不回答哪台 home 读到了**。
 
