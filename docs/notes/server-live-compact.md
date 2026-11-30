@@ -177,59 +177,28 @@ stored item, including one whose pictures resolve asynchronously. Retries reopen
 but reuse the same owned view, never a newly queried current generation. The private
 fields are absent in cut mode and on ordinary providers.
 
-## Diff mode: the act is the handle
+## A call's reasoning is a mask block
 
-`live_compact_mode = "diff"` is a third mode beside `cut` and `mask`
-(`CompactMode::Diff`). It keeps the mask machinery and changes who writes the blocks:
-instead of the agent summarizing a span, the harness registers a block per act, and
-repeating the act is what recalls it. SPEC's `LiveCompact.mode` still lists only `cut`
-and `mask`, so this mode is ahead of the SPEC; the gap is recorded in
-`.agents/notes/2026-11-24-mask-2b-harness-coordination.md` and awaits the user's word.
+Mask mode registers blocks of the harness's own beside the agent's `memorize`
+checkpoints. `register_call_memory` runs from the agent when a call row is
+written, and the block is the span from the first reasoning row of that step through the
+call row itself: masking it hides why the call was made, while the result row after it
+stays visible, which is the material the next step reads. The key is
+`prefix_cache::digest(tool + NUL + arguments)` -- the handle is the act, not the words
+around it -- so the same tool with the same arguments recalls its earlier blocks to the
+tail of the queue: that is the agent re-reading, and it needs no behaviour from the model.
 
-Three sources feed one queue:
+`call_memories` holds one row per block, in the single order space
+`memory_state.next_unmasked_order` hands out. `memory_blocks` shares it, so
+`mask_fifo_head` heads one queue over both tables, and `auto_masked` names its victims
+`call:{memory_id}` and `mem:{session}:{checkpoint}`.
 
-| source | table | what masks | what stays visible |
-| --- | --- | --- | --- |
-| a read | `file_ranges` | the range's earlier text | the newest read, and the patch against it |
-| a write | `file_ranges` | the call row, whose arguments hold the content | the result row, which carries the resolved path |
-| any call | `call_memories` | the reasoning rows between the previous call and this one | the call and its result |
+### One ceiling governs the queue
 
-**`edit` registers no range, and that is a gap, not a decision.** The written-payload path is
-gated on `tool == "write"` (`agent.rs`, the `written` binding), and it reads the path from the
-result envelope's `replaced` field, which only `write` produces. An `edit` therefore leaves its
-payload unmaskable even though it changes a file exactly as a write does. Measured consequence:
-in the two-instance real-2B bench sympy made 1 edit and django 4, and none of those payloads
-entered the ledger — django's 11 ranges all came from its 17 reads. Data:
-`.worktrees/mask-2b/.dev/verify/d6be6bdc-two-designs-real.json`.
-
-`call_memory_rows` holds a call block's reasoning rows the way `file_reads` holds a
-range's reads. The call's key is `prefix_cache::digest(tool + NUL + arguments)`: the
-handle is the act, not the words around it, so the same tool with the same arguments is
-the same call and repeating it brings the attached reasoning back at the queue's tail.
-
-### A write masks its call row, not its content field
-
-A mask span is a whole row, and a write's `content` lives inside `arguments` in the same
-row as `name` and `path`. Fields cannot be split by a seq range, so the call row is what
-masks and the result row is the handle. Masking drops attention, not the item: the call
-is still present in the tape and its output is not orphaned, and the result already
-carries the resolved path, bytes and lines. The path is read from the result envelope
-(`replaced`), never from the argument, because a relative argument would key a different
-range than the read that follows it. Registration happens only for a write whose status
-is `ok`.
-
-### One ceiling governs both ledgers
-
-`enforce_diff_limit` selects one FIFO head across `file_ranges` and `call_memories` by a
-single `visible_order`, against the same limit mask mode uses: `memory_token_limit` is
-`unmasked_ctx_limit` capped by the provider's unmasked ceiling. Two ceilings would let
-either source spend what the other was holding. `auto_masked` names its victims
-`file:{range_id}` and `call:{memory_id}`.
-
-The newest `call_seq` is never a head, and that guard is unconditional in the query
-rather than passed in by each caller: the current round's thought is not evictable. The
-first version protected it only from `register_call_memory`, and a read's own
-registration then evicted the thought it had just recalled.
+`memory_token_limit` is `unmasked_ctx_limit`, capped by the provider's unmasked ceiling
+and reduced by the answer's reservation -- a request masked to the ceiling itself would be
+refused for a budget it can never have. Two ceilings would let one source spend what the
+other was holding.
 
 A block whose `token_count` is still `NULL` ends the eviction pass, leaving the stored
 visible count unmeasured so the next response decides whether another block must go. No

@@ -481,6 +481,12 @@ answer that waited for `kill_tree` to confirm a tree could be delayed by any job
 that refused to die, and a delete that refuses is a session the operator cannot
 get rid of.
 
+A path delete answers `ok` only when every row under it went. One that left a row behind
+is a refusal, with the survivors named: measured on 2026-11-30, every `del_session`
+answered `ok` while `no such table: main.call_memories_legacy` refused each one, so the
+operator saw a delete that deleted nothing. A refusal buried in an `ok` sentence is a
+failure nobody can see.
+
 ## interrupt
 
 Stop one session's turn. The token is all this does: SPEC gives the canceled flag

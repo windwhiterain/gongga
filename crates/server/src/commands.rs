@@ -4787,7 +4787,7 @@ async fn del_session(d: &Dispatch, args: &Args) -> Outcome {
         return finish_delete(d, one, was_busy, dropped, taken).await;
     }
     // A path takes what is under it; each delete keeps its own cleanup, so one by one.
-    let mut deleted = 0;
+    let mut deleted: Vec<&str> = Vec::new();
     let mut refused = Vec::new();
     for name in &doomed {
         let taken = match remove_worktree_of(d, name).await {
@@ -4799,14 +4799,19 @@ async fn del_session(d: &Dispatch, args: &Args) -> Outcome {
         };
         let (was_busy, dropped) = prepare_delete(d, name);
         match finish_delete(d, name, was_busy, dropped, taken).await {
-            outcome if outcome.ok => deleted += 1,
+            outcome if outcome.ok => deleted.push(name),
             outcome => refused.push(format!("{name}: {}", outcome.message)),
         }
     }
-    let mut message = format!(
-        "deleted {deleted} session(s) under {path:?}: {}",
-        doomed.join(", ")
-    );
+    let mut message = if deleted.is_empty() {
+        format!("deleted nothing under {path:?}")
+    } else {
+        format!(
+            "deleted {} session(s) under {path:?}: {}",
+            deleted.len(),
+            deleted.join(", ")
+        )
+    };
     if !refused.is_empty() {
         message.push_str(&format!(
             "; {} session(s) were left in place: {}",
@@ -4814,7 +4819,13 @@ async fn del_session(d: &Dispatch, args: &Args) -> Outcome {
             refused.join("; ")
         ));
     }
-    Outcome::ok(message)
+    // A path that left a row behind is a refusal: `ok` reports the sentence as
+    // done work. `server-commands.md`.
+    if refused.is_empty() {
+        Outcome::ok(message)
+    } else {
+        Outcome::err(message)
+    }
 }
 
 /// Which verb stopped a turn, and what it leaves behind.

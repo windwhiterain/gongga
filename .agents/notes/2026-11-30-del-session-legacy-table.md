@@ -43,3 +43,25 @@ opens it, and `del_session path=probe` through the wire answers
 
 Still to do by whoever restarts the home: the running server is an older build, so the
 repair reaches the live home only when a new build opens it.
+
+## Two more, from the same report
+
+- `del_session` answered `ok` while refusing every row, which is why the operator saw a
+delete that deleted nothing. A path that leaves a row behind is a refusal now
+(`ok=false`), with the survivors named and only the rows that went listed after the
+colon. `docs/notes/server-commands.md`, `## del_session`.
+- `docs/notes/server-live-compact.md` still described the removed diff mode (its table,
+`file_ranges`, `enforce_diff_limit`, the write-payload path). Rewritten as what the code
+does: `call_memories` blocks registered in mask mode, one order space with
+`memory_blocks`, one ceiling (`memory_token_limit`), and the two subsections that were
+still true kept.
+
+Observed: `.dev/verify/del-session-refusal.sh` PASS -- two rows under `p`, one claiming a
+worktree on a machine the home does not configure; the answer is `ok=false`, `deleted 1
+session(s) under "p": p/ok; 1 session(s) were left in place: p/bad: no remote named
+"nosuchpeer"`, and `p/bad` survives.
+
+Live home unblocked 2026-11-30 without a restart: `DROP TABLE call_memory_rows` on
+`~/.gongga/gongga.db`, then `new_session del-probe` + `del_session del-probe` answered
+`deleted session del-probe` and left 0 rows. `Rusd` was not deleted -- a path delete
+takes `Rusd/mentor*` with it, and the archive the handoff had just written would go too.
