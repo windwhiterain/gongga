@@ -365,6 +365,17 @@ pub struct ServerInfo {
     /// guesses wrong -- a slow cancel looked exactly like a crash.
     #[serde(default)]
     pub draining: bool,
+    /// The machines `[remotes]` names, as a caller spells them in a path.
+    ///
+    /// # Invariant
+    ///
+    /// Names, never addresses: they are what a `remote://<name>/` path is completed
+    /// from and what a reader passes back, and the address behind each one stays on
+    /// this side. Published here because a path is the only thing that names a
+    /// machine, so a window that completes paths needs them wherever it completes one.
+    /// See `docs/notes/server-remotes.md`.
+    #[serde(default)]
+    pub remotes: Vec<String>,
 }
 
 /// One event and its place in the stream: what the bus hands a subscriber.

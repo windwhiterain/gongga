@@ -48,15 +48,25 @@ it arrives in the greeting's `ServerInfo`, which already existed.
 
 ## place
 
-Resolved once per completion, before the popup looks at any value: the machine
-`--remote` names, then the machine the line's session runs on, then this one --
-and the directory, which is the session's when the line has one. The session a
-line names is the value bound to its kind-`session` argument, wherever the spec
-keeps that argument and however it is spelled, and `session_named` reads it
-through `parse_args` -- the one binder, so completion and submission can never
-disagree about what a line says. A message names no session on the line, which is
-why `words` is empty for one: prose containing `--session` is prose, and the
-session it goes to is the sticky one.
+Resolved once per completion, before the popup looks at any value: the machine the line
+names, then the machine the line's session runs on, then this one -- and the directory,
+which is the session's when the line has one. A path is the only thing that names a
+machine (SPEC), so the first step reads the *token's own* `remote://` prefix: a token
+carrying one is completed on that machine, and the line's session decides only a token
+that names none. The session a line names is the value bound to its kind-`session`
+argument, wherever the spec keeps that argument and however it is spelled, and
+`session_named` reads it through `parse_args` -- the one binder, so completion and
+submission can never disagree about what a line says. A message names no session on the
+line, which is why `words` is empty for one: prose containing `--session` is prose, and
+the session it goes to is the sticky one.
+
+## set_remotes
+
+The machine names a `remote://` value completes come from the greeting's `ServerInfo`, not
+from the catalog: no command declares a machine as an argument any more, so reading them
+off `ArgSpec.completions` found nothing and the popup could offer only `local`. `local`
+is added here rather than published, because it is this machine's own spelling
+(`protocol::local_machine`) and not a row in anyone's `[remotes]`.
 
 ## remote_paths, wanted, inflight, fail_paths
 
@@ -218,6 +228,11 @@ front of the reference with them.
 
 Directories come back with a trailing `/` and without the usual trailing space,
 so Tab twice walks down a tree instead of starting a new word.
+
+One function completes a path, whether it stands in `@file(...)` or as an argument's
+value, and it reads the token's prefix first: `remote://` alone offers the machine names,
+`remote://p/` offers peer `p`'s directories, and a bare token is completed on the line's
+session with the prefix offered beside it as one candidate.
 
 ## directory
 

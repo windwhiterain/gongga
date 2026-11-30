@@ -72,3 +72,9 @@ The name is the table's own header. It is the operator's word: the model never s
 because the tools say `machine: local | remote` — see `docs/notes/server-tools-mod.md`.
 A stored session keeps the name and never the host, so `remote.py` may rewrite the
 table freely between two runs.
+
+A name is what a `remote://<name>/…` path spells, so the popup that completes such a path
+needs the list: the greeting's `ServerInfo.remotes` carries the names (`SessionManager::
+remote_names`), and the client completes from that rather than from the catalog, because
+no argument declares a machine any more. Names only — an address stays on the side that
+reads the file.

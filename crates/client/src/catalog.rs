@@ -1,6 +1,6 @@
 //! The completion source the TUI asks, and nowhere else.
 //!
-//! See `docs/notes/cli-catalog.md`.
+//! See `docs/notes/client-catalog.md`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -136,22 +136,21 @@ impl Catalog {
     pub fn new() -> Self {
         Self::default()
     }
-
     /// Replaces the catalog with the one the greeting carried.
     pub fn set_commands(&self, commands: Vec<CommandSpec>) {
-        // An argument named `remote` publishes the names a config holds: the
-        // client reads them off the catalog.
-        let names: HashSet<String> = commands
-            .iter()
-            .flat_map(|command| command.args.iter())
-            .filter(|arg| arg.name == "remote")
-            .flat_map(|arg| match &arg.completions {
-                CompletionSource::Static(values) => values.clone(),
-                _ => Vec::new(),
-            })
-            .collect();
-        self.write().remotes = names;
         self.write().published = commands;
+    }
+
+    /// The machines the server configures, as the greeting published them.
+    ///
+    /// # Invariant
+    ///
+    /// The server's list, not one inferred here: no command declares a machine as an
+    /// argument any more -- a path names it -- so reading the set off the catalog left
+    /// it empty, and a `remote://` value could offer no machine but the local one.
+    /// See `docs/notes/client-catalog.md`.
+    pub fn set_remotes(&self, names: Vec<String>) {
+        self.write().remotes = names.into_iter().collect();
     }
 
     pub fn set_sessions(&self, sessions: Vec<SessionInfo>) {
@@ -583,39 +582,56 @@ fn opening(word: &str) -> Option<(usize, Reference, &str)> {
 /// already carrying a prefix is completed on the prefix's own machine, exactly as a bare
 /// path is completed on the one the line's session stands on.
 fn value(kind: Reference, typed: &str, ctx: &Ctx) -> Vec<Item> {
-    if let Some(rest) = typed.strip_prefix(protocol::meta_prefix()) {
+    match kind {
+        Reference::Skill => narrowed(&ctx.catalog.skills(&ctx.place), typed),
+        Reference::Image | Reference::File => path_value(ctx, typed),
+    }
+}
+
+/// Completes a path on the machine the token itself names.
+///
+/// # Invariant
+///
+/// A path is the only thing that names a machine (SPEC), so a token carrying a
+/// `remote://` prefix is completed on that machine and keeps the prefix in what it
+/// writes -- in `@file(...)` and as an argument's value alike. A token that names none
+/// is completed on the line's session, the prefix offered beside it.
+fn path_value(ctx: &Ctx, token: &str) -> Vec<Item> {
+    if let Some(rest) = token.strip_prefix(protocol::meta_prefix()) {
         return remote_value(rest, ctx);
     }
-    let items = match kind {
-        Reference::Skill => narrowed(&ctx.catalog.skills(&ctx.place), typed),
-        Reference::Image | Reference::File => match &ctx.place.peer {
-            Some(remote) => remote_paths(ctx, remote, typed),
-            None => paths(&ctx.place.dir, typed),
-        },
+    let mut items = match &ctx.place.peer {
+        Some(remote) => remote_paths(ctx, remote, token),
+        None => paths(&ctx.place.dir, token),
     };
-    // Another machine is nameable beside a value that needs none; a skill's program runs here.
-    let mut items = items;
+    // Another machine is nameable beside a path that needs none. No space follows it:
+    // the name and the path are one token.
     let prefix = protocol::meta_prefix();
-    if kind != Reference::Skill && prefix.starts_with(typed) && typed != prefix {
+    if prefix.starts_with(token) && token != prefix {
         items.insert(
             0,
-            Item::word(prefix.to_string(), "another machine's".to_string()),
+            Item::path(prefix.to_string(), "another machine's".to_string()),
         );
     }
     items
 }
 
-/// The value after `remote://`: a peer's name, then that peer's directory.
+/// The value after `remote://`: a machine's name, then that machine's directory.
+///
+/// # Invariant
+///
+/// The names are the ones the catalog publishes plus `local`, this machine stated: a path
+/// that must say which machine it is on can name this one rather than staying silent.
 fn remote_value(rest: &str, ctx: &Ctx) -> Vec<Item> {
     let prefix = protocol::meta_prefix();
     let Some((name, path)) = rest.split_once('/') else {
-        // A peer's name, listed from what the catalog publishes about remotes.
-        let names: Vec<String> = {
+        let mut names: Vec<String> = {
             let catalog = ctx.catalog.read();
-            let mut names: Vec<String> = catalog.remotes.iter().cloned().collect();
-            names.sort();
-            names
+            catalog.remotes.iter().cloned().collect()
         };
+        names.push(protocol::local_machine().to_string());
+        names.sort();
+        names.dedup();
         return names
             .iter()
             .filter(|remote| remote.starts_with(rest))
@@ -668,12 +684,8 @@ fn published(
             let kinds = crate::commands::sticky_kinds(ctx.all);
             pick(kinds.iter().map(String::as_str), token, "type")
         }
-        // The line's session decides: its own directory here, a listing from the
-        // peer when its shells run elsewhere.
-        CompletionSource::Paths => match &ctx.place.peer {
-            Some(remote) => remote_paths(ctx, remote, token),
-            None => paths(&ctx.place.dir, token),
-        },
+        // The token decides first: a `remote://` prefix in it names the machine to list.
+        CompletionSource::Paths => path_value(ctx, token),
         CompletionSource::StickyArguments => {
             pick(ctx.sticky.iter().map(String::as_str), token, "argument")
         }
@@ -1238,7 +1250,7 @@ fn values(
                     true => model_value(value)?,
                     false => leaf.token(value),
                 };
-                Some(written(&format!("{text}$0"), range, text.clone(), &hint))
+                Some(written(&caret(leaf, &text), range, text.clone(), &hint))
             })
             .collect();
         if !offered.is_empty() {
@@ -1265,9 +1277,27 @@ fn values(
                 true => model_value(&item.label)?,
                 false => leaf.token(&item.label),
             };
-            Some(written(&format!("{value}$0"), range, value, &item.detail))
+            Some(written(&caret(leaf, &value), range, value, &item.detail))
         })
         .collect()
+}
+
+/// A written token with the caret still inside it.
+///
+/// # Invariant
+///
+/// A string token quotes its value, so the caret goes in front of the closing quote:
+/// a path a candidate only started (`"remote://local/"`) is one the operator keeps
+/// typing into, and a caret outside the quotes would append to the member rather than
+/// to the value. Every other leaf's token has no inside, and the caret follows it.
+fn caret(leaf: Leaf, token: &str) -> String {
+    match leaf {
+        Leaf::Text => match token.strip_suffix('"') {
+            Some(held) => format!("{held}$0\""),
+            None => format!("{token}$0"),
+        },
+        Leaf::Switch | Leaf::Other => format!("{token}$0"),
+    }
 }
 
 /// One candidate as what it writes: the whole member, in the token's range.

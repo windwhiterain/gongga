@@ -320,6 +320,7 @@ async fn handle_connection(
                 // From the first instant, not from when the socket is allowed to
                 // close: the notice window is part of the drain.
                 draining: d.shutting_down.load(Ordering::SeqCst) || d.shutdown.is_cancelled(),
+                remotes: d.sessions.remote_names(),
             },
             // The one list: built-ins, client commands, and a script's.
             commands: d.catalog().await,

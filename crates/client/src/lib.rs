@@ -1520,6 +1520,7 @@ impl Client {
                 // away leaves the list here too.
                 self.set_sessions(sessions, sink);
                 self.catalog.set_commands(commands);
+                self.catalog.set_remotes(server.remotes.clone());
                 self.catalog.set_models(models);
                 self.catalog.set_default_model(&server.model);
                 // Where a session with no directory of its own starts, and the

@@ -41,6 +41,12 @@ end. A `$` naming none is text.
 **Accepting is `Completion::apply`**: the item's own range or the answer's, never
 part of either; a word never doubles the space it ends with.
 
+**A string value's caret stays inside its quotes.** A leaf value is written as the JSON
+token its type decides, and for a string that token opens and closes its own quotes, so
+the stop sits in front of the closing one (`"remote://local/$0"`). A caret after the
+closing quote appended the operator's next keys to the member instead of to the value:
+`"cwd":"remote://local/"C:/resource/` was the measured spelling of that bug.
+
 ## Where the cursor stands: json_place.rs
 
 `close` writes what a half-typed line still owes — the closing quote, `:null`
