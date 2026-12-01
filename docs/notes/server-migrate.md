@@ -1,9 +1,21 @@
 # server-migrate
 
-A home carries a version, and a build carries the version it expects. The gap is
-what this module closes, before the database is opened -- and before the shipped
-content is installed, which is the order that keeps a home's data from depending
-on a network: see `docs/notes/server-lib.md`.
+A home carries the Python migrator version, and a build carries the version it
+expects. The gap is what this module closes, before the database is opened -- and
+before the shipped content is installed, which is the order that keeps a home's data
+from depending on a network: see `docs/notes/server-lib.md`.
+
+## two_versions
+
+The Python migrator version in `<home>/version` is not the store schema revision.
+Rust schema and historical row repairs use SQLite `PRAGMA user_version`, which travels
+with the database. `Store::open` runs the schema batch and `store::migrate` only when
+that revision is behind, and writes the new revision only after the pass succeeds. A
+same-revision start does no schema repair. A newer database is refused.
+
+The every-start repair of an open tool call or draft is neither migration: it stays in
+`commands::answer_open_calls` and `commands::settle_drafts`, immediately before the
+server serves.
 
 ## nothing_is_copied_first
 
@@ -51,24 +63,23 @@ later.
 ## a_column_with_no_reader_is_dropped_where_the_schema_heals
 
 `sessions.monitor_attempts` went when the model search it counted went, and it is
-not a versioned step. A version bump would make every home's *start* depend on a
-migrator being fetchable, and the start resolves content without fetching (`ship::resolve`)
--- a home that had not yet seen the new content would refuse to start over a column
-nothing reads. Dropping it is order-free and idempotent, so it belongs with the
-shape healing the store already does at every open (`store::migrate`, which also
-renames the columns two builds disagreed about), and a build that reads the column
-still adds it back on its own open.
+not a Python migrator step. A Python version bump would make every home's *start*
+depend on a migrator being fetchable, and the start resolves content without fetching
+(`ship::resolve`) -- a home that had not yet seen the new content would refuse to start
+over a column nothing reads. Dropping it is order-free and idempotent, so it belongs to
+the store schema pass. That pass runs only when `PRAGMA user_version` changes, not on
+every open.
 
 ## an_ordered_rewrite_is_a_versioned_step
 
 The 5-to-6 step moves each session's head into reserved slots: the prompt to
 seq 1, the tool schema to seq 2, the rows they displaced following in order.
-That is a rewrite of rows already sent, not a column heal -- it is order-dependent,
-so it cannot live in `store::migrate`, which runs on every open and must be
-order-free. It drops `context_no_update` for the duration and leaves the server
-to recreate it with `CREATE TRIGGER IF NOT EXISTS` when it opens; a migrator runs
-before that open. Only the head region moves: monitor marks and compact
-checkpoints name seqs far past it, so they keep pointing at the same rows.
+That is a rewrite of rows already sent, not a column heal, so it remains a Python
+migrator rather than part of `store::migrate`. It drops `context_no_update` for the
+duration and leaves the server to recreate it with `CREATE TRIGGER IF NOT EXISTS`
+when it opens; a migrator runs before that open. Only the head region moves: monitor
+marks and compact checkpoints name seqs far past it, so they keep pointing at the same
+rows.
 
 ## an_interpreter_is_asked_not_looked_for
 

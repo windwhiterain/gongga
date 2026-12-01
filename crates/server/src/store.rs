@@ -498,6 +498,15 @@ CREATE TABLE IF NOT EXISTS uploads (
 CREATE INDEX IF NOT EXISTS uploads_by_id ON uploads(file_id);
 "#;
 
+/// The Rust store schema revision, independent of the home's Python migrator version.
+///
+/// # Invariant
+///
+/// A change to the schema or to a historical row repair bumps this number. An open at
+/// the same revision runs neither the schema batch nor the migration pass; the repair
+/// of calls and drafts left by a killed harness runs separately before every serve.
+const STORE_SCHEMA_VERSION: u32 = 1;
+
 /// The whole schema, with `channels` between the tables it has always stood between.
 fn schema() -> &'static str {
     static WHOLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -651,7 +660,13 @@ fn widen_channel_session(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Adds columns a `CREATE TABLE IF NOT EXISTS` cannot add to an old database.
+/// Brings an older store schema forward.
+///
+/// # Invariant
+///
+/// Called only when `PRAGMA user_version` is behind [`STORE_SCHEMA_VERSION`]. Every
+/// step is idempotent because a process killed before the version is written retries
+/// the whole pass on its next start.
 fn migrate(conn: &Connection) -> anyhow::Result<()> {
     // A draft reserves the row its item becomes; every append below counts them.
     add_column_if_missing(
@@ -1236,8 +1251,24 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(schema())?;
-        migrate(&conn)?;
+        let version = conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
+        if version > STORE_SCHEMA_VERSION {
+            anyhow::bail!(
+                "the store schema is version {version}, newer than this build's {STORE_SCHEMA_VERSION}"
+            );
+        }
+        if version < STORE_SCHEMA_VERSION {
+            // Retries can find the old guard; repairs rewrite rows and migrate restores it.
+            conn.execute_batch("DROP TRIGGER IF EXISTS context_no_update;")?;
+            conn.execute_batch(schema())?;
+            migrate(&conn)?;
+            conn.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
+            tracing::info!(
+                from = version,
+                to = STORE_SCHEMA_VERSION,
+                "store schema migrated"
+            );
+        }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             path: path.to_path_buf(),

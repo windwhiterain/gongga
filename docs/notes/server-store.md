@@ -65,14 +65,17 @@ change` -- is enforced by the schema, not by the callers. Two triggers on
   of the session, not an edit of its context.
 
 So the transcript has exactly two writes: append a row, and cut the tail
-(`Store::truncate_after`). The migrations are the only `UPDATE`s, and the triggers are
-created at the end of the same pass, so the open that creates them is unharmed -- but a
-later open runs the migrations again with the triggers already there. Each one has to be
-a no-op on a home that has been through it, and one that is not is a home that cannot be
-started twice: `backfill_wire_items` read `content IS NULL` as "written before the
-split", which is also how a `system` or `tools` row is spelled, so a second start tried
-to rewrite the head it had already written and died on `context_no_update`. A convention
-can be forgotten by the next caller; a trigger cannot.
+(`Store::truncate_after`). The migrations are the only `UPDATE`s, and they run only when
+the store's `PRAGMA user_version` changes. That open drops `context_no_update` before
+the historical repairs and recreates the triggers in the migration's final batch. A
+same-version open runs no migration and leaves the guards in place. Every start still
+answers open calls and settles drafts before serving; those rows are the incomplete
+transcript a killed harness left, not a schema migration.
+
+The version gate is also what keeps `backfill_wire_items` from rereading intentional
+`NULL` content on every start. It read `content IS NULL` as "written before the split",
+which is also how a `system` or `tools` row is spelled, so an ungated retry could try
+to rewrite a head already written and die on `context_no_update`.
 
 ## Store::write_head_once
 
@@ -155,11 +158,11 @@ interrupt with `HTTP 400 input[41].summary: expected an array` -- index 41 being
 `interrupted` thought a user message had cut, whose item carried `content` alone. Every
 later request replays that row, so the session cannot recover by itself: the builder
 (`store::reasoning_item`) writes both arrays unconditionally, and
-`repair_reasoning_items` adds the missing `[]` to rows an older build wrote, at open,
-additively and idempotently. It drops `context_no_update` for that rewrite and the same
-open puts the guard back, the way the python migrators do for their own rewrites -- a
-home already at version 9 runs none of them, so a repair that cannot drop the guard
-cannot start on any home that has been open once.
+`repair_reasoning_items` adds the missing `[]` to rows an older build wrote during the
+store migration that introduced the repair, additively and idempotently. The migration
+open drops `context_no_update` for that rewrite and puts the guard back in its final
+batch, the way the python migrators do for their own rewrites. A home already at that
+store revision does not scan its transcript again.
 
 `open_calls` answers "what would a provider find unpaired" from the rows themselves, by
 `call_id`, because that is what a provider pairs on. Measured over this machine's
@@ -169,6 +172,13 @@ is what makes positional reordering unnecessary rather than merely dropped: a to
 inline as its call arrives, so the rows are already in the order a provider takes.
 
 ## migrate
+
+`PRAGMA user_version` is the Rust store schema revision. It is independent of the
+home's Python migrator version. `Store::open` reads it before doing any schema work: a
+new or older store runs the schema batch and `migrate`, then records the current revision
+only after the pass succeeds. A killed process therefore retries the same idempotent
+pass; a same-revision open runs neither. A database from a newer revision is refused.
+Every future schema or historical row repair changes the revision.
 
 `CREATE TABLE IF NOT EXISTS` cannot add a column to a table that already exists,
 and a running harness must not lose its transcript just because the schema grew.
