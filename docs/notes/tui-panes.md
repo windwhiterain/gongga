@@ -219,8 +219,8 @@ transcript's rows in order, `blocks = 6` for rows 1, 4, 5, 6, 7, 8, 9.
 
 `Panes::trim` keeps one margin on each side of the viewport instead of only above it:
 the rows past the pane go first (`Log::trim_newest`, never a block the pane draws), then
-the rows above it down to what the reader has scrolled through (`Log::trim`). The held
-range moves when either end does, so the frame reports it (`Panes::take_held`) and the
-client replaces what it believed. A push against a window's newest row is the operator
-asking for what was dropped there (`Panes::take_newer`), which is the only gesture that
-brings those rows back.
+the rows above it down to what the reader has scrolled through (`Log::trim`). The default
+margin is zero, so only the viewport is cached. Eviction is local to the renderer and never
+rewrites the client journal's range. A push against a window's newest row is the operator
+asking for what was dropped there (`Panes::take_newer`), which brings those rows back from
+the client.

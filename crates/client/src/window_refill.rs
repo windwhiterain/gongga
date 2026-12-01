@@ -32,14 +32,6 @@ pub trait WindowFacts {
     fn note_columns(&mut self, _window: &str, _columns: usize) {}
     /// The windows a frame drew last.
     fn drawn(&self) -> &[String];
-    /// Records the rows a window holds now: the range it dropped itself down to.
-    ///
-    /// # Invariant
-    ///
-    /// The only writer of a held range, and a replacement: a window that stopped
-    /// short of the server is not behind, and the rows below it are the operator's
-    /// to page for. See `UiIntent::Held`.
-    fn note_held(&mut self, window: &str, oldest: i64, newest: i64);
     /// The vocabulary changed; `version` names the new one so a UI can dedupe.
     fn refresh_completion(&mut self, version: u64);
     /// The rows this window's journal holds above `before`, newest first.
@@ -185,25 +177,26 @@ pub async fn answer_newer(
     client: &mut crate::Client,
     link: Option<&crate::Link>,
     ui: &mut dyn crate::runtime::Frontend,
-    owed: &mut Vec<String>,
+    owed: &mut Vec<(String, i64)>,
 ) {
     let Some(open) = link else {
         return;
     };
-    let names: std::collections::BTreeSet<String> = std::mem::take(owed).into_iter().collect();
-    for name in names {
+    let names: std::collections::BTreeSet<(String, i64)> =
+        std::mem::take(owed).into_iter().collect();
+    for (name, after) in names {
         if client.waiting(&name) {
-            owed.push(name);
+            owed.push((name, after));
             continue;
         }
-        match client.ask_newer(&name, ui.room_of(&name)) {
+        match client.ask_newer(&name, after, ui.room_of(&name)) {
             Some(message) => {
                 if open.send(message.clone()).await.is_err() {
                     client.never_sent(&message);
                     break;
                 }
             }
-            None if client.waiting(&name) => owed.push(name),
+            None if client.waiting(&name) => owed.push((name, after)),
             None => {}
         }
     }
@@ -222,19 +215,25 @@ pub async fn answer_older(
     client: &mut crate::Client,
     link: Option<&crate::Link>,
     ui: &mut dyn crate::runtime::Frontend,
-    owed: &mut Vec<String>,
+    owed: &mut Vec<(String, i64)>,
 ) {
     let Some(open) = link else {
         return;
     };
-    let names: std::collections::BTreeSet<String> = std::mem::take(owed).into_iter().collect();
-    for name in names {
+    let names: std::collections::BTreeSet<(String, i64)> =
+        std::mem::take(owed).into_iter().collect();
+    for (name, before) in names {
         if client.waiting(&name) {
-            owed.push(name);
+            owed.push((name, before));
             continue;
         }
-        let Some(floor) = client.drawn_floor(&name) else {
-            continue;
+        let floor = if before > 0 {
+            before
+        } else {
+            let Some(floor) = client.drawn_floor(&name) else {
+                continue;
+            };
+            floor
         };
         if floor <= 1 {
             continue;
@@ -262,14 +261,14 @@ pub async fn answer_older(
         }
         // Anchored at the row the window is short of; the pane's height is only how
         // much history comes back with it.
-        match client.ask_older(&name, ui.room_of(&name)) {
+        match client.ask_older(&name, before, ui.room_of(&name)) {
             Some(message) => {
                 if open.send(message.clone()).await.is_err() {
                     client.never_sent(&message);
                     break;
                 }
             }
-            None if client.waiting(&name) => owed.push(name),
+            None if client.waiting(&name) => owed.push((name, before)),
             None => {}
         }
     }

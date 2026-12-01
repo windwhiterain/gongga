@@ -740,27 +740,24 @@ out, because the row that drew it already started with the session's name.
 
 Gone with the `line` mode and with the flattening it needed (`one_line`).
 
-## Log::trim — eviction is opt-in (2026-12-01)
+## Log::trim — renderer cache, not transcript storage (2026-12-01)
 
-A front-end keeps every row it has loaded unless `client.toml` explicitly sets a
-positive `keep_rows`. The default is zero, which disables `Panes::trim`: scrolling into
-the past cannot discard the messages the reader just passed, and older pages accumulate
-for the rest of the window's lifetime. The journal and server paging still supply rows the
-window has never loaded.
+The client's journal owns the complete transcript. `Panes::trim` owns only the rows the
+renderer needs: `keep_rows = 0` keeps the viewport, and a positive value adds a cache
+margin on each side. `Log::trim_newest` drops whole blocks below the viewport first, then
+`Log::trim` drops whole blocks above it. The newest block is never dropped.
 
-When an operator explicitly opts into a positive margin, the client sends it on the
-`Render` frame with `block_size` and `box_edge`, and `Panes::trim` calls `Log::trim` once
-per frame with `keep_rows + pane height + pane scroll`. Whole blocks are dropped from the
-oldest end; the newest block is never dropped. A dropped row is asked for again through
-the journal first, then the server when the journal does not reach back.
+Eviction never changes the client's journal, floor or stamp. A row that leaves renderer
+memory is asked for again through the journal first, then the server when the journal does
+not reach back. This is why scrolling through an arbitrarily long transcript does not make
+the TUI retain it.
 
 ## A window states the rows it holds, and is bounded at both ends (2026-11-15)
 
 A block now carries its place: `Entry::from` is the row it began at and `Entry::seq` the
 newest row drawn into it, both stamped from `Log::mark`, which is `RenderMessage::Row`.
-`Log::held` answers `(first block's from, the row the sink is on)` -- the two ends of a
-window -- and the frame reports it once per trim. `Log::trim` (oldest end) and
-`Log::trim_newest` (newest end) share `Log::drop_blocks`; the newest end drops a block
+`Log::trim` (oldest end) and `Log::trim_newest` (newest end) share
+`Log::drop_blocks`; the newest end drops a block
 whole or not at all, so a block the pane is drawing always stays however far past the
 margin it reaches. `Log::append_page` inserts a page of what comes after behind the
 window's last block, through the same `insert_page` `Log::prepend` uses.

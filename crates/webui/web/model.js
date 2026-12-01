@@ -4,9 +4,9 @@
 // Layout / Listed / QuotaRow, and docs/notes/webui-web.md.
 //
 // The window is a view of the transcript, never a copy of it: Render.keep_rows is a
-// budget, trimWindow is trim, and a block carries the transcript rows it came from
-// (Row frames stamp it) so takeHeld can say where the window now stops. The rules are
-// crates/tui/src/log.rs trim/trim_newest/held, read once for both front-ends.
+// renderer-cache margin, trimWindow is trim, and eviction never changes the client
+// journal's range. The rules are crates/tui/src/log.rs trim/trim_newest, read once for
+// both front-ends.
 
 import { Block, headLabel, headLineKind, lineKindOf, sessionRows } from './blocks.js';
 import { applyCompletion, byteLength, indexToByte } from './cursor.js';
@@ -65,9 +65,8 @@ export class ClientModel {
     this.byKey = new Map();
     this.open = new Map();
     this.dirty = new Set();
-    // The transcript row each window's sink is on, and the windows a trim cut down.
+    // The transcript row each window's sink is on.
     this.stamps = new Map();
-    this.trimmed = new Set();
 
     // The session list is a view of the layout: folded groups and unseen stops.
     this.folded = new Set();
@@ -482,7 +481,6 @@ export class ClientModel {
     }
     this.dropOpen(name);
     this.stamps.delete(name);
-    this.trimmed.delete(name);
     this.unseen.delete(name);
   }
 
@@ -504,7 +502,6 @@ export class ClientModel {
 
   applyRepoint() {
     this.stamps.clear();
-    this.trimmed.clear();
     for (const [name, blocks] of this.windows) {
       for (const block of blocks) block.dropped = true;
       blocks.length = 0;
@@ -678,11 +675,21 @@ export class ClientModel {
   }
 
   requestOlder(windows) {
-    if (windows.length !== 0) this.send(intents.older(windows));
+    const ranges = windows.map((name) => [name, this.pageAnchor(name, true)]);
+    if (ranges.length !== 0) this.send(intents.older(ranges));
   }
 
   requestNewer(windows) {
-    if (windows.length !== 0) this.send(intents.newer(windows));
+    const ranges = windows.map((name) => [name, this.pageAnchor(name, false)]);
+    if (ranges.length !== 0) this.send(intents.newer(ranges));
+  }
+
+  // The renderer's own edge anchors a page in the client's complete journal.
+  pageAnchor(name, older) {
+    const blocks = this.windows.get(name);
+    if (blocks === undefined || blocks.length === 0) return 0;
+    const block = older ? blocks[0] : blocks[blocks.length - 1];
+    return older ? (block.from ?? block.seq ?? 0) : (block.seq ?? this.stamps.get(name) ?? 0);
   }
 
   // TUI panes.rs trim: a window is a view of the transcript, and keep_rows is the
@@ -690,7 +697,6 @@ export class ClientModel {
   // that drew each block gave it, so nothing here guesses a block's height.
   trimWindow(name, capacity, scrollRows, rowsOf, pixelsOf) {
     const keep = this.keepRows;
-    if (keep === 0) return null;
     const blocks = this.windows.get(name);
     if (blocks === undefined || blocks.length < 2) return null;
     const measurement = (block) => Math.max(1, rowsOf.get(block) ?? 1);
@@ -715,9 +721,6 @@ export class ClientModel {
         for (let index = at; index < blocks.length; index += 1) blocks[index].dropped = true;
         blocks.length = at;
         droppedNewestRows = gone;
-        // What the window holds now ends at its newest surviving block.
-        const last = blocks[at - 1];
-        if (last !== undefined && last.seq > 0) this.stamps.set(name, last.seq);
       }
     }
     // Then the oldest end, down to what the reader scrolled through.
@@ -743,7 +746,6 @@ export class ClientModel {
     if (droppedNewestRows === 0 && droppedOldestRows === 0) return null;
     this.pruneKeys();
     this.bumpWindowVersion(name);
-    this.trimmed.add(name);
     return { oldestRows: droppedOldestRows, newestRows: droppedNewestRows, oldestPixels: droppedOldestPixels };
   }
 
@@ -757,22 +759,6 @@ export class ClientModel {
     for (const [key, block] of this.open) {
       if (block.dropped) this.open.delete(key);
     }
-  }
-
-  // TUI panes.rs take_held: a window whose rows a trim changed is the client's only
-  // account of where it now stops: its first surviving block's `from` and its stamp.
-  takeHeld() {
-    const out = [];
-    for (const name of this.trimmed) {
-      const blocks = this.windows.get(name);
-      const stamp = this.stamps.get(name) ?? 0;
-      const first = blocks === undefined ? undefined : blocks[0];
-      if (first === undefined || stamp <= 0 || first.from <= 0) continue;
-      if (stamp < first.from) continue;
-      out.push([name, first.from, stamp]);
-    }
-    this.trimmed.clear();
-    return out;
   }
 
   toggleGroup(name) {

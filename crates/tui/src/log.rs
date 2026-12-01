@@ -94,16 +94,9 @@ struct Entry {
     ///
     /// # Invariant
     ///
-    /// A block spans rows: `from` is where it began and `seq` where the last row
-    /// drawn into it was, so the two ends of a window are both facts and neither is
-    /// inferred from the other. `from` is stamped once, when the block is made.
-    ///
-    /// # Invariant
-    ///
     /// `0` is "no number": a row this build could not place, or one drawn before
-    /// any `RenderMessage::Row` said which row it was. A growing block carries the
-    /// newest number drawn into it, so a window's held range ends where its sink
-    /// last was. See `docs/notes/tui-log.md`.
+    /// any `RenderMessage::Row` said which row it was. These locate the renderer's
+    /// cache for paging; they never narrow the client's journal.
     seq: i64,
     from: i64,
 }
@@ -719,7 +712,7 @@ pub struct Log {
     open: HashMap<String, usize>,
     /// How many rows one block may fill. See [`Log::set_block_size`].
     block_size: usize,
-    /// Rows of history a window keeps as blocks above what its pane draws.
+    /// Rows a renderer keeps above or below what its pane draws.
     keep_rows: usize,
     /// Columns of a window a box leaves to the pane on each side. See
     /// [`Log::set_box_edge`].
@@ -774,12 +767,12 @@ impl Log {
         Self::default()
     }
 
-    /// How many rows of history a window keeps as blocks, above what a pane draws.
+    /// How many rows a renderer keeps beyond what its pane draws.
     ///
     /// # Invariant
     ///
-    /// A window is a view of the transcript, not a copy of it: `trim` keeps it inside
-    /// this budget. See `docs/notes/tui-log.md`.
+    /// This bounds only renderer memory. The client's journal remains the complete
+    /// transcript and supplies a page again when it is evicted. See `docs/notes/tui-log.md`.
     pub fn set_keep_rows(&mut self, rows: usize) {
         if self.keep_rows == rows {
             return;
@@ -787,7 +780,7 @@ impl Log {
         self.keep_rows = rows;
     }
 
-    /// The rows of history a window may hold above what its pane draws.
+    /// The rows a renderer may hold beyond what its pane draws.
     pub fn keep_rows(&self) -> usize {
         self.keep_rows
     }
@@ -845,14 +838,7 @@ impl Log {
         self.stamps.insert(window.to_string(), seq);
     }
 
-    /// The transcript rows a window holds, oldest and newest.
-    ///
-    /// # Invariant
-    ///
-    /// The oldest is its first block's number and the newest is the row its sink is
-    /// on: a window holds one run, so two numbers say all of it. A window whose
-    /// rows carry no number says `None` rather than a range it would be guessing.
-    /// See `docs/notes/tui-log.md`.
+    /// The transcript rows the renderer currently holds, oldest and newest.
     pub fn held(&self, window: &str) -> Option<(i64, i64)> {
         let newest = *self.stamps.get(window)?;
         let oldest = self
@@ -865,11 +851,6 @@ impl Log {
     }
 
     /// Stamps block `at` with the row its window's sink is on.
-    ///
-    /// # Invariant
-    ///
-    /// A block that already began keeps where it began: only a block made now takes
-    /// the row as its `from`, and every write moves its newest row.
     fn stamp_block(&mut self, at: usize) {
         let window = self.entries[at].window.clone();
         let seq = self.stamps.get(window.as_ref()).copied().unwrap_or(0);
@@ -917,8 +898,8 @@ impl Log {
     ///
     /// The other end of [`Log::trim`]: what goes is history behind the newest row,
     /// never where the session is. A block is dropped whole or not at all, so one
-    /// the pane is drawing stays however far past the margin it reaches, and the
-    /// stamp -- the row the sink last said -- moves down with what went. See
+    /// the pane is drawing stays however far past the margin it reaches. The sink's
+    /// transcript position does not move: eviction changes renderer memory only. See
     /// `docs/notes/tui-log.md`.
     pub fn trim_newest(&mut self, window: &str, below: usize, margin: usize) -> usize {
         let dropping = {
@@ -957,17 +938,6 @@ impl Log {
         let gone = self.drop_blocks(dropping);
         if gone == 0 {
             return 0;
-        }
-        // What the window holds now ends at its newest surviving block.
-        if let Some(seq) = self
-            .views
-            .get(window)
-            .and_then(|ledger| ledger.blocks.last())
-            .map(|at| self.entries[*at].seq)
-        {
-            if seq > 0 {
-                self.stamps.insert(window.to_string(), seq);
-            }
         }
         gone
     }

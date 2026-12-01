@@ -41,10 +41,10 @@ impl Default for BlockSize {
 ///
 /// # Invariant
 ///
-/// Zero keeps every loaded row, so scrolling into the past never discards the
-/// messages it passed. A positive value is an explicit opt-in to eviction; an
-/// evicted row is asked for again rather than paged back from memory.
-/// `client.toml`'s `keep_rows` states it.
+/// Zero keeps only the rows the viewport is drawing. A positive value adds a
+/// renderer-cache margin; evicted rows stay in the client's journal and are asked
+/// for again rather than paged back from renderer memory. `client.toml`'s
+/// `keep_rows` states it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeepRows(pub usize);
 
@@ -53,7 +53,7 @@ pub struct KeepRows(pub usize);
 /// # Invariant
 ///
 /// This is the only default: `client.toml` absent, unreadable, or holding rubbish
-/// all answer this. History is unbounded by default. See [`KeepRows`].
+/// all answer this. The renderer keeps only its viewport by default. See [`KeepRows`].
 pub const DEFAULT_KEEP_ROWS: usize = 0;
 
 impl Default for KeepRows {
@@ -824,7 +824,7 @@ impl State {
         self.block_size
     }
 
-    /// The rows of history one window keeps as blocks; zero keeps every loaded row.
+    /// The renderer's margin beyond its viewport; zero keeps only drawn rows.
     pub fn keep_rows(&self) -> KeepRows {
         self.keep_rows
     }

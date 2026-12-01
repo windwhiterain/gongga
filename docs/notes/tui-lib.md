@@ -665,8 +665,9 @@ accumulator paid anyway.
 `Tui::mark` records `RenderMessage::Row`: the row the frames after it draw, which every
 block made then is stamped with. `Tui::append_rows` draws a page of what comes after
 below what a window holds -- the mirror of `prepend_rows`. `next_event` hands the client
-three facts the drawing alone knows: the range a trim left (`UiIntent::Held`), a push
-past the newest row (`UiIntent::Newer`), and, as before, a pane's height and width.
+the gestures and measurements the drawing alone knows: a push past the newest row
+(`UiIntent::Newer`) and a pane's height and width. Renderer eviction says nothing about
+the client journal's range.
 
 ## Tui::describe, Tui::tick, Tui::stop_clock — the row that moves without an event (2026-11-19)
 

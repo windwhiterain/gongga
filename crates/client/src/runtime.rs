@@ -284,8 +284,8 @@ pub async fn run(
     // What the window keeps for commands the server has not answered yet.
     let mut pending: Vec<(u64, crate::window_state::Follow)> = Vec::new();
     // The pages of the past windows asked to read and the loop has not sent yet.
-    let mut owed: Vec<String> = Vec::new();
-    let mut owed_newer: Vec<String> = Vec::new();
+    let mut owed: Vec<(String, i64)> = Vec::new();
+    let mut owed_newer: Vec<(String, i64)> = Vec::new();
     let result = loop {
         // Every arm keeps the keyboard branch, so no state stops it answering keys.
         let step = if let Some(open) = link.as_mut() {
@@ -354,13 +354,6 @@ pub async fn run(
             // And past the newest one: the page below it. See `ask_newer`.
             Step::Input(FrontendEvent::Intent(UiIntent::Newer { windows })) => {
                 owed_newer.extend(windows);
-            }
-            // What each window holds now: an end the client only guessed at.
-            Step::Input(FrontendEvent::Intent(UiIntent::Held { windows })) => {
-                for (name, oldest, newest) in windows {
-                    client.declare_held(&name, oldest, newest);
-                    WindowFacts::note_held(&mut *ui, &name, oldest, newest);
-                }
             }
             // How tall each pane is drawn: what one page of the past is sized by.
             Step::Input(FrontendEvent::Intent(UiIntent::Room { windows })) => {

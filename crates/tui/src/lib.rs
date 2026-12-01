@@ -213,7 +213,7 @@ impl Screen {
     }
 
     /// The windows whose operator asked to read above what they had.
-    pub fn take_wants(&mut self) -> Vec<String> {
+    pub fn take_wants(&mut self) -> Vec<(String, i64)> {
         self.panes.take_wants()
     }
 
@@ -1057,7 +1057,7 @@ impl Tui {
     ///
     /// Taken, not read: each request is one page, so the one who answers it holds
     /// it from here on and the window does not keep asking on its behalf.
-    pub fn take_wants(&mut self) -> Vec<String> {
+    pub fn take_wants(&mut self) -> Vec<(String, i64)> {
         self.screen.take_wants()
     }
 
@@ -1304,12 +1304,6 @@ impl Tui {
                     self.columns = columns.clone();
                     return Some(UiEvent::Intent(UiIntent::Columns { windows: columns }));
                 }
-                // Rows a trim took out of a window: the client's belief about where
-                // it now stops cannot be anything but a guess.
-                let held = self.screen.panes.take_held();
-                if !held.is_empty() {
-                    return Some(UiEvent::Intent(UiIntent::Held { windows: held }));
-                }
                 // A push against a window's newest row: the page below it.
                 let newer = self.screen.panes.take_newer();
                 if !newer.is_empty() {
@@ -1320,12 +1314,19 @@ impl Tui {
             // the one the window holds.
             let pinned = self.screen.panes.pinned();
             self.wished.retain(|name| pinned.contains(name));
-            let owed: Vec<String> = pinned
+            let owed: Vec<(String, i64)> = pinned
                 .into_iter()
                 .filter(|name| !self.wished.contains(name))
+                .filter_map(|name| {
+                    self.screen
+                        .panes
+                        .held(&name)
+                        .map(|(oldest, _)| (name, oldest))
+                })
                 .collect();
             if !owed.is_empty() {
-                self.wished.extend(owed.iter().cloned());
+                self.wished
+                    .extend(owed.iter().map(|(name, _)| name.clone()));
                 return Some(UiEvent::Intent(UiIntent::Older { windows: owed }));
             }
             let next = self.next_term().await?;

@@ -151,8 +151,6 @@ pub struct Panes {
     wants: BTreeSet<String>,
     /// Windows the operator asked to read below what they hold.
     wants_newer: BTreeSet<String>,
-    /// Windows a trim took rows out of this frame: what the client is told.
-    trimmed: BTreeSet<String>,
 }
 
 impl Panes {
@@ -168,13 +166,18 @@ impl Panes {
             quota: Vec::new(),
             wants: BTreeSet::new(),
             wants_newer: BTreeSet::new(),
-            trimmed: BTreeSet::new(),
         }
     }
 
     /// The windows whose operator asked for a page above what they had.
-    pub fn take_wants(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.wants).into_iter().collect()
+    pub fn take_wants(&mut self) -> Vec<(String, i64)> {
+        std::mem::take(&mut self.wants)
+            .into_iter()
+            .map(|name| {
+                let oldest = self.log.held(&name).map(|(oldest, _)| oldest).unwrap_or(0);
+                (name, oldest)
+            })
+            .collect()
     }
 
     /// The windows whose operator asked for a page below what they had.
@@ -184,8 +187,14 @@ impl Panes {
     /// A keystroke, never a frame: a page below is owed because someone pushed
     /// against the newest row this window holds, so a window sitting at it is not
     /// asked about again. See `docs/notes/tui-panes.md`.
-    pub fn take_newer(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.wants_newer).into_iter().collect()
+    pub fn take_newer(&mut self) -> Vec<(String, i64)> {
+        std::mem::take(&mut self.wants_newer)
+            .into_iter()
+            .map(|name| {
+                let newest = self.log.held(&name).map(|(_, newest)| newest).unwrap_or(0);
+                (name, newest)
+            })
+            .collect()
     }
 
     /// Every window this view holds blocks for.
@@ -371,7 +380,6 @@ impl Panes {
         self.panes.retain(|pane| pane.name != name);
         self.wants.remove(name);
         self.wants_newer.remove(name);
-        self.trimmed.remove(name);
     }
 
     /// The panes of one kind, in order.
@@ -496,7 +504,7 @@ impl Panes {
         self.log.mark(window, seq);
     }
 
-    /// The transcript rows a window holds, oldest and newest.
+    /// The transcript rows the renderer currently holds, oldest and newest.
     pub fn held(&self, window: &str) -> Option<(i64, i64)> {
         self.log.held(window)
     }
@@ -519,19 +527,16 @@ impl Panes {
         self.log.set_block_size(lines);
     }
 
-    /// The margin a box leaves its pane on each side, plus `keep_rows`, is a window's
-    /// budget.
+    /// Keeps the visible rows and the optional margin, dropping everything else.
     ///
     /// # Invariant
     ///
     /// Only the frame knows the pane's height and scroll, so the trim is here.
+    /// This is renderer cache eviction only: the client's journal keeps the complete
+    /// transcript and supplies either end again when the operator pages for it.
     /// See `docs/notes/tui-panes.md`.
     pub fn trim(&mut self, window: &str, height: usize) {
         let keep = self.log.keep_rows();
-        if keep == 0 {
-            return;
-        }
-        let mut gone = 0;
         let below = self.scroll_of(window);
         if below > keep {
             // The rows below the pane go first, and the same rows stay on screen.
@@ -539,33 +544,10 @@ impl Panes {
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.name == window) {
                 pane.scroll = pane.scroll.saturating_sub(dropped);
             }
-            gone += dropped;
         }
         let scroll = self.scroll_of(window);
         // Then the rows above it, down to what the reader scrolled through.
-        gone += self.log.trim(window, keep + height + scroll);
-        if gone > 0 {
-            self.trimmed.insert(window.to_string());
-        }
-    }
-
-    /// The rows each window whose rows changed a frame ago holds now.
-    ///
-    /// # Invariant
-    ///
-    /// Taken once per change: a window that dropped rows is the client's only
-    /// account of where it now stops. A window whose rows carry no number says
-    /// nothing rather than a range it would be guessing. See
-    /// `docs/notes/tui-panes.md`.
-    pub fn take_held(&mut self) -> Vec<(String, i64, i64)> {
-        let names = std::mem::take(&mut self.trimmed);
-        names
-            .into_iter()
-            .filter_map(|name| {
-                let (oldest, newest) = self.log.held(&name)?;
-                Some((name, oldest, newest))
-            })
-            .collect()
+        self.log.trim(window, keep + height + scroll);
     }
 
     /// How far a window is scrolled up from its newest row.
@@ -577,7 +559,7 @@ impl Panes {
             .unwrap_or(0)
     }
 
-    /// How many rows of history a window keeps as blocks: the front-end budget.
+    /// The renderer's optional margin beyond the rows its viewport needs.
     pub fn set_keep_rows(&mut self, rows: usize) {
         self.log.set_keep_rows(rows);
     }

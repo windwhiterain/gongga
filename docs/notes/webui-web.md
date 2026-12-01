@@ -32,27 +32,22 @@ What the page must answer, because only drawing knows it:
   face. When a row still wraps to two lines while the pane's box did not change, the
   page narrows that pane by one and states the new width; the accepted width is
   remembered per pane and box so it settles.
-- `Held` -- the transcript range a window holds after a trim, as the pair
-  `[name, oldest, newest]`. Only the frame that dropped the blocks knows where the
-  window now stops.
 
 `Older` and `Newer` are pages, not gestures: `Older` goes above what the pane holds and
-`Newer` below. A pane pinned at its oldest row asks for one page (and only one per
+`Newer` below. Their intents carry `[name, oldest]` and `[name, newest]` from the
+renderer's blocks. A pane pinned at its oldest row asks for one page (and only one per
 visit); a wheel pushed past the oldest or newest row is the gesture that asks again.
 
 ## The window is a view, not a copy
 
 The rules are the terminal's, read once for both front-ends: `crates/tui/src/panes.rs`
-trim and `crates/tui/src/log.rs` trim/trim_newest/held.
-`Render.keep_rows` is an opt-in eviction margin. Its default of zero disables trimming, so
-a pane keeps every row it has loaded; a positive value keeps what it draws plus that
-margin and drops the rest. Every block carries the transcript rows it came
-from (`Row` frames stamp it), so a trim can state the range the window holds with
-`Held`; the client's journal then asks the server for what the operator wants again.
+trim and `crates/tui/src/log.rs` trim/trim_newest. `Render.keep_rows` is a renderer-cache
+margin; zero keeps only the viewport. Eviction never changes the client's journal or its
+held range, and no `Held` intent crosses the pipe.
 
-The dropped rows are a view change only: the transcript is intact, an older page comes
-back through `Older`, a newer one through `Newer`, and the page never guesses a row it
-did not receive.
+The dropped rows are a view change only: the transcript is intact in the client, an older
+page comes back through `Older`, a newer one through `Newer`, and the page never guesses a
+row it did not receive.
 
 ## An opened item is a box
 

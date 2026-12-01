@@ -17,7 +17,7 @@ See `.agents/notes/2026-11-07-client-library-and-rpc-layer.md` for the verdict.
 | --- | --- | --- |
 | `RenderMessage` | client -> front-end | every variant in `crates/client/src/render_wire.rs`: drawings become `Sink` calls, control frames land on the window's state |
 | `CursorMessage` | client -> itself | `Settled`, `Transcript`, `Rewind`, `Older`, `Landed` -- the journal's answers, never on the pipe |
-| `UiIntent` | front-end -> client | `Submit`, `Operate`, `Older`, `Newer`, `Held`, `Room`, `Columns`, `Complete`, `Quit` |
+| `UiIntent` | front-end -> client | `Submit`, `Operate`, `Older`, `Newer`, `Room`, `Columns`, `Complete`, `Quit` |
 
 `RenderMessage` is semantic, not pixel-level: `LineKind` says *what* a row is and
 the front-end decides its colour, column width and wrapping. Putting a colour on
@@ -146,8 +146,9 @@ what they say: `RenderMessage::Row { window, seq }` states the stored row the ca
 after it draw, `PastRow::Line`/`Block` carry their own `seq` (and a block its `from`,
 because a block spans rows), and `RenderMessage::Newer { window, rows }` is a page of
 what comes *after* what the window holds -- one frame of finished rows, the mirror of
-`Older`. Without the numbers a front-end could only guess at the range it holds, and a
-guess is what makes a page land twice or leave a hole.
+`Older`. The reverse `UiIntent::Older`/`Newer` requests carry the renderer's own
+oldest/newest row, so the client can read the page beside that view from its complete
+journal without guessing or narrowing the journal.
 
 ## A page's body is the same body (2026-11-19)
 

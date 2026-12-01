@@ -999,14 +999,12 @@ struct Sync {
     /// Cleared by a greeting and nothing else: a refusal answers one range, not a moment.
     blocked: bool,
     snapshot_cursor: Option<u64>,
-    /// Whether the front-end said its window stops short of the server on purpose.
+    /// Whether a newer page stopped short of the server on purpose.
     ///
     /// # Invariant
     ///
-    /// Said by [`UiIntent::Held`] and cleared by the two calls that want the tail
-    /// again: a window that dropped the newest rows to stay inside its budget is
-    /// not behind, and answering it as if it were would send rows it has just
-    /// trimmed away, once per step. See `docs/notes/client-window-journal.md`.
+    /// A window reading a newer page is not behind: the rows below it are the
+    /// operator's to page for. Asking for the tail again clears this.
     short: bool,
     /// A written interval below the end the copy does not hold yet, fetched as one
     /// Older page; the end does not move.
@@ -2306,13 +2304,18 @@ impl Client {
         }
         if let Some(sync) = self.sync.get_mut(&name) {
             sync.server = sync.server.max(last);
-            // A page below moves where the window ends, and says whether the rows
-            // under it are still there to ask for.
+            // A newer page never moves the journal's watermark backwards.
             if fill.kind == FillKind::Newer {
-                sync.drawn = Drawn::At {
-                    created,
-                    seq: through,
+                let current = match sync.drawn {
+                    Drawn::At { seq, .. } => seq,
+                    Drawn::Unknown => 0,
                 };
+                if through > current {
+                    sync.drawn = Drawn::At {
+                        created,
+                        seq: through,
+                    };
+                }
                 sync.short = through < sync.server;
             }
             if !is_page {
@@ -2524,31 +2527,6 @@ impl Client {
         }
     }
 
-    /// The rows a window holds now, as the frame that trimmed it says.
-    ///
-    /// # Invariant
-    ///
-    /// Replaces the client's belief, which only ever guesses: a window drops rows at
-    /// either end to stay inside its budget. One that stops short of the server is
-    /// not behind -- the rows below it are the operator's to page for. See
-    /// `docs/notes/client-window-journal.md`.
-    pub fn declare_held(&mut self, name: &str, oldest: i64, newest: i64) {
-        if oldest > newest {
-            return;
-        }
-        let Some(sync) = self.sync.get_mut(name) else {
-            return;
-        };
-        sync.held.clear();
-        sync.held.insert_run(oldest, newest);
-        sync.loaded = true;
-        sync.drawn = Drawn::At {
-            created: sync.created,
-            seq: newest,
-        };
-        sync.short = newest < sync.server;
-    }
-
     /// The sessions whose window is behind the server, and the row a refill
     /// would start at.
     ///
@@ -2711,12 +2689,13 @@ impl Client {
     /// prefetch, never a count of rows the pane still needs: one row can draw
     /// twenty on the screen, and a folded block draws eight as one. See
     /// `docs/notes/client-lib.md`.
-    pub fn ask_older(&mut self, name: &str, history: usize) -> Option<ClientMessage> {
+    pub fn ask_older(&mut self, name: &str, before: i64, history: usize) -> Option<ClientMessage> {
         let sync = self.sync.get(name)?;
         if sync.fill.is_some() || sync.blocked {
             return None;
         }
-        let above = sync.floor()?.saturating_sub(1);
+        let oldest = if before > 0 { before } else { sync.floor()? };
+        let above = oldest.saturating_sub(1);
         if above < 1 {
             return None;
         }
@@ -2755,7 +2734,7 @@ impl Client {
     /// what it is owed. Nothing is asked once the window reaches the server's own
     /// end. The page is anchored at the row after the window's newest one, which is
     /// the window's own fact. See `docs/notes/client-lib.md`.
-    pub fn ask_newer(&mut self, name: &str, room: usize) -> Option<ClientMessage> {
+    pub fn ask_newer(&mut self, name: &str, after: i64, room: usize) -> Option<ClientMessage> {
         let sync = self.sync.get(name)?;
         if sync.fill.is_some() || sync.blocked || !sync.loaded {
             return None;
@@ -2763,11 +2742,12 @@ impl Client {
         let Drawn::At { seq, .. } = sync.drawn else {
             return None;
         };
-        if seq >= sync.server {
+        let after = if after > 0 { after } else { seq };
+        if after >= sync.server {
             return None;
         }
-        let from = seq + 1;
-        let through = (seq + room.max(1) as i64).min(sync.server);
+        let from = after + 1;
+        let through = (after + room.max(1) as i64).min(sync.server);
         self.begin_fill(name, format!("{from}:{through}"), FillKind::Newer)
     }
 

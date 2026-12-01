@@ -315,26 +315,21 @@ pub enum UiIntent {
     Submit { line: String },
     /// A gesture of the window's own, never a command line.
     Operate { operation: protocol::Operation },
-    /// The operator asked to read above what these windows hold.
-    Older { windows: Vec<String> },
-    /// The operator asked to read below what these windows hold.
+    /// The operator asked to read above these renderer ranges.
     ///
     /// # Invariant
     ///
-    /// The mirror of `Older`: a window that dropped its newest rows to stay inside
-    /// its budget is owed them back only when someone asks to read them, and the
-    /// page is anchored at the row after the window's newest one. See
-    /// `docs/notes/client-refill.md`.
-    Newer { windows: Vec<String> },
-    /// The rows each window holds now, oldest and newest.
+    /// Each pair is `(window, oldest row)`. It anchors the page in the client's
+    /// complete journal without narrowing that journal. Zero falls back to the
+    /// journal's own floor for a front-end that cannot state a row.
+    Older { windows: Vec<(String, i64)> },
+    /// The operator asked to read below these renderer ranges.
     ///
     /// # Invariant
     ///
-    /// A fact, never a request: a window drops the rows it is over its budget by,
-    /// at either end, and only the frame that dropped them knows where it now
-    /// stops. Said once per change, so the client's belief is replaced rather than
-    /// guessed at. See `docs/notes/client-window-journal.md`.
-    Held { windows: Vec<(String, i64, i64)> },
+    /// The mirror of `Older`: each pair is `(window, newest row)`, and the page
+    /// starts at the following row. Zero falls back to the journal's stamp.
+    Newer { windows: Vec<(String, i64)> },
     /// How many rows each pane could draw: what one page of the past is sized by.
     ///
     /// # Invariant

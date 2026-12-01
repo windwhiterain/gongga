@@ -381,8 +381,6 @@ export class View {
       const capacity = Math.max(1, Math.floor(this.commandScroll.clientHeight / ROW_HEIGHT));
       if (this.trimOne(this.model.commandWindow, this.commandScroll, capacity, null)) changed = true;
     }
-    const ranges = this.model.takeHeld();
-    if (ranges.length !== 0) this.send(intents.held(ranges));
     if (changed) this.scheduleRender();
   }
 
