@@ -41,10 +41,10 @@ impl Default for BlockSize {
 ///
 /// # Invariant
 ///
-/// Zero keeps only the rows the viewport is drawing. A positive value adds a
-/// renderer-cache margin; evicted rows stay in the client's journal and are asked
-/// for again rather than paged back from renderer memory. `client.toml`'s
-/// `keep_rows` states it.
+/// A renderer-cache margin, never transcript ownership. Evicted rows stay in the
+/// client's journal and are asked for again rather than paged back from renderer
+/// memory. Zero keeps only the viewport; the default leaves enough room for a page
+/// and the rows that just finished. `client.toml`'s `keep_rows` states it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeepRows(pub usize);
 
@@ -53,8 +53,8 @@ pub struct KeepRows(pub usize);
 /// # Invariant
 ///
 /// This is the only default: `client.toml` absent, unreadable, or holding rubbish
-/// all answer this. The renderer keeps only its viewport by default. See [`KeepRows`].
-pub const DEFAULT_KEEP_ROWS: usize = 0;
+/// all answer this. See [`KeepRows`].
+pub const DEFAULT_KEEP_ROWS: usize = 800;
 
 impl Default for KeepRows {
     fn default() -> Self {
@@ -824,7 +824,7 @@ impl State {
         self.block_size
     }
 
-    /// The renderer's margin beyond its viewport; zero keeps only drawn rows.
+    /// The renderer's margin beyond its viewport; the journal remains complete.
     pub fn keep_rows(&self) -> KeepRows {
         self.keep_rows
     }

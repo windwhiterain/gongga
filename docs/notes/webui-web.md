@@ -42,7 +42,8 @@ visit); a wheel pushed past the oldest or newest row is the gesture that asks ag
 
 The rules are the terminal's, read once for both front-ends: `crates/tui/src/panes.rs`
 trim and `crates/tui/src/log.rs` trim/trim_newest. `Render.keep_rows` is a renderer-cache
-margin; zero keeps only the viewport. Eviction never changes the client's journal or its
+margin, 800 rows by default; zero keeps only the viewport. Eviction never changes the
+client's journal or its
 held range, and no `Held` intent crosses the pipe.
 
 The dropped rows are a view change only: the transcript is intact in the client, an older

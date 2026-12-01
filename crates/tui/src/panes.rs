@@ -513,12 +513,13 @@ impl Panes {
     ///
     /// # Invariant
     ///
-    /// The scroll is counted from the newest row, so a prepend leaves it unchanged.
-    /// The previous frame's row count moves with the old rows instead: `anchor`
-    /// must not mistake history inserted above them for new rows appended below.
+    /// A prepend moves both the newest row and the viewport's bottom-relative
+    /// offset. Without the offset increase, a zero-margin trim would delete the
+    /// page before `anchor` could keep it above the rows the operator was reading.
     pub fn hold_place(&mut self, window: &str, rows: usize) {
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.name == window) {
             pane.last_rows = pane.last_rows.saturating_add(rows);
+            pane.scroll = pane.scroll.saturating_add(rows);
         }
     }
 
@@ -539,10 +540,12 @@ impl Panes {
         let keep = self.log.keep_rows();
         let below = self.scroll_of(window);
         if below > keep {
-            // The rows below the pane go first, and the same rows stay on screen.
+            // Drop newer offscreen rows first; keep the viewport fixed.
+            // The previous frame's total shrinks with them.
             let dropped = self.log.trim_newest(window, below, keep);
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.name == window) {
                 pane.scroll = pane.scroll.saturating_sub(dropped);
+                pane.last_rows = pane.last_rows.saturating_sub(dropped);
             }
         }
         let scroll = self.scroll_of(window);
@@ -692,6 +695,7 @@ impl Panes {
             .iter()
             .filter(|pane| pane.kind == Kind::Shown)
             .filter(|pane| pane.scroll >= pane.max_scroll)
+            .filter(|pane| pane.last_rows < pane.last_height)
             .map(|pane| pane.name.clone())
             .collect()
     }

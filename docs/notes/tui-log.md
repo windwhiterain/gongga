@@ -743,8 +743,8 @@ Gone with the `line` mode and with the flattening it needed (`one_line`).
 ## Log::trim — renderer cache, not transcript storage (2026-12-01)
 
 The client's journal owns the complete transcript. `Panes::trim` owns only the rows the
-renderer needs: `keep_rows = 0` keeps the viewport, and a positive value adds a cache
-margin on each side. `Log::trim_newest` drops whole blocks below the viewport first, then
+renderer needs: the default `keep_rows = 800` leaves a cache margin on each side, and
+zero keeps only the viewport. `Log::trim_newest` drops whole blocks below the viewport first, then
 `Log::trim` drops whole blocks above it. The newest block is never dropped.
 
 Eviction never changes the client's journal, floor or stamp. A row that leaves renderer
