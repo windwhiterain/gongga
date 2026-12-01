@@ -1859,13 +1859,17 @@ impl Client {
                     LineKind::System,
                     &format!("{prefix}{label}{suffix}"),
                 );
-                // Not a stop to announce: TurnOutcome, or another client's session;
-                // the notice itself is the client's act at this gate.
+                // Not a stop to announce: a cancelled turn, another client's session, a continued goal.
+                let failed = status == SessionStatus::Error;
+                let continues = !failed
+                    && self.sessions.iter().any(|s| {
+                        s.name == session && s.goal.as_deref() == Some(protocol::GOAL_RUNNING)
+                    });
                 if status != SessionStatus::Running
                     && outcome != Some(TurnOutcome::Cancelled)
                     && self.client_sessions.contains(&session)
+                    && !continues
                 {
-                    let failed = status == SessionStatus::Error;
                     let body = if failed {
                         "the turn failed"
                     } else {
