@@ -971,6 +971,13 @@ struct Sync {
     server: i64,
     /// What the front-end says its own journal holds.
     drawn: Drawn,
+    /// The oldest row sent to the renderer, which may now have evicted it.
+    ///
+    /// # Invariant
+    ///
+    /// Separate from the journal's floor: renderer eviction must not make the client
+    /// forget where its next Older page starts. `None` until a fill is sent.
+    renderer_floor: Option<i64>,
     /// The refill in flight, when one is. See [`Fill`].
     fill: Option<Fill>,
     /// Every row of the transcript the copy holds, by number. See [`Held`].
@@ -2102,6 +2109,7 @@ impl Client {
                 seq: 0,
             },
             fill: None,
+            renderer_floor: None,
             held: Held::default(),
             deferred: Vec::new(),
             loaded: false,
@@ -2114,6 +2122,7 @@ impl Client {
             entry.created = row.created_at;
             entry.drawn = Drawn::Unknown;
             entry.fill = None;
+            entry.renderer_floor = None;
             entry.held.clear();
             entry.deferred.clear();
             entry.loaded = false;
@@ -2317,6 +2326,12 @@ impl Client {
                     };
                 }
                 sync.short = through < sync.server;
+            }
+            if !is_page || fill.kind == FillKind::Older {
+                sync.renderer_floor = Some(match sync.renderer_floor {
+                    Some(oldest) => oldest.min(first),
+                    None => first,
+                });
             }
             if !is_page {
                 sync.loaded = true;
@@ -2590,6 +2605,7 @@ impl Client {
                 seq: 0,
             };
             sync.held.clear();
+            sync.renderer_floor = None;
             sync.loaded = false;
             sync.short = false;
             sync.owed_range = None;
@@ -2601,6 +2617,7 @@ impl Client {
             let created = sync.created;
             sync.drawn = Drawn::At { created, seq: 0 };
             sync.held.clear();
+            sync.renderer_floor = None;
             sync.loaded = false;
             sync.fill = None;
             sync.blocked = false;
@@ -2633,11 +2650,20 @@ impl Client {
         self.sync.get(name)?.floor()
     }
 
+    /// The oldest row already sent to the renderer, whether it still holds it or not.
+    pub(crate) fn renderer_floor(&self, name: &str) -> Option<i64> {
+        self.sync.get(name)?.renderer_floor
+    }
+
     pub(crate) fn extend_drawn(&mut self, name: &str, created: i64, first: i64, through: i64) {
         if let Some(sync) = self.sync.get_mut(name)
             && sync.created == created
         {
             sync.held.insert_run(first, through);
+            sync.renderer_floor = Some(match sync.renderer_floor {
+                Some(oldest) => oldest.min(first),
+                None => first,
+            });
         }
     }
 
@@ -2694,7 +2720,11 @@ impl Client {
         if sync.fill.is_some() || sync.blocked {
             return None;
         }
-        let oldest = if before > 0 { before } else { sync.floor()? };
+        let oldest = if before > 0 {
+            before
+        } else {
+            sync.renderer_floor.or_else(|| sync.floor())?
+        };
         let above = oldest.saturating_sub(1);
         if above < 1 {
             return None;

@@ -230,7 +230,10 @@ pub async fn answer_older(
         let floor = if before > 0 {
             before
         } else {
-            let Some(floor) = client.drawn_floor(&name) else {
+            let Some(floor) = client
+                .renderer_floor(&name)
+                .or_else(|| client.drawn_floor(&name))
+            else {
                 continue;
             };
             floor

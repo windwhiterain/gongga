@@ -99,6 +99,11 @@ but it does not report a `Held` range and never rewrites the journal's floor or 
 The client therefore keeps the complete transcript and can serve an evicted page again
 without asking the server for rows it already owns.
 
+`Sync::renderer_floor` is the oldest row the client has sent to that renderer. It is
+independent of the journal floor and survives renderer eviction, so an Older request
+without a usable row anchor still starts before the renderer's previous page rather
+than at the journal's oldest row.
+
 ## A joining window keeps its stamp (2026-11-24)
 
 `PipeFrontend::send` forgets held only for a window **leaving** the shown set, not one
