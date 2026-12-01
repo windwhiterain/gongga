@@ -1,7 +1,9 @@
 # server/session_config.rs
 
 SPEC's `SessionConfig`, the one object `new_session` and `set_session` take, flattened
-into the flat settings the handler reads.
+into the typed settings the handler reads. The flat names are internal to that conversion:
+the command surface accepts `id`, `config`, `mode` and `must_create`, and refuses every
+other root field.
 
 ## One object in, flat names out
 

@@ -1476,7 +1476,7 @@ fn config_arg(remotes: &[String], update: bool) -> protocol::ArgSpec {
     let mut spec = arg(
         "config",
         "The session's settings as SPEC's SessionConfig, one JSON object: model_config (model as {provider, model}, thinking, ctx_limit like 70%, cache_tier, and the live_compact and prefix_cache_plan that belong to a model), workspace (cwd, worktree), keep_alive. Every field is optional: a set_session delta keeps what it does not name, and a new session takes the configured defaults. cache_tier takes none to clear. `workspace.cwd` says both where the session works and which machine: `remote://<name>/<absolute path>` moves it to that peer. worktree is read when the session is created and never after: it makes a branch and a worktree of that name in the repository the cwd sits in, and the session works in it.",
-        false,
+        true,
         Some("json"),
         CompletionSource::None,
     )
@@ -1593,21 +1593,8 @@ fn arg_spec(
 /// missed name publishes a type the command refuses.
 fn type_of(name: &str) -> &'static str {
     match name {
-        "keep_alive"
-        | "must_create"
-        | "persistant"
-        | "live_compact_enabled"
-        | "continue"
-        | "replay"
-        | "prefix_cache_plan" => "bool",
-        "since"
-        | "limit"
-        | "wait"
-        | "block_size"
-        | "box_edge"
-        | "time"
-        | "days"
-        | "live_compact_interval_tokens" => "int",
+        "keep_alive" | "must_create" | "persistant" | "continue" | "replay" => "bool",
+        "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" => "int",
         "cmd" => "Cmd",
         "ids" => "list[str]",
         "config" => "SessionConfig",
@@ -1643,35 +1630,6 @@ fn session_config_args(remotes: &[String], update: bool) -> Vec<protocol::ArgSpe
             "mode",
             Some("work|explore"),
             CompletionSource::Static(vec!["work".into(), "explore".into()]),
-        ),
-        // SPEC's `LiveCompact`: opt-in, threshold, projection and visibility limit.
-        arg(
-            "live_compact_enabled",
-            "Whether the server asks this session to write checkpoint summaries. Unset follows the home's `[agent] live_compact_enabled`; switched on, the starting checkpoint is the transcript's end.",
-            false,
-            Some("true|false"),
-            CompletionSource::Static(vec!["true".into(), "false".into()]),
-        ),
-        arg(
-            "live_compact_interval_tokens",
-            "Input-token growth between this session's checkpoints. Unset follows the home's `[agent] live_compact_interval_tokens`; a count of tokens is the threshold, never the switch.",
-            false,
-            Some("tokens"),
-            CompletionSource::None,
-        ),
-        arg(
-            "live_compact_mode",
-            "Checkpoint projection: cut keeps live compact's transcript projection; mask keeps the canonical tape and uses memorize/recall; diff keeps the tape and auto-recalls a file read plus a patch on re-read. Unset follows `[agent] live_compact_mode`.",
-            false,
-            Some("cut|mask"),
-            CompletionSource::Static(vec!["cut".into(), "mask".into()]),
-        ),
-        arg(
-            "prefix_cache_plan",
-            "Whether the head carries the one-shot meta plan of the references the first message names. false skips the injection so a small-context session keeps a minimal head; references then travel in the messages that name them. Read when the head is stamped, never re-rendered. Unset follows `[agent] prefix_cache_plan` (default true).",
-            false,
-            Some("true|false"),
-            CompletionSource::Static(vec!["true".into(), "false".into()]),
         ),
         arg(
             "must_create",
@@ -1768,10 +1726,8 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         Ok(spec) => spec,
         Err(refusal) => return refusal,
     };
-    // SPEC's `gongga_cli` routes a `Cmd`; it names no command a model call may not
-    // reach. A row's `offered` decides what the tool list advertises, never what the
-    // command refuses: a model that starts a channel has to be able to end it, and
-    // the one that could not also could not free its own shell.
+    // `offered` controls the tool list, not command access: a model that starts a
+    // channel must be able to end it.
     if spec.target == CommandTarget::ServerScript {
         return d.scripts.run(name, args).await;
     }
@@ -2273,11 +2229,13 @@ pub(crate) async fn retune_session(d: &Dispatch, name: &str, model: &str) -> Res
 }
 
 async fn tuned_session(d: &Dispatch, name: &str, model: Option<&str>) -> Result<(), String> {
+    let config = match model {
+        Some(model) => serde_json::json!({ "model_config": { "model": model } }),
+        None => serde_json::json!({}),
+    };
     let mut args = Args::new();
     args.insert("id", name.to_string());
-    if let Some(model) = model {
-        args.insert("model", model.to_string());
-    }
+    args.insert("config", config);
     let outcome = set_session(d, &args).await;
     if outcome.ok {
         Ok(())
@@ -2287,8 +2245,15 @@ async fn tuned_session(d: &Dispatch, name: &str, model: Option<&str>) -> Result<
 }
 
 async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
-    // SPEC's nested `config` flattens into the settings the flat flags name, so
-    // one body applies them either way.
+    // Only id/config/mode/must_create cross the command boundary; flatten's flat names
+    // are internal to the handler.
+    for name in args.keys() {
+        if !matches!(name.as_str(), "id" | "config" | "mode" | "must_create") {
+            return Outcome::err(format!(
+                "session command has no argument --{name}; session settings belong in --config"
+            ));
+        }
+    }
     let mut owned = args.clone();
     if let Some(raw) = owned.value("config").cloned() {
         if let Err(refusal) = crate::session_config::flatten(&raw, &mut owned) {
@@ -2314,7 +2279,7 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
         Ok(_) => {}
         Err(e) => return Outcome::err(e),
     }
-    // Resolve `--model` now: a typo should fail the command that made it.
+    // Resolve the configured model now: a typo should fail the command that made it.
     let stated = match args.word("model") {
         None => None,
         Some(model) => match resolve_model(d, model) {
@@ -2334,9 +2299,12 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
             None => {
                 let stated_default = crate::config::DEFAULT_SESSION_MODEL;
                 if stated_default.is_empty() {
-                    // The catalog's sentence for a missing argument: `--model`, needed
-                    // only when nothing else names a model.
-                    return Outcome::err(missing_arguments("set_session", &["model".to_string()]));
+                    // The catalog's sentence for a missing model, needed only when nothing
+                    // else names one.
+                    return Outcome::err(
+                        "set_session is missing config.model_config.model, and no default model is configured"
+                            .to_string(),
+                    );
                 }
                 match resolve_model(d, stated_default) {
                     Ok(entry) => entry,
@@ -2362,7 +2330,7 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
                 known.sort();
                 known.push(protocol::NONE_VALUE.to_string());
                 return Outcome::err(format!(
-                    "--cache_tier {tier:?} is not a tier this model declares: {}",
+                    "config.model_config.cache_tier {tier:?} is not a tier this model declares: {}",
                     known.join(", ")
                 ));
             }
@@ -2371,7 +2339,7 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
     };
     let cache_keepalive = match flag_of(args, "keep_alive") {
         Ok(value) => value,
-        Err(e) => return Outcome::err(format!("--keep_alive: {e}")),
+        Err(e) => return Outcome::err(format!("config.keep_alive: {e}")),
     };
     // What this session may do to the workspace. Absent keeps what it had.
     let mode = match args.word("mode") {
@@ -2383,7 +2351,7 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
     };
     let live_enabled = match flag_of(args, "live_compact_enabled") {
         Ok(value) => value,
-        Err(e) => return Outcome::err(format!("--live_compact_enabled: {e}")),
+        Err(e) => return Outcome::err(format!("config.model_config.live_compact.enabled: {e}")),
     };
     // Zero would ask at every step; the interval is the threshold, not the switch.
     let live_interval = match count_of(args, "live_compact_interval_tokens") {
@@ -2391,11 +2359,15 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
         Ok(Some(tokens)) if tokens > 0 => Some(tokens as u64),
         Ok(Some(_)) => {
             return Outcome::err(
-                "--live_compact_interval_tokens takes a positive count of tokens: the                  interval is the threshold, not the switch"
+                "config.model_config.live_compact.interval_tokens takes a positive count of tokens: the interval is the threshold, not the switch"
                     .to_string(),
             );
         }
-        Err(e) => return Outcome::err(format!("--live_compact_interval_tokens: {e}")),
+        Err(e) => {
+            return Outcome::err(format!(
+                "config.model_config.live_compact.interval_tokens: {e}"
+            ));
+        }
     };
     let compact_mode = match args.word("live_compact_mode") {
         None => None,
@@ -2403,20 +2375,20 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
             Some(mode) => Some(mode),
             None => {
                 return Outcome::err(format!(
-                    "--live_compact_mode must be cut, mask or diff, not {raw:?}"
+                    "config.model_config.live_compact.mode must be cut, mask or diff, not {raw:?}"
                 ));
             }
         },
     };
     let prefix_plan = match flag_of(args, "prefix_cache_plan") {
         Ok(value) => value,
-        Err(e) => return Outcome::err(format!("--prefix_cache_plan: {e}")),
+        Err(e) => return Outcome::err(format!("config.model_config.prefix_cache_plan: {e}")),
     };
     // A percentage needs a window; silently keeping the old budget would lie.
     let context = entry.context.or(d.agent.config.now().model.context);
     if let (Some(percent), None) = (threshold, context) {
         return Outcome::err(format!(
-            "--ctx_limit {percent}% needs a context window to be a percentage of, and \
+            "config.model_config.ctx_limit {percent}% needs a context window to be a percentage of, and \
          {} is not in the roster with a `context`",
             entry.model
         ));
@@ -2645,9 +2617,11 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
         .unwrap_or(config.agent.live_compact_interval_tokens);
     if live_on && live_interval_now == 0 {
         return Outcome::err(
-            "--live_compact_interval_tokens is the threshold, not the switch: enable live \
-             compact only with a positive interval"
-                .to_string(),
+            concat!(
+                "config.model_config.live_compact.interval_tokens is the threshold, not the switch: enable live ",
+                "compact only with a positive interval"
+            )
+            .to_string(),
         );
     }
     let compact_mode_now = tuning
@@ -2914,12 +2888,12 @@ fn parse_bool(raw: &str) -> Result<bool, String> {
 /// `30%`, `30`, or `0` for "never notice"; anything else is refused, not rounded.
 fn parse_percent(raw: &str) -> Result<u8, String> {
     let trimmed = raw.trim().trim_end_matches('%').trim();
-    let value: u16 = trimmed
-        .parse()
-        .map_err(|_| format!("--ctx_limit takes a percentage like `30%`, got {raw:?}"))?;
+    let value: u16 = trimmed.parse().map_err(|_| {
+        format!("config.model_config.ctx_limit takes a percentage like `30%`, got {raw:?}")
+    })?;
     if value > 100 {
         return Err(format!(
-            "--ctx_limit is a percentage of the context window, so it cannot exceed 100%; \
+            "config.model_config.ctx_limit is a percentage of the context window, so it cannot exceed 100%; \
          got {raw}"
         ));
     }

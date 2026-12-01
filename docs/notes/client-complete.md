@@ -97,12 +97,11 @@ and the comma that ends the member. Its leaf is written by the type the schema s
 of the roster's `<provider>/<model>`. A field the object already states is not
 offered again.
 
-**Measured, both ways.** `new_session{"live_compact_enabled":true}` with the caret
-inside the name used to accept `id` and come out `new_session{"id":"",:true}` -- a
-member written over one the line already had. It now offers nothing, and the line is left
-as the operator wrote it. `/set_session{` accepts `id` and comes out `/set_session{"id":"",`:
-the member's own comma is already at its tail, so the caret continues after a separator the
-popup wrote rather than one the operator has to remember.
+**Session settings have one path.** `/set_session{` offers `id`, `config`, `mode` and
+`must_create`. `/set_session{"config":{` offers `model_config`, `workspace` and
+`keep_alive`; model settings such as `live_compact` and `prefix_cache_plan` are below
+`model_config`. The command publishes no flat settings aliases, and the server refuses
+a root field outside those four names.
 
 **The separator belongs to the member it ends.** A name writes the comma that closes it, so
 the member after it needs no leading one; a value takes that comma over when it fills the
