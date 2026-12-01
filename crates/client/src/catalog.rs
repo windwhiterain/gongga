@@ -212,11 +212,13 @@ impl Catalog {
         let named: Vec<Item> = entries
             .into_iter()
             .map(|(name, is_dir)| {
+                // The directory keeps its separator: joining a name must not double it.
+                let at = read.trim_end_matches('/');
                 if is_dir {
                     // Descending is what a directory is for, so no space follows.
-                    Item::path(format!("{read}{name}/"), "dir")
+                    Item::path(format!("{at}/{name}/"), "dir")
                 } else {
-                    Item::word(format!("{read}{name}"), "file")
+                    Item::word(format!("{at}/{name}"), "file")
                 }
             })
             .collect();

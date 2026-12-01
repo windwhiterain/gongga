@@ -452,9 +452,12 @@ impl Space {
     pub async fn stat(&self, path: &str) -> Option<EndpointFile> {
         match self.is_local() {
             true => {
-                let meta = std::fs::metadata(path).ok()?;
+                // Read where it really is: `.` is a directory but not a whole path,
+                // and a caller inserting an entry joins it onto one.
+                let given = std::path::Path::new(path);
+                let meta = std::fs::metadata(given).ok()?;
                 Some(EndpointFile {
-                    path: path.to_string(),
+                    path: crate::session::stated(given),
                     exists: true,
                     is_file: meta.is_file(),
                     is_dir: meta.is_dir(),

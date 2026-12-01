@@ -1107,38 +1107,29 @@ impl SessionManager {
     ///
     /// # Invariant
     ///
-    /// Answers bare names and whether each is a directory, with the directory that was
-    /// really read: an empty `directory` is the machine's own starting directory, and a
-    /// caller that inserts a name it was given joins it onto the directory that came
-    /// back, not onto the nothing it sent. The names are bare, never paths.
+    /// Answers bare names and whether each is a directory, with the directory really
+    /// read: an empty `directory` is the machine's own starting directory, which the
+    /// machine reports for `.` -- a runner that predates this reading of an empty path
+    /// answers `stat(".")` all the same, so an installed peer needs no replacement.
     pub async fn list_paths(
         &self,
         remote: Option<&str>,
         directory: &str,
     ) -> anyhow::Result<(String, Vec<(String, bool)>)> {
-        let endpoint = self.endpoint_for(remote)?;
-        if !endpoint.is_remote() {
-            let root = match directory.trim() {
-                "" => std::env::current_dir()?,
-                path => PathBuf::from(path),
-            };
-            let root = std::fs::canonicalize(&root).unwrap_or(root);
-            let mut entries: Vec<(String, bool)> = std::fs::read_dir(&root)?
-                .flatten()
-                .map(|entry| {
-                    (
-                        entry.file_name().to_string_lossy().into_owned(),
-                        entry.file_type().map(|t| t.is_dir()).unwrap_or(false),
-                    )
-                })
-                .collect();
-            entries.sort();
-            return Ok((crate::session::stated(&root), entries));
-        }
-        // A peer's directory is one `read_dir` through the connection kept to it.
         let space = self.space_for(remote)?;
+        // An empty path is that machine's own directory, as an empty `cwd` already is.
+        let directory = match directory.trim() {
+            "" => {
+                let start = space
+                    .stat(".")
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("no directory on {remote:?} to list"))?;
+                start.path
+            }
+            given => given.to_string(),
+        };
         let (read, listed) = space
-            .list(directory)
+            .list(&directory)
             .await
             .ok_or_else(|| anyhow::anyhow!("remote {remote:?} did not list {directory:?}"))?;
         let mut entries: Vec<(String, bool)> = listed

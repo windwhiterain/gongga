@@ -498,10 +498,11 @@ candidate path — the part already typed belongs to the caller, and only it kno
 the operator spelled it.
 
 **A `remote://<name>/` path names a machine and no directory**, and it lists that
-machine's own starting directory. `read_dir("")` is an error everywhere, so the runner
-reads its current directory for an empty path; the answer states it, because a
-`remote://` tail has to be whole and the caller cannot spell a directory on a machine it
-cannot see.
+machine's own starting directory. The server asks that machine `stat(".")` first and
+lists what it answers, so `read_dir("")` -- an error everywhere -- is never asked for
+and an installed runner that predates this reading of an empty path answers all the
+same; the answer states the directory, because a `remote://` tail has to be whole and
+the caller cannot spell a directory on a machine it cannot see.
 
 The shell it runs in is kept per target and apart from every session's shells,
 because it answers while turns are running and a listing must not queue behind
