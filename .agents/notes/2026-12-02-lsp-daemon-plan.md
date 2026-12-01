@@ -91,10 +91,16 @@ The community package installs `gongga-lsp`:
 gongga-lsp create --project <root> --language rust
 gongga-lsp wait-ready --project <root> --language rust
 gongga-lsp request --project <root> --language rust <method> <params-json>
+gongga-lsp rename --project <root> --language rust <path> <line> <new-name>
 gongga-lsp close --project <root> --language rust
 gongga-lsp wait-closed --project <root> --language rust
 gongga-lsp proxy --project <root> --language rust
 ```
+
+`request` reads and syncs any file document named by its params before sending the
+method. `rename` is the system-level write operation: it computes the UTF-16 position,
+syncs the file, asks `prepareRename` when supported, applies the returned workspace edit
+and reports the changed files.
 
 A Gongga agent uses `exec` for a request when it wants channel waiting:
 

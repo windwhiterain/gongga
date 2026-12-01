@@ -303,25 +303,6 @@ impl Channels {
             .await
     }
 
-    /// Starts a channel the harness itself holds, as one language server's is.
-    ///
-    /// # Invariant
-    ///
-    /// Its name is no session's to take: the table beside it says one per project
-    /// and language. The program is still a channel's, so every stop reads this row.
-    pub async fn hold(
-        self: &Arc<Self>,
-        bin: &str,
-        args: &[String],
-        remote: Option<&str>,
-        cwd: &Path,
-        env: &[(String, String)],
-        id: &str,
-    ) -> Result<ChannelRow, String> {
-        self.start_as(None, bin, args, remote, cwd, env, id, true)
-            .await
-    }
-
     async fn start_as(
         self: &Arc<Self>,
         session: Option<&str>,
