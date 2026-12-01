@@ -18,11 +18,10 @@ directory under `<home>/channels/ch-<opaque>/`:
 | `status` | the relay | pid, start, exit, end; rewritten whole by a rename |
 | `in` | the server | commands: `input <base64>` or `kill` |
 
-A row whose `session` is `NULL` is the harness's own: one language server's program.
-It is absent from the doors that ask by session (`ls_channel`, `del_session`) and
-present in every door that asks by process (`mark_detached`, `stop_every`, `adopt`,
-`adopt_kept`). Its end is a log line, because there is no session to queue a notice
-for. See `server-lsp.md`.
+A row whose `session` is `NULL` is the harness's own. It is absent from the doors
+that ask by session (`ls_channel`, `del_session`) and present in every door that asks
+by process (`mark_detached`, `stop_every`, `adopt`, `adopt_kept`). Its end is a log
+line, because there is no session to queue a notice for.
 
 A channel *here* starts in a directory this machine has, whatever the session's own
 answer was: `Channels::start` passes the session's directory through
@@ -88,11 +87,11 @@ writing to a file opened by another parent worked, so the handle was sound and t
 program was not. Pumping through a pipe is also what interleaving wants: two streams
 of one program in one file, in the order they arrived.
 
-One program is started the other way. A language server's protocol lives on its
-stdout, and a line of its logging between two frames is a frame nobody can parse, so
-its `cmd` says `split_streams` and the relay keeps its stderr in `err`. That word is
-why `relay::PROTOCOL` is 2: a relay of 1 reads it not at all and merges the streams,
-so it refuses the pair instead (`--protocol`, above).
+One program is started the other way. When a program's protocol lives on stdout, a
+line of logging between two frames is a frame nobody can parse, so its `cmd` says
+`split_streams` and the relay keeps its stderr in `err`. That word is why
+`relay::PROTOCOL` is 2: a relay of 1 reads it not at all and merges the streams, so it
+refuses the pair instead (`--protocol`, above).
 
 ## What an `exec` reads
 

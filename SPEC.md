@@ -208,7 +208,6 @@ cancel(keep_alive: bool = false):
   # for running sessions that are waiting, set waiting flag to them, restart will continue their waiting for the lefting time.
   # interrupt every running session, then quit, by default kill all channel, if keep_alive, make every channel detached, retart will adopt them.
   # killing channel/failed to adopting channel will produce channel end notice.
-  # A language server is such a channel, so the same keep_alive keeps it and the next start adopts it.
 live_compact(settled: str, next: str, continue: bool = true, session: Session = caller())
   # `next` is stored as a user turn, so the request after the checkpoint answers it
   # rather than the model's own words.

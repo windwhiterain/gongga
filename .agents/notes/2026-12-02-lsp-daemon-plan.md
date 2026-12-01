@@ -44,7 +44,7 @@ The community repository `gongga-agents` owns the machine-independent implementa
 ```text
 gongga-agents/
   language-servers.toml
-  lsp/
+  gongga_lsp/
     __init__.py
     registry.py       # project/language key, registry files, process identity
     daemon.py         # the standalone daemon
