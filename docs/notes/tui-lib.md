@@ -146,7 +146,9 @@ client's `window_select` keeps the anchor, resolves the span and writes the show
 so the terminal and the browser cannot select differently. A plain click shows the
 one session and closes every other window, a Ctrl+click adds it or takes it away and
 leaves the rest as they are, and a range click selects every visible row from the
-anchor to the clicked one, one `Shown::show_set` write for the whole range.
+anchor to the clicked one, one `Shown::show_set` write for the whole range. A plain
+click or header click pins that session to its newest row, so selecting it never
+leaves the reader halfway up its history.
 
 Which modifier reaches the application is a measured thing, and the range click has
 two spellings on purpose. Shift is what a person reaches for, and it is the one the

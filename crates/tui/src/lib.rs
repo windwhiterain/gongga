@@ -1692,6 +1692,7 @@ impl Tui {
         match hit.part {
             Part::Header => {
                 self.screen.panes.toggle_header(&hit.name);
+                self.screen.panes.pin(&hit.name);
                 self.clicked = Some(client::protocol::Operation::StickySession {
                     session: hit.name.clone(),
                 })
@@ -1725,6 +1726,9 @@ impl Tui {
                     .filter(|row| row.session)
                     .map(|row| row.name.clone())
                     .collect();
+                if gesture == client::protocol::SelectGesture::Plain {
+                    self.screen.panes.pin(&hit.name);
+                }
                 self.clicked = Some(client::protocol::Operation::SelectSession {
                     session: hit.name.clone(),
                     gesture,
