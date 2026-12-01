@@ -62,4 +62,35 @@ They repair calls and drafts left by a killed harness and are not schema migrati
 - `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check --local`:
   in agreement, exit 0.
 
+## Python and manifest startup caching
+
+User approved removing repeated Python probes and repeated manifest introspection from
+the startup path.
+
+- `config::detect_python` now probes once per process and tries `python` before
+  `python3` on Windows. Migrators reuse the same answer.
+- `ContentCommands::discover` asks each declared package once per catalog build, not
+  once per command.
+- Successful discoveries are persisted in `<home>/cache/content-commands.json` with
+  the content commit, declarations, and package `__init__.py` size/mtime. Stale or
+  unreadable caches are ignored; failed discoveries are not cached.
+
+Three real starts on the same 830 MB database copy:
+
+| start | listening | scripts | declared | manifest cache |
+| --- | ---: | ---: | ---: | --- |
+| cold, no cache | 4536.2 ms | 1 ms | 330 ms | written |
+| warm | 1694.5 ms | 1 ms | 17 ms | hit |
+| warm | 1536.9 ms | 1 ms | 19 ms | hit |
+
+The previous warm run spent about 135 ms in `scripts` and 364 ms in `declared`.
+Verdict: PASS. Data: `.dev/verify/c7a6479a-dirty-startup-cache.json`.
+
+- `mbx build` and `mbx fmt --check`: pass.
+- Existing focused tests: 10 tool tests and the first-prompt command test pass.
+- `comments-check` against HEAD: no new violations in `config.rs`, `migrate.rs`, or
+  `content_commands.rs`; the existing `config.rs` violation is unchanged.
+- `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check --local`:
+  in agreement, exit 0.
+
 No new test was written.

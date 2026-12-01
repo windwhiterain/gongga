@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
@@ -23,6 +24,11 @@ use crate::tools::spec::{Argument as Row, ToolSpec};
 /// A hang guard, not a budget: a greeting is built while a client waits for it, and a
 /// package that read stdin and never answered would hold that greeting forever.
 const MANIFEST_DEADLINE: Duration = Duration::from_secs(10);
+
+/// The derived manifest cache format, independent of the content protocol.
+const CACHE_VERSION: u32 = 1;
+/// The cache lives under the home, never in the content checkout.
+const CACHE_FILE: &str = "content-commands.json";
 
 /// What the content declares, and what the last read of it answered.
 pub struct ContentCommands {
@@ -44,7 +50,7 @@ pub struct Publish<'a> {
 }
 
 /// One declaration with the arguments its function answered with.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Manifest {
     name: String,
     skill: String,
@@ -53,7 +59,7 @@ struct Manifest {
 }
 
 /// One argument of one declared function, as the contract answered it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Signature {
     name: String,
     required: bool,
@@ -83,7 +89,7 @@ struct State {
 
 /// What moves when the content has moved: the commit, its declarations, and each
 /// declared package's one file.
-#[derive(PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
 struct Fingerprint {
     commit: String,
     declarations: Vec<(String, String, String)>,
@@ -91,11 +97,19 @@ struct Fingerprint {
 }
 
 /// A package as it stood when it was last read: a local edit re-asks what it publishes.
-#[derive(PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
 struct PackageFile {
     path: PathBuf,
     len: u64,
     modified: Option<SystemTime>,
+}
+
+/// A successful discovery, reusable only for the exact fingerprint that produced it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Cached {
+    version: u32,
+    fingerprint: Fingerprint,
+    manifests: Vec<Manifest>,
 }
 
 impl ContentCommands {
@@ -132,7 +146,22 @@ impl ContentCommands {
         };
         let fingerprint = self.fingerprint(&declared);
         if state.fingerprint.as_ref() != Some(&fingerprint) {
-            let (manifests, problems) = self.discover(&declared, at.skills).await;
+            let (manifests, problems) = match self.cached(&fingerprint) {
+                Some(manifests) => {
+                    tracing::debug!(
+                        cache = %self.cache_path().display(),
+                        "declared command manifests loaded"
+                    );
+                    (manifests, Vec::new())
+                }
+                None => {
+                    let found = self.discover(&declared, at.skills).await;
+                    if found.1.is_empty() {
+                        self.write_cache(&fingerprint, &found.0);
+                    }
+                    found
+                }
+            };
             for problem in &problems {
                 tracing::warn!(problem = %problem, "a declared command was not read");
             }
@@ -143,6 +172,40 @@ impl ContentCommands {
         let published = publish(&mut state, at);
         self.publish_arguments(&state.manifests);
         published
+    }
+
+    /// The derived cache beside the home's database, never in the content checkout.
+    fn cache_path(&self) -> PathBuf {
+        self.home.join("cache").join(CACHE_FILE)
+    }
+
+    /// A cache hit is only an optimization; unreadable or stale bytes ask Python again.
+    fn cached(&self, fingerprint: &Fingerprint) -> Option<Vec<Manifest>> {
+        let text = std::fs::read_to_string(self.cache_path()).ok()?;
+        let cached: Cached = serde_json::from_str(&text).ok()?;
+        (cached.version == CACHE_VERSION && cached.fingerprint == *fingerprint)
+            .then_some(cached.manifests)
+    }
+
+    /// Failed discoveries are not cached, so the next start retries them.
+    fn write_cache(&self, fingerprint: &Fingerprint, manifests: &[Manifest]) {
+        let cached = Cached {
+            version: CACHE_VERSION,
+            fingerprint: fingerprint.clone(),
+            manifests: manifests.to_vec(),
+        };
+        let Ok(bytes) = serde_json::to_vec(&cached) else {
+            return;
+        };
+        let path = self.cache_path();
+        if let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return;
+        }
+        if let Err(error) = std::fs::write(&path, bytes) {
+            tracing::debug!(cache = %path.display(), %error, "declared command cache was not written");
+        }
     }
 
     /// Writes what each function takes into the table every forwarding row derives from.
@@ -214,8 +277,12 @@ impl ContentCommands {
             return (manifests, problems);
         };
         let roots = crate::tools::skill::roots(None);
+        let mut replies: HashMap<PathBuf, Result<Value, String>> = HashMap::new();
         for declaration in declared {
-            match self.manifest(skills, &roots, declaration).await {
+            match self
+                .manifest(skills, &roots, declaration, &mut replies)
+                .await
+            {
                 Ok(manifest) => manifests.push(manifest),
                 Err(why) => problems.push(format!(
                     "{} ({} of {}): {why}",
@@ -232,6 +299,7 @@ impl ContentCommands {
         skills: &Skills,
         roots: &skill::Roots,
         declaration: &crate::ship::Command,
+        replies: &mut HashMap<PathBuf, Result<Value, String>>,
     ) -> Result<Manifest, String> {
         let Some(skill) = roots.find(&declaration.skill) else {
             let known: Vec<String> = roots.all().iter().map(|skill| skill.name.clone()).collect();
@@ -251,7 +319,15 @@ impl ContentCommands {
                 skill.dir().display()
             ));
         }
-        let reply = ask(skills, &self.home, skill.dir()).await?;
+        let directory = skill.dir().to_path_buf();
+        if !replies.contains_key(&directory) {
+            let reply = ask(skills, &self.home, skill.dir()).await;
+            replies.insert(directory.clone(), reply);
+        }
+        let reply = match replies.get(&directory) {
+            Some(reply) => reply.as_ref().map_err(|why| why.clone())?,
+            None => return Err("the package manifest was not recorded".to_string()),
+        };
         Ok(Manifest {
             name: declaration.name.clone(),
             skill: declaration.skill.clone(),

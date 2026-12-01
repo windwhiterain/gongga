@@ -176,26 +176,9 @@ fn run(script: &Path, home: &Path, db: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The interpreter this machine has: `python3`, then `python` -- Windows
-/// installs the second name, Unix the first.
-///
-/// # Invariant
-///
-/// Found by asking, not by looking: Windows ships an execution alias named
-/// `python3.exe` that exists on PATH and exits 9009 when the Store app behind it
-/// was never installed, so a name on PATH is not a Python.
+/// The interpreter this machine has, using the process-wide Python probe.
 fn interpreter() -> anyhow::Result<PathBuf> {
-    for name in ["python3", "python"] {
-        if let Ok(found) = which::which(name) {
-            let answers = Command::new(&found)
-                .arg("-V")
-                .output()
-                .map(|out| out.status.success())
-                .unwrap_or(false);
-            if answers {
-                return Ok(found);
-            }
-        }
-    }
-    bail!("a migrator needs python3 or python on PATH, and neither answers `-V`")
+    crate::config::detect_python().ok_or_else(|| {
+        anyhow::anyhow!("a migrator needs python3 or python on PATH, and neither answers `-V`")
+    })
 }

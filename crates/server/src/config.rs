@@ -305,22 +305,37 @@ impl ScriptConfig {
     }
 }
 
-/// The first `python3`/`python` that answers `-V` with a version line.
+/// The first Python that answers `-V`, probed once for this process.
+///
+/// # Invariant
+///
+/// Windows tries `python` first: `python3` is often a Store execution alias that exits
+/// 9009. A name on `PATH` is not enough, so each candidate still has to answer.
 pub fn detect_python() -> Option<PathBuf> {
-    for name in ["python3", "python"] {
-        let Ok(candidate) = which::which(name) else {
-            continue;
-        };
-        let Ok(out) = std::process::Command::new(&candidate).arg("-V").output() else {
-            continue;
-        };
-        let said = String::from_utf8_lossy(&out.stdout).to_string()
-            + &String::from_utf8_lossy(&out.stderr);
-        if out.status.success() && said.starts_with("Python") {
-            return Some(candidate);
-        }
-    }
-    None
+    static PYTHON: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PYTHON
+        .get_or_init(|| {
+            let names = if cfg!(windows) {
+                ["python", "python3"]
+            } else {
+                ["python3", "python"]
+            };
+            for name in names {
+                let Ok(candidate) = which::which(name) else {
+                    continue;
+                };
+                let Ok(out) = std::process::Command::new(&candidate).arg("-V").output() else {
+                    continue;
+                };
+                let said = String::from_utf8_lossy(&out.stdout).to_string()
+                    + &String::from_utf8_lossy(&out.stderr);
+                if out.status.success() && said.starts_with("Python") {
+                    return Some(candidate);
+                }
+            }
+            None
+        })
+        .clone()
 }
 
 #[derive(Debug, Clone)]

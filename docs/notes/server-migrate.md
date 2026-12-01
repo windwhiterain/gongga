@@ -85,6 +85,7 @@ rows.
 
 `python3` on a Windows PATH can be an execution alias that exits 9009 because the
 Store app behind it was never installed. A name that resolves is therefore not a
-Python: each candidate is run with `-V` and the first that answers is the one the
-migrator gets. The failure this prevents was a migration that never ran and a
-server that would not start, with only an exit code to say so.
+Python: `config::detect_python` tries `python` first on Windows, runs each candidate
+with `-V`, and keeps the first answer for this process. The migrator uses that same
+answer. The failure this prevents was a migration that never ran and a server that
+would not start, with only an exit code to say so.

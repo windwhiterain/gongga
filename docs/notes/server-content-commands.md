@@ -49,8 +49,11 @@ the machine, and a required argument is a fact about the function.
 
 One subprocess per declared *package*, not per command, and only when the fingerprint
 moved: the content commit, the declarations, and each declared package's `__init__.py`
-(size and mtime). A greeting is built while a client waits, so the wait is bounded
-(`MANIFEST_DEADLINE`); a call is not, once the command exists.
+(size and mtime). A successful discovery is stored in
+`<home>/cache/content-commands.json` with that fingerprint, so the next process loads it
+without starting Python. A stale, unreadable or partial cache is ignored and asked again;
+failed discoveries are not cached. A greeting is built while a client waits, so the wait
+is bounded (`MANIFEST_DEADLINE`); a call is not, once the command exists.
 
 A package that refuses, times out, or answers something that is not a manifest makes
 *its* command absent and the reason a `tracing::warn!` line -- the same shape the script
