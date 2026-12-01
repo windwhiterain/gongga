@@ -162,9 +162,8 @@ another mode. Three rules follow, and each is a consequence of the first.
    only if it greets this protocol; anything else about it is reported and run past.
 2. **A peer that already holds the directory is answered without a transfer**, whichever
    build put it there. Identity is what the greeting says: a runner that answers this
-   protocol *is* this protocol's runner, and the pair stands as it is. That is what makes
-   a rebuild harmless -- the earlier failure was a size of a file on disk deciding whether
-   two machines could talk, a fact the other end can neither see nor answer.
+   protocol *is* this protocol's runner, and the pair stands as it is -- that is what makes
+   a rebuild harmless. See "Which bytes, and from where" for the exception.
 3. **The directory is written once and never replaced.** A program the peer may be running
    cannot be overwritten while it runs, so asking for that is the failure this rule
    removes: each copy goes to a staging name of its own and is renamed into place whole,
@@ -178,6 +177,33 @@ short is not a program. A transfer can still fail for its own reasons (the netwo
 disk, a permission), and that is why it is off the path that decides whether two ends can
 talk: it can only make the *first* placement fail, never make a peer that already answers
 stop answering.
+
+### Which bytes, and from where
+
+Presence is not enough. A peer held a `payload/5/` written weeks earlier, and rule 2
+served it: the protocol matched, so nothing was transferred, and a bug fixed here stayed
+broken there. What decides is the bytes, by `bindir`'s identity -- one hash, computed here
+over the program about to be sent and on the peer over the one it holds
+(`bindir::digest_shell`, FNV-1a in one Python line). Three files must match; anything else
+is placed beside, under the same protocol number, never over a running program.
+
+And the programs have to be the platform's. A peer runs Linux where this machine runs
+Windows, so they are built here for it: `scripts/cross_payload.sh` cross-compiles the
+runner, server and relay with zig as the C toolchain (SQLite, ring) and rustup's own
+`rust-lld` as the linker, and leaves them beside this build as
+`gongga-<name>.<os>-<arch>.exe` (the `/` of `linux/x86_64` folded to `-`).
+`pick::local_payload` looks there when the peer's platform is not this one, so a server
+never compiles anything at runtime and needs no checkout or toolchain.
+
+`{ ZIG=… cross_payload.sh }` is the only step an operator runs. It downloads zig into
+`.dev/tools` once (checksum checked) and copies `rust-lld` under the name it answers to as
+an ELF linker. The shims in `scripts/` (`zig_cc`, `zig_ar`) exist because zig spells a
+cross target without the vendor (`x86_64-linux-musl`) and cargo asks with it, and because
+`ar` is not on a Windows `PATH`.
+
+**Measured**: the cross-built runner greets `protocol:5` on the peer over ssh, and a real
+`list_paths` of `remote://whiting_main/` placed the ELF payload into that peer's
+`payload/5/` (144 MB runner, 51 MB server) and listed its home.
 
 The first use on a peer that holds nothing for this protocol costs one copy of this build
 (tens of megabytes over ssh); every use after it, from any client, is a greeting.

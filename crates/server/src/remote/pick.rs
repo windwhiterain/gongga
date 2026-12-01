@@ -99,13 +99,12 @@ async fn relays(endpoint: &Endpoint, words: &str) -> bool {
 ///
 /// # Invariant
 ///
-/// The directory is named by the protocol and written once: a peer that holds it is
-/// answered without a transfer, whichever commit put it there, and a program the peer may
-/// be running is never replaced over. The runner, the server and the relay go together
-/// because a channel on a peer runs the same relay as one here, beside the runner that
-/// asked for it.
+/// SPEC's `Bundled binary`: a directory holding this build's runner, server and relay is
+/// answered without a transfer; one holding another build's is written beside, never over.
+/// The name stays the protocol's -- that is what compatibility means -- and the bytes say
+/// which pair is there.
 async fn place(endpoint: &Endpoint) -> anyhow::Result<String> {
-    ensure_platform(endpoint).await?;
+    let platform = peer_platform(endpoint).await?;
     let home = peer_home(endpoint).await?;
     let suffix = if is_dos(&home) { ".exe" } else { "" };
     let protocol = crate::remote::protocol::PROTOCOL;
@@ -113,17 +112,14 @@ async fn place(endpoint: &Endpoint) -> anyhow::Result<String> {
     let there = |name: &str| format!("{directory}/gongga-{name}{suffix}");
     // What `scp` and the peer's own sftp both resolve from the account's home.
     let sent = |name: &str| format!(".gongga/payload/{protocol}/gongga-{name}{suffix}");
-    let test = format!(
-        "test -f {r} && test -f {s} && test -f {y}",
-        r = there("runner"),
-        s = there("server"),
-        y = there("relay"),
-    );
-    // Presence is the whole answer, because only a whole triple is ever renamed into place.
-    if run(endpoint, &test).await.is_some() {
+    // The bytes decide, not the presence: `bindir`'s identity is one hash on both sides.
+    let (runner, server, relay) = local_payload(&platform)?;
+    if holds(endpoint, &there("runner"), &runner).await
+        && holds(endpoint, &there("server"), &server).await
+        && holds(endpoint, &there("relay"), &relay).await
+    {
         return Ok(there("runner"));
     }
-    let (runner, server, relay) = local_payload()?;
     run(endpoint, &format!("mkdir -p {directory}"))
         .await
         .ok_or_else(|| anyhow::anyhow!("the peer could not make {directory}"))?;
@@ -149,8 +145,12 @@ async fn place(endpoint: &Endpoint) -> anyhow::Result<String> {
         ),
     )
     .await;
-    // A refused rename is not yet a failure: look for a triple another client placed.
-    if moved.is_none() && run(endpoint, &test).await.is_none() {
+    // A refused rename is not yet a failure: another client may have placed the triple.
+    if moved.is_none()
+        && !(holds(endpoint, &there("runner"), &runner).await
+            && holds(endpoint, &there("server"), &server).await
+            && holds(endpoint, &there("relay"), &relay).await)
+    {
         return Err(anyhow::anyhow!(
             "the peer took this build's payload but could not put it in place: {} is still absent",
             there("runner")
@@ -161,14 +161,13 @@ async fn place(endpoint: &Endpoint) -> anyhow::Result<String> {
     Ok(there("runner"))
 }
 
-/// Refuses to copy this build's programs to a peer that cannot execute them.
+/// The platform a peer runs, as this machine names one: `<os>/<architecture>`.
 ///
 /// # Invariant
 ///
-/// A configured runner is greeted before this check and remains the way to use another
-/// platform's distribution. Automatic placement has no matching artifact to choose, so
-/// an unknown or different platform is a refusal before anything is written on the peer.
-async fn ensure_platform(endpoint: &Endpoint) -> anyhow::Result<()> {
+/// Asked before anything is written: a payload for another platform has to exist beside
+/// this build, and a peer that does not say what it runs cannot be placed on at all.
+async fn peer_platform(endpoint: &Endpoint) -> anyhow::Result<String> {
     let said = run(endpoint, "uname -s -m").await.ok_or_else(|| {
         anyhow::anyhow!(
             "the peer did not identify its platform, so this build cannot place its payload; \
@@ -183,19 +182,11 @@ async fn ensure_platform(endpoint: &Endpoint) -> anyhow::Result<()> {
              remotes.toml"
         );
     };
-    let os = peer_os(kernel);
-    let architecture = peer_architecture(machine);
-    if os == std::env::consts::OS && architecture == std::env::consts::ARCH {
-        return Ok(());
-    }
-    anyhow::bail!(
-        "this build cannot place its {}/{} payload on a {}/{} peer; install a distribution \
-         built for the peer and name its runner in remotes.toml",
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        os,
-        architecture,
-    )
+    Ok(format!(
+        "{}/{}",
+        peer_os(kernel),
+        peer_architecture(machine)
+    ))
 }
 
 /// The operating-system name Rust reports, from the peer's kernel name.
@@ -220,27 +211,58 @@ fn peer_architecture(machine: &str) -> String {
     }
 }
 
-/// This build's own three programs: the runner, the server, and the relay a
+/// This build's three programs for one peer: the runner, the server, and the relay a
 /// channel runs beside them.
-fn local_payload() -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> {
+///
+/// # Invariant
+///
+/// A program is this build's own when the peer runs this platform, and a cross build
+/// beside it (`gongga-runner.linux-x86_64.exe`) when the peer runs another. Nothing is
+/// compiled here; a platform no build was made for is a refusal naming what to place.
+/// See `docs/notes/server-remote.md`.
+fn local_payload(
+    platform: &str,
+) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> {
     let me = std::env::current_exe().map_err(|e| anyhow::anyhow!("this program's path: {e}"))?;
     let directory = me
         .parent()
         .ok_or_else(|| anyhow::anyhow!("this program has no directory"))?;
-    let beside =
-        |name: &str| directory.join(format!("gongga-{name}{}", std::env::consts::EXE_SUFFIX));
-    let runner = beside("runner");
-    let server = beside("server");
-    let relay = beside("relay");
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let native = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
+    // Another platform's, tagged by it: `gongga-runner.linux-x86_64.exe`, `/` folded.
+    let beside = |name: &str| match platform == native {
+        true => directory.join(format!("gongga-{name}{suffix}")),
+        false => {
+            let tag = platform.replace('/', "-");
+            directory.join(format!("gongga-{name}.{tag}{suffix}"))
+        }
+    };
+    let (runner, server, relay) = (beside("runner"), beside("server"), beside("relay"));
     for path in [&runner, &server, &relay] {
         if !path.is_file() {
             anyhow::bail!(
-                "this build cannot place itself on a peer: {} is not beside it",
+                "this build cannot place itself on a {platform} peer: {} is not beside it",
                 path.display()
             );
         }
     }
     Ok((runner, server, relay))
+}
+
+/// Whether the peer's copy of `at` holds the same bytes as this machine's `source`.
+///
+/// # Invariant
+///
+/// One digest, `bindir`'s, computed on each side over the whole file: this machine reads
+/// the program it is about to send, the peer reads the one it holds. A size or a timestamp
+/// would call two builds of one commit the same. An unreadable file answers false, so the
+/// caller places it instead of serving it.
+async fn holds(endpoint: &Endpoint, at: &str, source: &Path) -> bool {
+    let Some(want) = bindir::digest(source) else {
+        return false;
+    };
+    let asked = run(endpoint, &bindir::digest_shell(&peer_quote(at))).await;
+    matches!(asked.map(|said| said.trim().to_string()), Some(got) if got == want)
 }
 
 /// Where the peer's own home is, in a spelling its shell can use again.

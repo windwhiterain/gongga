@@ -141,6 +141,32 @@ pub fn holds(dir: &Path, name: &str, source: Source<'_>) -> bool {
     }
 }
 
+/// One file's identity, as a number a peer can be asked for too.
+///
+/// # Invariant
+///
+/// The same hash [`holds`] compares, printed the way a peer computes it with the words in
+/// [`digest_shell`]: two machines agree about "the same bytes" by one algorithm, not by a
+/// size or a timestamp, which two builds of one commit share. `None` is a file that cannot
+/// be read, which is never "the same". See `docs/notes/server-remote.md`.
+pub fn digest(path: &Path) -> Option<String> {
+    identify(path).map(|hash| hash.to_string())
+}
+
+/// The program that prints [`digest`] for one file on a peer: FNV-1a, 64-bit, over the
+/// bytes in order.
+///
+/// # Invariant
+///
+/// One algorithm, spelled small enough to carry inline: a peer has no build of this
+/// repository to ask, so the loop above is repeated in Python, and a change to `mix` has
+/// to change this string with it. See `docs/notes/server-remote.md`.
+pub fn digest_shell(path: &str) -> String {
+    format!(
+        "python3 -c \"import sys;h=0xcbf29ce484222325\nfor b in open(sys.argv[1],'rb').read():\n h=((h^b)*0x100000001b3)&0xffffffffffffffff\nprint(h)\" {path}"
+    )
+}
+
 /// The file name a program is started by on this platform.
 pub fn file_name(name: &str) -> String {
     if cfg!(windows) {
