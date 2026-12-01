@@ -35,18 +35,19 @@ pub fn toast(title: &str, body: &str) -> anyhow::Result<()> {
 fn show(title: &str, body: &str) -> anyhow::Result<()> {
     use anyhow::Context;
     let script = script(title, body);
-    std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-EncodedCommand",
-            &encode(&script),
-        ])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .context("starting powershell for the toast")?;
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        &encode(&script),
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
+    // A toast must not cost a window: the flag keeps this child's console unseen.
+    console::apply(&mut cmd, 0);
+    cmd.spawn().context("starting powershell for the toast")?;
     Ok(())
 }
 
