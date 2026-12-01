@@ -44,8 +44,9 @@ visit); a wheel pushed past the oldest or newest row is the gesture that asks ag
 
 The rules are the terminal's, read once for both front-ends: `crates/tui/src/panes.rs`
 trim and `crates/tui/src/log.rs` trim/trim_newest/held.
-`Render.keep_rows` is a budget -- a pane keeps what it draws plus that margin, and the
-frame that drew it drops the rest. Every block carries the transcript rows it came
+`Render.keep_rows` is an opt-in eviction margin. Its default of zero disables trimming, so
+a pane keeps every row it has loaded; a positive value keeps what it draws plus that
+margin and drops the rest. Every block carries the transcript rows it came
 from (`Row` frames stamp it), so a trim can state the range the window holds with
 `Held`; the client's journal then asks the server for what the operator wants again.
 

@@ -37,13 +37,14 @@ impl Default for BlockSize {
     }
 }
 
-/// How many rows of history one window keeps as blocks: the UI's own budget.
+/// How many rows of history one window keeps as blocks.
 ///
 /// # Invariant
 ///
-/// The window is a view of the server's data, not a copy of it: what a pane draws
-/// plus this margin is all a front-end holds, and a row outside it is asked for
-/// again rather than paged back from memory. `client.toml`'s `keep_rows` states it.
+/// Zero keeps every loaded row, so scrolling into the past never discards the
+/// messages it passed. A positive value is an explicit opt-in to eviction; an
+/// evicted row is asked for again rather than paged back from memory.
+/// `client.toml`'s `keep_rows` states it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeepRows(pub usize);
 
@@ -52,8 +53,8 @@ pub struct KeepRows(pub usize);
 /// # Invariant
 ///
 /// This is the only default: `client.toml` absent, unreadable, or holding rubbish
-/// all answer this. See [`KeepRows`].
-pub const DEFAULT_KEEP_ROWS: usize = 800;
+/// all answer this. History is unbounded by default. See [`KeepRows`].
+pub const DEFAULT_KEEP_ROWS: usize = 0;
 
 impl Default for KeepRows {
     fn default() -> Self {
@@ -65,9 +66,9 @@ impl KeepRows {
     /// A number of rows, or the way to name one.
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().parse::<usize>() {
-            Ok(rows) if rows > 0 => Ok(Self(rows)),
+            Ok(rows) => Ok(Self(rows)),
             _ => Err(format!(
-                "no row count {raw:?}: a window keeps at least one row of history"
+                "no row count {raw:?}: expected a non-negative integer"
             )),
         }
     }
@@ -823,7 +824,7 @@ impl State {
         self.block_size
     }
 
-    /// The rows of history one window keeps as blocks: the budget of a front-end.
+    /// The rows of history one window keeps as blocks; zero keeps every loaded row.
     pub fn keep_rows(&self) -> KeepRows {
         self.keep_rows
     }

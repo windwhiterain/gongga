@@ -740,19 +740,19 @@ out, because the row that drew it already started with the session's name.
 
 Gone with the `line` mode and with the flattening it needed (`one_line`).
 
-## Log::trim — the window is a view, not a copy (2026-11-15)
+## Log::trim — eviction is opt-in (2026-12-01)
 
-A front-end holds what a pane draws plus a margin, never the transcript: `client.toml`'s
-`keep_rows` (default 800) states the margin, the client sends it on the `Render` frame
-with `block_size` and `box_edge`, and `Panes::trim` calls `Log::trim` once per frame with
-`keep_rows + pane height + pane scroll`. Whole blocks are dropped from the oldest end;
-the newest block is never dropped, because a window always shows where the session is.
-A row that was dropped is asked for again through the paging that already exists -- the
-journal first, the server when the journal does not reach back.
+A front-end keeps every row it has loaded unless `client.toml` explicitly sets a
+positive `keep_rows`. The default is zero, which disables `Panes::trim`: scrolling into
+the past cannot discard the messages the reader just passed, and older pages accumulate
+for the rest of the window's lifetime. The journal and server paging still supply rows the
+window has never loaded.
 
-What this bounds: a session streaming for hours stops growing once the margin is spent.
-What it does not bound yet: paging further up grows the window again (the budget follows
-the scroll), so a strictly constant window needs the *downward* page before it is real.
+When an operator explicitly opts into a positive margin, the client sends it on the
+`Render` frame with `block_size` and `box_edge`, and `Panes::trim` calls `Log::trim` once
+per frame with `keep_rows + pane height + pane scroll`. Whole blocks are dropped from the
+oldest end; the newest block is never dropped. A dropped row is asked for again through
+the journal first, then the server when the journal does not reach back.
 
 ## A window states the rows it holds, and is bounded at both ends (2026-11-15)
 
