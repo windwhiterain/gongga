@@ -369,7 +369,7 @@ up` 是正常态：第一次还没有可用的 dep-info，编译完仍会入 sto
 
 ## 社区目录（`~/.agents/gongga-agents`）
 
-社区 clone 只有一份目录文件：主检出始终在 `local` 分支，`main` 是上游。本机的 provider、
+社区 clone 保存机器无关的目录文件与 LSP daemon 包：主检出始终在 `local` 分支，`main` 是上游。本机的 provider、
 language server、端点都写成 `local` 上的提交；上游更新是 rebase，不是每次读取再合并一层
 私有文件。服务端启动时和每小时：`fetch origin` → 快进 `main` → 如果检出的是 `local`
 就把它 rebase 到 `main`；冲突整体 `rebase --abort` 并报告。详见 clone 的 `LOCAL.md`。
