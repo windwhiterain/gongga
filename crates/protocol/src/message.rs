@@ -601,6 +601,11 @@ pub struct Quota {
     pub month_percent: Option<f64>,
     pub week_percent: Option<f64>,
     pub five_hour_percent: Option<f64>,
+    /// When each window resets, in the reader's own ISO 8601 spelling. A window
+    /// whose provider stated no reset keeps None rather than guessing one.
+    pub month_resets_at: Option<String>,
+    pub week_resets_at: Option<String>,
+    pub five_hour_resets_at: Option<String>,
     /// An allowance reported without a ceiling: a credit count, not a share.
     pub credit: Option<f64>,
     /// A wallet balance.

@@ -311,7 +311,7 @@ continuation can read back what the copy came from.
   - horizontal
     - [session{name (click: toggle show, if show change to true, set sticky session, if false and sticky, del sticky session; a modifier click toggles that one alone, a shift/alt+click (Alt in the Windows Terminal and VS Code, which reserve Shift for text selection) selects the visible rows from the last plain click through this one, one shown set)}] (vertical scroll, tree: a prefix of a name is a group row, a click on its marker folds it away)
     - [{session(show = true){name, context (in tokens), cached (in n%, latest), tps (latest), ttft (latest), cwd, worktree{merged, changed}, model, thinking_effort, context_limit}(click: set sticky session), events}] (horizontal split):(vertical)
-  - [active_quota{[provider, [mouth n%] [week n%] [5h n%] [credit n] [money n¥]]} (horizontal, wrapped)]: update each step end.
+  - [active_quota{[provider, [mouth n%] [week n%] [5h n%] [credit n] [money n¥]] [resets: [mouth MM-DD HH:MM] [week MM-DD HH:MM] [5h MM-DD HH:MM]]} (horizontal, wrapped)]: update each step end. A window's reset time is shown beside it only when the provider reported one; unstated stays unstated.
     - the `k` providers asked most recently, one row each, in that order; the rows are drawn side
       by side and wrap at the window's width. `k` is the client's own number.
     - each endpoint is asked at most once per `quota_interval_secs` (`0` asks every step end);

@@ -3241,6 +3241,32 @@ fn newest_turn_first(a: &SessionInfo, b: &SessionInfo) -> std::cmp::Ordering {
     ended(b).cmp(&ended(a)).then_with(|| b.name.cmp(&a.name))
 }
 
+/// A reader's ISO 8601 reset stamp as `MM-DD HH:MM` in UTC, the short form the
+/// quota row has room for. An unrecognised spelling stays unstated rather than
+/// printing a time nobody can trust.
+fn short_reset(stamp: &str) -> Option<String> {
+    let bytes = stamp.as_bytes();
+    if bytes.len() < 16
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+        || bytes[13] != b':'
+    {
+        return None;
+    }
+    let month = std::str::from_utf8(&bytes[5..7]).ok()?;
+    let day = std::str::from_utf8(&bytes[8..10]).ok()?;
+    let hour = std::str::from_utf8(&bytes[11..13]).ok()?;
+    let minute = std::str::from_utf8(&bytes[14..16]).ok()?;
+    if [month, day, hour, minute]
+        .iter()
+        .any(|s| !s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some(format!("{month}-{day} {hour}:{minute}"))
+}
+
 /// One of SPEC's `active_quota` rows: the provider, then the figures it reported.
 ///
 /// # Invariant
@@ -3250,13 +3276,25 @@ fn newest_turn_first(a: &SessionInfo, b: &SessionInfo) -> std::cmp::Ordering {
 /// than shown as zero. See `docs/notes/client-lib.md`.
 fn quota_row(quota: &protocol::Quota) -> QuotaRow {
     let mut parts: Vec<String> = Vec::new();
-    for (label, share) in [
-        ("month", quota.month_percent),
-        ("week", quota.week_percent),
-        ("5h", quota.five_hour_percent),
+    for (label, share, resets_at) in [
+        (
+            "month",
+            quota.month_percent,
+            quota.month_resets_at.as_deref(),
+        ),
+        ("week", quota.week_percent, quota.week_resets_at.as_deref()),
+        (
+            "5h",
+            quota.five_hour_percent,
+            quota.five_hour_resets_at.as_deref(),
+        ),
     ] {
         if let Some(share) = share {
-            parts.push(format!("{label} {share:.0}%"));
+            let mut text = format!("{label} {share:.0}%");
+            if let Some(stamp) = resets_at.and_then(short_reset) {
+                text.push_str(&format!(" [{stamp}]"));
+            }
+            parts.push(text);
         }
     }
     if let Some(credit) = quota.credit {

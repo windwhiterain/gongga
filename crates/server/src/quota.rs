@@ -399,6 +399,10 @@ pub struct Window {
     pub remaining: f64,
     /// The window's size, when the provider states one; unscored otherwise.
     pub capacity: Option<f64>,
+    /// When this window resets, in the reader's own ISO 8601 spelling. Kept per
+    /// window: month, week and 5h reset at different times and one reading's
+    /// single resetsAt cannot describe all three.
+    pub resets_at: Option<String>,
 }
 
 /// Reads the JSON a reader printed.
@@ -428,6 +432,10 @@ pub fn parse(text: &str) -> Result<Reading, String> {
                         name: w.get("name")?.as_str()?.to_string(),
                         remaining: number(w.get("remaining"))?,
                         capacity: number(w.get("capacity")),
+                        resets_at: w
+                            .get("resets_at")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
                     })
                 })
                 .collect()
@@ -490,6 +498,15 @@ impl Reading {
             ..Quota::default()
         };
         for window in &self.windows {
+            let resets_at = match window_of(&window.name) {
+                Some(WindowName::Month) => Some(&mut quota.month_resets_at),
+                Some(WindowName::Week) => Some(&mut quota.week_resets_at),
+                Some(WindowName::FiveHour) => Some(&mut quota.five_hour_resets_at),
+                None => None,
+            };
+            if let (Some(slot), Some(when)) = (resets_at, &window.resets_at) {
+                *slot = Some(when.clone());
+            }
             let share = match window.capacity {
                 // A stated ceiling is a share of it; SPEC's `n%`.
                 Some(capacity) if capacity > 0.0 => {
