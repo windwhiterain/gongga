@@ -170,19 +170,6 @@ fn set_goal(prompt: optional[str] = none, paused: bool = false, session: Session
 fn ls_goal(path: path, session: Session = caller())
   # one row per goal below `path`; a session with none is not a row.
 fn del_goal(session: Session = caller())
-LanguageServer := {project: path, language: str, server: str} # one per project and language; a channel no session holds
-fn lsp_request(method: str, params: dict = {}, language: optional[str] = none, cwd: optional[path] = none) -> any
-  # The project is found from the document the params name, or from `cwd`, else the caller's own
-  # directory, by the manifests up to the checkout's root. The environment names a language's
-  # servers and how each starts; the project's `.agents/lsp.toml` names one for a language --
-  # read in the project, nowhere above -- else the first that starts is used.
-  # `language` unnamed is the only one the project speaks. The first request starts the server.
-  # A document the params name is sent as the disk holds it, before the request. An agent
-  # that needs a bounded wait runs this command through `exec` with `bin = "gongga_cli"`.
-fn ls_lsp(cwd: optional[path] = none)
-  # the project's languages and the server running for each; starts nothing.
-fn del_lsp(language: optional[str] = none, cwd: optional[path] = none)
-  # ends one language's server, or the project's; the next request starts it again.
 fn mute_keepalive(session: Session = caller(), mute: bool = true)
   # mute the keepalive timer until a message arrives; mute=false clears it.
 fn interrupt_session(id: Session):

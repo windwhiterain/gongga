@@ -76,8 +76,9 @@ create(project: str, language: str, cwd: str | None = None) -> dict
 close(project: str, language: str, cwd: str | None = None) -> dict
 ```
 
-`create` is idempotent: it returns the live daemon's identity when one exists, or starts
-it and then returns that identity. `close` stops the daemon and its language server.
+`create` is idempotent and nonblocking: it returns the live daemon's identity when one
+exists, or spawns the daemon and returns its identity with `state: starting`. `close`
+is also nonblocking: it signals the daemon and returns `stopping` or `stopped`.
 
 No LSP function is registered as a Gongga tool row or declared command. Typed operations
 are not skill commands; they belong to the system client/CLI in section 2.1.
@@ -88,8 +89,10 @@ The community package installs `gongga-lsp`:
 
 ```text
 gongga-lsp create --project <root> --language rust
-gongga-lsp close --project <root> --language rust
+gongga-lsp wait-ready --project <root> --language rust
 gongga-lsp request --project <root> --language rust <method> <params-json>
+gongga-lsp close --project <root> --language rust
+gongga-lsp wait-closed --project <root> --language rust
 gongga-lsp proxy --project <root> --language rust
 ```
 
@@ -223,8 +226,9 @@ the platform supports it.
 3. Read the registry. If its pid, start time and endpoint are live, attach and return it.
 4. Otherwise remove the stale registry, choose the configured candidate and start it.
 5. Start the daemon as a detached system process.
-6. The daemon starts the language server, performs `initialize` with `processId: null`,
-   writes the registry and answers `create`.
+6. Return the daemon identity immediately with `state: starting`. The daemon starts
+   the language server, performs `initialize` with `processId: null`, writes the
+   ready registry and answers `wait-ready`.
 
 A candidate that cannot start or does not finish `initialize` gives way to the next
 candidate. A project-named candidate is the only one tried.
@@ -232,10 +236,11 @@ candidate. A project-named candidate is the only one tried.
 ### Close
 
 1. Read the registry and verify the daemon identity.
-2. Send `shutdown`.
+2. Send `shutdown` and return immediately with `state: stopping`.
 3. The daemon sends LSP `shutdown`, then `exit`, and terminates its child.
-4. If the daemon does not exit, stop the exact recorded pid after verifying its start
-   time; never scan by image name.
+4. `wait-closed` waits for that identity to disappear. If the daemon does not exit,
+   stop the exact recorded pid after verifying its start time; never scan by image
+   name.
 5. Remove the registry only when that identity is gone.
 
 There is no idle timeout and no automatic budget. A daemon lives until `close`, a fatal

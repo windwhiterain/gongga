@@ -24,7 +24,6 @@ mod instance;
 pub mod live;
 mod live_compact;
 mod llm;
-mod lsp;
 mod memory;
 mod meta;
 mod migrate;
@@ -463,7 +462,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         providers: providers::Handle,
         clients: std::sync::Mutex::new(std::collections::HashMap::new()),
         channels: channels.clone(),
-        lsp: crate::lsp::Lsp::new(store.clone(), channels.clone()),
         tools: {
             let lib = skill_lib.clone();
             crate::live::Derived::new(move |cfg: &config::Config| {

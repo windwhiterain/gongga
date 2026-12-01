@@ -163,7 +163,6 @@ The Python files are the content repository's `python/` tree, installed under
 | [`server-fork.md`](server-fork.md) | `crates/server/src/fork.rs` |
 | [`server-handover.md`](server-handover.md) | the handover, and what the server measures of it |
 | [`server-live-compact.md`](server-live-compact.md) | live compaction as the server implements it |
-| [`server-lsp.md`](server-lsp.md) | `crates/server/src/lsp/` |
 | [`server-migrate.md`](server-migrate.md) | `crates/server/src/migrate.rs` |
 | [`server-remotes.md`](server-remotes.md) | `crates/server/src/remotes.rs` |
 | [`server-script.md`](server-script.md) | `crates/server/src/script.rs` |

@@ -971,7 +971,6 @@ fn migrate(conn: &Connection) -> anyhow::Result<()> {
     repair_reasoning_items(conn)?;
     crate::live_compact::migrate(conn)?;
     crate::memory::migrate(conn)?;
-    crate::lsp::migrate(conn)?;
     conn.execute_batch(
         "CREATE TRIGGER IF NOT EXISTS session_context_reset
          AFTER UPDATE OF context_tokens ON sessions

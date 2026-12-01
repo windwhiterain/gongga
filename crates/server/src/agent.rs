@@ -67,8 +67,6 @@ pub struct Agent {
     pub tools: crate::live::Derived<crate::config::Config, Arc<ToolRegistry>>,
     /// The channels `exec` speaks to, and what a context is built with.
     pub channels: Arc<crate::tools::channel::Channels>,
-    /// The language servers projects speak: one channel per project and language.
-    pub lsp: Arc<crate::lsp::Lsp>,
     pub bus: EventBus,
     /// The home this call belongs to: what a worker needs to be started.
     pub home: PathBuf,

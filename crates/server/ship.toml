@@ -22,9 +22,6 @@
 # 19: `goal_notice` is one of the templates the server requires (`prompts::REQUIRED`), so
 # content that does not carry it cannot serve a build that reads this protocol. A build
 # reading 18 installs the last commit that speaks 18 instead of refusing to start.
-# 20: the `lsp` skill calls `lsp_request`, `ls_lsp` and `del_lsp`, and its `rename`
-# command is a write. A server that reads 19 has none of those commands, so this
-# number is raised in the harness commit before the content that needs it.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 20
+protocol = 19

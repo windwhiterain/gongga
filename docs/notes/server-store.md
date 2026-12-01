@@ -173,19 +173,13 @@ inline as its call arrives, so the rows are already in the order a provider take
 `CREATE TABLE IF NOT EXISTS` cannot add a column to a table that already exists,
 and a running harness must not lose its transcript just because the schema grew.
 
-## channels.session, and the language server tables
+## channels.session
 
-`channels.session` became nullable: `NULL` is a channel the harness itself holds, one
-language server's program. SQLite cannot alter that constraint, so the migration
-rebuilds the table from the same statement and copies the columns the two statements
-have in common, in the order the old table grew them. The act is one transaction,
-and it runs before the column steps so a column the base statement omits is added
-again afterwards.
-
-`language_servers`, `lsp_documents` and `lsp_diagnostics` are created beside it. The
-channel's deletion takes them with it by foreign key, so a program gone is a server
-gone without a sweep that has to guess which row belonged to which relay. See
-`server-lsp.md`.
+`channels.session` is nullable: `NULL` is a channel the harness itself holds. SQLite
+cannot alter that constraint, so the migration rebuilds the table from the same
+statement and copies the columns the two statements have in common, in the order the
+old table grew them. The act is one transaction, and it runs before the column steps
+so a column the base statement omits is added again afterwards.
 
 ## Store::open
 

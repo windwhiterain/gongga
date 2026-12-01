@@ -840,13 +840,3 @@ to take.
 The skill's own exit code is the call's, and its output is the answer: `[exit status
 N]`, capped like any other result. Neither is re-encoded, because a skill's answer is
 what it printed.
-
-## lsp_request, ls_lsp, del_lsp
-
-The three commands a project's language server is asked through. `lsp_request` joins
-`OWN_CLOCK`: it waits for the language server's answer, and cutting the command at
-the command layer's deadline would answer a harness bug for an index that is still
-loading. It has no `wait` argument; an agent that needs a bounded wait runs it through
-`exec` with `bin = "gongga_cli"`. The project is found by its manifests, the server is
-one channel no session holds, and the `lsp` skill gives the agent the typed operations
-over the one generic request. See `server-lsp.md`.
