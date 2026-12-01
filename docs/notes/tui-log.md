@@ -93,10 +93,10 @@ shows depends on its text and the window's width and on nothing else. A word bou
 is not a place a fold may end a row -- the same rule the folded header follows with a
 cut, and the reason neither of them reads the text the way prose is read.
 
-The text is not the label. `layout` cuts the label to the one row it rides on -- it is
-drawn on a box's top rule and on the first body row -- so a call folds from
-`Head::summary` itself rather than from that cut label; otherwise the cut would be
-wrapping a row that had already lost its end.
+The text is not the label. While folded, `layout` cuts the label to the one row it
+rides on, so a call folds from `Head::summary` itself rather than from that cut
+label; otherwise the cut would be wrapping a row that had already lost its end.
+Expansion clears the label: SPEC shows all information in the body and no summary.
 
 `expanded` is the operator's answer to the fold, and it is the only state a fold has.
 `toggle` flips it for one key -- and `toggle_at` for the block a press found -- shifting
@@ -517,11 +517,12 @@ A call and its result are two entries, not one body with two sections. The call'
 complete. The result's `t:<call_id>` entry opens on the first output chunk,
 appends visible rows while the tool runs and folds only on the final verdict.
 Their shared id pairs them without sharing expansion, wrapping or lifecycle.
-An opened call shows named fields, each value starting at the window's left edge,
-and only the arguments the folded row left out: the tool's name and the fields marked
-`summary` are the box's label on its top rule, so repeating them in the body
-would draw one argument twice. An opened result has a box and raw output. Result titles are the verdict alone -- elapsed time immediately after the
-status symbol -- because the call's summary is the row above.
+An opened call shows all information: its name, description, every field and a
+running clock, each value starting at the window's left edge. The folded summary is
+not drawn again, and the box's top rule has no summary label. An opened result keeps
+its verdict and elapsed time as the first body row, followed by the raw output. Folded
+result titles are the verdict alone -- elapsed time immediately after the status symbol
+-- because the call's summary is the row above.
 
 ## Entry::boxed — one expanded shape
 
@@ -534,18 +535,17 @@ the window's own left edge, and a box costs two rows and no columns. Row offsets
 scroll bounds are computed at that same width, so the rows the log hands back are
 exactly the rows the frame draws, and click hit-testing follows the box.
 
-Two things a box does reserve. On its label: `reflow` cuts a call's summary two
-columns short while the block is open, because the top rule is one column of air and
-one of dash, and a top rule with no dash on it is a box that reads as a folded row. And
-on each side: `Log::set_box_edge`'s margin, which is the window's rather than the box's
-and is what a wheel there scrolls. A box is therefore laid out at the window's width
-less twice that margin, and `Log::inner_width` is the one place that subtraction is
-made -- `reflow` receives a width and never works one out.
+Two things a box does reserve. Its top rule keeps one column of air and ends in at
+least one dash, so it cannot read as a folded row; an expanded call puts no summary
+there. On each side, `Log::set_box_edge`'s margin is the window's rather than the
+box's and is what a wheel there scrolls. A box is therefore laid out at the window's
+width less twice that margin, and `Log::inner_width` is the one place that subtraction
+is made -- `reflow` receives a width and never works one out.
 
 ## Entry::section_text — the arguments, at the left edge
 
-An opened call's fields are one row per `name` and value, `name: value`, and the
-value's own lines follow it as they were written. Nothing is indented: the row is the
+An opened call shows `name`, `description`, `time` and every field, one row per
+`name` and value, `name: value`; each value's own lines follow it as they were written. Nothing is indented: the row is the
 window's, and an indent is a column the value itself could have used. The older shape
 put a multi-line value under a `name:` line of its own, two columns in and four
 columns for every line of the value; on a long `command` that was seven columns of

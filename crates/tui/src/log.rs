@@ -280,9 +280,8 @@ impl Entry {
     ///
     /// # Invariant
     ///
-    /// One spelling, read by both the label a folded block shows and the box's top
-    /// rule: a call that grew a clock must not say two different things in the two
-    /// places it is drawn.
+    /// One spelling for the folded row: a call that grew a clock carries it beside
+    /// the summary until the item opens.
     fn call_label(&self) -> String {
         let base = match &self.call {
             Some(call) => call.summary(),
@@ -313,17 +312,34 @@ impl Entry {
         self.tag.trim_end().to_string()
     }
 
-    /// An opened call shows the arguments its summary left out, and nothing else.
+    /// An opened call shows everything the folded summary omitted.
     ///
     /// # Invariant
     ///
-    /// The name and the fields marked `summary` are the fold, and an opened block
-    /// draws that summary as its label on the box's top rule. The body repeats
-    /// neither, so no argument is read twice. See `docs/notes/tui-log.md`.
+    /// SPEC's expansion shows all information and displays no summary. The body
+    /// therefore carries the name, description, every field and a running clock;
+    /// the box's top rule is blank. See `docs/notes/tui-log.md`.
     fn section_text(&self, width: usize) -> Option<String> {
-        let call = self.call.as_ref()?;
+        let Some(call) = self.call.as_ref() else {
+            if matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError)
+                && !self.tag.is_empty()
+            {
+                let rows = format!("{}\n{}", self.tag, self.text);
+                return Some(hanging_indent(&rows, width));
+            }
+            return None;
+        };
         let mut rows: Vec<String> = Vec::new();
-        for field in call.fields.iter().filter(|field| !field.summary) {
+        if !call.name.is_empty() {
+            rows.push(format!("name: {}", call.name));
+        }
+        if !call.description.is_empty() {
+            rows.push(format!("description: {}", call.description));
+        }
+        if !self.live.is_empty() {
+            rows.push(format!("time: {}", self.live));
+        }
+        for field in &call.fields {
             let name = match field.label.is_empty() {
                 true if call.name == "exec" => "args",
                 true => "value",
@@ -343,7 +359,10 @@ impl Entry {
 
     /// Expanded calls read their structured fields; other entries read their text.
     fn body(&self) -> &str {
-        match self.expanded && self.call.is_some() {
+        match self.expanded
+            && (self.call.is_some()
+                || matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError))
+        {
             true => self.sections.as_str(),
             false => self.text.as_str(),
         }
@@ -376,21 +395,20 @@ impl Entry {
             return;
         }
         let width = width.max(1);
-        // A box spends two columns of its label on the top rule's air and dash.
-        // See `docs/notes/tui-log.md`.
-        if self.call.is_some() {
-            let rule = 2 * usize::from(self.boxed());
+        // Expansion shows all information in the body and no summary label.
+        if self.expanded {
+            self.tag.clear();
+        } else if self.call.is_some() {
             let label = self.call_label();
-            self.tag = cut(
-                &label,
-                width.saturating_sub(self.kind.mark().width() + rule),
-            );
+            self.tag = cut(&label, width.saturating_sub(self.kind.mark().width()));
         }
         self.sections = match self.expanded {
             true => self.section_text(width).unwrap_or_default(),
             false => String::new(),
         };
-        let structured = self.expanded && self.call.is_some();
+        let structured = self.expanded
+            && (self.call.is_some()
+                || matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError));
         self.width = width;
         if self.document {
             // A row the client wrapped is a row this window draws.
@@ -400,7 +418,7 @@ impl Entry {
             return;
         }
         self.starts.clear();
-        // The top border owns the label; the body starts inside the left border.
+        // The body starts inside the box's top border.
         let mut wrap = Wrap { width, col: 0 };
         // The first row of any block exists before a character is wrapped into it.
         self.starts.push(0);
