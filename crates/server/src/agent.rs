@@ -2883,6 +2883,13 @@ fn call_fields(tool: &str, value: &serde_json::Value) -> Vec<protocol::Field> {
             summary: false,
         });
     }
+    let mut routed = false;
+    if tool == "gongga_cli" {
+        if let Some(rows) = command_fields(value.get("cmd")) {
+            fields.extend(rows);
+            routed = true;
+        }
+    }
     if value.as_object().is_none() {
         return fields;
     }
@@ -2895,7 +2902,10 @@ fn call_fields(tool: &str, value: &serde_json::Value) -> Vec<protocol::Field> {
         .collect();
     if let Some(map) = value.as_object() {
         for key in map.keys() {
-            if !owns_row(key) && !ordered.contains(key) {
+            if !owns_row(key)
+                && !(tool == "gongga_cli" && routed && key == "cmd")
+                && !ordered.contains(key)
+            {
                 ordered.push(key.clone());
             }
         }
@@ -2912,6 +2922,52 @@ fn call_fields(tool: &str, value: &serde_json::Value) -> Vec<protocol::Field> {
         });
     }
     fields
+}
+
+/// The routed command's summary fields and its argument detail.
+///
+/// # Invariant
+///
+/// `gongga_cli` names the door, while `cmd.name` and `cmd.skill` say what it opens.
+/// Those two values belong in the folded row; the envelope does not, and opening
+/// shows its arguments once rather than repeating the whole `cmd` object.
+fn command_fields(cmd: Option<&serde_json::Value>) -> Option<Vec<protocol::Field>> {
+    let cmd = cmd?;
+    let parsed;
+    let cmd = match cmd {
+        serde_json::Value::Object(_) => cmd,
+        serde_json::Value::String(text) => {
+            parsed = serde_json::from_str::<serde_json::Value>(text).unwrap_or_default();
+            &parsed
+        }
+        _ => return None,
+    };
+    let mut fields = Vec::new();
+    if let Some(name) = cmd.get("name").and_then(serde_json::Value::as_str) {
+        fields.push(protocol::Field {
+            label: "name".to_string(),
+            value: name.to_string(),
+            summary: true,
+        });
+    }
+    if let Some(skill) = cmd.get("skill").and_then(serde_json::Value::as_str) {
+        fields.push(protocol::Field {
+            label: "skill".to_string(),
+            value: skill.to_string(),
+            summary: true,
+        });
+    }
+    if let Some(args) = cmd.get("args") {
+        fields.push(protocol::Field {
+            label: "args".to_string(),
+            value: match args {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            },
+            summary: false,
+        });
+    }
+    Some(fields)
 }
 
 /// A `command` argument as one line of text, whichever shape it came in.

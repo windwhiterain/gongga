@@ -454,7 +454,9 @@ SPEC gives `toolcall` no `(line)`, so its summary is a block.
 So the wire carries `Field { label, value, summary }` and never a table of names. A
 front-end composes two rows from one list: the folded `summary` is the values marked
 `summary`, the open item is all of them, each under its label. Opening therefore costs
-no message -- both rows were sent, once.
+no message -- both rows were sent, once. For `gongga_cli`, `cmd.name` and
+`cmd.skill` are summary fields and `cmd.args` is the detail, so the folded row names
+the routed command and skill instead of only the `gongga_cli` door.
 
 What the server must *not* send is a style. `HeadKind` is a closed semantic set that a
 front-end maps to its own glyph and palette; a `color: "green"` on the wire would be one
