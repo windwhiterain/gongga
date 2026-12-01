@@ -17,14 +17,3 @@ linker = "rust-lld"
 # to ask for it by name.
 [alias]
 bundle = "build -p gongga-bundle"
-
-# A peer runs this build's programs on its own platform, so a payload for a peer is built
-# here for that platform -- `scripts/cross_payload.sh` does it. Two things make that a
-# build rather than a refusal: rustup's own `rust-lld` links the result (under the name an
-# ELF linker answers to, `.dev/tools/ld.lld.exe`, so rustc spells its options the GNU way
-# and the driver adds no startup objects of its own beside the sysroot's `rcrt1.o`), and
-# zig compiles the C (SQLite, ring) through the shims in `scripts/`. See
-# `docs/notes/server-remote.md`.
-[target.x86_64-unknown-linux-musl]
-linker = ".dev/tools/ld.lld.exe"
-rustflags = ["-C", "linker-flavor=ld"]

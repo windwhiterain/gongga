@@ -195,15 +195,20 @@ runner, server and relay with zig as the C toolchain (SQLite, ring) and rustup's
 `pick::local_payload` looks there when the peer's platform is not this one, so a server
 never compiles anything at runtime and needs no checkout or toolchain.
 
-`{ ZIG=… cross_payload.sh }` is the only step an operator runs. It downloads zig into
-`.dev/tools` once (checksum checked) and copies `rust-lld` under the name it answers to as
-an ELF linker. The shims in `scripts/` (`zig_cc`, `zig_ar`) exist because zig spells a
-cross target without the vendor (`x86_64-linux-musl`) and cargo asks with it, and because
-`ar` is not on a Windows `PATH`.
+`scripts/cross_payload.sh` is the only step an operator runs, and it is written for any
+host: `rustc -vV` says what this machine is, zig's own index says which archive that host
+takes and what it hashes to, and nothing in the repository is bound to one of them -- the
+linker and the C toolchain are named for this invocation only. Windows needs the shims in
+`scripts/` (`zig_cc`, `zig_ar`): a shell script is not a program there, and zig spells a
+cross target without the vendor (`x86_64-linux-musl`) where cargo asks with it. A Linux or
+macOS host needs neither -- a generated `cc` forwarding to `zig cc -target`. The output is
+named the same everywhere, which is what `pick::local_payload` reads.
 
 **Measured**: the cross-built runner greets `protocol:5` on the peer over ssh, and a real
 `list_paths` of `remote://whiting_main/` placed the ELF payload into that peer's
-`payload/5/` (144 MB runner, 51 MB server) and listed its home.
+`payload/5/` (144 MB runner, 51 MB server) and listed its home. Run again with
+`.cargo/config.toml` back to its original state, to prove the script carries everything it
+needs.
 
 The first use on a peer that holds nothing for this protocol costs one copy of this build
 (tens of megabytes over ssh); every use after it, from any client, is a greeting.
