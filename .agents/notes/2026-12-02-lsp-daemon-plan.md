@@ -317,6 +317,23 @@ live Gongga home or a user's language server.
 | no server-command blocking | all Gongga calls return while the daemon request is still running |
 | cancellation | deleting a client channel stops only that client; the daemon and other clients remain |
 
+Implementation status: the Rust LSP module, commands and tables are removed; the shipped
+skill is a nonblocking `create/close` wrapper; protocol is back to 19. The community
+package is implemented in
+`C:/Users/17124/.agents/gongga-agents/.worktrees/lsp-daemon` and remains uncommitted
+because the public pre-commit price gate is unresolved. `ship/main` is held at
+`d24d8ee` so the live home cannot install the wrapper before the community package is
+ready.
+
+Observed with real `rust-analyzer`: two clients shared one daemon and server pid;
+document sync assigned version 1; workspace symbol lookup found the fixture;
+definition returned the declaration; references returned both occurrences; rename
+changed both occurrences; the IDE proxy answered `initialize` and
+`textDocument/documentSymbol` without stopping the daemon; `wait-closed` returned
+only after both exact pids were gone. Fake-language-server processes additionally
+covered diagnostics retention, candidate fallback, client cancellation and close
+during initialization. An actual Gongga server restart was not exercised.
+
 The earlier Rust observations in `.dev/verify/d9e835e7-lsp.json` and
 `.dev/verify/2655a0ee-lsp.json` remain historical measurements of the rejected design.
 
