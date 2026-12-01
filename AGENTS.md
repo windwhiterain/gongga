@@ -367,24 +367,26 @@ up` 是正常态：第一次还没有可用的 dep-info，编译完仍会入 sto
 - **别在关键构建中途让 gc 插进来**：托管 target 属于回收范围（checkout 消失、30 天未用、
   `target.max_size` 预算）。删了能重建，但会打断正在跑的构建。
 
-## LLM 目录（`~/.agents/providers.toml`）
+## 社区目录（`~/.agents/gongga-agents`）
 
-provider 目录分两层，服务端只读不写，启动时按 provider `id` 字段级合并，私有覆盖社区：
+社区 clone 只有一份目录文件：主检出始终在 `local` 分支，`main` 是上游。本机的 provider、
+language server、端点都写成 `local` 上的提交；上游更新是 rebase，不是每次读取再合并一层
+私有文件。服务端启动时和每小时：`fetch origin` → 快进 `main` → 如果检出的是 `local`
+就把它 rebase 到 `main`；冲突整体 `rebase --abort` 并报告。详见 clone 的 `LOCAL.md`。
 
-| 根 | 谁的 | 怎么来 |
-| --- | --- | --- |
-| `~/.agents/gongga-agents/` | 社区，`windwhiterain/gongga-agents` | 服务端缺失就 clone，启动时 + 每小时 `pull --ff-only` |
-| `~/.agents/` | 用户私有 | 可以整个缺席：要覆盖哪个字段再写哪个 |
-
-两层同构：`providers.toml` + `providers/`，所以 `quota_query.script` 的相对路径（`providers/deepseek.py`）
-在哪一层写着就指向哪一层的脚本，不需要额外的查找表。
+- `providers.toml`：模型、上下文、模态、价格、端点。`quota_query.script` 的相对路径从这个
+  文件所在的 clone 根算起，不需要额外的查找表。
+- `language-servers.toml`：语言 → 候选 language server（按顺序）→ 启动命令。项目用 manifest
+  （如 `Cargo.toml`、`pyproject.toml`）说明自己说哪种语言；项目自己的 `.agents/lsp.toml`
+  可以点名其中一个 server，没点名就依次尝试。这个 per-project 的文件不向上找。
+- `skills/`：社区技能，链接到 `~/.agents/skills/`。
 
 **社区那份永远不带密钥**：它公开，provider 只用 `key_env` 指环境变量。改 provider 的事实
-（模型、上下文、模态、价格、端点）去社区仓库改并发 PR。密钥的优先级是环境变量 > 私有文件里
-的 `key`，所以一台机器可以**没有私有文件**：13 个密钥在用户环境变量里（`DEEPSEEK_API_KEY` 等，
-与 `key_env` 同名），社区那份就是唯一的 roster。只有要改 `base_url`、加自建 provider 时才写
-`~/.agents/providers.toml`，那个文件只留本地、不进任何仓库。
-`GONGGA_PROVIDERS_CATALOG=<path>` 仍然表示「就这一个文件」，两层合并整个跳过。
+（模型、上下文、模态、价格、端点）去社区仓库改并发 PR。密钥在 `~/.agents/keys.toml` 的
+`[keys]` 里，`~/.agents` 不是仓库，所以它不会被提交；`credential` 先查这个 keystore，
+再查 provider 的 `key_env` 环境变量。`GONGGA_PROVIDERS_CATALOG=<path>` 仍然表示
+「就这一个文件」。`GONGGA_AGENTS_DIR` / `GONGGA_AGENTS_HOME` 可以把社区根和私有根指到
+临时目录，验证因此不必写真实的那一份。
 
 ## 技能
 skill 是"任务相关才读"的散文 + 脚本。三个桶，**越近的越先**：

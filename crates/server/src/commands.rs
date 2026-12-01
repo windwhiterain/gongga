@@ -37,12 +37,10 @@ const COMMAND_TIMEOUT: Duration = Duration::from_millis(crate::config::CALL_TIME
 ///
 /// # Invariant
 ///
-/// `input_channel` waits as long as its `wait` says: cutting it would break a read that
-/// is working. `cancel` is the stop itself -- cutting it would leave its acknowledgement
-/// unwritten. A call that names a skill is bounded by the skill runner instead, which
-/// [`dispatch`] reads off `Cmd.skill` rather than off a name here. A skill must not block;
-/// nothing here refuses one that does.
-const OWN_CLOCK: &[&str] = &["input_channel", "cancel"];
+/// `input_channel` waits as its `wait` says; `cancel` is the stop itself.
+/// `lsp_request` waits for its server, so an agent bounds it through an `exec`
+/// `gongga_cli` channel. A skill is bounded by the skill runner instead.
+const OWN_CLOCK: &[&str] = &["input_channel", "cancel", "lsp_request"];
 
 /// What a heartbeat asks, when the content has no template for it.
 const KEEPALIVE_NOTICE_FALLBACK: &str = "(keepalive notice: this session's cached context is \
@@ -996,6 +994,91 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "lsp_request".into(),
+            description: "Ask a project's language server one LSP method. The project is \
+                      found by its manifests from the document the params name, or from \
+                      `cwd`, else the caller's own directory. The first request starts the \
+                      server. Run it through `exec` with `bin = \"gongga_cli\"` when the \
+                      caller needs a bounded wait."
+                .into(),
+            args: vec![
+                pos(
+                    "method",
+                    "The LSP method, as `textDocument/definition` or `workspace/symbol`.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "params",
+                    "The method's LSP parameters, as one JSON object. A document they name \
+                     is sent as the disk holds it before the request.",
+                    false,
+                    Some("json"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "language",
+                    "The language to ask, when the project speaks several. Omitted is the \
+                     only one its manifests say it speaks.",
+                    false,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "cwd",
+                    "The project's directory when the request names no document: a stated \
+                     one, else the caller's own. Manifests are searched above it, to the \
+                     checkout's root.",
+                    false,
+                    Some("path"),
+                    CompletionSource::Paths,
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "ls_lsp".into(),
+            description: "List the languages a project's manifests say it speaks, and the \
+                      server running for each. Starts nothing."
+                .into(),
+            args: vec![arg(
+                "cwd",
+                "The directory to find the project from, else the caller's own.",
+                false,
+                Some("path"),
+                CompletionSource::Paths,
+            )],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "del_lsp".into(),
+            description: "Stop a language's server in a project, or its only one. A later \
+                      request starts it again."
+                .into(),
+            args: vec![
+                arg(
+                    "language",
+                    "The language whose server should end. Omitted is the only one the \
+                     project speaks.",
+                    false,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "cwd",
+                    "The directory to find the project from, else the caller's own.",
+                    false,
+                    Some("path"),
+                    CompletionSource::Paths,
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "trigger_event".into(),
             description: "Publish one event under a chosen name, so the subscriptions whose \
                       pattern matches it fire. The row lands in the event log like any 
@@ -1776,6 +1859,9 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "set_schedule" => set_schedule(d, args, origin).await,
         "ls_schedule" => ls_schedule(d, args).await,
         "del_schedule" => del_schedule(d, args).await,
+        "lsp_request" => lsp_request(d, args, origin.session()).await,
+        "ls_lsp" => ls_lsp(d, args, origin.session()).await,
+        "del_lsp" => del_lsp(d, args, origin.session()).await,
         "trigger_event" => trigger_event(d, args).await,
         // SPEC's Goal: the standing instruction a session keeps answering.
         "set_goal" => set_goal(d, args, origin).await,
@@ -3213,6 +3299,118 @@ async fn input_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outco
     {
         // One `Result`, built by the one builder: `time`, `waited` and the rest.
         Ok(outcome) => Outcome::ok_with(outcome.output.clone(), outcome.to_json()),
+        Err(why) => Outcome::err(why),
+    }
+}
+
+/// The project space and directory a language server call starts from.
+fn lsp_place(
+    handle: &SessionHandle,
+    cwd: Option<&str>,
+) -> Result<(crate::space::Space, std::path::PathBuf), String> {
+    match cwd.map(str::trim).filter(|text| !text.is_empty()) {
+        None => Ok((handle.space(), handle.cwd())),
+        Some(text) => match crate::space::stated(text).map_err(|error| error.to_string())? {
+            crate::space::Stated::Unstated(path) => {
+                let space = handle.space();
+                let directory = space.spell(&handle.cwd(), path);
+                Ok((space, std::path::PathBuf::from(directory)))
+            }
+            crate::space::Stated::Here(path) if path.is_empty() => {
+                Ok((handle.space(), handle.cwd()))
+            }
+            crate::space::Stated::Here(path) => {
+                Ok((handle.space(), std::path::PathBuf::from(path)))
+            }
+            crate::space::Stated::There(name, path) => {
+                let space = crate::meta::Machines::of(&handle.space()).in_space(Some(name));
+                if path.is_empty() {
+                    if handle.remote_name() == Some(name.to_string()) {
+                        Ok((space, handle.cwd()))
+                    } else {
+                        Err(format!("{text} names a machine but no project directory"))
+                    }
+                } else {
+                    Ok((space, std::path::PathBuf::from(path)))
+                }
+            }
+        },
+    }
+}
+
+async fn lsp_request(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
+    let session = match caller_session("lsp_request", args, caller) {
+        Ok(session) => session,
+        Err(refusal) => return refusal,
+    };
+    let handle = match d.sessions.get(&session) {
+        Ok(handle) => handle,
+        Err(error) => return Outcome::err(error.to_string()),
+    };
+    let (space, start) = match lsp_place(&handle, args.word("cwd")) {
+        Ok(place) => place,
+        Err(why) => return Outcome::err(why),
+    };
+    let params = match args.value("params") {
+        None | Some(serde_json::Value::Null) => json!({}),
+        Some(serde_json::Value::Object(_)) => {
+            args.value("params").cloned().unwrap_or_else(|| json!({}))
+        }
+        Some(_) => return Outcome::err("--params takes a JSON object"),
+    };
+    let language = args.word("language").map(str::to_string);
+    match d
+        .agent
+        .lsp
+        .request(
+            &space,
+            &start,
+            language.as_deref(),
+            args.word("method").unwrap_or_default(),
+            params,
+        )
+        .await
+    {
+        Ok(result) => Outcome::ok_with(result.to_string(), result),
+        Err(why) => Outcome::err(why),
+    }
+}
+
+async fn ls_lsp(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
+    let session = match caller_session("ls_lsp", args, caller) {
+        Ok(session) => session,
+        Err(refusal) => return refusal,
+    };
+    let handle = match d.sessions.get(&session) {
+        Ok(handle) => handle,
+        Err(error) => return Outcome::err(error.to_string()),
+    };
+    let (space, start) = match lsp_place(&handle, args.word("cwd")) {
+        Ok(place) => place,
+        Err(why) => return Outcome::err(why),
+    };
+    match d.agent.lsp.list(&space, &start).await {
+        Ok(rows) => Outcome::ok_with(rows.to_string(), rows),
+        Err(why) => Outcome::err(why),
+    }
+}
+
+async fn del_lsp(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
+    let session = match caller_session("del_lsp", args, caller) {
+        Ok(session) => session,
+        Err(refusal) => return refusal,
+    };
+    let handle = match d.sessions.get(&session) {
+        Ok(handle) => handle,
+        Err(error) => return Outcome::err(error.to_string()),
+    };
+    let (space, start) = match lsp_place(&handle, args.word("cwd")) {
+        Ok(place) => place,
+        Err(why) => return Outcome::err(why),
+    };
+    let language = args.word("language").map(str::to_string);
+    match d.agent.lsp.stop(&space, &start, language.as_deref()).await {
+        Ok(stopped) => Outcome::ok_with(stopped.to_string(), stopped),
         Err(why) => Outcome::err(why),
     }
 }

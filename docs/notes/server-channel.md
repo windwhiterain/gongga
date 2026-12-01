@@ -13,9 +13,16 @@ directory under `<home>/channels/ch-<opaque>/`:
 | file | who writes | what it is |
 | --- | --- | --- |
 | `cmd` | the server, once | the words the program was started with |
-| `out` | the relay | its stdout and stderr, append-only |
+| `out` | the relay | its stdout, and its stderr too unless `cmd` says the streams are split; append-only |
+| `err` | the relay | its stderr alone, when `cmd` says the streams are split; append-only |
 | `status` | the relay | pid, start, exit, end; rewritten whole by a rename |
 | `in` | the server | commands: `input <base64>` or `kill` |
+
+A row whose `session` is `NULL` is the harness's own: one language server's program.
+It is absent from the doors that ask by session (`ls_channel`, `del_session`) and
+present in every door that asks by process (`mark_detached`, `stop_every`, `adopt`,
+`adopt_kept`). Its end is a log line, because there is no session to queue a notice
+for. See `server-lsp.md`.
 
 A channel *here* starts in a directory this machine has, whatever the session's own
 answer was: `Channels::start` passes the session's directory through
@@ -80,6 +87,12 @@ stayed at zero bytes. `cmd.exe` writing to the same handle worked, and the same 
 writing to a file opened by another parent worked, so the handle was sound and the
 program was not. Pumping through a pipe is also what interleaving wants: two streams
 of one program in one file, in the order they arrived.
+
+One program is started the other way. A language server's protocol lives on its
+stdout, and a line of its logging between two frames is a frame nobody can parse, so
+its `cmd` says `split_streams` and the relay keeps its stderr in `err`. That word is
+why `relay::PROTOCOL` is 2: a relay of 1 reads it not at all and merges the streams,
+so it refuses the pair instead (`--protocol`, above).
 
 ## What an `exec` reads
 
@@ -155,6 +168,18 @@ of helper: an earlier draft called it `util`, which said nothing about what it h
 A name the table does not mention is raw: started with the call's own words, framed by
 whatever `until` the call states, and by no marker when it states none. `bash` is not raw:
 its sentinel is the table's, and the model never carries it.
+
+## The `gongga_cli` route
+
+`exec` translates `bin = "gongga_cli"` before it starts a channel. The route runs the
+home's `ship/python/gongga_cli.py` with the detected Python, prefixes the call's `args`
+with that script, and supplies the server's key for the client. It is a real channel:
+`wait` belongs to `exec`, the command keeps running when that wait ends, and a later
+call reads the same `id`.
+
+The route is server-local. A session whose workspace is on a peer still addresses this
+server's command layer, so the channel starts beside this home and ignores the call's
+`cwd`. The command itself reads the caller's session and uses that session's own space.
 
 ## A channel on a peer
 

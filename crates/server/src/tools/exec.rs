@@ -36,6 +36,8 @@ impl Cmd for ExecTool {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ToolOutcome> + Send + 'a>> {
         Box::pin(async move {
             let bin = text(&args, "bin");
+            // SPEC: `gongga_cli` selects the command route; `exec` owns its wait.
+            let command_route = bin == Some("gongga_cli");
             // A stateless row names its channel after the call, so no earlier program is
             // met and nothing outlives the answer.
             let asked: Option<String> = match self.stateless {
@@ -75,7 +77,11 @@ impl Cmd for ExecTool {
                 // SPEC: a name already speaks for the program it was started with.
                 (Some(bin), Some(row))
                     if crate::tools::channel::stem(&row.program)
-                        != crate::tools::channel::stem(bin) =>
+                        != crate::tools::channel::stem(if command_route {
+                            "python"
+                        } else {
+                            bin
+                        }) =>
                 {
                     return ToolOutcome::err(format!(
                         "channel {id:?} runs {:?}, not {bin:?}: give the call another `id`, or \
@@ -91,8 +97,13 @@ impl Cmd for ExecTool {
                     ));
                 }
             };
+            let bin = if command_route {
+                "python".to_string()
+            } else {
+                bin
+            };
             // SPEC: `args` are words that start a program; a name already running is spoken to.
-            let words = match args.get("args") {
+            let mut words = match args.get("args") {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Array(words)) => {
                     let mut out = Vec::with_capacity(words.len());
@@ -117,36 +128,54 @@ impl Cmd for ExecTool {
                 }
             };
             if running.is_none() {
-                // Invariant: the machine is settled at creation, from `cwd` alone.
-                // See `docs/notes/server-channel.md`.
+                let mut env = ctx.env.clone();
+                if command_route {
+                    let script = crate::ship::python(&ctx.home).join("gongga_cli.py");
+                    if !script.is_file() {
+                        return ToolOutcome::err(format!(
+                            "the gongga_cli route has no client at {}",
+                            script.display()
+                        ));
+                    }
+                    words.insert(0, script.to_string_lossy().into_owned());
+                    env.retain(|(name, _)| name != "GONGGA_KEY");
+                    env.push(("GONGGA_KEY".to_string(), ctx.key.clone()));
+                }
+                // A channel's machine is settled at creation; the command route stays local.
                 let stated_cwd = match protocol::argtype::given(&args, "cwd") {
                     protocol::Given::Value(value) => value.as_str().map(str::trim),
                     _ => None,
                 }
                 .filter(|cwd| !cwd.is_empty());
-                let (remote, cwd, from_session) = match stated_cwd {
-                    Some(text) => match crate::space::stated(text) {
-                        Ok(stated) => {
-                            let peer = stated.peer().map(str::to_string);
-                            match stated.directory() {
-                                Some(directory) => {
-                                    (peer, std::path::PathBuf::from(directory), false)
+                let (remote, cwd, from_session) = if command_route {
+                    (None, ctx.home.clone(), false)
+                } else {
+                    match stated_cwd {
+                        Some(text) => match crate::space::stated(text) {
+                            Ok(stated) => {
+                                let peer = stated.peer().map(str::to_string);
+                                match stated.directory() {
+                                    Some(directory) => {
+                                        (peer, std::path::PathBuf::from(directory), false)
+                                    }
+                                    // The machine and no directory: the machine's own, or the
+                                    // session's when it is the session's machine.
+                                    None if peer == ctx.remote
+                                        && !ctx.cwd.as_os_str().is_empty() =>
+                                    {
+                                        (peer, ctx.cwd.clone(), true)
+                                    }
+                                    None => (peer, std::path::PathBuf::from("."), false),
                                 }
-                                // The machine and no directory: the machine's own, or the
-                                // session's when it is the session's machine.
-                                None if peer == ctx.remote && !ctx.cwd.as_os_str().is_empty() => {
-                                    (peer, ctx.cwd.clone(), true)
-                                }
-                                None => (peer, std::path::PathBuf::from("."), false),
                             }
+                            Err(why) => return ToolOutcome::err(why),
+                        },
+                        // Omitted: the session's own machine and directory, when it has one.
+                        None if !ctx.cwd.as_os_str().is_empty() => {
+                            (ctx.remote.clone(), ctx.cwd.clone(), true)
                         }
-                        Err(why) => return ToolOutcome::err(why),
-                    },
-                    // Omitted: the session's own machine and directory, when it has one.
-                    None if !ctx.cwd.as_os_str().is_empty() => {
-                        (ctx.remote.clone(), ctx.cwd.clone(), true)
+                        None => (ctx.remote.clone(), std::path::PathBuf::from("."), false),
                     }
-                    None => (ctx.remote.clone(), std::path::PathBuf::from("."), false),
                 };
                 // `is_dir` is this machine's: a peer's directory is the peer's to refuse.
                 if remote.is_none() && !cwd.is_dir() {
@@ -170,7 +199,7 @@ impl Cmd for ExecTool {
                         &words,
                         remote.as_deref(),
                         &cwd,
-                        &ctx.env,
+                        &env,
                         &id,
                     )
                     .await

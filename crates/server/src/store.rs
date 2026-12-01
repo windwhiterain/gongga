@@ -112,7 +112,9 @@ pub fn interrupted_call() -> String {
     )
 }
 
-const SCHEMA: &str = r#"
+/// Every table before `channels`: the schema is assembled around that one, which a
+/// migration needs on its own.
+const BEFORE_CHANNELS: &str = r#"
 CREATE TABLE IF NOT EXISTS sessions (
     id         INTEGER PRIMARY KEY,
     name       TEXT NOT NULL UNIQUE,
@@ -429,11 +431,13 @@ CREATE TABLE IF NOT EXISTS schedules (
 );
 CREATE INDEX IF NOT EXISTS schedules_by_session ON schedules(session);
 
--- The pictures a message named, copied into this home: the row names the copy by
--- id, and the bytes live beside the database. See `docs/notes/server-pictures.md`.
-CREATE TABLE IF NOT EXISTS channels (
+"#;
+
+/// The channels table alone, so a migration can rebuild it from one statement.
+const CHANNELS: &str = r#"CREATE TABLE IF NOT EXISTS channels (
     id           INTEGER PRIMARY KEY,
-    session      TEXT NOT NULL,
+    -- The session holding it; NULL is a channel the harness itself holds.
+    session      TEXT,
     path         TEXT NOT NULL,
     program      TEXT NOT NULL,
     remote       TEXT,
@@ -467,8 +471,12 @@ CREATE TABLE IF NOT EXISTS channels (
     -- close, so a recycled pid would make this server's death somebody else's.
     relay_started_at INTEGER,
     UNIQUE (session, path)
-);
+);"#;
 
+/// Every table after `channels`.
+const AFTER_CHANNELS: &str = r#"
+-- The pictures a message named, copied into this home: the row names the copy by
+-- id, and the bytes live beside the database. See `docs/notes/server-pictures.md`.
 CREATE TABLE IF NOT EXISTS pictures (
     id         INTEGER PRIMARY KEY,
     path       TEXT NOT NULL,
@@ -489,6 +497,12 @@ CREATE TABLE IF NOT EXISTS uploads (
 );
 CREATE INDEX IF NOT EXISTS uploads_by_id ON uploads(file_id);
 "#;
+
+/// The whole schema, with `channels` between the tables it has always stood between.
+fn schema() -> &'static str {
+    static WHOLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    WHOLE.get_or_init(|| format!("{BEFORE_CHANNELS}\n{CHANNELS}\n{AFTER_CHANNELS}"))
+}
 
 /// What a character costs when nothing has been measured; see `docs/notes/server-store.md`.
 pub const CHARS_PER_TOKEN: f64 = 4.0;
@@ -586,6 +600,55 @@ fn is_key_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Resu
         }
     }
     Ok(false)
+}
+
+/// Whether `channels.session` is still `NOT NULL`: only that constraint changes.
+fn channel_session_refuses_null(conn: &Connection) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare("PRAGMA table_info(channels)")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == "session" {
+            return Ok(row.get::<_, i64>(3)? != 0);
+        }
+    }
+    Ok(false)
+}
+
+/// The columns a table has, in the order it grew them.
+fn columns_of(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| row.get(1))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+}
+
+/// Gives `channels.session` its `NULL`: a channel the harness itself holds.
+///
+/// # Invariant
+///
+/// The whole act is one transaction: the old table keeps every value, in the order it
+/// grew its columns, including one an intermediate build added.
+fn widen_channel_session(conn: &Connection) -> anyhow::Result<()> {
+    if !channel_session_refuses_null(conn)? {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    let held = CHANNELS.replace("IF NOT EXISTS channels", "IF NOT EXISTS channels_held");
+    tx.execute_batch(&held)?;
+    let wanted: std::collections::HashSet<String> =
+        columns_of(&tx, "channels_held")?.into_iter().collect();
+    let common: Vec<String> = columns_of(&tx, "channels")?
+        .into_iter()
+        .filter(|column| wanted.contains(column))
+        .collect();
+    let names = common.join(", ");
+    tx.execute(
+        &format!("INSERT INTO channels_held ({names}) SELECT {names} FROM channels"),
+        [],
+    )?;
+    tx.execute_batch("DROP TABLE channels; ALTER TABLE channels_held RENAME TO channels;")?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// Adds columns a `CREATE TABLE IF NOT EXISTS` cannot add to an old database.
@@ -751,6 +814,9 @@ fn migrate(conn: &Connection) -> anyhow::Result<()> {
     }
     // The count this home used to keep is gone: the provider's window is the limit.
     drop_column_if_present(conn, "sessions", "memory_max_unmasked_blocks");
+    // Rebuild before the column steps below, so a column the base statement omits is
+    // added again afterwards.
+    widen_channel_session(conn)?;
     // A channel says when a caller waits on it, and for what.
     add_column_if_missing(
         conn,
@@ -905,6 +971,7 @@ fn migrate(conn: &Connection) -> anyhow::Result<()> {
     repair_reasoning_items(conn)?;
     crate::live_compact::migrate(conn)?;
     crate::memory::migrate(conn)?;
+    crate::lsp::migrate(conn)?;
     conn.execute_batch(
         "CREATE TRIGGER IF NOT EXISTS session_context_reset
          AFTER UPDATE OF context_tokens ON sessions
@@ -1170,7 +1237,7 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(schema())?;
         migrate(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -4047,10 +4114,10 @@ impl Store {
         Ok(rows)
     }
 
-    /// Records a channel this session started: its name, and where it lives.
+    /// Records a channel's name and place; `None` is one the harness itself holds.
     pub fn add_channel(
         &self,
-        session: &str,
+        session: Option<&str>,
         path: &str,
         program: &str,
         remote: Option<&str>,
@@ -4091,7 +4158,7 @@ impl Store {
     /// the name is never held by an attempt that produced nothing.
     pub fn begin_channel(
         &self,
-        session: &str,
+        session: Option<&str>,
         path: &str,
         program: &str,
         remote: Option<&str>,
@@ -4182,6 +4249,20 @@ impl Store {
              FROM channels WHERE session = ?1 AND path = ?2",
         )?;
         let mut rows = stmt.query(params![session, path])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(channel_row(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// One channel by its row id: a language server's is not in a session's namespace.
+    pub fn channel_by_id(&self, id: i64) -> anyhow::Result<Option<ChannelRow>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error
+             FROM channels WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(params![id])?;
         match rows.next()? {
             Some(row) => Ok(Some(channel_row(row)?)),
             None => Ok(None),
@@ -4695,7 +4776,7 @@ pub struct DetachedRow {
     pub noticed: bool,
 }
 
-/// One channel: the name a session calls it by, and what became of its program.
+/// One channel: the name it is called by, and what became of its program.
 ///
 /// # Invariant
 ///
@@ -4705,7 +4786,9 @@ pub struct DetachedRow {
 #[derive(Debug, Clone)]
 pub struct ChannelRow {
     pub id: i64,
-    pub session: String,
+    /// The session holding it; `None` is a channel the harness itself holds.
+    pub session: Option<String>,
+    /// The name its owner calls it by; the harness's own name one its server.
     pub path: String,
     /// The program it runs, as it was started: a name, not a path.
     pub program: String,

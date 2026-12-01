@@ -39,7 +39,9 @@ one level of nesting and bought nothing.
 The roster is **one** file under that root, not one per root: a machine's own
 entries are a branch of the checkout (`local`), so an upstream change is a rebase
 and there is no overlay to merge on every read. See
-`docs/notes/server-providers.md`.
+`docs/notes/server-providers.md`. `Roots::language_servers` names the community's
+`language-servers.toml` beside it, read by `lsp::registry` through `live::Live`: the
+same file-following rule, and the last good read while an edit is in flight.
 
 ## The refresh, branch by branch
 

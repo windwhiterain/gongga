@@ -299,13 +299,48 @@ impl Channels {
         env: &[(String, String)],
         id: &str,
     ) -> Result<ChannelRow, String> {
+        self.start_as(Some(session), bin, args, remote, cwd, env, id, false)
+            .await
+    }
+
+    /// Starts a channel the harness itself holds, as one language server's is.
+    ///
+    /// # Invariant
+    ///
+    /// Its name is no session's to take: the table beside it says one per project
+    /// and language. The program is still a channel's, so every stop reads this row.
+    pub async fn hold(
+        self: &Arc<Self>,
+        bin: &str,
+        args: &[String],
+        remote: Option<&str>,
+        cwd: &Path,
+        env: &[(String, String)],
+        id: &str,
+    ) -> Result<ChannelRow, String> {
+        self.start_as(None, bin, args, remote, cwd, env, id, true)
+            .await
+    }
+
+    async fn start_as(
+        self: &Arc<Self>,
+        session: Option<&str>,
+        bin: &str,
+        args: &[String],
+        remote: Option<&str>,
+        cwd: &Path,
+        env: &[(String, String)],
+        id: &str,
+        split_streams: bool,
+    ) -> Result<ChannelRow, String> {
         let grammar = self.grammar_of(bin);
         let path = id.to_string();
-        if self
-            .store
-            .channel_of(session, &path)
-            .map_err(quiet)?
-            .is_some()
+        if let Some(session) = session
+            && self
+                .store
+                .channel_of(session, &path)
+                .map_err(quiet)?
+                .is_some()
         {
             return Err(format!(
                 "channel {path:?} is in use; `exec` speaks to it, and `del_channel \
@@ -326,6 +361,8 @@ impl Channels {
                 None => crate::tools::standing_dir(cwd),
             },
             env: env.to_vec(),
+            // A shell tells one story; a language server's frames keep stderr apart.
+            split_streams,
         };
         match remote {
             // A program there gets that machine's environment, not this one's.
@@ -338,7 +375,8 @@ impl Channels {
             }
             None => {
                 let (place, pid, relay) = self.start_here(&words).await?;
-                self.store
+                let id = self
+                    .store
                     .add_channel(
                         session,
                         &path,
@@ -351,7 +389,7 @@ impl Channels {
                     .map_err(quiet)?;
                 let row = self
                     .store
-                    .channel_of(session, &path)
+                    .channel_by_id(id)
                     .map_err(quiet)?
                     .ok_or_else(|| {
                         format!("channel {path:?} was written and cannot be read back")
@@ -373,7 +411,7 @@ impl Channels {
     /// `docs/notes/server-channel.md`.
     async fn begin(
         self: &Arc<Self>,
-        session: &str,
+        session: Option<&str>,
         path: &str,
         bin: &str,
         machine: &str,
@@ -389,13 +427,17 @@ impl Channels {
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, cancel.clone());
         let this = Arc::clone(self);
-        let (there, spoke, named) = (machine.to_string(), session.to_string(), path.to_string());
+        let (there, spoke, named) = (
+            machine.to_string(),
+            session.unwrap_or("harness").to_string(),
+            path.to_string(),
+        );
         tokio::spawn(async move {
             this.bring_up(id, &spoke, &named, &there, words, cancel)
                 .await;
         });
         self.store
-            .channel_of(session, path)
+            .channel_by_id(id)
             .map_err(quiet)?
             .ok_or_else(|| format!("channel {path:?} was written and cannot be read back"))
     }
@@ -747,11 +789,10 @@ impl Channels {
     ///
     /// # Invariant
     ///
-    /// only a wait dials. Everything else -- `ls_channel`, `reap`, `del_channel`, a stop,
-    /// the watcher -- answers from what this machine already has: a row, and a connection
-    /// that is up. [`Self::place_waiting`] is the one that may dial, and `talk` calls it
-    /// with the call's own clock.
-    async fn place(&self, row: &ChannelRow) -> Result<Where, String> {
+    /// Only a wait dials. Everything else answers from what this machine already has:
+    /// a row, and a connection that is up. [`Self::place_waiting`] is the one that may
+    /// dial, and `talk` calls it with the call's own clock.
+    pub(crate) async fn place(&self, row: &ChannelRow) -> Result<Where, String> {
         match &row.remote {
             None => Ok(Where::Here(PathBuf::from(&row.dir))),
             Some(machine) => {
@@ -773,7 +814,7 @@ impl Channels {
     }
 
     /// The same place, dialled when the peer's connection is not up: only a wait asks.
-    async fn place_waiting(&self, row: &ChannelRow) -> Result<Where, String> {
+    pub(crate) async fn place_waiting(&self, row: &ChannelRow) -> Result<Where, String> {
         let Some(machine) = row.remote.clone() else {
             return self.place(row).await;
         };
@@ -1546,6 +1587,12 @@ impl Channels {
         };
         // A notice is a read: it carries the window, so the cursor moves with it.
         let _ = self.store.set_channel_upto(row.id, read_to);
+        let Some(session) = row.session.clone() else {
+            if claimed {
+                tracing::info!(channel = %row.path, exit, "a channel the harness holds ended");
+            }
+            return;
+        };
         if claimed {
             // SPEC: only a call that ran out of waiting is owed the end as the rest of its
             // answer; any other end is queued.
@@ -1557,7 +1604,7 @@ impl Channels {
                 output
             };
             (self.notify)(ChannelEnd {
-                session: row.session.clone(),
+                session,
                 id: row.path.clone(),
                 output,
                 // SPEC's `time`: since the last input.
@@ -1739,7 +1786,8 @@ fn named(dir: &str) -> String {
 /// A channel's directory is the machine's own business. The relay that writes it was
 /// started there, so this process reads `out`, `status` and `in` through one connection
 /// and never names a peer path it was not answered. See `docs/notes/server-channel.md`.
-enum Where {
+#[derive(Clone)]
+pub(crate) enum Where {
     Here(PathBuf),
     There { runner: Arc<Runner>, dir: String },
 }
@@ -1799,7 +1847,7 @@ struct RelayId {
 
 impl Where {
     /// The directory, as a row and a message spell it.
-    fn dir(&self) -> String {
+    pub(crate) fn dir(&self) -> String {
         match self {
             Self::Here(dir) => dir.display().to_string(),
             Self::There { dir, .. } => dir.clone(),
@@ -1807,7 +1855,7 @@ impl Where {
     }
 
     /// One file of the channel's, by name, in the spelling its machine opens it by.
-    fn file(&self, name: &str) -> String {
+    pub(crate) fn file(&self, name: &str) -> String {
         match self {
             Self::Here(dir) => dir.join(name).display().to_string(),
             Self::There { dir, .. } => format!("{}/{name}", dir.trim_end_matches('/')),
@@ -1820,7 +1868,7 @@ impl Where {
     ///
     /// Every look asks only for what it has not read: a peer answers one chunk at a
     /// time, and a channel's `out` grows for as long as its program runs.
-    async fn read_from(&self, name: &str, from: u64) -> Result<Vec<u8>, String> {
+    pub(crate) async fn read_from(&self, name: &str, from: u64) -> Result<Vec<u8>, String> {
         match self {
             Self::Here(_) => {
                 let path = self.file(name);
@@ -1861,13 +1909,13 @@ impl Where {
     }
 
     /// What the relay last said about its program, when it has said anything.
-    async fn status(&self) -> Option<crate::relay::Status> {
+    pub(crate) async fn status(&self) -> Option<crate::relay::Status> {
         let bytes = self.read_from("status", 0).await.ok()?;
         serde_json::from_slice(&bytes).ok()
     }
 
     /// Appends one command to the channel's command file.
-    async fn append(&self, name: &str, line: &str) -> Result<(), String> {
+    pub(crate) async fn append(&self, name: &str, line: &str) -> Result<(), String> {
         match self {
             Self::Here(_) => append_here(&self.file(name), line),
             Self::There { runner, .. } => {

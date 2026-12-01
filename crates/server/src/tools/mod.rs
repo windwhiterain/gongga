@@ -49,6 +49,8 @@ pub struct ToolContext {
     pub tool: String,
     /// The home this call belongs to: what a worker needs to be started.
     pub home: PathBuf,
+    /// The server's key for `exec`'s `gongga_cli` client route.
+    pub key: String,
     /// Where capped tool output is spilled, so nothing is lost by capping.
     pub output_dir: PathBuf,
     /// The channels: programs this session started, by the name it calls them.

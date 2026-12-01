@@ -20,7 +20,7 @@ use std::time::Duration;
 /// Bumped when `Words` or `Status` changes in a way the other side would misread, and
 /// only then. Compatibility is this number, never a build id: SPEC pairs the latest
 /// *compatible protocol*, so two commits that left these alone still pair.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The code a refusal uses: not a program that failed, a pair that cannot work.
 pub const REFUSED: u8 = 3;
@@ -34,6 +34,9 @@ pub struct Words {
     pub cwd: PathBuf,
     #[serde(default)]
     pub env: Vec<(String, String)>,
+    /// Whether the program's stderr is its own file, `err`, and not more of `out`.
+    #[serde(default)]
+    pub split_streams: bool,
     /// The build that wrote this file, so a relay started by another build can say so.
     #[serde(default)]
     pub build: String,
@@ -107,13 +110,19 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
     // Its streams are pumped into `out` here: Git's bash cannot write to an inherited
     // handle.
     let log = std::sync::Arc::new(std::sync::Mutex::new(append(&dir.join("out"))?));
+    let mut pumps = Vec::new();
     if let Some(pipe) = child.stdout.take() {
         let log = std::sync::Arc::clone(&log);
-        std::thread::spawn(move || pump(pipe, log));
+        pumps.push(std::thread::spawn(move || pump(pipe, log)));
     }
     if let Some(pipe) = child.stderr.take() {
-        let log = std::sync::Arc::clone(&log);
-        std::thread::spawn(move || pump(pipe, log));
+        // Kept apart on request: a line of logging between two frames is no frame.
+        let log = if words.split_streams {
+            std::sync::Arc::new(std::sync::Mutex::new(append(&dir.join("err"))?))
+        } else {
+            std::sync::Arc::clone(&log)
+        };
+        pumps.push(std::thread::spawn(move || pump(pipe, log)));
     }
     // Armed so `kill` takes what the program started, not only the program.
     #[cfg(windows)]
@@ -140,6 +149,10 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
     loop {
         offset = drain(&commands, offset, &mut child)?;
         if let Some(exit) = ended(&mut child)? {
+            // The exit is written after both streams: its last frame is already in the files.
+            for pump in pumps {
+                let _ = pump.join();
+            }
             let status = Status {
                 pid,
                 started_at,

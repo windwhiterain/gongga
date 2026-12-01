@@ -73,7 +73,9 @@ fn exec(
   # if `id` exists and `bin` arg doesn't match the channel's `bin`, report error.
   # `cwd` says where the program runs and so which machine: it settles the channel's
   # machine when the channel is created, and a channel keeps it. `bin` is a program on
-  # that machine, found there.
+  # that machine, found there. The name `gongga_cli` selects the server-command route:
+  # it runs the home's command-line client beside this server, and `args` are that
+  # client's words. Waiting belongs to this call, not to the server command.
 
 fn wait(
   time: time, #summary
@@ -168,6 +170,19 @@ fn set_goal(prompt: optional[str] = none, paused: bool = false, session: Session
 fn ls_goal(path: path, session: Session = caller())
   # one row per goal below `path`; a session with none is not a row.
 fn del_goal(session: Session = caller())
+LanguageServer := {project: path, language: str, server: str} # one per project and language; a channel no session holds
+fn lsp_request(method: str, params: dict = {}, language: optional[str] = none, cwd: optional[path] = none) -> any
+  # The project is found from the document the params name, or from `cwd`, else the caller's own
+  # directory, by the manifests up to the checkout's root. The environment names a language's
+  # servers and how each starts; the project's `.agents/lsp.toml` names one for a language --
+  # read in the project, nowhere above -- else the first that starts is used.
+  # `language` unnamed is the only one the project speaks. The first request starts the server.
+  # A document the params name is sent as the disk holds it, before the request. An agent
+  # that needs a bounded wait runs this command through `exec` with `bin = "gongga_cli"`.
+fn ls_lsp(cwd: optional[path] = none)
+  # the project's languages and the server running for each; starts nothing.
+fn del_lsp(language: optional[str] = none, cwd: optional[path] = none)
+  # ends one language's server, or the project's; the next request starts it again.
 fn mute_keepalive(session: Session = caller(), mute: bool = true)
   # mute the keepalive timer until a message arrives; mute=false clears it.
 fn interrupt_session(id: Session):
@@ -206,6 +221,7 @@ cancel(keep_alive: bool = false):
   # for running sessions that are waiting, set waiting flag to them, restart will continue their waiting for the lefting time.
   # interrupt every running session, then quit, by default kill all channel, if keep_alive, make every channel detached, retart will adopt them.
   # killing channel/failed to adopting channel will produce channel end notice.
+  # A language server is such a channel, so the same keep_alive keeps it and the next start adopts it.
 live_compact(settled: str, next: str, continue: bool = true, session: Session = caller())
   # `next` is stored as a user turn, so the request after the checkpoint answers it
   # rather than the model's own words.

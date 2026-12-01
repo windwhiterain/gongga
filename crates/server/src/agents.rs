@@ -24,6 +24,9 @@ const REFRESH: Duration = Duration::from_secs(60 * 60);
 /// The directory community skills are read through, named the same under both roots.
 const SKILLS: &str = "skills";
 
+/// The community's languages and the language servers that may serve them.
+const LANGUAGE_SERVERS: &str = "language-servers.toml";
+
 /// The two roots a roster is assembled from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roots {
@@ -58,6 +61,11 @@ impl Roots {
     /// this server would have to merge -- and a merge is the thing that drifts.
     pub fn roster(&self) -> PathBuf {
         self.community.join(ROSTER)
+    }
+
+    /// The community's language servers, read from the same `local` branch as the roster.
+    pub fn language_servers(&self) -> PathBuf {
+        self.community.join(LANGUAGE_SERVERS)
     }
 }
 

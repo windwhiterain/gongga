@@ -56,6 +56,7 @@ pub fn context(
         tool: tool.to_string(),
         channels: agent.channels.clone(),
         home: agent.home.clone(),
+        key: agent.config.now().key.clone(),
         output_dir: agent.output_dir.clone(),
         workspace: handle.workspace(),
         space: handle.space(),
