@@ -71,12 +71,29 @@ pub struct Plan {
     pub revisions: Vec<(String, String)>,
 }
 
+/// `wanted` in the order the caller gave it, with nothing recorded.
+///
+/// # Invariant
+///
+/// The order is still a plan -- the same spellings, the same text -- so a caller emits
+/// it the same way; only no chain is learnt from it.
+pub fn unplanned(wanted: &[Wanted<'_>]) -> Plan {
+    Plan {
+        revisions: Vec::new(),
+        entries: wanted
+            .iter()
+            .map(|want| (want.key.to_string(), want.text.to_string()))
+            .collect(),
+    }
+}
+
 /// The cheapest order for `wanted`, learnt across what this owner has emitted.
 ///
 /// # Invariant
 ///
 /// `tolerance` is the largest share of an entry's lines that may change and still be
-/// appended as a patch rather than re-sent: `None` makes edited text a new item.
+/// appended as a patch rather than re-sent: `None` makes edited text a new item. A price
+/// under which a hit saves nothing plans nothing and writes nothing: see `Rates::worth_planning`.
 pub fn plan(
     store: &Store,
     owner: &str,
@@ -85,6 +102,9 @@ pub fn plan(
     rates: Rates,
     tolerance: Option<f64>,
 ) -> Plan {
+    if !rates.worth_planning() {
+        return unplanned(wanted);
+    }
     let mut layouts = shared(store, owner);
     let Some(layout) = layouts.get_mut(owner) else {
         return Plan::default();
@@ -122,11 +142,11 @@ pub fn confirm(store: &Store, owner: &str, purpose: &str, keys: &[String]) {
     }
 }
 
-/// What a plan is priced at: the roster's rates, and how long a cache lasts.
-#[derive(Debug, Clone, Copy, Default)]
+/// What a plan is priced at: the roster's price, and how long a cache lasts.
+#[derive(Debug, Clone, Copy)]
 pub struct Rates {
-    /// What the roster says this model charges, when it says anything.
-    pub price: Option<crate::providers::Price>,
+    /// What the model charges, in the roster's unit: money, or seconds. See `Price`.
+    pub price: crate::providers::Price,
     /// The chance a prefix the provider once held is gone by the next request.
     pub invalid: f64,
     /// How long a prefix survives in the tier this server buys; `0` never expires. See
@@ -134,25 +154,35 @@ pub struct Rates {
     pub ttl_ms: u64,
 }
 
-/// What a cached token is worth when the roster states no rate: a stand-in.
-pub const DEFAULT_MISS_RATIO: f64 = 10.0;
-
 impl Rates {
-    /// How many fresh tokens one cached token saves, with the invalidation folded in.
+    /// What one cached token is expected to cost: its price while the provider holds
+    /// it, and the fresh price once it has dropped.
+    fn hit(&self) -> f64 {
+        let invalid = self.invalid.clamp(0.0, 1.0);
+        (1.0 - invalid) * self.price.cache_read + invalid * self.price.input
+    }
+
+    /// What sending `cached` tokens a chain covers and `fresh` ones it does not costs,
+    /// in the roster's unit.
     ///
     /// # Invariant
     ///
-    /// A cache expected to be gone `invalid` of the time is worth `(1 - invalid)` of
-    /// its rate, so a hit is worth `ratio / ((1 - invalid) + invalid * ratio)`.
-    pub fn scale(&self) -> f64 {
-        let ratio = self
-            .price
-            .map(|p| p.miss_ratio())
-            .filter(|ratio| *ratio > 1.0)
-            .unwrap_or(DEFAULT_MISS_RATIO);
-        let invalid = self.invalid.clamp(0.0, 1.0);
-        let expected = (1.0 - invalid) + invalid * ratio;
-        (ratio / expected).max(1.0)
+    /// No ratio and no division: the two prices are summed as they stand, so the unit
+    /// stays the roster's and nothing here has a denominator.
+    pub fn cost(&self, cached: usize, fresh: usize) -> f64 {
+        cached as f64 * self.hit() + fresh as f64 * self.price.input
+    }
+
+    /// Whether any chain can beat sending everything fresh.
+    ///
+    /// # Invariant
+    ///
+    /// A chain beats the floor only while a hit costs less than a miss often enough:
+    /// `(1 - invalid) * (input - cache_read) > 0`. When that fails, no chain is ever
+    /// chosen and recording one would grow the layout for nothing, so the caller's own
+    /// order stands and nothing is written.
+    pub fn worth_planning(&self) -> bool {
+        self.hit() < self.price.input
     }
 }
 
@@ -247,16 +277,15 @@ impl Layout {
     ) -> Plan {
         // First, because everything after reads node indices.
         self.expire(now, rates.ttl_ms);
-        let scale = rates.scale();
         let (ids, revisions) = self.ids(purpose, wanted, tolerance);
         if ids.is_empty() {
             return Plan::default();
         }
         // What sending all of it with nothing cached costs: the floor to beat.
-        let mut best: f64 =
-            ids.iter().map(|&id| self.items[id].tokens).sum::<usize>() as f64 * scale;
+        let total: usize = ids.iter().map(|&id| self.items[id].tokens).sum();
+        let mut best = rates.cost(0, total);
         let mut chosen: Option<NodeId> = None;
-        for (node, cost) in self.cold_chains(&ids, scale).into_iter().enumerate() {
+        for (node, cost) in self.cold_chains(&ids, rates).into_iter().enumerate() {
             let Some(cost) = cost else { continue };
             if cost < best {
                 best = cost;
@@ -322,7 +351,7 @@ impl Layout {
     /// A chain carrying an item outside `wanted` is not a candidate, whatever it
     /// would cost: a row no longer installed must not come back because it was
     /// emitted once.
-    fn cold_chains(&self, ids: &[usize], scale: f64) -> Vec<Option<f64>> {
+    fn cold_chains(&self, ids: &[usize], rates: Rates) -> Vec<Option<f64>> {
         let mut allowed = vec![true; self.nodes.len()];
         for id in 0..self.items.len() {
             if ids.contains(&id) {
@@ -336,7 +365,7 @@ impl Layout {
             .nodes
             .iter()
             .enumerate()
-            .map(|(node, n)| allowed[node].then_some(n.size as f64))
+            .map(|(node, n)| allowed[node].then(|| rates.cost(n.size, 0)))
             .collect();
         for &id in ids {
             let carried = self.subtree_marks(id);
@@ -344,7 +373,7 @@ impl Layout {
             for (node, cost) in costs.iter_mut().enumerate() {
                 if let Some(cost) = cost {
                     if !carried[node] {
-                        *cost += tokens as f64 * scale;
+                        *cost += rates.cost(0, tokens);
                     }
                 }
             }

@@ -28,11 +28,11 @@ does not need. The difference that mattered: a size is re-derived, not patched.
 ## MISS_SCALE
 
 A byte the cache still holds is counted as one unit; a byte that has to be sent
-again is counted as `MISS_SCALE` of them. liana used 64 and this keeps it: it is
-the port's only tuning knob, and what it encodes is "a hit is a fraction of a
-miss, so a chain that covers one more row wins unless it is 64 times bigger". It
-is not a limit on anything and it is not a measurement -- the provider's real
-ratio belongs to the provider.
+again is counted as `MISS_SCALE` of them. liana used 64 and the port kept it until
+the roster's own prices replaced the constant (see `Rates` below). What it encodes
+still holds -- a hit is a fraction of a miss, so a chain that covers one more row wins
+unless it is that many times bigger -- but the factor is no longer this module's to
+pick: the provider's real ratio belongs to the provider.
 
 ## Item / Node
 
@@ -50,7 +50,7 @@ put the item at or before that point.
 The cheapest chain, then the rest.
 
 The floor is what it would cost to send everything with nothing cached: the sum of
-the wanted sizes times `MISS_SCALE`. A chain that cannot beat that is not worth
+the wanted sizes at the fresh price, `input`. A chain that cannot beat that is not worth
 keeping, which is how an item that grew past its chain gets a new root instead of
 dragging a worse prefix along forever.
 
@@ -270,28 +270,33 @@ first written, not when it was last sent.
 
 ## priced from the roster: Rates
 
-The cost model used to be a constant of this module (`MISS_SCALE = 64`). It is now
-the roster's own numbers: `[[provider.model]]` may carry `[provider.model.price]`,
-and `Price::miss_ratio()` turns `input / cache_read` into the factor one cached token
-is worth. Only that ratio is used -- a currency is never converted and a unit is never
-assumed, so `1.00/0.10 CNY per million` and `0.15/0.015 USD` are the same 10.
+The cost model used to be a constant of this module (`MISS_SCALE = 64`). It is now the
+roster's own numbers: every entry carries a `Price` -- `input`, `cache_read` and
+`output`, all above zero, in whatever unit the roster quotes, money or seconds. There is
+no ratio and no division: `Rates::cost(cached, fresh)` sums what the covered tokens and
+the uncovered ones cost, so a currency is never converted and a unit is never assumed --
+the plan compares sums within one model and the unit cancels. A `0` is not a price and
+cannot reach a denominator; a row that states one is refused (see
+`docs/notes/server-providers.md`). A model the roster cannot place at all has no
+`Rates`, and `prefix_cache::plan` returns `wanted` as the caller gave it.
 
 `Rates` also carries `cache_invalid_rate`, from `[agent]` or
 `GONGGA_CACHE_INVALID_RATE`, and the lifetime above. The probability is the machine's
 hyperparameter -- it is a claim about how often any provider drops a prefix, not a
 measurement -- and it is folded in as an expectation: a cache correct `(1 - p)` of the
-time is worth `(1 - p)` of its discount, so
+time bills its hit price and `p` of the time bills a miss, so
 
-    scale = ratio / ((1 - p) + p * ratio)
+    hit = (1 - p) * cache_read + p * input
+    cost = cached * hit + fresh * input
 
-At `p = 0` the scale is the roster's ratio; at `p = 1` it is `1.0`, which says planning
-for warmth buys nothing and the caller's own order stands. That is the whole knob: no
-other number in this module decides anything.
+At `p = 0` a hit is worth what the roster charges for it; at `p = 1` it is worth a miss.
 
-When the roster states no usable pair, the scale falls back to
-[`DEFAULT_MISS_RATIO`] -- a stand-in, because the alternative is worse than a guess: a
-plan made at `1.0` never chooses a warm chain, so every call would append a node and
-the layout would grow a branch per request while warming nothing.
+`Rates::worth_planning` is `hit < input`, which is `(1 - p) * (input - cache_read) > 0`.
+When it fails -- `p = 1`, or a cache the roster prices no cheaper than a fresh token --
+no chain can beat the floor, and a plan made that way used to append a node per call and
+grow the layout a branch per request while warming nothing. That was the reason a
+stand-in ratio once stood in for a missing price; the stand-in is gone, and in its place
+the plan returns the caller's order and writes nothing (`prefix_cache::unplanned`).
 
 ## a measured `invalid` replaces the hyperparameter
 

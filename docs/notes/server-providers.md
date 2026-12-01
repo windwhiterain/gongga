@@ -43,19 +43,20 @@ what a route that sells a single model keeps using.
 
 ## Price
 
-The roster records what each model charges -- `[provider.model.price]`, in whatever
-currency and unit that provider quotes. This module reads exactly two of those numbers,
-`input` and `cache_read`, and exposes one derived fact: `miss_ratio()`, how many fresh
-tokens one cached token stands for.
+The roster records what each model charges -- `[serving.price]`, or the inline
+`[provider.model.price]` -- and the price is not optional: `input`, `cache_read` and
+`output` are three numbers the row must state, each above zero. A price is general: a
+serving that charges nothing still takes time and holds a machine, so the roster prices
+it in seconds rather than writing `0.0`. A missing number fails the roster's parse; a
+zero is caught when a session's model is resolved, and the model is refused with
+`states no price` rather than planned for at a guess. A bare row may still take its price
+from a route's catalogue, which is the one way a price arrives at runtime.
 
-Only the ratio is used, and deliberately: converting a currency or normalising a unit
-would need a table of every provider's convention, and it would buy nothing. The plan
-that consumes it compares sums of its own, so `1.00/0.10 CNY` and `0.15/0.015 USD` are
-the same 10 and neither needs to know what a yuan is. `output` is read but unused --
-nothing here plans against what an answer costs.
-
-A model whose price the roster omits keeps `None`, and the cache's plan substitutes its
-own stand-in rather than the roster inventing a number it was not told.
+The unit is the roster's own and this module never reads it. Converting a currency or
+normalising a unit would need a table of every provider's convention, and it would buy
+nothing: the plan that consumes the price compares sums within one model, so the unit
+cancels. `output` is required and unused -- nothing here plans against what an answer
+costs.
 
 The file carries a lot this server has no use for -- quota endpoints,
 holiday calendars. Only what a request needs is parsed and the rest is ignored,

@@ -145,7 +145,9 @@ pub struct Model {
     pub modalities: Vec<String>,
     /// Tools the provider runs on its own side, in the provider's own spelling.
     pub builtin_tools: Vec<String>,
-    /// What this model charges, when the roster says. See [`Price`].
+    /// What this model charges, when the roster says. A bare row may take it from a
+    /// route's catalogue, and the entry a session resolves must end with one.
+    /// See [`Price`].
     #[serde(default)]
     pub price: Option<Price>,
     /// How the roster rates this model: `flash`, `pro`, `sota`, ...
@@ -262,32 +264,24 @@ impl Model {
 ///
 /// # Invariant
 ///
-/// Only the ratio is used: `input / cache_read` is what a cached token is worth, and
-/// it is the same number whether the table says 1.00/0.10 CNY per million or
-/// 0.15/0.015 USD. So no currency is ever converted and no unit is ever assumed.
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+/// A price is three positive numbers in the roster's own unit: money, or seconds for a
+/// serving that charges nothing but still takes time. There is no free model, so `0.0` is
+/// not a price -- it states nothing, and a row that states nothing is refused, never
+/// guessed for. The plan only compares sums within one model, so no currency is ever
+/// converted and no unit is ever assumed.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 pub struct Price {
-    #[serde(default)]
-    pub input: Option<f64>,
+    pub input: f64,
     /// The roster spells the cached rate `cache_read`; `cached` is the same thing.
-    #[serde(default, alias = "cached")]
-    pub cache_read: Option<f64>,
-    #[serde(default)]
-    pub output: Option<f64>,
+    #[serde(alias = "cached")]
+    pub cache_read: f64,
+    pub output: f64,
 }
 
 impl Price {
-    /// How many fresh tokens one cached token stands for.
-    ///
-    /// # Invariant
-    ///
-    /// `1.0` when the roster states no usable pair, which the cache's plan reads as
-    /// "no rate here" and replaces with its own stand-in.
-    pub fn miss_ratio(&self) -> f64 {
-        match (self.input, self.cache_read) {
-            (Some(input), Some(cached)) if input > 0.0 && cached > 0.0 => input / cached,
-            _ => 1.0,
-        }
+    /// Whether the three numbers are a price at all.
+    pub fn stated(&self) -> bool {
+        self.input > 0.0 && self.cache_read > 0.0 && self.output > 0.0
     }
 }
 
@@ -338,8 +332,9 @@ pub struct Entry {
     pub modalities: Vec<String>,
     /// Tools the provider runs on its own side, in the provider's own spelling.
     pub builtin_tools: Vec<String>,
-    /// What the roster says this model charges, for the prefix cache's arithmetic.
-    pub price: Option<Price>,
+    /// What this model charges, in the roster's unit. Always stated: an entry nothing
+    /// prices is refused rather than planned for at a guess. See [`Price`].
+    pub price: Price,
     /// How long a cached prefix lives in the tier a request without a cache mode
     /// lands in; `None` if it states none.
     pub cache_ttl_secs: Option<u64>,
@@ -715,6 +710,12 @@ impl Catalog {
             })?;
         let endpoint = endpoint_of(provider)
             .ok_or_else(|| format!("provider {} has no usable endpoint", provider.id))?;
+        let price = found.price.filter(Price::stated).ok_or_else(|| {
+            format!(
+                "provider {} model {model_name:?} states no price: input, output and cache_read must all be above zero",
+                provider.id
+            )
+        })?;
         Ok(Entry {
             provider: provider.id.clone(),
             provider_name: provider.name.clone(),
@@ -733,7 +734,7 @@ impl Catalog {
             reasoning_mapping: found.reasoning_mapping.clone(),
             modalities: found.modalities.clone(),
             builtin_tools: found.builtin_tools.clone(),
-            price: found.price,
+            price,
             cache_ttl_secs: provider.cache_ttl_secs,
             cache_ttl_tiers: provider.cache_ttl_tiers.clone(),
             cache_affinity: provider.cache_affinity,

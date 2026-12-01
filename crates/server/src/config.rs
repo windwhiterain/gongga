@@ -159,7 +159,8 @@ pub struct ModelConfig {
     pub api: String,
     /// Where a request's measured tokens are recorded, when a store exists.
     pub measure: Option<crate::store::Store>,
-    /// What the roster says this model charges, for the prefix cache's plan.
+    /// What the roster says this model charges, for the prefix cache's plan; `None` is
+    /// a model the roster does not know, and the plan stands down for it.
     pub price: Option<crate::providers::Price>,
     /// The cache tier to ask for; `None` sends no directive.
     pub cache_tier: Option<String>,
@@ -965,7 +966,7 @@ impl ModelConfig {
         cfg.builtin_tools = entry.builtin_tools.clone();
         cfg.modalities = entry.modalities.clone();
         // And so does what it charges: the plan is priced by the model in use.
-        cfg.price = entry.price;
+        cfg.price = Some(entry.price);
         // A tier belongs to the provider, not to the machine's default model.
         cfg.cache_tiers = entry.cache_ttl_tiers.clone();
         // Session affinity is the provider's fact too: the default model's list

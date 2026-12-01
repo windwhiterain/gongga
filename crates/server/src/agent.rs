@@ -558,7 +558,7 @@ impl Agent {
         let mut cfg = config.model.for_entry(entry, api_key);
         // Every client measures its own provider, into this home's store.
         cfg.measure = Some(self.store.clone());
-        cfg.price = entry.price;
+        cfg.price = Some(entry.price);
         let client = Arc::new(LlmClient::new(&cfg)?.with_unmasked_context(entry.unmasked_context));
         self.clients
             .lock()
@@ -975,13 +975,11 @@ impl Agent {
     /// The roster answers for everything it states: the price and the lifetime are
     /// the model's provider's, never another model's. This machine's own lifetime
     /// applies only when its config states one, and a provider that states neither
-    /// leaves it at zero, which the plan reads as "never expires".
-    pub(crate) fn rates(&self, model: &str) -> crate::prefix_cache::Rates {
-        let entry = self.providers.place(model);
-        let stated = entry
-            .as_ref()
-            .and_then(|entry| entry.cache_ttl_secs)
-            .map(|secs| secs.saturating_mul(1_000));
+    /// leaves it at zero, which the plan reads as "never expires". `None` is a model
+    /// the roster cannot place, so cannot price; the plan stands down for it.
+    pub(crate) fn rates(&self, model: &str) -> Option<crate::prefix_cache::Rates> {
+        let entry = self.providers.place(model)?;
+        let stated = entry.cache_ttl_secs.map(|secs| secs.saturating_mul(1_000));
         // A measured rate wins; the configured one answers until there is a row.
         let observed = self
             .store
@@ -990,11 +988,11 @@ impl Agent {
             .flatten()
             .map(|rate| rate.clamp(0.0, 1.0));
         let config = self.config.now();
-        crate::prefix_cache::Rates {
-            price: entry.as_ref().and_then(|entry| entry.price),
+        Some(crate::prefix_cache::Rates {
+            price: entry.price,
             invalid: observed.unwrap_or(config.agent.cache_invalid_rate),
             ttl_ms: cache_ttl_ms(&config).or(stated).unwrap_or(0),
-        }
+        })
     }
 
     /// The index this request carries: what every reference says now, cheapest first.
@@ -1032,7 +1030,6 @@ impl Agent {
         if rules.is_none() && roots.is_empty() {
             return None;
         }
-        let rates = self.rates(model);
         // What a message asked for outright: the rules count, since nothing dragged them
         // in for the cache.
         let mut explicit: Vec<String> = roots.iter().map(|root| root.spelling.clone()).collect();
@@ -1047,14 +1044,18 @@ impl Agent {
                 tokens: self.tokens_on(&model, &root.content),
             })
             .collect();
-        let planned = crate::prefix_cache::plan(
-            &self.store,
-            owner,
-            "prompt plan",
-            &wanted,
-            rates,
-            self.plan_tolerance(),
-        );
+        // A model the roster cannot price has nothing a plan can save, so its own order stands.
+        let planned = match self.rates(model) {
+            Some(rates) => crate::prefix_cache::plan(
+                &self.store,
+                owner,
+                "prompt plan",
+                &wanted,
+                rates,
+                self.plan_tolerance(),
+            ),
+            None => crate::prefix_cache::unplanned(&wanted),
+        };
         // Ancestors nobody named ride in so the cached prefix stays whole; the two lists
         // partition `rooted`, kept as a record.
         let rooted: Vec<String> = planned.entries.iter().map(|(key, _)| key.clone()).collect();

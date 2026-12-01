@@ -296,7 +296,7 @@ forward compatibility:
 **What the server would have to do:**
 
 1. `Rates` becomes per tier, not per model: `(ttl_ms, renews: bool, write, hit, storage,
-   minimum)`; `price.miss_ratio()` generalizes to "cost of this request under this tier".
+   minimum)`; `Rates::cost` generalizes to "cost of this request under this tier".
 2. `llm` learns to carry the field, so that a tier can actually be requested; a tier with
    no wire field is a tier that cannot be planned for.
 3. `expire` learns the deadline semantics: a node records when it was *written* as well as

@@ -31,9 +31,9 @@ fn discovered(id: &str) -> Model {
         reasoning_default: Some("high".to_string()),
         modalities: vec!["text".to_string()],
         price: Some(Price {
-            input: Some(0.3),
-            cache_read: Some(0.03),
-            output: Some(1.2),
+            input: 0.3,
+            cache_read: 0.03,
+            output: 1.2,
         }),
         tier: Some("pro".to_string()),
         ..bare(id)
@@ -54,7 +54,7 @@ fn a_stated_fact_survives_what_a_route_claims() {
     assert_eq!(shared.context, Some(1_000_000));
     assert_eq!(shared.modalities, vec!["text", "image"]);
     // What only the relay knew arrives, and it is the reason the row is shared at all.
-    assert_eq!(shared.price.unwrap().output, Some(1.2));
+    assert_eq!(shared.price.unwrap().output, 1.2);
     assert_eq!(shared.max_output_tokens, Some(32_768));
     assert_eq!(shared.reasoning_levels, vec!["low", "high"]);
 }
