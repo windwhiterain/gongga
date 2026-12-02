@@ -49,6 +49,12 @@ impl Skills {
         let at = ctx.dir(Machine::Local);
         // The package form's second half: a skill's Python imports the contract.
         let mut env: Vec<(String, String)> = ctx.env.clone();
+        // Skill packages may import community Python packages; shells do not inherit this path.
+        env.retain(|(name, _)| name != "PYTHONPATH");
+        env.push((
+            "PYTHONPATH".to_string(),
+            crate::agents::Roots::of().community.display().to_string(),
+        ));
         if let Some(lib) = self.lib.as_deref() {
             env.push((
                 "GONGGA_SKILL_LIB".to_string(),
