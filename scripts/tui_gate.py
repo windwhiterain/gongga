@@ -86,7 +86,7 @@ def case_user_mark():
     return script, lambda fs: (
         any(has(f, "\u276f hello there") for f in fs),
         "a user row with its `❯` mark",
-    ), "hello there"
+    ), "hello there", ""
 
 
 def case_answer_no_mark():
@@ -94,7 +94,7 @@ def case_answer_no_mark():
     return script, lambda fs: (
         any(has(f, "the answer is prose") for f in fs) and not any("\u25c6" in r for f in fs for r in f),
         "the answer drawn, and no `◆` anywhere",
-    ), "the answer is prose"
+    ), "the answer is prose", ""
 
 
 def case_reasoning_streams():
@@ -111,7 +111,7 @@ def case_reasoning_streams():
         whole = [r for f in fs for r in f if "thinking" in r and "hard about it" in r]
         return bool(whole), "the whole of the streamed reasoning is on screen"
 
-    return script, check, "hard about it"
+    return script, check, "hard about it", ""
 
 
 def case_summary_not_in_region():
@@ -127,7 +127,7 @@ def case_summary_not_in_region():
         whole = [r for r in rows if "thinking hard about it" in r]
         return len(rows) == 1 and bool(whole), "exactly one folded `\u25c7` row, whole (%d)" % len(rows)
 
-    return script, check, "◇ thinking hard about it"
+    return script, check, "◇ thinking hard about it", ""
 
 
 def case_tool_call_once():
@@ -144,7 +144,45 @@ def case_tool_call_once():
         most = max([sum(1 for r in f if r.strip().startswith("\u25b8")) for f in fs] or [0])
         return most <= 1 and bool(rows), "at most one `▸` row per frame (most seen: %d)" % most
 
-    return script, check, "bash -lc"
+    return script, check, "bash -lc", ""
+
+
+def case_scroll_symmetric():
+    """Up moves into the past and down comes back: a swallowed wheel is the bug."""
+    history = [line("main", "inject", "history row %02d" % i) for i in range(1, 41)]
+    script = GREETING + history + ["#wait 200"]
+
+    def check(fs):
+        # Up: some frame no longer shows the newest row. Down: the last frame shows it
+        # again. Either half alone is what the operator saw, so both are read.
+        up = any(not has(f, "history row 40") and has(f, "history row ") for f in fs)
+        back = has(fs[-1], "history row 40")
+        return up and back, "the view left row 40 and came back to it"
+
+    return script, check, "history row 40", "up10 down10"
+
+
+def case_blocks_survive_scroll():
+    """Scrolling must not take a whole kind of block with it."""
+    script = (
+        GREETING
+        + [
+            stream("r1", "reasoning", "thinking hard", True),
+            stream("c:1", "tool_call", "exec", True),
+        ]
+        + [line("main", "inject", "filler %02d" % i) for i in range(1, 31)]
+        + ["#wait 200"]
+    )
+
+    def check(fs):
+        # The blocks sit at the top of the history: they are read before the scroll and
+        # again after coming back, so a kind that vanished on the way would be missing
+        # from the last frame.
+        before = any(r.strip().startswith("▸") for r in fs[0])
+        after = [r for r in fs[-1] if r.strip().startswith(("▸", "◇"))]
+        return before and bool(after), "the call and the summary survive the scroll (%d rows)" % len(after)
+
+    return script, check, "filler 30", "up10 down10"
 
 
 BUILT = {
@@ -153,17 +191,19 @@ BUILT = {
     "reasoning_streams": case_reasoning_streams,
     "summary_not_in_region": case_summary_not_in_region,
     "tool_call_once": case_tool_call_once,
+    "scroll_symmetric": case_scroll_symmetric,
+    "blocks_survive_scroll": case_blocks_survive_scroll,
 }
 
 
 def run_case(name):
-    script_lines, check, until = BUILT[name]()
+    script_lines, check, until, then = BUILT[name]()
     os.makedirs(CASES, exist_ok=True)
     script = os.path.join(CASES, name + ".script")
     with open(script, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(script_lines) + "\n")
     out = subprocess.run(
-        [sys.executable, MOCK, script, "--until", until],
+        [sys.executable, MOCK, script, "--until", until] + (["--then", then] if then else []),
         capture_output=True,
         text=True,
         cwd=ROOT,

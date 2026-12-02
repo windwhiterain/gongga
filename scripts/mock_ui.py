@@ -36,9 +36,17 @@ def main():
     # of the words first, so the rest are the positionals they look like.
     words = sys.argv[1:]
     until = None
+    then = []
     if "--until" in words:
         at = words.index("--until")
         until = words[at + 1]
+        del words[at : at + 2]
+    # `--then "up6 down6"` is what the operator does next: wheel gestures, sent to the
+    # console once the marker above has been seen. A scroll is only observable through
+    # what the window draws afterwards, so the run keeps recording while they happen.
+    if "--then" in words:
+        at = words.index("--then")
+        then = words[at + 1].split()
         del words[at : at + 2]
     if not words:
         print("usage: mock_ui.py <script> [cols] [rows] [--until <text>]", file=sys.stderr)
@@ -83,6 +91,35 @@ def main():
 
     incoming = queue.Queue()
     stop = threading.Event()
+    marked = threading.Event()
+
+    def gesture(word):
+        """One wheel gesture as the console spells it: SGR buttons 64 and 65.
+
+        A click at a time, with a pause: the console reads one event per keystroke, and
+        ten writes in one burst are not ten events.
+        """
+        direction = "up" if word.startswith("up") else "down"
+        count = int(word[len(direction) :] or "1")
+        button = 64 if direction == "up" else 65
+        return [
+            ("\x1b[<%d;%d;%dM" % (button, max(1, cols // 2), max(1, rows // 2))).encode("ascii")
+            for _ in range(count)
+        ]
+
+    def play():
+        if not then:
+            return
+        marked.wait(timeout=20)
+        for word in then:
+            for click in gesture(word):
+                try:
+                    conpty.write(click)
+                except Exception:  # noqa: BLE001 - a closed console ends the run anyway
+                    return
+                time.sleep(0.08)
+            time.sleep(0.4)
+        time.sleep(1.6)
 
     # The cover is dismissed by a keystroke, not by a frame: the window says
     # "press any key" and waits, so one is sent once the console is up.
@@ -110,6 +147,7 @@ def main():
                 return
 
     threading.Thread(target=start, daemon=True).start()
+    threading.Thread(target=play, daemon=True).start()
 
     def reader():
         while not stop.is_set():
@@ -169,7 +207,12 @@ def main():
                 continue
         frames.append((when, rows))
         if until and any(until in row for row in rows):
-            break
+            if not then:
+                break
+            if not marked.is_set():
+                marked.set()
+                # Keep recording while the gestures play out; the check reads those.
+                last = time.time() + 2.6
     stop.set()
     try:
         conpty.close()

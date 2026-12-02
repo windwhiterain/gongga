@@ -505,9 +505,12 @@ impl Panes {
         self.panes
             .iter()
             .filter(|pane| pane.kind == Kind::Shown)
-            .filter_map(|pane| {
-                let (first, last) = self.log.held(&pane.name)?;
-                Some((pane.name.clone(), first, last, pane.scroll as i64))
+            // A window that holds no row says so: `(0, 0)`. Clearing is the drawing's
+            // own business, but the copy has to hear about it, or a window the operator
+            // emptied would be believed complete and never asked for again.
+            .map(|pane| {
+                let (first, last) = self.log.held(&pane.name).unwrap_or((0, 0));
+                (pane.name.clone(), first, last, pane.scroll as i64)
             })
             .collect()
     }

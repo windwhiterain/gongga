@@ -990,6 +990,15 @@ struct Sync {
     /// whose rows are not one run is a window that read a range of its own, and a
     /// guess about the rows between would either draw one twice or lose it.
     held: Held,
+    /// The interval the view wants to hold: `(first, last)`, `(0, 0)` for none.
+    ///
+    /// # Invariant
+    ///
+    /// The window's viewport plus a margin, moved only when the viewport comes within
+    /// one step of its edge. It decides two things and nothing else: a row outside it
+    /// is not handed over, and the rows inside it that the drawing lacks are asked
+    /// for. See `crates/client/src/runtime.rs`.
+    expected: (i64, i64),
     /// Live events wait until the fetched pages reach their snapshot's tail.
     deferred: Vec<(u64, Event)>,
     /// Whether a page has been read for this window at all.
@@ -1073,6 +1082,14 @@ impl Held {
             last += 1;
         }
         self.runs.splice(at..last, std::iter::once((lo, hi)));
+    }
+
+    /// The interval the held rows occupy: `(0, 0)` when there are none.
+    fn bounds(&self) -> (i64, i64) {
+        match (self.runs.first(), self.runs.last()) {
+            (Some((lo, _)), Some((_, hi))) => (*lo, *hi),
+            _ => (0, 0),
+        }
     }
 
     /// Whether the copy holds this row: the whole of what a repeat is judged by.
@@ -1746,10 +1763,23 @@ impl Client {
     /// row no page has to ask for again, so the two are written in the same call
     /// and by nothing else. See [`Held`].
     fn hand_over(&mut self, sink: &mut dyn Sink, session: &str, seq: u64, event: &Event) {
+        let seq = seq as i64;
+        // A row outside the interval the view wants is not this window's to hold: it is
+        // dropped, the interval does not move, and the row comes back when the view
+        // scrolls to it. That is what keeps the cache one interval with no hole in it.
+        let mut applies = true;
         if let Some(sync) = self.sync.get_mut(session) {
-            sync.held.insert(seq as i64);
+            let inside = sync.expected.0 <= seq && seq <= sync.expected.1;
+            let (lo, hi) = sync.held.bounds();
+            let edge = hi == 0 || (lo <= seq && seq <= hi + 1) || seq == lo - 1;
+            applies = inside && edge;
+            if applies {
+                sync.held.insert(seq);
+            }
         }
-        sink.row(session, seq, event);
+        if applies {
+            sink.row(session, seq as u64, event);
+        }
     }
 
     /// One event from the server, given to the front-end whatever window it names.
@@ -2134,6 +2164,7 @@ impl Client {
             },
             fill: None,
             held: Held::default(),
+            expected: (0, 0),
             deferred: Vec::new(),
             loaded: false,
             blocked: false,
@@ -2308,7 +2339,11 @@ impl Client {
                 sync.held.clear();
                 sink.clear(&name);
             }
-            FillKind::Tail => sink.rewind(&name),
+            // A tail fill is the rows the window lacks, added to the rows it holds.
+            // Nothing is cleared: clearing here threw away every block above the
+            // missing tail -- a tool call, an earlier answer -- and no fill ever sends
+            // those again, because it was only ever asked for what was missing.
+            FillKind::Tail => {}
             FillKind::Older | FillKind::Newer => {}
         }
         let mut page = Page::default();
@@ -2619,10 +2654,17 @@ impl Client {
         let Some(sync) = self.sync.get_mut(name) else {
             return;
         };
+        let created = sync.created;
+        // A window that holds no row: it cleared itself and is owed the tail again.
+        // The question is the drawing's, so the copy must be able to hear it.
         if first <= 0 || last < first {
+            sync.held.clear();
+            sync.drawn = Drawn::At { created, seq: 0 };
+            sync.loaded = false;
+            sync.fill = None;
+            sync.blocked = false;
             return;
         }
-        let created = sync.created;
         sync.held.clear();
         sync.held.insert_run(first, last);
         sync.drawn = Drawn::At { created, seq: last };

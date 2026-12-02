@@ -1293,7 +1293,10 @@ impl Log {
             .copied()
             .filter(|at| {
                 let entry = &self.entries[&at];
-                !unfinished || entry.sealed || !open.contains(at)
+                // A `summary` item cannot be restored by a fill: its label comes from
+                // the event that opened it, and a fill sends rows. One line each, and
+                // it stays.
+                !entry.kind.folds() && (!unfinished || entry.sealed || !open.contains(at))
             })
             .collect::<Vec<_>>();
         self.drop_blocks(dropping);
