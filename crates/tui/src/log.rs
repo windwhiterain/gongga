@@ -2080,10 +2080,10 @@ impl Log {
         let start = entry.inner.min(total.saturating_sub(tail_height));
         let shown_blocks = [ShownBlock {
             block,
-            first: 0,
+            first: start,
             top: start,
             bottom: (start + tail_height).min(total),
-            head: start,
+            head: 0,
             shown: tail_height,
             boxed: false,
             labelled: false,
