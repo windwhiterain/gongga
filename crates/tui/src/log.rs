@@ -1502,16 +1502,29 @@ impl Log {
         column: usize,
     ) -> Option<Hit> {
         self.lay_out(window, width);
-        let (block, content_height, separator) = self.streaming_shape(window, height)?;
+        let tail_height = self.streaming_height(height);
+        let separator = tail_height > 0 && tail_height < height;
+        let block = self.ledger(window)?.streaming?;
         let entry = self.entries.get(&block)?;
         if separator && row == 0 {
             return None;
         }
         let row = row - usize::from(separator && row > 0);
-        if row >= content_height {
+        if !entry.expanded {
+            if row + 1 != tail_height {
+                return None;
+            }
+            return Some(Hit {
+                block,
+                index: 0,
+                shown: 1,
+                boxed: false,
+            });
+        }
+        if row >= tail_height {
             return None;
         }
-        let boxed = entry.expanded && content_height > 1;
+        let boxed = tail_height > 1;
         if boxed {
             let margin = box_margin(entry.width, self.edge);
             if column < margin || column + margin >= entry.width {
@@ -1521,7 +1534,7 @@ impl Log {
         Some(Hit {
             block,
             index: row,
-            shown: content_height,
+            shown: tail_height,
             boxed,
         })
     }
@@ -1922,34 +1935,30 @@ impl Log {
         self.history_window(window, height, scroll)
     }
 
-    /// The active block's fixed folded or full-pane shape.
-    fn streaming_shape(&self, window: &str, height: usize) -> Option<(BlockId, usize, bool)> {
-        let ledger = self.ledger(window)?;
-        let block = ledger.streaming?;
-        let expanded = self.entries.get(&block)?.expanded;
-        let content = if expanded { height } else { 1 }.min(height);
-        Some((block, content, content < height))
+    /// Fixed rows reserved for streaming, whether or not a block is active.
+    fn streaming_height(&self, height: usize) -> usize {
+        if self.block_size == 0 {
+            height
+        } else {
+            self.block_size.min(height)
+        }
     }
 
-    /// Rows reserved for the active block and its history separator.
+    /// Rows reserved for streaming and its history separator.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
         self.lay_out(window, width);
-        self.streaming_shape(window, height)
-            .map_or(0, |(_, content, separator)| {
-                content + usize::from(separator)
-            })
+        let tail = self.streaming_height(height);
+        tail + usize::from(tail > 0 && tail < height)
     }
 
-    /// One pane as two frames: history scrolls, the active tail has a fixed fold shape.
+    /// One pane as two frames: history scrolls below a fixed streaming reservation.
     pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: usize) -> Split<'_> {
         self.lay_out(window, width);
-        let (content, separator) = self
-            .streaming_shape(window, height)
-            .map_or((0, false), |(_, content, separator)| (content, separator));
-        let tail_height = content + usize::from(separator);
-        let history_height = height.saturating_sub(tail_height);
+        let tail_height = self.streaming_height(height);
+        let separator = tail_height > 0 && tail_height < height;
+        let history_height = height.saturating_sub(tail_height + usize::from(separator));
         let history = self.history_window(window, history_height, scroll);
-        let tail = self.streaming_frame(window, width, content, separator);
+        let tail = self.streaming_frame(window, width, tail_height, separator);
         Split {
             history,
             tail,
@@ -1957,34 +1966,21 @@ impl Log {
         }
     }
 
-    /// The active tail at its fixed folded or full-pane height.
+    /// The fixed streaming reservation at its folded or expanded height.
     pub fn streaming_window(&mut self, window: &str, width: usize, height: usize) -> Viewport<'_> {
         self.lay_out(window, width);
-        let (content, separator) = self
-            .streaming_shape(window, height)
-            .map_or((0, false), |(_, content, separator)| (content, separator));
-        self.streaming_frame(window, width, content, separator)
+        let tail_height = self.streaming_height(height);
+        let separator = tail_height > 0 && tail_height < height;
+        self.streaming_frame(window, width, tail_height, separator)
     }
 
     fn streaming_frame(
         &self,
         window: &str,
         width: usize,
-        content_height: usize,
+        tail_height: usize,
         separator: bool,
     ) -> Viewport<'_> {
-        let Some(block) = self.ledger(window).and_then(|ledger| ledger.streaming) else {
-            return Viewport {
-                rows: Vec::new(),
-                max_scroll: 0,
-            };
-        };
-        let Some(entry) = self.entries.get(&block) else {
-            return Viewport {
-                rows: Vec::new(),
-                max_scroll: 0,
-            };
-        };
         let mut rows = Vec::new();
         if separator {
             rows.push((
@@ -1993,26 +1989,43 @@ impl Log {
                 Rule::Separator,
             ));
         }
-        if content_height == 0 {
+        let Some(block) = self.ledger(window).and_then(|ledger| ledger.streaming) else {
+            pad_rows(&mut rows, tail_height);
             return Viewport {
                 rows,
                 max_scroll: 0,
             };
-        }
+        };
+        let Some(entry) = self.entries.get(&block) else {
+            pad_rows(&mut rows, tail_height);
+            return Viewport {
+                rows,
+                max_scroll: 0,
+            };
+        };
         if !entry.expanded {
-            let room = width.saturating_sub(entry.kind.mark().width()).max(1);
-            let summary = cut(&entry.summary_text(), room);
-            rows.push((
-                entry.kind,
-                Shown::Text(Cow::Owned(format!("{}{}", entry.kind.mark(), summary))),
-                Rule::Free,
-            ));
+            pad_rows(&mut rows, tail_height.saturating_sub(1));
+            if tail_height > 0 {
+                let room = width.saturating_sub(entry.kind.mark().width()).max(1);
+                let summary = cut(&entry.summary_text(), room);
+                rows.push((
+                    entry.kind,
+                    Shown::Text(Cow::Owned(format!("{}{}", entry.kind.mark(), summary))),
+                    Rule::Free,
+                ));
+            }
             return Viewport {
                 rows,
                 max_scroll: 0,
             };
         }
-        if content_height == 1 {
+        if tail_height == 0 {
+            return Viewport {
+                rows,
+                max_scroll: 0,
+            };
+        }
+        if tail_height == 1 {
             rows.push((
                 entry.kind,
                 entry.shown(entry.rows().saturating_sub(1), false),
@@ -2023,14 +2036,14 @@ impl Log {
                 max_scroll: 0,
             };
         }
-        let body = content_height - 2;
+        let body = tail_height - 2;
         let shown_blocks = [ShownBlock {
             block,
             first: 0,
             top: 0,
-            bottom: content_height,
+            bottom: tail_height,
             head: entry.inside(body),
-            shown: content_height,
+            shown: tail_height,
             boxed: true,
             labelled: false,
         }];
@@ -2181,6 +2194,13 @@ impl Log {
             }
         }
         self.reindex_window(window);
+    }
+}
+
+/// Pads a fixed streaming reservation with blank rows.
+fn pad_rows(rows: &mut Vec<Row<'_>>, count: usize) {
+    for _ in 0..count {
+        rows.push((LineKind::System, Shown::Text(Cow::Borrowed("")), Rule::Free));
     }
 }
 

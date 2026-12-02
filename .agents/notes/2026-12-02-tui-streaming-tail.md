@@ -84,3 +84,11 @@ session in the shown set, and a live `User` row pins its own window to bottom.
 Historical page replay does not pin because it uses finished page entries.
 Deduplication was rejected by the operator. The fix must make requests ask only
 for missing rows; journal and renderer apply paths remain append-only.
+
+The streaming reservation is now fixed at `block_size` rows even when no block
+is active. Collapsed content uses the bottom summary row; expanded content fills
+the reservation and follows its newest row until the operator scrolls it. This
+keeps history geometry stable across stream start, growth, fold and completion.
+The combined real-process scenario verified user-row keep-bottom, command/event
+visibility, fixed-height expansion and wheel scrolling. Repeated paging without
+dedup kept every user marker at most once per frame.
