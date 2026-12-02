@@ -64,21 +64,22 @@ change` -- is enforced by the schema, not by the callers. Two triggers on
   exception: the cascade runs after the `sessions` row is gone, and that is removal
   of the session, not an edit of its context.
 
-So the transcript has exactly two writes: append a row, and cut the tail
-(`Store::truncate_after`). The migrations are the only `UPDATE`s, and they run only when
-the store's `PRAGMA user_version` changes. That open drops `context_no_update` before
-the historical repairs and recreates the triggers in the migration's final batch. A
-same-version open runs no migration and leaves the guards in place. Every start still
-answers open calls and settles drafts before serving; those rows are the incomplete
-transcript a killed harness left, not a schema migration. The two passes ask first which
-sessions can change: drafts come from the draft table itself, and open calls come from
-the same newest-step rule as `open_calls`. A clean home therefore runs two indexed
-candidate queries instead of materializing every session and counting every transcript.
+So the transcript has exactly two writes during normal service: append a row, and
+cut the tail (`Store::truncate_after`). Historical rewrites belong to the Python
+home-version migrators and to repair of an incomplete step. Version 10's
+`9-to-10.py` drops `context_no_update` only when a step actually needs an in-place
+repair and recreates the transcript triggers before it commits; a retry after an
+interrupted step therefore starts from the same idempotent work.
 
-The version gate is also what keeps `backfill_wire_items` from rereading intentional
-`NULL` content on every start. It read `content IS NULL` as "written before the split",
-which is also how a `system` or `tools` row is spelled, so an ungated retry could try
-to rewrite a head already written and die on `context_no_update`.
+Every start repairs only `steps.completed = 0`. A completed step has already passed
+all repair invariants, so a clean home does not scan completed transcript rows. The
+step repair settles drafts, seals unpaired calls, fills missing step labels and wire
+items, and adds missing reasoning arrays before it writes `completed = 1`.
+
+`backfill_wire_items` reads `content IS NULL` as "written before the split" and
+applies the same `Kind` and `wire_item` rules as the writer, so intentional `NULL`
+rows such as `system`, `tools` and notices keep their empty content. It is scoped to
+the step being repaired and does not run over completed steps.
 
 ## Store::write_head_once
 
@@ -160,43 +161,38 @@ than an absent field, because an endpoint may read the one the thought omits: on
 interrupt with `HTTP 400 input[41].summary: expected an array` -- index 41 being the
 `interrupted` thought a user message had cut, whose item carried `content` alone. Every
 later request replays that row, so the session cannot recover by itself: the builder
-(`store::reasoning_item`) writes both arrays unconditionally, and
-`repair_reasoning_items` adds the missing `[]` to rows an older build wrote during the
-store migration that introduced the repair, additively and idempotently. The migration
-open drops `context_no_update` for that rewrite and puts the guard back in its final
-batch, the way the python migrators do for their own rewrites. A home already at that
-store revision does not scan its transcript again.
+(`store::reasoning_item`) writes both arrays unconditionally, and step repair adds the
+missing `[]` to rows an older build wrote, additively and idempotently. The repair drops
+`context_no_update` only for that rewrite and restores the guard before it commits. A
+completed step is never scanned for this repair again.
 
-`open_calls` answers "what would a provider find unpaired" from the rows themselves, by
-`call_id`, because that is what a provider pairs on. `sessions_with_open_calls` applies
-that same newest-step test once for the whole home, so an old unmatched call outside the
-newest step cannot make every start visit every session. Measured over this machine's
-transcripts: of 2,870 calls, two had no following row at all -- both from a run killed
-inside a tool -- and **none** was followed by something other than its own output. That
-is what makes positional reordering unnecessary rather than merely dropped: a tool runs
-inline as its call arrives, so the rows are already in the order a provider takes.
+A tool call is paired by `call_id`, because that is what a provider pairs on. Step
+repair answers only calls owned by the incomplete step; completed steps have no
+unanswered call by construction.
 
-## migrate
+## home migration
 
-`PRAGMA user_version` is the Rust store schema revision. It is independent of the
-home's Python migrator version. `Store::open` reads it before doing any schema work: a
-new or older store runs the schema batch and `migrate`, then records the current revision
-only after the pass succeeds. A killed process therefore retries the same idempotent
-pass; a same-revision open runs neither. A database from a newer revision is refused.
-Every future schema or historical row repair changes the revision. Revision 2 adds
+`<home>/version` is the only migration version. `Store::open` does not read or write
+SQLite's `user_version`; it creates the current schema only for a database with no
+tables. Existing homes are brought forward by the Python migrator chain before that
+open.
+
+Version 10's `9-to-10.py` adds the `steps` table, the remaining indexes --
 `messages_by_latest_step`, a partial covering index on `(session_id, seq, turn, step)`
 for rows that stand in a step, plus `events_by_kind_id` and
-`events_by_session_kind_id` for monitor sweeps. They are built once on the version
-change; afterwards the startup open-call candidate query is a short indexed probe per
-session and the monitor reads only the event rows it can still owe.
+`events_by_session_kind_id` for monitor sweeps -- and groups old transcript rows into
+steps. A group that violates a repair invariant is repaired before it is marked
+complete; a group that already satisfies them is only validated. The partial unique
+index `steps_one_incomplete` permits at most one unfinished step per session.
 
-`CREATE TABLE IF NOT EXISTS` cannot add a column to a table that already exists,
-and a running harness must not lose its transcript just because the schema grew.
+`CREATE TABLE IF NOT EXISTS` cannot add a column to a table that already exists.
+The home migrator owns those alterations and rebuilds, and the version file moves only
+after the whole step succeeds.
 
 ## channels.session
 
 `channels.session` is nullable: `NULL` is a channel the harness itself holds. SQLite
-cannot alter that constraint, so the migration rebuilds the table from the same
+cannot alter that constraint, so `9-to-10.py` rebuilds the table from the current
 statement and copies the columns the two statements have in common, in the order the
 old table grew them. The act is one transaction, and it runs before the column steps
 so a column the base statement omits is added again afterwards.
@@ -205,7 +201,9 @@ so a column the base statement omits is added again afterwards.
 
 `:memory:` is taken literally: it has no directory to create, and creating one
 called `:` would be the wrong answer to a caller that asked SQLite for a database
-that never touches disk.
+that never touches disk. A new database receives the base tables, live-compaction and
+memory tables, indexes and triggers in one transaction. An existing database is opened
+as it is: its home-version migrator has already made it current.
 
 ## Store::lock
 
@@ -273,17 +271,17 @@ are laid out in this order, so a name that moves takes the operator's pane with 
 That cost is accepted now: the session being worked on is the one to find, so the row
 that finished a turn moves to the end of the list, where the next one will be.
 
-A session with a transcript and no stamp is repaired at start, in `migrate`
+A session with a transcript and no stamp is repaired by `9-to-10.py`
 (`backfill_ended_at`): its `ended_at` becomes the time of its last row, which is
 written by its last turn. That condition is the whole of it -- a session with no
 rows never ended a turn and keeps `NULL`, and the order says `created_at` for it --
-so the repair is safe to run every start, and it is what makes an older build's
-home right again after this one has stamped only the turns that ended since. The
-first shape of this checked "no row is stamped yet", which was wrong on the home
-that mattered: it had a handful of stamped rows and twenty-six old ones, so the
-repair skipped itself and the list still read as "ordered by when sessions were
-made". `updated_at` was the other candidate and is worse: it also moves when a
-model is chosen, and it is written after the last row.
+so the repair is safe to retry, and it makes an older build's home right again after
+this one has stamped only the turns that ended since. The first shape of this checked
+"no row is stamped yet", which was wrong on the home that mattered: it had a handful
+of stamped rows and twenty-six old ones, so the repair skipped itself and the list
+still read as "ordered by when sessions were made". `updated_at` was the other
+candidate and is worse: it also moves when a model is chosen, and it is written after
+the last row.
 
 ## Store::get_session
 
@@ -336,29 +334,21 @@ a caller states the pair where it knows it and stays silent where it does not: t
 prompt in force, a notice, and the user's own line -- which opens a turn before the
 turn has a number -- carry neither.
 
-`backfill_steps` gives the rows written before these were columns the pair their
-payload already names, once, on the open that adds them. A payload naming neither
-stays NULL, which is how "stands in no step" is spelled, and a payload that is not
-JSON is skipped rather than failing a whole home's migration.
+`9-to-10.py` gives rows written before these were columns the pair their payload
+already names, once, when it adds them. A payload naming neither stays NULL, which is
+how "belongs to no step" is spelled, and a payload that is not JSON is skipped rather
+than failing a whole home's migration.
 
-`seal_calls` is the one way a row written before the columns gets an answer. It runs
-on the open that adds them, *before* the ALTER: from that moment the question is
-asked of a row's own pair, so a call written before them has to be answered while the
-transcript can still be asked about it. Its own insert is deliberate -- `append_message`
-writes the columns it is making room for. A crash in the middle leaves the columns
-absent, so the next start asks again; asking twice answers nothing, because what it
-writes is a result the next question sees.
+`steps` carries the completion marker independently of the message rows. A step row
+stores `session_id`, `turn`, `step`, `start_seq`, `end_seq` and `completed`.
+`begin_step` inserts `completed = 0`; every normal, failed or cancelled step exit calls
+`repair_step`, and only a step whose drafts, calls, labels, wire items and reasoning
+items all satisfy their invariants is marked `completed = 1`. A process killed before
+that write leaves the step incomplete, and startup repair visits only that row.
 
-`open_calls` then reads one thing: the newest `(turn, step)` in the session, and every
-call in it that no result names. A turn answers its calls before it ends, so that is
-the only place a half-written step can be. "Newest" is the row `seq` puts last, never
-the largest number: a turn is counted in memory from one at every start, so a transcript
-that outlived a run -- precisely the one this exists for -- carries numbers that go
-backwards, and a maximum then asks about a step answered hours ago. A resumed turn
-reuses its numbers, so an older row sharing the pair is read too -- its answered calls
-filter themselves out by `call_id`, never by position. `answer_open_calls` copies the
-call's own pair onto the answer it appends, so the repaired row lands in the step it
-belongs to.
+Turn and step numbers are labels, not identities: a server restart counts them from
+one again. The step's own id and seq range are therefore what repair uses, so a later
+run cannot accidentally select an older step with the same label.
 
 ## pictures in a row
 
@@ -729,7 +719,7 @@ The comment checker holds a preamble to 120 characters and an `# Invariant` to 4
 so the argument behind a short claim lives here. Nothing below is new policy; it is
 the text those comments used to carry.
 
-**`keep_streamed` (`settle_handover`'s neighbour).** Both an answer and a thought are
+**`keep_streamed` (the home migrator's `settle_handover` neighbour).** Both an answer and a thought are
 kept as the rows a request is built from: a thought the model wrote is context it
 should read back. A half thought carries no `encrypted_content` — it never arrived —
 and that is accepted: measured, a reasoning item whose text is all it has answers 200.
@@ -746,12 +736,11 @@ spoken.
 `display`, and the provider's file for each is resolved when a request is built. A
 file id in a row would stop working the day the provider deletes the file.
 
-**`settle_handover`.** The note used to be prose this server printed ahead of the
-transcript; a lesson is an ordinary message now, so no column holds request content and
-the agent's own `send_message` is the only way one gets there. Appended rather than
-placed at the front: the rows already in the transcript were sent, and a row is never
-put ahead of them. One transaction, because a start that stopped between the insert and
-the drop would append the same lesson again on the next one.
+**`settle_handover`.** Version 10's `9-to-10.py` turns the old note column into
+ordinary messages. Appended rather than placed at the front: the rows already in the
+transcript were sent, and a row is never put ahead of them. One transaction, because a
+start that stopped between the insert and the drop would append the same lesson again
+on the next one.
 
 **`events_after`.** `after` is exclusive and is the log's `id`, not the session's
 `seq`: one cursor has to mean one place in one stream, and the id is monotonic over the

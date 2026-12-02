@@ -16,10 +16,10 @@ Branch: `fix/home-version-migrations`
 ## Current state
 
 - Branch `fix/home-version-migrations` was created from current main at `56384121`.
-- The worktree is clean; no tracked remediation code has been written yet.
-- Main contains the earlier startup optimization commit `7382b0ee` as an ancestor.
-- The live home already has `PRAGMA user_version = 2` and all three added indexes. Do not reset or downgrade it.
-- No measurement server, rustup, or Python process from this session remains. The listed live server processes are pre-existing user/other-session processes.
+- The Rust remediation, documentation update, and content migrator are implemented.
+- Content commit `1304338` is on the local content `main`; protocol remains 19.
+- `scripts/ship.sh --check` reports "in agreement, and published", exit 0.
+- No measurement server or Python process from this session remains.
 
 ## What was tried
 
@@ -28,17 +28,29 @@ Branch: `fix/home-version-migrations`
 - Read the existing Python migrators `0-to-1.py` through `8-to-9.py`. They cover early home/schema/head migrations but not all later Rust catch-up work.
 - Began mechanically extracting current schema SQL with `.dev/verify/extract_schema.py`. The first extraction produced `.dev/verify/current-schema.sql`, but it missed the live-compact and memory SQL because the extractor could not decode some Rust string literals. This is unfinished tooling, not a source change.
 
-## Next action
+## Implementation
 
-1. Finish inventorying every Rust migration helper and the full `live_compact::migrate` / `memory::migrate` SQL.
-2. Port all remaining schema and data repair steps into `ship/migrate/9-to-10.py` (or a small sequence of Python steps if needed), idempotently.
-3. Bump `migrate::VERSION` from 9 to 10.
-4. Remove `STORE_SCHEMA_VERSION`, all `PRAGMA user_version` reads/writes, and all Rust historical repair helpers.
-5. Change `Store::open` so it creates the current schema only for a new/empty database and otherwise opens the already-migrated database without repairs.
-6. Ensure the current Rust schema includes live-compact/memory tables, indexes, and triggers for new databases.
-7. Update `docs/notes/server-migrate.md` and `docs/notes/server-store.md` to state that `<home>/version` is the only home migration version.
-8. Verify `9-to-10.py` on old database copies and on the already-migrated live database copy; then run build, focused tests, comments/layout/skill/ship gates and a real-process warm start.
-9. Publish the content migrator with `scripts/ship.sh -m`; do not bump protocol for this internal home migration.
+- `migrate::VERSION` is 10.
+- `STORE_SCHEMA_VERSION`, every `PRAGMA user_version` read/write, and all Rust historical repair helpers are removed.
+- `Store::open` creates the full current schema only when the database has no tables. Existing databases are opened without repair.
+- New-database schema includes the final session/channel/detached-job columns, message indexes, transcript triggers, and live-compaction/memory tables and triggers.
+- `steps` records `(session_id, turn, step, start_seq, end_seq, completed)`; a partial unique index permits one incomplete step per session.
+- Every step exit repairs its own rows before writing `completed = 1`; startup visits only incomplete steps.
+- `ship/migrate/9-to-10.py` ports the remaining schema changes and repairs: drafts and channels rebuilds, column renames/adds/drops, handover settling, interrupted-call sealing, step backfill, wire-item backfill, reasoning repair, ended-at backfill, live-compaction and memory migration, legacy `call_memories` rebuild, indexes, and triggers.
+- Older migrator prose no longer says the server recreates triggers or fills wire items on open.
+
+## Verification
+
+- `mbx build`: pass; the existing 31 server dead-code warnings remain.
+- `mbx fmt --check` and `git diff --check`: pass.
+- Focused existing tests: two head tests and the first-prompt command test pass. Three memory tests pass; `a_stated_capacity_refusal_counts` fails in the unchanged pure `llm::capacity_refusal` classifier, the same baseline failure recorded before this remediation.
+- Synthetic legacy schema: pass, including idempotence, handover preservation, call sealing, legacy memory rebuild, indexes, and triggers.
+- Real 868 MB database copy with step grouping: 25,464 steps registered and completed; two unpaired calls repaired in their own steps; second run 94.0 ms and a no-op. Data: `.dev/verify/steps-copy.json`.
+- Real process step lifecycle: a normal tool turn produced two completed steps; a server killed during a streamed thought left one incomplete step and one draft, and restart repaired both to zero. Data: `.dev/verify/step-live.json`.
+- `comments-check`: the full tree remains baseline-red. `store.rs`, `commands.rs`, `lib.rs`, `live_compact.rs`, and `migrate.rs` are clean; `memory.rs` has 9 violations versus 12 at the parent revision, and `agent.rs` has 3 versus 3, so this change adds none. `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`: in agreement and published, exit 0.
+- `scripts/ship_selftest.sh`: PASS.
+
+No new test was written.
 
 ## References
 
@@ -50,6 +62,5 @@ Branch: `fix/home-version-migrations`
 - @file(crates/server/src/live_compact.rs)
 - @file(crates/server/src/memory.rs)
 - @file(ship/migrate/)
-- @file(.dev/verify/extract_schema.py)
-- @file(.dev/verify/current-schema.sql)
-- @file(.dev/verify/live-repro.json)
+- @file(.dev/verify/steps-copy.json)
+- @file(.dev/verify/step-live.json)

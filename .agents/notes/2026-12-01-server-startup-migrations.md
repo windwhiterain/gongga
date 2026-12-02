@@ -1,4 +1,8 @@
 # Version-gated store migrations
+> Superseded on 2026-12-02. The user rejected the unapproved `PRAGMA user_version` /
+> `STORE_SCHEMA_VERSION` mechanism. The implementation below is historical and is being
+> removed; `<home>/version` is the only home migration version. See
+> `2026-12-02-home-version-migrations.md`.
 
 Date: 2026-12-01  
 Session: `speed`  

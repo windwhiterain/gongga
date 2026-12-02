@@ -92,267 +92,137 @@ pub fn public_id(session_id: i64, checkpoint_id: i64) -> String {
     format!("mem:{session_id}:{checkpoint_id}")
 }
 
-/// Adds memory masks after live compaction has created its checkpoint tables.
-///
-/// # Invariant
-///
-/// The whole act is one transaction: a statement that is refused leaves the schema
-/// exactly as the previous build wrote it, so the next open starts from the same
-/// place instead of from half of this act.
-pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    // The removed diff mode's table, and one the rename below would leave pointing
-    // at nothing. `server-live-compact.md`.
-    tx.execute_batch("DROP TABLE IF EXISTS call_memory_rows;")?;
-    if tx
-        .prepare("SELECT kind FROM live_compact_checkpoints LIMIT 1")
-        .is_err()
-    {
-        tx.execute(
-            "ALTER TABLE live_compact_checkpoints
-             ADD COLUMN kind TEXT NOT NULL DEFAULT 'cut'",
-            [],
-        )?;
-    }
-    // A round is two blocks -- its result and the reasoning after it -- so the unique
-    // key names the block (`start_seq`), not the call. SQLite cannot alter a constraint,
-    // so an older table is set aside here, recreated by the batch below, and refilled
-    // after it. Its indexes go first: their names are reused by the new table.
-    let legacy = conn
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'call_memories'",
-            [],
-            |row| row.get::<_, String>(0),
-        )
-        .map(|sql| !sql.contains("call_seq, start_seq"))
-        .unwrap_or(false);
-    if legacy {
-        tx.execute_batch(
-            "DROP INDEX IF EXISTS call_memories_by_key;
-             ALTER TABLE call_memories RENAME TO call_memories_legacy;",
-        )?;
-    }
+/// The memory-mask tables and counters a new database carries.
+pub(crate) const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS memory_state (
+    session_id          INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    view_generation     INTEGER NOT NULL DEFAULT 0 CHECK (view_generation >= 0),
+    next_unmasked_order INTEGER NOT NULL DEFAULT 0 CHECK (next_unmasked_order >= 0),
+    unmasked_count      INTEGER NOT NULL DEFAULT 0 CHECK (unmasked_count >= 0),
+    unmasked_tokens     INTEGER CHECK (unmasked_tokens IS NULL OR unmasked_tokens >= 0),
+    unmasked_ctx_limit  INTEGER CHECK (unmasked_ctx_limit IS NULL OR unmasked_ctx_limit >= 0),
+    unmasked_ctx_streak INTEGER NOT NULL DEFAULT 0 CHECK (unmasked_ctx_streak >= 0)
+);
 
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS memory_state (
-            session_id          INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-            view_generation     INTEGER NOT NULL DEFAULT 0 CHECK (view_generation >= 0),
-            next_unmasked_order INTEGER NOT NULL DEFAULT 0 CHECK (next_unmasked_order >= 0),
-            unmasked_count      INTEGER NOT NULL DEFAULT 0 CHECK (unmasked_count >= 0),
-            unmasked_tokens     INTEGER CHECK (unmasked_tokens IS NULL OR unmasked_tokens >= 0),
-            unmasked_ctx_limit  INTEGER CHECK (unmasked_ctx_limit IS NULL OR unmasked_ctx_limit >= 0),
-            unmasked_ctx_streak INTEGER NOT NULL DEFAULT 0 CHECK (unmasked_ctx_streak >= 0)
-        );
+CREATE TABLE IF NOT EXISTS memory_blocks (
+    checkpoint_id   INTEGER PRIMARY KEY REFERENCES live_compact_checkpoints(id) ON DELETE CASCADE,
+    session_id      INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    source_after_seq INTEGER NOT NULL,
+    cutoff_seq      INTEGER NOT NULL,
+    summary         TEXT NOT NULL,
+    token_count     INTEGER CHECK (token_count IS NULL OR token_count >= 0),
+    unmasked_order  INTEGER,
+    created_at      INTEGER NOT NULL,
+    CHECK (unmasked_order IS NULL OR unmasked_order >= 0)
+);
+CREATE INDEX IF NOT EXISTS memory_blocks_by_session
+    ON memory_blocks(session_id, checkpoint_id);
+CREATE UNIQUE INDEX IF NOT EXISTS memory_blocks_unmasked_fifo
+    ON memory_blocks(session_id, unmasked_order)
+    WHERE unmasked_order IS NOT NULL;
 
-        CREATE TABLE IF NOT EXISTS memory_blocks (
-            checkpoint_id   INTEGER PRIMARY KEY REFERENCES live_compact_checkpoints(id) ON DELETE CASCADE,
-            session_id      INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            source_after_seq INTEGER NOT NULL,
-            cutoff_seq      INTEGER NOT NULL,
-            summary         TEXT NOT NULL,
-            token_count     INTEGER CHECK (token_count IS NULL OR token_count >= 0),
-            unmasked_order  INTEGER,
-            created_at      INTEGER NOT NULL,
-            CHECK (unmasked_order IS NULL OR unmasked_order >= 0)
-        );
-        CREATE INDEX IF NOT EXISTS memory_blocks_by_session
-            ON memory_blocks(session_id, checkpoint_id);
-        CREATE UNIQUE INDEX IF NOT EXISTS memory_blocks_unmasked_fifo
-            ON memory_blocks(session_id, unmasked_order)
-            WHERE unmasked_order IS NOT NULL;
+CREATE TABLE IF NOT EXISTS call_memories (
+    memory_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    call_key      INTEGER NOT NULL,
+    call_seq      INTEGER NOT NULL,
+    start_seq     INTEGER NOT NULL,
+    end_seq       INTEGER NOT NULL,
+    visible_order INTEGER,
+    token_count   INTEGER,
+    updated_at    INTEGER NOT NULL,
+    UNIQUE(session_id, call_seq, start_seq)
+);
+CREATE INDEX IF NOT EXISTS call_memories_by_key
+    ON call_memories(session_id, call_key);
 
-        -- A tool call and the reasoning that produced it are one memory block:
-        -- masking it hides why the call was made, and the result row after it
-        -- stays visible. `visible_order` shares `memory_state.next_unmasked_order`
-        -- with `memory_blocks`, so one FIFO spans both sources.
-        CREATE TABLE IF NOT EXISTS call_memories (
-            memory_id     INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            call_key      INTEGER NOT NULL,
-            call_seq      INTEGER NOT NULL,
-            start_seq     INTEGER NOT NULL,
-            end_seq       INTEGER NOT NULL,
-            visible_order INTEGER,
-            token_count   INTEGER,
-            updated_at    INTEGER NOT NULL,
-            UNIQUE(session_id, call_seq, start_seq)
-        );
-        CREATE INDEX IF NOT EXISTS call_memories_by_key
-            ON call_memories(session_id, call_key);
+CREATE TRIGGER IF NOT EXISTS call_memories_count_insert
+AFTER INSERT ON call_memories
+WHEN NEW.visible_order IS NOT NULL
+BEGIN
+    UPDATE memory_state
+       SET unmasked_count = unmasked_count + 1
+     WHERE session_id = NEW.session_id;
+END;
 
-        -- A rename moves the triggers with the table, and a trigger that exists
-        -- is not created again, so the names are let go before they are reused.
-        DROP TRIGGER IF EXISTS call_memories_count_insert;
-        DROP TRIGGER IF EXISTS call_memories_count_delete;
-        DROP TRIGGER IF EXISTS call_memories_count_mask;
-        DROP TRIGGER IF EXISTS call_memories_count_unmask;
+CREATE TRIGGER IF NOT EXISTS call_memories_count_delete
+AFTER DELETE ON call_memories
+WHEN OLD.visible_order IS NOT NULL
+BEGIN
+    UPDATE memory_state
+       SET unmasked_count = unmasked_count - 1
+     WHERE session_id = OLD.session_id;
+END;
 
-        CREATE TRIGGER IF NOT EXISTS call_memories_count_insert
-        AFTER INSERT ON call_memories
-        WHEN NEW.visible_order IS NOT NULL
-        BEGIN
-            UPDATE memory_state
-               SET unmasked_count = unmasked_count + 1
-             WHERE session_id = NEW.session_id;
-        END;
+CREATE TRIGGER IF NOT EXISTS call_memories_count_mask
+AFTER UPDATE OF visible_order ON call_memories
+WHEN OLD.visible_order IS NOT NULL AND NEW.visible_order IS NULL
+BEGIN
+    UPDATE memory_state
+       SET unmasked_count = unmasked_count - 1
+     WHERE session_id = OLD.session_id;
+END;
 
-        CREATE TRIGGER IF NOT EXISTS call_memories_count_delete
-        AFTER DELETE ON call_memories
-        WHEN OLD.visible_order IS NOT NULL
-        BEGIN
-            UPDATE memory_state
-               SET unmasked_count = unmasked_count - 1
-             WHERE session_id = OLD.session_id;
-        END;
+CREATE TRIGGER IF NOT EXISTS call_memories_count_unmask
+AFTER UPDATE OF visible_order ON call_memories
+WHEN OLD.visible_order IS NULL AND NEW.visible_order IS NOT NULL
+BEGIN
+    UPDATE memory_state
+       SET unmasked_count = unmasked_count + 1
+     WHERE session_id = NEW.session_id;
+END;
 
-        CREATE TRIGGER IF NOT EXISTS call_memories_count_mask
-        AFTER UPDATE OF visible_order ON call_memories
-        WHEN OLD.visible_order IS NOT NULL AND NEW.visible_order IS NULL
-        BEGIN
-            UPDATE memory_state
-               SET unmasked_count = unmasked_count - 1
-             WHERE session_id = OLD.session_id;
-        END;
+CREATE TABLE IF NOT EXISTS memory_view_events (
+    id            INTEGER PRIMARY KEY,
+    session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    checkpoint_id INTEGER NOT NULL REFERENCES memory_blocks(checkpoint_id) ON DELETE CASCADE,
+    action        TEXT NOT NULL CHECK (action IN ('mask', 'unmask')),
+    cause         TEXT NOT NULL,
+    generation    INTEGER NOT NULL CHECK (generation >= 0),
+    created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_view_events_by_session
+    ON memory_view_events(session_id, id);
+CREATE INDEX IF NOT EXISTS memory_view_events_by_checkpoint
+    ON memory_view_events(checkpoint_id, id);
 
-        CREATE TRIGGER IF NOT EXISTS call_memories_count_unmask
-        AFTER UPDATE OF visible_order ON call_memories
-        WHEN OLD.visible_order IS NULL AND NEW.visible_order IS NOT NULL
-        BEGIN
-            UPDATE memory_state
-               SET unmasked_count = unmasked_count + 1
-             WHERE session_id = OLD.session_id;
-        END;
+CREATE TRIGGER IF NOT EXISTS memory_blocks_count_insert
+AFTER INSERT ON memory_blocks
+WHEN NEW.unmasked_order IS NOT NULL
+BEGIN
+    UPDATE memory_state
+       SET unmasked_count = unmasked_count + 1
+     WHERE session_id = NEW.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS memory_blocks_count_delete
+AFTER DELETE ON memory_blocks
+WHEN OLD.unmasked_order IS NOT NULL
+BEGIN
+    UPDATE memory_state
+       SET unmasked_count = unmasked_count - 1
+     WHERE session_id = OLD.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS memory_blocks_count_mask
+AFTER UPDATE OF unmasked_order ON memory_blocks
+WHEN OLD.unmasked_order IS NOT NULL AND NEW.unmasked_order IS NULL
+BEGIN
+    UPDATE memory_state
+       SET unmasked_count = unmasked_count - 1
+     WHERE session_id = OLD.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS memory_blocks_count_unmask
+AFTER UPDATE OF unmasked_order ON memory_blocks
+WHEN OLD.unmasked_order IS NULL AND NEW.unmasked_order IS NOT NULL
+BEGIN
+    UPDATE memory_state
+       SET unmasked_count = unmasked_count + 1
+     WHERE session_id = NEW.session_id;
+END;
+"#;
 
-        CREATE TABLE IF NOT EXISTS memory_view_events (
-            id            INTEGER PRIMARY KEY,
-            session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            checkpoint_id INTEGER NOT NULL REFERENCES memory_blocks(checkpoint_id) ON DELETE CASCADE,
-            action        TEXT NOT NULL CHECK (action IN ('mask', 'unmask')),
-            cause         TEXT NOT NULL,
-            generation    INTEGER NOT NULL CHECK (generation >= 0),
-            created_at    INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS memory_view_events_by_session
-            ON memory_view_events(session_id, id);
-        CREATE INDEX IF NOT EXISTS memory_view_events_by_checkpoint
-            ON memory_view_events(checkpoint_id, id);
-
-        CREATE TRIGGER IF NOT EXISTS memory_blocks_count_insert
-        AFTER INSERT ON memory_blocks
-        WHEN NEW.unmasked_order IS NOT NULL
-        BEGIN
-            UPDATE memory_state
-               SET unmasked_count = unmasked_count + 1
-             WHERE session_id = NEW.session_id;
-        END;
-        CREATE TRIGGER IF NOT EXISTS memory_blocks_count_delete
-        AFTER DELETE ON memory_blocks
-        WHEN OLD.unmasked_order IS NOT NULL
-        BEGIN
-            UPDATE memory_state
-               SET unmasked_count = unmasked_count - 1
-             WHERE session_id = OLD.session_id;
-        END;
-        CREATE TRIGGER IF NOT EXISTS memory_blocks_count_mask
-        AFTER UPDATE OF unmasked_order ON memory_blocks
-        WHEN OLD.unmasked_order IS NOT NULL AND NEW.unmasked_order IS NULL
-        BEGIN
-            UPDATE memory_state
-               SET unmasked_count = unmasked_count - 1
-             WHERE session_id = OLD.session_id;
-        END;
-        CREATE TRIGGER IF NOT EXISTS memory_blocks_count_unmask
-        AFTER UPDATE OF unmasked_order ON memory_blocks
-        WHEN OLD.unmasked_order IS NULL AND NEW.unmasked_order IS NOT NULL
-        BEGIN
-            UPDATE memory_state
-               SET unmasked_count = unmasked_count + 1
-             WHERE session_id = NEW.session_id;
-        END;",
-    )?;
-    // Rows a previous build wrote come back into the table that replaced theirs, with
-    // their ids, so a block a recall still names keeps its identity. The count is
-    // recomputed rather than trusted: the copy fires the triggers, which cannot know
-    // what the state already held.
-    //
-    // Invariant: the table set aside has no `start_seq` or `end_seq` -- that is why
-    // it was set aside -- so the range is found again from the transcript, the way
-    // the previous build found it: the reasoning before the call, through the call.
-    if tx
-        .prepare("SELECT memory_id FROM call_memories_legacy LIMIT 1")
-        .is_ok()
-    {
-        tx.execute_batch(
-            "INSERT OR IGNORE INTO call_memories
-                 (memory_id, session_id, call_key, call_seq, start_seq, end_seq,
-                  visible_order, token_count, updated_at)
-             WITH round AS (
-                 SELECT l.memory_id, l.session_id, l.call_key, l.call_seq,
-                        COALESCE((
-                            SELECT MIN(m.seq) FROM messages m
-                             WHERE m.session_id = l.session_id AND m.kind = 'reasoning'
-                               AND m.content IS NOT NULL
-                               AND m.seq > (SELECT COALESCE(MAX(seq), 0) FROM messages
-                                             WHERE session_id = l.session_id
-                                               AND kind = 'tool_call' AND seq < l.call_seq)
-                               AND m.seq < l.call_seq), l.call_seq) AS start_seq,
-                        l.visible_order, l.token_count, l.updated_at
-                   FROM call_memories_legacy l)
-             SELECT memory_id, session_id, call_key, call_seq, start_seq, call_seq,
-                    visible_order, token_count, updated_at FROM round;
-             DROP TABLE call_memories_legacy;
-             UPDATE memory_state SET unmasked_count =
-                 (SELECT COUNT(*) FROM memory_blocks b
-                   WHERE b.session_id = memory_state.session_id
-                     AND b.unmasked_order IS NOT NULL)
-               + (SELECT COUNT(*) FROM call_memories c
-                   WHERE c.session_id = memory_state.session_id
-                     AND c.visible_order IS NOT NULL);",
-        )?;
-    }
-    if conn
-        .prepare("SELECT token_count FROM memory_blocks LIMIT 1")
-        .is_err()
-    {
-        tx.execute(
-            "ALTER TABLE memory_blocks ADD COLUMN token_count INTEGER",
-            [],
-        )?;
-    }
-    if conn
-        .prepare("SELECT unmasked_tokens FROM memory_state LIMIT 1")
-        .is_err()
-    {
-        tx.execute(
-            "ALTER TABLE memory_state ADD COLUMN unmasked_tokens INTEGER",
-            [],
-        )?;
-    }
-    if conn
-        .prepare("SELECT unmasked_ctx_limit FROM memory_state LIMIT 1")
-        .is_err()
-    {
-        tx.execute(
-            "ALTER TABLE memory_state ADD COLUMN unmasked_ctx_limit INTEGER",
-            [],
-        )?;
-    }
-    if conn
-        .prepare("SELECT unmasked_ctx_streak FROM memory_state LIMIT 1")
-        .is_err()
-    {
-        tx.execute(
-            "ALTER TABLE memory_state ADD COLUMN unmasked_ctx_streak INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-    }
-    tx.execute_batch(
-        // The file-range ledger belonged to the removed diff mode; the call blocks
-        // above do not, because they are what a tool call and its reasoning become.
-        "DROP TABLE IF EXISTS file_reads;
-         DROP TABLE IF EXISTS file_ranges;",
-    )?;
-    tx.commit()
+/// Creates the memory-mask schema in a new database.
+pub(crate) fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(SCHEMA)
 }
 
 #[derive(Debug)]

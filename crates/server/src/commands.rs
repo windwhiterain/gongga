@@ -5098,67 +5098,35 @@ pub fn nudge_inboxes(d: &Dispatch) -> usize {
     started
 }
 
-/// Replays interrupted work with one recovery owner per session.
+/// Repairs only steps the previous process left incomplete.
 ///
 /// # Invariant
 ///
-/// Every draft becomes a row marked `interrupted`, so half a message is half a
-/// message rather than nothing at all. Run before anything serves, because the
-/// next request is built from these rows. See `docs/notes/server-store.md`.
-pub fn settle_drafts(d: &Dispatch) -> usize {
-    let Ok(sessions) = d.store.sessions_with_drafts() else {
+/// A completed step has already satisfied every transcript repair. Startup therefore
+/// visits only `steps.completed = 0`; a clean home does not scan completed transcript
+/// rows. See `docs/notes/server-store.md`.
+pub fn repair_incomplete_steps(d: &Dispatch) -> usize {
+    let Ok(steps) = d.store.incomplete_steps() else {
         return 0;
     };
-    let mut settled = 0;
-    for (id, name) in sessions {
-        match d.store.settle_drafts(id) {
+    let mut repaired = 0;
+    for (step_id, _, name) in steps {
+        match d.store.repair_step(step_id) {
             Ok(0) => {}
             Ok(count) => {
                 tracing::info!(
-                    session = %name, count,
-                    "kept what a stream had said when the last run stopped"
+                    session = %name, step = step_id, count,
+                    "repaired the step the last run left incomplete"
                 );
-                settled += count;
+                repaired += count;
             }
             Err(e) => tracing::warn!(
-                session = %name, error = %e,
-                "could not keep the half-answers the last run left behind"
+                session = %name, step = step_id, error = %e,
+                "could not repair the step the last run left incomplete"
             ),
         }
     }
-    settled
-}
-
-/// Answers every call the last run left open, in every session.
-///
-/// # Invariant
-///
-/// Run before anything may build a request, and for every session: a transcript
-/// with an unanswered call fails every turn until somebody looks at it. The
-/// answer is appended, not invented while writing the body, so it is the same
-/// answer for every later request. See `docs/notes/server-store.md`.
-pub fn answer_open_calls(d: &Dispatch) -> usize {
-    let Ok(sessions) = d.store.sessions_with_open_calls() else {
-        return 0;
-    };
-    let mut answered = 0;
-    for (id, name) in sessions {
-        match d.store.answer_open_calls(id) {
-            Ok(0) => {}
-            Ok(count) => {
-                tracing::info!(
-                    session = %name, count,
-                    "answered calls a run that died inside a tool left open"
-                );
-                answered += count;
-            }
-            Err(e) => tracing::warn!(
-                session = %name, error = %e,
-                "could not answer the calls a dead run left open"
-            ),
-        }
-    }
-    answered
+    repaired
 }
 
 /// Discards dreams whose true-end discard was lost to the last process exit.

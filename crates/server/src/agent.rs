@@ -295,8 +295,19 @@ impl Agent {
                 tier: stated_tier.as_deref(),
                 moderation: &moderation,
             };
+            let step_id = match self.store.begin_step(id, turn, step) {
+                Ok(step_id) => step_id,
+                Err(e) => {
+                    self.error(id, &name, "opening a step", e);
+                    break (TurnOutcome::Failed, step, Some("harness"));
+                }
+            };
             match self.step(session, id, &name, turn, &cancel, &attempt).await {
                 Ok(StepResult::Finished) => {
+                    if let Err(e) = self.store.repair_step(step_id) {
+                        self.error(id, &name, "completing a step", e);
+                        break (TurnOutcome::Failed, step, Some("harness"));
+                    }
                     self.count_accepted_request(session, &llm);
                     // Something may have landed while it finished; deliver it and go round again.
                     if self.deliver_inbox(id, &name) > 0 {
@@ -306,12 +317,20 @@ impl Agent {
                     break (TurnOutcome::Done, step, None);
                 }
                 Ok(StepResult::RanTools) => {
+                    if let Err(e) = self.store.repair_step(step_id) {
+                        self.error(id, &name, "completing a step", e);
+                        break (TurnOutcome::Failed, step, Some("harness"));
+                    }
                     self.count_accepted_request(session, &llm);
                     // The bound counts silence, not work: this step ended the silence, so the
                     // next half-step is the first of a new run.
                     resumed = 0;
                 }
                 Ok(StepResult::Resumed) => {
+                    if let Err(e) = self.store.repair_step(step_id) {
+                        self.error(id, &name, "completing a step", e);
+                        break (TurnOutcome::Failed, step, Some("harness"));
+                    }
                     self.count_accepted_request(session, &llm);
                     resumed += 1;
                     if resumed >= RESUME_ROUNDS {
@@ -321,17 +340,21 @@ impl Agent {
                     step = step.wrapping_add(1);
                     continue;
                 }
-                Ok(StepResult::Stopped) => break (TurnOutcome::Cancelled, step, None),
-                // A refusal a row can answer is answered once, then asked again.
-                Err(e)
-                    if repaired != Some(step)
-                        && crate::llm::thinking_refusal(&format!("{e:#}")) =>
-                {
-                    repaired = Some(step);
-                    self.append_thinking_mark(id, &name);
-                    continue;
+                Ok(StepResult::Stopped) => {
+                    let _ = self.store.repair_step(step_id);
+                    break (TurnOutcome::Cancelled, step, None);
                 }
                 Err(e) => {
+                    if let Err(repair) = self.store.repair_step(step_id) {
+                        self.error(id, &name, "repairing an interrupted step", repair);
+                        break (TurnOutcome::Failed, step, Some("harness"));
+                    }
+                    // A refusal a row can answer is answered once, then asked again.
+                    if repaired != Some(step) && crate::llm::thinking_refusal(&format!("{e:#}")) {
+                        repaired = Some(step);
+                        self.append_thinking_mark(id, &name);
+                        continue;
+                    }
                     // SPEC "Memory Mask": a stated capacity refusal is answered with a
                     // smaller view, not with the same request again.
                     if crate::llm::capacity_refusal(&format!("{e:#}"))
@@ -2218,7 +2241,7 @@ impl Agent {
                     ResponsePart::Output => Some((
                         Kind::Text,
                         json!({"role": "assistant", "text": text, "interrupted": true,
-                               "turn": turn}),
+                               "turn": turn, "step": step}),
                     )),
                     ResponsePart::Reasoning => {
                         crate::store::reasoning_item(&item_id, &text, &summary).map(|item| {
@@ -2231,7 +2254,7 @@ impl Agent {
                                 Kind::Reasoning,
                                 json!({"item": item, "summary": shown,
                                        "item_id": item_id, "interrupted": true,
-                                       "turn": turn}),
+                                       "turn": turn, "step": step}),
                             )
                         })
                     }
@@ -3048,7 +3071,7 @@ fn text_worth_keeping(part: ResponsePart) -> bool {
     matches!(part, ResponsePart::Output | ResponsePart::Reasoning)
 }
 
-/// The name a draft stores a part under, so `settle_drafts` can read it back.
+/// The name a draft stores a part under, so step repair can read it back.
 fn part_name(part: ResponsePart) -> &'static str {
     match part {
         ResponsePart::Output => "output",

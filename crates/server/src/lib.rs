@@ -520,16 +520,10 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     dispatch.catalog().await;
     clock.step("declared");
 
-    // Before any turn: a run that died inside a tool leaves a call no request
-    // can carry, and the answer is a row.
-    let answered = commands::answer_open_calls(&dispatch);
-    if answered > 0 {
-        tracing::info!(answered, "transcript repaired before serving");
-    }
-    // And what a stream was still saying when the process stopped: kept, not lost.
-    let settled = commands::settle_drafts(&dispatch);
-    if settled > 0 {
-        tracing::info!(settled, "half-answers kept before serving");
+    // Before any turn: only a step the previous process left incomplete is repaired.
+    let repaired = commands::repair_incomplete_steps(&dispatch);
+    if repaired > 0 {
+        tracing::info!(repaired, "incomplete step repaired before serving");
     }
     clock.step("repair");
     // What a greeting hands every client: the picture a change is diffed against.
