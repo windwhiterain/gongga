@@ -540,6 +540,9 @@ impl Panes {
     /// transcript and supplies either end again when the operator pages for it.
     /// See `docs/notes/tui-panes.md`.
     pub fn trim(&mut self, window: &str, height: usize) {
+        if height == 0 {
+            return;
+        }
         let keep = self.log.keep_rows();
         let below = self.scroll_of(window);
         if below > keep {

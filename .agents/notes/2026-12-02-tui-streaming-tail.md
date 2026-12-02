@@ -55,8 +55,13 @@ Appends clamp it to the new newest row; a wheel press stores the concrete row th
 operator chose and later appends preserve that position. Switching sticky sessions
 also pins the target to its newest rows.
 
-The single-block/fixed-fold implementation built and its existing tests passed
-before the summary and follow-newest fixes. Those final fixes are not yet compiled because
-the machine's real Cargo/rustc binaries disappeared (`mbx doctor` cannot find the
-real Cargo after excluding its shim). Restore the Rust toolchain, then run
-`mbx fmt`, `mbx build`, targeted tests, and `.dev/verify/streaming-fold.script`.
+The toolchain was restored. `mbx fmt`, `mbx build`, 7 client tests and 10 TUI
+tests pass. A full-pane stream no longer trims or scrolls invisible history:
+history is pinned while its height is zero, so collapsing the stream returns to
+the newest rows instead of an old offset.
+
+Real-process verification `.dev/verify/streaming-scroll.script` passed: the
+expanded box scrolled its answer tail away and back (sentence occurrence count
+2 -> 1 -> 2), collapsing it did not poison history scrolling, clicking the
+session restored the newest marker, and the command row remained visible. See
+`.dev/verify/streaming-scroll-frames.txt`.

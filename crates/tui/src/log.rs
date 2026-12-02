@@ -1404,7 +1404,11 @@ impl Log {
         // Read after the flip: whether it is a box is what its own width depends on.
         entry.reflow(width);
         // An active stream follows its newest row until the operator scrolls it.
-        entry.inner = if streaming && entry.expanded { usize::MAX } else { 0 };
+        entry.inner = if streaming && entry.expanded {
+            usize::MAX
+        } else {
+            0
+        };
         let after = self.contributions(at);
         self.shift(at, before, after);
         true

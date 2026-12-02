@@ -1074,6 +1074,10 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     let Some(pane) = s.panes.get_mut(name) else {
         return;
     };
+    if history_height == 0 {
+        // A full-pane stream must not leave an invisible history offset behind.
+        pane.scroll = 0;
+    }
     pane.anchor(history_height, width, rows);
     let scroll = pane.scroll;
     let name = pane.name.clone();
