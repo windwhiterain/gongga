@@ -913,6 +913,13 @@ impl Log {
         let mut dropping = Vec::new();
         for &at in &ledger.blocks {
             let entry = &self.entries[&at];
+            // A `summary` item carries a stamp, not a position: a tool call is handed
+            // to the drawing where the window happens to be, so several of them share
+            // one number and a range that excludes it would take the whole group at
+            // once. One line each is cheap; they are never what a trim is for.
+            if entry.kind.folds() {
+                continue;
+            }
             let (lo, hi) = (entry.from, entry.seq);
             if lo <= 0 || hi <= 0 {
                 continue;
