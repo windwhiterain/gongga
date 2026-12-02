@@ -1,7 +1,7 @@
 ---
 name: evolve
 description: 替换掉正在跑自己的那个服务端——改完 server 代码之后，让新二进制接管 home 并继续当前回合。用本 skill 目录下的 `evolve.sh`（stage / launch / swap / status / clean）。只在改过服务端代码后用它；改 skill 脚本、文档、TUI 不需要。换手会 cancel 本回合，靠 resume 接回来。
-compatibility: 需要 bash 与 cargo，并在本仓库的 checkout 里运行
+compatibility: 需要 bash 与 mbx，并在本仓库的 checkout 里运行
 metadata:
   entry: evolve.sh
 ---
@@ -15,7 +15,7 @@ SKILL_DIR=<本 SKILL.md 所在目录>      # `@skill(evolve)` 展开里的 `SKIL
 S="$SKILL_DIR/evolve.sh"
 
 $S stage              # 编译检查 + 构建 + 暂存 + 生成 launcher（会先报磁盘余量）
-$S stage --clean      # 同上，并让继任者在旧服务端退出后、绑定端口前跑 cargo clean
+$S stage --clean      # 同上，并让继任者在旧服务端退出后、绑定端口前跑 mbx clean
 $S launch <stamp>     # 把 launcher 交给一条活着的 channel 去起（不在本回合的 job 里）
 $S swap <stamp>       # 确认继任者真在等、不是本回合孵出来的、并且**读得懂这个 home 当前的 config**，再发 cancel
 $S status             # 当前 stamp、谁在等、端口与锁、租约在谁手里；`successors:` 为空才算干净
@@ -51,7 +51,7 @@ $S clean              # 收掉没人会 swap 的旧继任者（--artifacts 连�
 6. **`swap` 失败就停下看。** 拒绝的理由（stamp 不是 current、租约在别人手里、心跳过期、
    没有继任者在等）都指向一个具体问题；绕过守卫手动 `cancel` 只会让 home 空着。
 
-一句话：**换手是交付动作，不是调试手段。** 调试用 `cargo test`、用临时 home 起一个
+一句话：**换手是交付动作，不是调试手段。** 调试用针对改动的 `mbx test`、用临时 home 起一个
 临时服务端，别拿正在跑你的那个当试验台。
 
 ## 为什么没有 `stage --launch`
@@ -141,7 +141,7 @@ spawn 发现模型的脚本，那些脚本继承了 stdout；命令替换等的�
 
 ## 磁盘：为什么 clean 必须由继任者做
 
-`cargo clean` 删的是 `target/`，而**旧服务端本体就是 `target/debug/gongga-server.exe`**。
+`mbx clean` 删的是 `target/`，而**旧服务端本体就是 `target/debug/gongga-server.exe`**。
 Windows 锁住运行中的 exe，所以 `stage` 里 clean 一定失败（`os error 5`）。
 
 正确时机只有一个：**旧进程已经退出、继任者还没绑定端口**那一段。也就是 launcher 的
@@ -149,7 +149,7 @@ Windows 锁住运行中的 exe，所以 `stage` 里 clean 一定失败（`os err
 
 ```bash
 $S stage --clean     # launcher 里带上了 clean
-$S status            # armed: the current successor runs 'cargo clean' before it binds
+$S status            # armed: the current successor runs 'mbx clean' before it binds
 # 起 launcher，然后 swap
 ```
 
@@ -164,7 +164,7 @@ disk:  (free 31G of 476G, 94% used)
 - 继任者 clean 完报 `free X -> Y`；
 - `status` 随时能看。
 
-`cargo clean` 失败不会中断换手：树留着，继任者照常接管。空间不够是运气问题，接不上是
+`mbx clean` 失败不会中断换手：树留着，继任者照常接管。空间不够是运气问题，接不上是
 流程问题，后者严重得多。
 
 ## 换完怎么证明成功
@@ -358,7 +358,7 @@ powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessI
 `stage` 构建的是**bundle**（一个文件携带 server / cli / tui），继任者也**就是**它：
 
 ```
-stage:  cargo test → cargo build -p gongga-bundle → 暂存 .dev/evolve-<stamp>-gongga.exe
+stage:  mbx check → mbx build -p gongga-bundle → 暂存 .dev/evolve-<stamp>-gongga.exe
 launch: 等旧服务端退出
 exec:   GONGGA_HOME=<home> <bundle> server <旧服务端的 argv>
         → bundle 把三个程序装进 <home>/payload/<stamp>/

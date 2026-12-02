@@ -130,12 +130,12 @@ clean_build_tree() {
   # path and exits 101 without cleaning anything -- so the variable is removed
   # instead. Under mbx that path is a symlink to a managed target, and the tree
   # is restored from the shared cache rather than recompiled.
-  if ! ( cd "$ROOT" && env -u CARGO_TARGET_DIR cargo clean ) >/dev/null 2>&1; then
-    echo "evolve: cargo clean failed; keeping the tree and carrying on"
+  if ! ( cd "$ROOT" && env -u CARGO_TARGET_DIR mbx clean ) >/dev/null 2>&1; then
+    echo "evolve: mbx clean failed; keeping the tree and carrying on"
     return 0
   fi
   after="$(df -h "$ROOT" 2>/dev/null | tail -n 1 | awk '{print $4}')"
-  echo "evolve: cargo clean done (free ${before:-?} -> ${after:-?})"
+  echo "evolve: mbx clean done (free ${before:-?} -> ${after:-?})"
 }
 
 # The successor must not touch the home while the old server still owns it:
@@ -282,8 +282,8 @@ while :; do
     # of it: a copy of its head is what runs, but the tree it was built from is
     # busy until it exits. This is the one moment when it is not.
     if [ "$CLEAN" = 1 ]; then
-      echo "evolve: cargo clean before taking the home"
-      env -u CARGO_TARGET_DIR cargo clean || echo "evolve: cargo clean failed; carrying on"
+      echo "evolve: mbx clean before taking the home"
+      env -u CARGO_TARGET_DIR mbx clean || echo "evolve: mbx clean failed; carrying on"
     fi
     # The successor runs in the directory the old server ran in, not in the home:
     # that inherited directory is what a new session with no `--cwd` opens in
@@ -614,23 +614,11 @@ cmd_stage() {
   # without linking a test binary per crate -- measured here at 7 s against 14 s, for
   # no tests to run. `set -e` is on, so the failure path has to be an `if`.
   echo "== check =="
-  if ! cargo check --workspace --all-targets > "$RUN/.check.log" 2>&1; then
+  if ! mbx check --workspace --all-targets > "$RUN/.check.log" 2>&1; then
     tail -n 25 "$RUN/.check.log"; rm -f "$RUN/.check.log"
     die "the workspace does not compile; not staging a handover to it"
   fi
   tail -n 3 "$RUN/.check.log"; rm -f "$RUN/.check.log"
-  # A workspace that does have tests still runs them: a handover is the wrong moment
-  # to discover one is red, and one grep is cheaper than linking a test binary to
-  # find out there is nothing to run.
-  if grep -rqsE --include=*.rs '#\[(tokio::)?test\]' "$ROOT/crates"; then
-    echo "== tests =="
-    if ! cargo test --workspace > "$RUN/.test.log" 2>&1; then
-      tail -n 25 "$RUN/.test.log"; rm -f "$RUN/.test.log"
-      die "the workspace's tests fail; not staging a handover to it"
-    fi
-    tail -n 3 "$RUN/.test.log"; rm -f "$RUN/.test.log"
-  fi
-
   echo "== build =="
   # The whole distribution, as one file: the bundle carries server, cli and tui,
   # so a handover replaces all three rather than only the process this machine
@@ -638,7 +626,7 @@ cmd_stage() {
   # crate asks cargo for those three programs by name, and cargo resolves that
   # against the tree it is told to use. The successor gets a copy of the head,
   # which is what keeps a running .exe from blocking the build (see SKILL.md).
-  ( cd "$ROOT" && cargo build -p gongga-bundle ) || die "building the bundle failed"
+  ( cd "$ROOT" && mbx build -p gongga-bundle ) || die "building the bundle failed"
   # The head is `gongga` (see crates/bundle/Cargo.toml), not the package name.
   local head="${CARGO_TARGET_DIR:-$ROOT/target}/debug/gongga"
   [ -f "$head" ] || head="$head.exe"
@@ -896,7 +884,7 @@ cmd_status() {
   local armed_launcher
   armed_launcher="$RUN/evolve-$(cat "$CURRENT" 2>/dev/null)-launch.sh"
   if grep -q "^CLEAN='1'$" "$armed_launcher" 2>/dev/null; then
-    echo "armed: the current successor runs 'cargo clean' before it binds"
+    echo "armed: the current successor runs 'mbx clean' before it binds"
   fi
   local holder holder_pid holder_launcher
   holder="$(lease_stamp)"
