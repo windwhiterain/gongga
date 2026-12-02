@@ -28,14 +28,6 @@ use crate::protocol;
 #[serde(tag = "k", rename_all = "snake_case")]
 pub enum Record {
     /// A line that arrived whole: sealed as it lands.
-    ///
-    /// # Invariant
-    ///
-    /// Only an older build writes one, and that build wrote it for lines it printed
-    /// itself. A journal is a copy of a transcript, so this build writes no line at
-    /// all: its one row is an `Event`, which the server stated. It stays in the
-    /// vocabulary because the journals already on disk are full of them, and a
-    /// record a build cannot name is a record it cannot read past.
     Line {
         id: u64,
         kind: LineKind,
@@ -531,6 +523,40 @@ impl Cache {
             result
         })
         .unwrap_or_default()
+    }
+
+    /// Records a line this client drew itself: no transcript row stands behind it.
+    ///
+    /// # Invariant
+    ///
+    /// Only a line the client printed as its own command echo reaches here. A
+    /// transcript row is an `Event` with its seq, and an answer is a block; a line
+    /// is the one thing a reopen cannot ask the server for.
+    pub fn line(&self, window: &str, kind: LineKind, text: &str) {
+        self.append(
+            window,
+            &Record::Line {
+                id: 0,
+                kind,
+                text: text.to_string(),
+            },
+        );
+    }
+
+    /// The lines this client drew itself, oldest first.
+    ///
+    /// # Invariant
+    ///
+    /// Only after the newest `Clear`: a window that was emptied starts over, and
+    /// the lines before the cut belong to the view that was dropped.
+    pub fn local_lines(&self, window: &str) -> Vec<(LineKind, String)> {
+        self.forward(window, 0)
+            .into_iter()
+            .filter_map(|(_, record)| match record {
+                Record::Line { kind, text, .. } => Some((kind, text)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Writes down that the tail above the last stamp is thrown away.
