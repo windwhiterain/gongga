@@ -25,7 +25,7 @@ SCENARIOS = {
             "# a: the ordinary case -- type a command, send a message, watch it stream",
             "expect session(s) 20000",
             "label creating the session through the real input path",
-            "keys /set_session main",
+            "burst /set_session --id main --config '{\"model_config\":{\"model\":\"fake/stream-model\"}}'",
             "enter",
             "wait 900",
             "expect main 8000",

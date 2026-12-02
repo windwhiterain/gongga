@@ -50,7 +50,11 @@ impl Store {
         // would be a second owner of the same rows.
         conn.pragma_update(None, "journal_mode", "WAL")
             .context("setting the journal mode")?;
-        conn.pragma_update(None, "foreign_keys", true)
+        // Off, and stated: the copy holds a transcript before it holds the session
+        // row that transcript belongs to, because the wire states a session's id and
+        // name long before it states the columns a `sessions` row needs. The tables
+        // and their keys are the server's; only the enforcement waits for that row.
+        conn.pragma_update(None, "foreign_keys", false)
             .context("setting foreign keys")?;
         conn.execute_batch(&format!("{TABLES}\n{TRIGGERS}"))
             .context("creating the tables the server has")?;
@@ -76,6 +80,14 @@ impl Store {
         step: Option<i64>,
         created_at: i64,
     ) -> rusqlite::Result<()> {
+        // `messages.id` is the table's primary key and `(session_id, seq)` is only an
+        // index, so a plain insert would add the row again. The identity this copy is
+        // keyed by is the one the delta carried, so that is what is removed first:
+        // the row is replaced, never appended beside itself. See
+        // `docs/notes/client-store.md`.
+        self.conn
+            .prepare_cached("DELETE FROM messages WHERE session_id = ?1 AND seq = ?2")?
+            .execute(rusqlite::params![session, seq])?;
         let mut statement = self.conn.prepare_cached(
             "INSERT OR REPLACE INTO messages
                  (session_id, seq, kind, content, display, call_id, turn, step, created_at)
@@ -110,6 +122,40 @@ impl Store {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
             })?;
         rows.collect()
+    }
+
+    /// The oldest row number this copy holds for `session`, or 0 for none.
+    pub fn oldest(&self, session: i64) -> anyhow::Result<i64> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT COALESCE(MIN(seq), 0) FROM messages WHERE session_id = ?1")?;
+        let oldest: i64 = statement
+            .query_row(rusqlite::params![session], |row| row.get(0))
+            .map_err(|e| anyhow!("reading a transcript's floor: {e}"))?;
+        Ok(oldest)
+    }
+
+    /// Drops every row of `session` above `seq`.
+    ///
+    /// # Invariant
+    ///
+    /// A rewind says the tail above a row is not this copy's: the rows go, and what
+    /// is left is the state the renderer declared it held.
+    pub fn trim_above(&self, session: i64, seq: i64) -> rusqlite::Result<()> {
+        let mut statement = self
+            .conn
+            .prepare_cached("DELETE FROM messages WHERE session_id = ?1 AND seq > ?2")?;
+        statement.execute(rusqlite::params![session, seq])?;
+        Ok(())
+    }
+
+    /// Forgets a session's rows: the server no longer has the session.
+    pub fn remove_session(&self, session: i64) -> rusqlite::Result<()> {
+        let mut statement = self
+            .conn
+            .prepare_cached("DELETE FROM messages WHERE session_id = ?1")?;
+        statement.execute(rusqlite::params![session])?;
+        Ok(())
     }
 
     /// The newest row number this copy holds for `session`, or 0 for none.
