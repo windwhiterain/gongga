@@ -95,6 +95,15 @@ pub struct Args {
     /// binary another is a flag the reader cannot type.
     #[arg(long = "client_only", alias = "client-only", global = true)]
     pub client_only: bool,
+    /// Do not draw the startup cover: a window driven by a script has no hands to
+    /// dismiss it, and a keystroke it invents is input nobody typed.
+    ///
+    /// # Invariant
+    ///
+    /// The cover only ever holds a frame: skipping it changes what is drawn, never
+    /// what is read, so a harness that skips it is still the same window.
+    #[arg(long = "no_cover", alias = "no-cover", global = true)]
+    pub no_cover: bool,
     /// Accepted for older callers: this build never kills a process to stop it.
     ///
     /// # Invariant
@@ -139,6 +148,8 @@ impl Args {
                 "--home",
                 "--client-home",
                 "--key",
+                "--no_cover",
+                "--no-cover",
                 "--client_only",
                 "--client-only",
                 "--parent",

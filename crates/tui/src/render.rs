@@ -458,7 +458,7 @@ pub fn list_at(area: Rect, panes: &Panes, column: u16, row: u16) -> Option<ListH
         return None;
     }
     let rows = panes.list_rows();
-    let scroll = panes.list().map(|pane| pane.from_bottom()).unwrap_or(0);
+    let scroll = panes.list().map(|pane| pane.scroll).unwrap_or(0);
     let (start, _end) = list_window(rows.len(), area.height as usize, scroll);
     let index = start + (row - area.y) as usize;
     let hit = rows.get(index)?;
@@ -634,8 +634,8 @@ fn draw_list(f: &mut Frame, s: &mut Screen, area: Rect) {
     let height = area.height as usize;
     let total = s.panes.list_rows().len();
     let Some(scroll) = s.panes.list_mut().map(|pane| {
-        pane.bound(total, height);
-        pane.from_bottom()
+        pane.bound(total.saturating_sub(height));
+        pane.scroll
     }) else {
         return;
     };
@@ -787,20 +787,18 @@ pub fn bottom_at(
     column: u16,
     row: u16,
 ) -> Option<String> {
-    let scrolled = panes.list().is_some_and(|pane| pane.from_bottom() > 0);
+    let scrolled = panes.list().is_some_and(|pane| pane.scroll > 0);
     if scrolled && bottom_rect(list).is_some_and(|rect| covers(&rect, column, row)) {
         return panes.list().map(|pane| pane.name.clone());
     }
     for slot in slots {
-        let scrolled = panes
-            .get(&slot.name)
-            .is_some_and(|pane| pane.from_bottom() > 0);
+        let scrolled = panes.get(&slot.name).is_some_and(|pane| pane.scroll > 0);
         if !scrolled {
             continue;
         }
         let width = slot.body.width.saturating_sub(1).max(1) as usize;
         let height = slot.body.height as usize;
-        let scroll = panes.get(&slot.name).map(|pane| pane.offset).unwrap_or(0);
+        let scroll = panes.get(&slot.name).map(|pane| pane.scroll).unwrap_or(0);
         let history_height = panes
             .split(&slot.name, width, height, scroll)
             .history_height;
@@ -1078,13 +1076,13 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     };
     if history_height == 0 {
         // A full-pane stream must not leave an invisible history offset behind.
-        pane.to_bottom();
+        pane.scroll = 0;
     }
-    pane.settle(rows, history_height, width);
-    let scroll = pane.offset;
-    let scrolled = pane.from_bottom();
+    pane.anchor(history_height, width, rows);
+    let scroll = pane.scroll;
     let name = pane.name.clone();
     let split = s.panes.split(&name, width, area.height as usize, scroll);
+    let max_scroll = split.history.max_scroll;
     let mut lines: Vec<Line> = split
         .history
         .rows
@@ -1099,14 +1097,19 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
         padded.extend(lines);
         lines = padded;
     }
+    let scroll = scroll.min(max_scroll);
+    if let Some(pane) = s.panes.get_mut(&name) {
+        // Clamped here too, for a pane that just grew or a log that just shrank.
+        pane.bound(max_scroll);
+    }
     f.render_widget(Paragraph::new(lines), area);
-    if scrolled > 0 && tail_height > 0 {
+    if scroll > 0 && tail_height > 0 {
         let history = Rect {
             height: history_height as u16,
             ..area
         };
         draw_bottom(f, history);
-    } else if scrolled > 0 {
+    } else if scroll > 0 {
         draw_bottom(f, area);
     }
 }

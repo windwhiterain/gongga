@@ -87,7 +87,7 @@ def main():
     # not start a server of its own, with a home of this run's own.
     conpty.spawn(
         tui,
-        ["--client_only", "--home", os.path.join(run_dir, "home")],
+        ["--client_only", "--no_cover", "--home", os.path.join(run_dir, "home")],
         live.ROOT,
         environment,
     )

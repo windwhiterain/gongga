@@ -18,6 +18,7 @@ The cases are the reports themselves:
     tool_call_once       two parts of one tool call are one block, not two
 """
 
+import concurrent.futures
 import json
 import os
 import re
@@ -321,11 +322,18 @@ def main():
     if not names:
         print("no case matches %r; known: %s" % (wanted, ", ".join(BUILT)))
         return 2
+    # One window per case, each with its own run directory and console, so they can
+    # run at once: the cost of a case is a startup and a quiet wait, and neither of
+    # them is work the machine is short of. Four at a time is enough to keep the
+    # console service from turning the wall clock back into a queue.
     failures = 0
-    for name in names:
-        ok, detail = run_case(name)
-        print("%s %-22s %s" % ("PASS" if ok else "FAIL", name, detail))
-        failures += 0 if ok else 1
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        running = {pool.submit(run_case, name): name for name in names}
+        for done in concurrent.futures.as_completed(running):
+            name = running[done]
+            ok, detail = done.result()
+            print("%s %-22s %s" % ("PASS" if ok else "FAIL", name, detail))
+            failures += 0 if ok else 1
     print("%d case(s), %d failure(s)" % (len(names), failures))
     return 1 if failures else 0
 
