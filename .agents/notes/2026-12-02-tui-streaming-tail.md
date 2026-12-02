@@ -1,52 +1,40 @@
-# TUI streaming tail handoff (2026-12-02)
+# TUI streaming tail (2026-12-02)
 
 ## Objective
 
-The user requires the active streaming block to live outside each window's sealed-history `Vec`, to be rendered separately, and to remain visible at the newest position while history scrolls. This followed two regressions:
+Active streaming blocks live outside each window's sealed-history `Vec`, render
+separately, and remain visible at the newest position while history scrolls.
 
-- after scrolling down, newest messages did not return because `Log::held` used the server sink as the Newer anchor;
-- a late Newer page could land after a newer live block, making the streaming row appear several messages earlier.
+## Completed
 
-All builds in this session used `mbx`; no bare `cargo` build was run.
+- `Ledger.streaming` holds active stable block IDs; sealed `blocks` and its
+  Fenwick index hold history only.
+- `Log::split` reserves the active tail first and gives history the remaining
+  pane height. History scroll bounds, anchoring, trimming and paging use that
+  history height.
+- Rendering, copying, clicks and box-wheel hit-testing all use the same split.
+  The back-to-bottom hint is confined to history and cannot cover the tail.
+- Late Newer pages retain their seq-ordered insertion before live blocks.
+- Window deletion, clear/rewind, layout and reflow include active blocks.
 
-## Completed and verified before the current WIP
+## Verification
 
-- Per-window stable block IDs replaced the global entry vector and global reindex.
-- `Log::held` now uses the first/last cached block edges rather than the server sink.
-- A late Newer page is inserted at its seq position with `partition_point`.
-- Live verification for the Newer anchor passed: `.dev/verify/newer-anchor-frames.txt`.
-- Earlier per-window Log verification passed with 156 frames and zero duplicate user-message rows: `.dev/verify/window-log-refactor-frames.txt`.
-- Client tests: 7 passed. TUI tests: 10 passed (before the current streaming-tail WIP).
+- `mbx build`: pass.
+- `mbx test -p gongga-client`: 7 passed.
+- `mbx test -p gongga-tui`: 10 passed.
+- `mbx fmt --check`: pass.
+- `test-layout-check --config test-layout.toml`: 0 violations.
+- `comments-check` on each changed Rust file: pass.
+- Full-repo comments baseline: pre-existing violations outside this change.
+- `scripts/skill_contract.sh`: pass.
+- `scripts/ship.sh --check`: protocol 19 matches; pre-existing origin/main
+  divergence remains.
+- Real-process L3: `streaming-tail.script`, 245 frames, exit 0. Frames show the
+  active answer at the pane bottom while the history above is scrolled to blank;
+  scrolling down restores the newest user marker. See
+  `.dev/verify/streaming-tail-frames.txt` and
+  `.dev/verify/streaming-tail.json`.
 
-## Current WIP (committed as a checkpoint, not finished)
-
-- `crates/client/src/window_index.rs`: `Ledger` now has `streaming: Vec<u64>` beside sealed `blocks`.
-- `crates/tui/src/log.rs`:
-  - stable storage remains `HashMap<BlockId, Entry>`;
-  - `attach` seals into the ordered history Vec;
-  - `attach_stream` keeps active blocks in `Ledger.streaming`;
-  - `shift` ignores active streaming blocks;
-  - `seal` moves a streaming block into history;
-  - `document(..., done = true)` moves into history;
-  - `held` includes streaming edges.
-- This WIP is incomplete: active streaming blocks are currently excluded from `Log::window` / `rows` rendering, so they can disappear until the render split is finished.
-- No build or test has been run after the streaming-tail storage changes.
-
-## Next action
-
-1. Add `Log::streaming_rows`, `streaming_window`, and streaming hit-testing.
-2. In `crates/tui/src/render.rs::draw_rows`, reserve the bottom rows for streaming output, use the remaining height for sealed history, and always append the active streaming tail.
-3. Route clicks/wheel in the streaming tail through `Screen::item_at` / `Screen::box_at` in `crates/tui/src/lib.rs`.
-4. Ensure trim/anchor/room use the history height, not the full pane height.
-5. Run `mbx build`, `mbx test -p gongga-client`, `mbx test -p gongga-tui`, then an L3 slow-stream + scroll scenario.
-
-## References
-
-- @file(crates/tui/src/log.rs)
-- @file(crates/tui/src/render.rs)
-- @file(crates/tui/src/lib.rs)
-- @file(crates/tui/src/panes.rs)
-- @file(crates/client/src/window_index.rs)
-- @file(docs/notes/tui-log.md)
-- @file(.dev/verify/newer-anchor-frames.txt)
-- @file(.dev/verify/window-log-refactor-frames.txt)
+The live harness's generated fake roster needed explicit zero pricing for this
+build. That temporary harness edit was reverted; no test or harness workaround is
+part of the change.

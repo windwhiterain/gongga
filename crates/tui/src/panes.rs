@@ -6,7 +6,7 @@
 //! layout says what a frame shows, never what the client holds. See
 //! `docs/notes/tui-panes.md`.
 
-use crate::log::{BlockId, Log, Viewport};
+use crate::log::{BlockId, Log, Split, Viewport};
 use crate::tree::{self, Row};
 use std::collections::BTreeSet;
 
@@ -742,5 +742,41 @@ impl Panes {
         scroll: usize,
     ) -> Viewport<'_> {
         self.log.window(window, width, height, scroll)
+    }
+
+    /// Rows occupied by active streams at `width`.
+    pub fn streaming_rows(&mut self, window: &str, width: usize) -> usize {
+        self.log.streaming_rows(window, width)
+    }
+
+    /// Scrollable history and the active tail, measured as one pane.
+    pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: usize) -> Split<'_> {
+        self.log.split(window, width, height, scroll)
+    }
+
+    /// The active block under a cell of the streaming tail.
+    pub fn streaming_block_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<BlockId> {
+        self.log
+            .streaming_block_at(window, width, height, row, column)
+    }
+
+    /// The opened active block under a cell of the streaming tail.
+    pub fn streaming_box_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<(BlockId, usize)> {
+        self.log
+            .streaming_box_at(window, width, height, row, column)
     }
 }

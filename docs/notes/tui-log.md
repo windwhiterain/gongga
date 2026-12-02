@@ -638,6 +638,25 @@ part. Both halves are gone: the grouping that made a block belong to a session w
 a workaround for having one window for every session, and windows now do that
 properly (see `docs/notes/tui-panes.md`).
 
+## Log::split — active streams are not history
+
+`Ledger.streaming` holds active block identities outside the sealed `blocks`
+vector and its row index. A block moves into history only when it seals; a finished
+line or page is history from the moment it is inserted. This keeps a late Newer
+page from landing behind a live block and keeps streaming growth out of the
+history's scroll arithmetic.
+
+`Log::split` measures the active tail first and gives it the bottom rows of the
+pane. `history_height` is the remainder, and only that height is used for the
+history viewport, its scroll bound, trimming and anchoring. The tail always draws
+its newest rows, independently of the history offset. If active rows fill the
+pane, history has no rows until the tail shrinks.
+
+A frame, copy and pointer hit all read the same split. A cell below
+`history_height` addresses the tail; a cell above it addresses history. The
+back-to-bottom hint is likewise confined to history, so it cannot paint over an
+active answer. Opened boxes in either half keep their own wheel region.
+
 ## Log::window
 
 A ledger may name a block that is gone: the block list of a view and the block table are

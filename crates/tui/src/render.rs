@@ -783,7 +783,7 @@ fn draw_bottom(f: &mut Frame, area: Rect) {
 pub fn bottom_at(
     slots: &[Slot],
     list: Rect,
-    panes: &Panes,
+    panes: &mut Panes,
     column: u16,
     row: u16,
 ) -> Option<String> {
@@ -796,7 +796,17 @@ pub fn bottom_at(
         if !scrolled {
             continue;
         }
-        if let Some(rect) = bottom_rect(slot.body) {
+        let width = slot.body.width.saturating_sub(1).max(1) as usize;
+        let height = slot.body.height as usize;
+        let scroll = panes.get(&slot.name).map(|pane| pane.scroll).unwrap_or(0);
+        let history_height = panes
+            .split(&slot.name, width, height, scroll)
+            .history_height;
+        let history = Rect {
+            height: history_height as u16,
+            ..slot.body
+        };
+        if let Some(rect) = bottom_rect(history) {
             if covers(&rect, column, row) {
                 return Some(slot.name.clone());
             }
@@ -1052,26 +1062,30 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     }
     // One column short: a full-width row would otherwise be wrapped again.
     let width = area.width.saturating_sub(1).max(1) as usize;
-    // This pane's draws plus the stated margin, applied before rows are counted.
-    s.panes.trim(name, area.height as usize);
-    // The pane's row count: an offset cannot say a line arrived under it.
+    // Active rows are reserved first: only the remaining history scrolls or trims.
+    let tail_height = s
+        .panes
+        .streaming_rows(name, width)
+        .min(area.height as usize);
+    let history_height = area.height as usize - tail_height;
+    s.panes.trim(name, history_height);
     let rows = s.panes.rows(name, width);
     let Some(pane) = s.panes.get_mut(name) else {
         return;
     };
-    // Before the window is read: a taller pane keeps the rows it was showing.
-    pane.anchor(area.height as usize, width, rows);
+    pane.anchor(history_height, width, rows);
     let scroll = pane.scroll;
     let name = pane.name.clone();
-    let window = s.panes.window(&name, width, area.height as usize, scroll);
-    let max_scroll = window.max_scroll;
-    // Cloned: the rows a frame draws cannot outlive the log they came from.
-    let mut lines: Vec<Line> = window
+    let split = s.panes.split(&name, width, area.height as usize, scroll);
+    let max_scroll = split.history.max_scroll;
+    let mut lines: Vec<Line> = split
+        .history
         .rows
         .iter()
+        .chain(split.tail.rows.iter())
         .map(|(kind, shown, rule)| shown_row(*kind, shown, *rule, width as u16))
         .collect();
-    drop(window);
+    drop(split);
     if bottom && lines.len() < area.height as usize {
         let mut padded = Vec::with_capacity(area.height as usize);
         padded.resize(area.height as usize - lines.len(), Line::default());
@@ -1084,7 +1098,13 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
         pane.bound(max_scroll);
     }
     f.render_widget(Paragraph::new(lines), area);
-    if scroll > 0 {
+    if scroll > 0 && tail_height > 0 {
+        let history = Rect {
+            height: history_height as u16,
+            ..area
+        };
+        draw_bottom(f, history);
+    } else if scroll > 0 {
         draw_bottom(f, area);
     }
 }

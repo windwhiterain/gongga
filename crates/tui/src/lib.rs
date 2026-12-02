@@ -148,8 +148,12 @@ struct PaneCell {
     height: usize,
     /// How far the window is scrolled up from its newest row.
     scroll: usize,
-    /// The cell's row inside the window.
+    /// The cell's row inside the scrollable history.
     row: usize,
+    /// The cell's row inside the streaming tail, when it is below history.
+    tail_row: Option<usize>,
+    /// Rows the streaming tail occupies.
+    tail_height: usize,
     /// The cell's column inside the window, for the margin a box leaves each side.
     column: usize,
 }
@@ -267,7 +271,7 @@ impl Screen {
         let (list, _) = render::body(chunks[1], &self.panes);
         let slots = self.slots(width, height);
         // The hint answers before the row it covers, the list's included.
-        if let Some(name) = render::bottom_at(&slots, list, &self.panes, column, row) {
+        if let Some(name) = render::bottom_at(&slots, list, &mut self.panes, column, row) {
             return Some(Hit {
                 name,
                 part: Part::Bottom,
@@ -311,14 +315,23 @@ impl Screen {
         row: u16,
     ) -> Option<crate::log::BlockId> {
         let cell = self.cell_at(width, height, column, row)?;
-        self.panes.block_at(
-            &cell.name,
-            cell.width,
-            cell.height,
-            cell.scroll,
-            cell.row,
-            cell.column,
-        )
+        match cell.tail_row {
+            Some(row) => self.panes.streaming_block_at(
+                &cell.name,
+                cell.width,
+                cell.tail_height,
+                row,
+                cell.column,
+            ),
+            None => self.panes.block_at(
+                &cell.name,
+                cell.width,
+                cell.height,
+                cell.scroll,
+                cell.row,
+                cell.column,
+            ),
+        }
     }
 
     /// The opened block holding this cell, which is what a wheel there scrolls.
@@ -335,14 +348,23 @@ impl Screen {
         row: u16,
     ) -> Option<(crate::log::BlockId, usize)> {
         let cell = self.cell_at(width, height, column, row)?;
-        self.panes.box_at(
-            &cell.name,
-            cell.width,
-            cell.height,
-            cell.scroll,
-            cell.row,
-            cell.column,
-        )
+        match cell.tail_row {
+            Some(row) => self.panes.streaming_box_at(
+                &cell.name,
+                cell.width,
+                cell.tail_height,
+                row,
+                cell.column,
+            ),
+            None => self.panes.box_at(
+                &cell.name,
+                cell.width,
+                cell.height,
+                cell.scroll,
+                cell.row,
+                cell.column,
+            ),
+        }
     }
 
     /// One cell of a window, in the terms the log answers in: what a press and a
@@ -359,16 +381,24 @@ impl Screen {
             .iter()
             .find(|slot| render::covers(&slot.body, column, row))?;
         let body = slot.body;
+        let width = body.width.saturating_sub(1).max(1) as usize;
+        let height = body.height.max(1) as usize;
+        let scroll = self
+            .panes
+            .get(&slot.name)
+            .map(|pane| pane.scroll)
+            .unwrap_or(0);
+        let split = self.panes.split(&slot.name, width, height, scroll);
+        let row = (row - body.y) as usize;
+        let tail_row = row.checked_sub(split.history_height);
         Some(PaneCell {
             name: slot.name.clone(),
-            width: body.width.saturating_sub(1).max(1) as usize,
-            height: body.height.max(1) as usize,
-            scroll: self
-                .panes
-                .get(&slot.name)
-                .map(|pane| pane.scroll)
-                .unwrap_or(0),
-            row: (row - body.y) as usize,
+            width,
+            height: split.history_height,
+            scroll,
+            row: tail_row.map_or(row, |_| row.min(split.history_height.saturating_sub(1))),
+            tail_row,
+            tail_height: height - split.history_height,
             column: (column - body.x) as usize,
         })
     }
@@ -439,10 +469,12 @@ impl Screen {
         let Some((name, scroll)) = self.pane_at(name) else {
             return Vec::new();
         };
-        let window = self.panes.window(&name, width, height, scroll);
-        window
+        let split = self.panes.split(&name, width, height, scroll);
+        split
+            .history
             .rows
             .iter()
+            .chain(split.tail.rows.iter())
             .map(|(_, row, _)| row.text().to_string())
             .collect()
     }
@@ -452,11 +484,20 @@ impl Screen {
         let Some(name) = self.sticky_session.clone() else {
             return 1;
         };
-        self.slots(width, height)
-            .iter()
+        let Some(slot) = self
+            .slots(width, height)
+            .into_iter()
             .find(|slot| slot.name == name)
-            .map(|slot| slot.body.height as usize)
-            .unwrap_or(1)
+        else {
+            return 1;
+        };
+        let width = slot.body.width.saturating_sub(1).max(1) as usize;
+        let height = slot.body.height as usize;
+        let scroll = self.panes.get(&name).map(|pane| pane.scroll).unwrap_or(0);
+        self.panes
+            .split(&name, width, height, scroll)
+            .history_height
+            .max(1)
     }
 }
 
