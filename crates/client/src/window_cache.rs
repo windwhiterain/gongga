@@ -361,14 +361,6 @@ impl Cache {
         Self::encode(record, &mut framed)?;
         self.with(window, true, |slot| {
             let file = slot.file.as_mut()?;
-            if let Record::Event { seq, .. } = record {
-                if slot.events.is_none() {
-                    slot.events = Some(Self::index_events(file)?);
-                }
-                if slot.events.as_ref()?.contains_key(seq) {
-                    return None;
-                }
-            }
             let at = file.seek(SeekFrom::End(0)).ok()?;
             if file.write_all(&framed).is_err() {
                 // A partial write must be validated before another append uses this file.
@@ -489,7 +481,22 @@ impl Cache {
             let result = (|| {
                 let file = slot.file.as_mut()?;
                 if slot.events.is_none() {
-                    slot.events = Some(Self::index_events(file)?);
+                    let mut events = BTreeMap::new();
+                    let end = file.metadata().ok()?.len();
+                    let mut at = 0;
+                    file.seek(SeekFrom::Start(at)).ok()?;
+                    while at < end {
+                        let (next, record) = Self::record_at(file)?;
+                        match record {
+                            Record::Event { seq, .. } => {
+                                events.insert(seq, at);
+                            }
+                            Record::Clear => events.clear(),
+                            _ => {}
+                        }
+                        at = next;
+                    }
+                    slot.events = Some(events);
                 }
                 let mut out = Vec::new();
                 for (&seq, &at) in slot.events.as_ref()?.range(..before).rev().take(count) {
@@ -516,26 +523,6 @@ impl Cache {
             result
         })
         .unwrap_or_default()
-    }
-
-    /// Indexes event offsets after the newest `Clear`, one offset per seq.
-    fn index_events(file: &mut File) -> Option<BTreeMap<u64, u64>> {
-        let mut events = BTreeMap::new();
-        let end = file.metadata().ok()?.len();
-        let mut at = 0;
-        file.seek(SeekFrom::Start(at)).ok()?;
-        while at < end {
-            let (next, record) = Self::record_at(file)?;
-            match record {
-                Record::Event { seq, .. } => {
-                    events.insert(seq, at);
-                }
-                Record::Clear => events.clear(),
-                _ => {}
-            }
-            at = next;
-        }
-        Some(events)
     }
 
     /// Writes down that the tail above the last stamp is thrown away.
