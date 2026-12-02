@@ -8,20 +8,16 @@
 
 use std::collections::VecDeque;
 use std::io::Error as IoError;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::task::{Context, Poll};
 
-use bytes::Bytes;
-use futures_util::stream::Stream;
 use serde_json::Value;
 
 use crate::image::{ImageRef, files::Files};
 use crate::llm::Face;
 use crate::transcript::Transcript;
 
-/// A model request's body, produced as the network asks for it.
+/// A model request's body, assembled once from the stored rows.
 pub struct RequestBody {
     /// Which shape the rows are written in: one is copied, the other converted.
     face: Face,
@@ -32,15 +28,13 @@ pub struct RequestBody {
     rows: Option<Transcript>,
     /// What this request knows about the files behind its pictures.
     files: Files,
-    /// Encoded items waiting to be read.
+    /// Encoded items queued by the last row read.
     ready: VecDeque<Vec<u8>>,
     tail: Option<Vec<u8>>,
     /// An item has been written, so the next needs a separator before it.
     wrote: bool,
-    /// How many bytes the network has taken, counted as they go.
+    /// How many bytes go on the wire, counted once they are.
     counter: Arc<AtomicUsize>,
-    /// A row whose pictures were still being resolved when the last poll returned.
-    pending: Option<(i64, Next)>,
     /// The newest message, held back on the anthropic face.
     ///
     /// # Invariant
@@ -70,7 +64,6 @@ impl RequestBody {
             tail: Some(b"]}".to_vec()),
             wrote: false,
             counter,
-            pending: None,
             held: None,
         }
     }
@@ -124,7 +117,7 @@ impl RequestBody {
         self.ready.push_back(bytes.into_bytes());
     }
 
-    /// Queues the next chunk, or says the body is over.
+    /// The next item queued, or says the body is over.
     fn step(&mut self) -> Step {
         if let Some(head) = self.head.take() {
             self.ready.push_back(head);
@@ -162,56 +155,86 @@ impl RequestBody {
     }
 }
 
-impl Stream for RequestBody {
-    type Item = Result<Bytes, IoError>;
-
-    /// One chunk per poll; a row with pictures is held as a future while it resolves.
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
+/// How the body is sent: assembled whole, then written once with a stated length.
+///
+/// # Invariant
+///
+/// The whole body is assembled before it is sent, and its length is stated, which is
+/// what selects `Content-Length` over `Transfer-Encoding: chunked`. Both are on purpose:
+/// the same bytes measured 1.36 MB/s chunked against 3.12 MB/s with a stated length, and
+/// 0.50 MB/s written a row at a time against 0.98 MB/s written at once
+/// (`docs/notes/server-body.md`).
+///
+/// The cost is memory and it is the request's own size: a body of `B` bytes holds one
+/// buffer of `B`, preallocated from an aggregate query so the copy never grows into a
+/// second buffer. That is a deliberate trade against the piecewise send, which held only
+/// a row; see the module note.
+impl RequestBody {
+    /// Assembles the whole body by walking the window once.
+    ///
+    /// # Invariant
+    ///
+    /// The bytes are the ones a piecewise send produced -- same order, same punctuation --
+    /// so a provider's cached prefix is unchanged. What moved is how they travel, never
+    /// what they are.
+    pub async fn assemble(mut self) -> Result<Body, IoError> {
+        // One query fills the window and sizes the buffer, so the copy below never
+        // reallocates and the database is asked once rather than once per row.
+        let (row_bytes, row_count) = match self.rows.as_mut() {
+            Some(walk) => walk.load().map_err(IoError::other)?,
+            None => (0, 0),
+        };
+        // The head's own buffer becomes the body: `reserve` extends it in place, so the
+        // head is not copied a second time into a fresh allocation while both are alive.
+        let mut body = self.head.take().unwrap_or_default();
+        let tail = self.tail.take().unwrap_or_default();
+        // A separator per row, and room for the annotation the memory adapter adds.
+        let allowance = row_count.saturating_mul(2).saturating_add(4096);
+        body.reserve(
+            row_bytes
+                .saturating_add(allowance)
+                .saturating_add(tail.len()),
+        );
         loop {
-            if let Some(chunk) = this.ready.pop_front() {
-                if chunk.is_empty() {
-                    continue;
+            match self.step() {
+                Step::Ready(true) => {
+                    self.drain(&mut body);
                 }
-                this.counter.fetch_add(chunk.len(), Ordering::Relaxed);
-                return Poll::Ready(Some(Ok(Bytes::from(chunk))));
-            }
-            // A chunk queued by the last await is taken first; only when there is none
-            // is the next one asked for.
-            let (seq, mut future): (i64, Next) = match this.pending.take() {
-                Some(pending) => pending,
-                None => match this.step() {
-                    Step::Ready(true) => continue,
-                    Step::Ready(false) => return Poll::Ready(None),
-                    Step::Failed(e) => return Poll::Ready(Some(Err(e))),
-                    Step::Resolving((seq, item, pictures)) => {
-                        let files = this.files.clone();
-                        let face = this.face;
-                        let future =
-                            Box::pin(async move { resolved(files, face, item, pictures).await });
-                        (seq, future)
-                    }
-                },
-            };
-            match future.as_mut().poll(cx) {
-                Poll::Ready(text) => {
-                    if let Err(e) = this.push(text, seq) {
-                        return Poll::Ready(Some(Err(e)));
-                    }
-                    continue;
-                }
-                Poll::Pending => {
-                    this.pending = Some((seq, future));
-                    return Poll::Pending;
+                Step::Ready(false) => break,
+                Step::Failed(e) => return Err(e),
+                Step::Resolving((seq, item, pictures)) => {
+                    let text = resolved(self.files.clone(), self.face, item, pictures).await;
+                    self.push(text, seq).map_err(IoError::other)?;
+                    self.drain(&mut body);
                 }
             }
         }
+        body.extend_from_slice(&tail);
+        self.counter.fetch_add(body.len(), Ordering::Relaxed);
+        Ok(Body { bytes: body })
     }
 
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        // Unknown: the transcript is read as it is sent, and its length is not a
-        // promise the network can hold to anyway.
-        (0, None)
+    /// Moves everything queued onto the body.
+    fn drain(&mut self, body: &mut Vec<u8>) {
+        for chunk in self.ready.drain(..) {
+            body.extend_from_slice(&chunk);
+        }
+    }
+}
+
+/// A whole request body, held once and sent once.
+pub struct Body {
+    bytes: Vec<u8>,
+}
+
+impl Body {
+    /// How many bytes go on the wire.
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn into_vec(self) -> Vec<u8> {
+        self.bytes
     }
 }
 
