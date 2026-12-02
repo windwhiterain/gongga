@@ -36,6 +36,9 @@ anstyle-parse = "1"
 jsonc-parser = "0.34"
 # The toast's script travels as `-EncodedCommand` wants it: UTF-16LE, base64.
 base64 = "0.23"
+# The client's state is a copy of the server's, in the same tables: sqlite here is
+# the store the deltas are applied to, not a cache of rendered rows.
+rusqlite = { version = "0.40", features = ["bundled"] }
 
 [dev-dependencies]
 # The tests dial a server in-process, as `crates/server`'s own do.

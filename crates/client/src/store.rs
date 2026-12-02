@@ -1,0 +1,131 @@
+//! The client's own database: the server's tables, filled by the server's deltas.
+//!
+//! See `docs/notes/client-store.md`.
+//!
+//! # Invariant
+//!
+//! This is not a cache of rendered rows. It is the server's state, in the server's
+//! own schema -- the same `schema_tables.sql` the server executes -- so a row here
+//! is the same row there, under the same primary key. Applying a delta twice is
+//! therefore applying it once: `INSERT OR REPLACE` on that key is the whole of the
+//! write path, and a replay cannot make the file longer.
+//!
+//! # Invariant
+//!
+//! The only writer is [`Store::upsert_row`], reached from the sink that the
+//! server's events arrive at. Nothing this process invents -- a command echo, a
+//! notice, a rendered block -- is a row.
+
+use std::path::Path;
+
+use anyhow::{Context, anyhow};
+use rusqlite::Connection;
+
+/// Every table the server has, byte for byte: one schema, two databases.
+const TABLES: &str = include_str!("../../server/src/schema_tables.sql");
+/// The triggers that keep a stored row honest. A copy without them is a copy whose
+/// rows may disagree with themselves.
+const TRIGGERS: &str = include_str!("../../server/src/schema_triggers.sql");
+
+/// One client's copy of one server's state.
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    /// Opens (or creates) the copy at `path`, with the server's schema.
+    ///
+    /// # Invariant
+    ///
+    /// A database whose schema is not this build's is refused, never migrated: two
+    /// schemas that differ have no "same row" to share, and a copy that quietly
+    /// reshaped itself would answer a greeting with a lie.
+    pub fn open(path: &Path) -> anyhow::Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+        // A copy is written by one process and read by one process; a second writer
+        // would be a second owner of the same rows.
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .context("setting the journal mode")?;
+        conn.pragma_update(None, "foreign_keys", true)
+            .context("setting foreign keys")?;
+        conn.execute_batch(&format!("{TABLES}\n{TRIGGERS}"))
+            .context("creating the tables the server has")?;
+        Ok(Self { conn })
+    }
+
+    /// Writes down one row of a session's transcript, as the server stated it.
+    ///
+    /// # Invariant
+    ///
+    /// `(session_id, seq)` is the identity the server gave the row, so this is an
+    /// upsert and never an append: the same delta applied twice leaves one row.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_row(
+        &self,
+        session: i64,
+        seq: i64,
+        kind: &str,
+        content: Option<&str>,
+        display: &str,
+        call_id: Option<&str>,
+        turn: Option<i64>,
+        step: Option<i64>,
+        created_at: i64,
+    ) -> rusqlite::Result<()> {
+        let statement = self.conn.prepare_cached(
+            "INSERT OR REPLACE INTO messages
+                 (session_id, seq, kind, content, display, call_id, turn, step, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )?;
+        statement.execute(rusqlite::params![
+            session, seq, kind, content, display, call_id, turn, step, created_at
+        ])?;
+        Ok(())
+    }
+
+    /// The rows of one session above `before`, newest first, at most `count`.
+    ///
+    /// # Invariant
+    ///
+    /// Read back by number, from the same table the server writes: a page is the
+    /// rows this copy holds, and a row it does not hold is a number that is not
+    /// there -- never a guess about what stood between two.
+    pub fn rows_before(
+        &self,
+        session: i64,
+        before: i64,
+        count: usize,
+    ) -> rusqlite::Result<Vec<(i64, String)>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT seq, display FROM messages
+              WHERE session_id = ?1 AND seq < ?2
+              ORDER BY seq DESC LIMIT ?3",
+        )?;
+        let rows = statement
+            .query_map(rusqlite::params![session, before, count as i64], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+        rows.collect()
+    }
+
+    /// The newest row number this copy holds for `session`, or 0 for none.
+    ///
+    /// # Invariant
+    ///
+    /// The copy's own position, read from the rows themselves: a stamp kept beside
+    /// them could disagree with what is stored, and this is the number a greeting is
+    /// compared against.
+    pub fn newest(&self, session: i64) -> anyhow::Result<i64> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1")?;
+        let newest: i64 = statement
+            .query_row(rusqlite::params![session], |row| row.get(0))
+            .map_err(|e| anyhow!("reading a transcript's end: {e}"))?;
+        Ok(newest)
+    }
+}
