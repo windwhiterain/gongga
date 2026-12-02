@@ -2111,7 +2111,8 @@ impl Log {
             labelled: false,
         }];
         rows.extend(draw_blocks(&self.entries, &shown_blocks));
-        pad_rows(&mut rows, tail_height.saturating_sub(rows.len()));
+        let missing = tail_height.saturating_sub(rows.len());
+        pad_rows(&mut rows, missing);
         Viewport {
             rows,
             max_scroll: travel,

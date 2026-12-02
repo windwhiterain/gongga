@@ -190,29 +190,21 @@ pub struct RequestSource {
 
 impl RequestSource {
     /// Opens the window as a body; `uploader` is the only handle it may use.
-    fn open(
+    #[allow(clippy::too_many_arguments)]
+    async fn open(
         &self,
         face: Face,
         head: &[u8],
         uploader: std::sync::Arc<Uploader>,
         memory_mask: bool,
-    ) -> anyhow::Result<(
-        crate::body::RequestBody,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    )> {
+    ) -> anyhow::Result<crate::body::Body> {
         let rows =
             crate::transcript::Transcript::open(&self.db_path, self.session_id, self.upto_seq)?;
         let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let files = crate::image::files::Files::new(self.store.clone(), uploader);
-        let body = crate::body::RequestBody::new(
-            face,
-            head.to_vec(),
-            rows,
-            files,
-            counter.clone(),
-            memory_mask,
-        );
-        Ok((body, counter))
+        let body =
+            crate::body::RequestBody::new(face, head.to_vec(), rows, files, counter, memory_mask);
+        body.assemble().await.map_err(anyhow::Error::from)
     }
 }
 
@@ -485,13 +477,18 @@ impl LlmClient {
                 // Opened again for every attempt: a body is read once, and a retry
                 // has to send what the attempt before it sent.
                 let open_started = Instant::now();
-                let opened = source.open(face, &head, uploader.clone(), memory_mask);
+                let opened = source
+                    .open(face, &head, uploader.clone(), memory_mask)
+                    .await;
                 let transcript_open_ms = open_started.elapsed().as_millis() as u64;
                 let mut probe =
                     crate::probe::AttemptProbe::new(build_head_ms, transcript_open_ms, head_bytes);
                 probe.effort(effort_sent.as_deref());
-                let (body, bytes) = match opened {
-                    Ok(pair) => pair,
+                // Assembled whole: one buffer, one write, and a stated length, so the
+                // request does not travel as `Transfer-Encoding: chunked`. See
+                // `docs/notes/server-body.md`.
+                let body = match opened {
+                    Ok(body) => body,
                     Err(e) => {
                         probe.outcome("transcript_open_failed");
                         let _ = tx.send(LlmEvent::Attempt { probe }).await;
@@ -504,6 +501,7 @@ impl LlmClient {
                         return;
                     }
                 };
+                let bytes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(body.len()));
                 // The same counter the body writes into, kept here to measure against.
                 let sent = bytes.clone();
                 // Twice this session's longest wait; the retry ladder doubles it again.
@@ -1569,7 +1567,7 @@ async fn stream_once(
     http: &reqwest::Client,
     url: &str,
     api_key: &str,
-    body: crate::body::RequestBody,
+    body: crate::body::Body,
     bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     headers_timeout: Duration,
     idle_timeout: Duration,
@@ -1620,7 +1618,7 @@ async fn read_stream(
     http: &reqwest::Client,
     url: &str,
     api_key: &str,
-    body: crate::body::RequestBody,
+    body: crate::body::Body,
     bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     headers_timeout: Duration,
     idle_timeout: Duration,
@@ -1682,7 +1680,7 @@ async fn read_stream_inner(
     http: &reqwest::Client,
     url: &str,
     api_key: &str,
-    body: crate::body::RequestBody,
+    body: crate::body::Body,
     bytes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     headers_timeout: Duration,
     idle_timeout: Duration,
@@ -1705,7 +1703,7 @@ async fn read_stream_inner(
     for (name, value) in session_headers {
         request = request.header(name, value);
     }
-    let request = request.body(reqwest::Body::wrap_stream(body));
+    let request = request.body(body.into_vec());
 
     let response = match tokio::select! {
         // Nothing else listens to the token: a stop

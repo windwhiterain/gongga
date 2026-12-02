@@ -26,6 +26,8 @@ pub struct Transcript {
     projection: Option<(i64, i64)>,
     /// A row read ahead of the output held in front of it.
     pending: VecDeque<Row>,
+    /// The rows of the window, read once by [`Transcript::load`].
+    prefetched: VecDeque<Row>,
     /// The step being collected: its outputs, in the order they arrived.
     held: VecDeque<Row>,
     /// Outputs whose step is over, ready to go out before anything read after them.
@@ -75,6 +77,7 @@ impl Transcript {
             after_seq: 0,
             projection,
             pending: VecDeque::new(),
+            prefetched: VecDeque::new(),
             held: VecDeque::new(),
             released: VecDeque::new(),
             held_step: None,
@@ -179,82 +182,85 @@ impl Transcript {
 }
 
 impl Transcript {
-    /// The next row this walk may send, exactly as it was stored.
-    fn read_one(&mut self) -> anyhow::Result<Option<Row>> {
-        // Indexed artifacts, prefix, and latest round plus later rows; raw rows stay unchanged.
+    /// Reads the whole window in one query and says how many bytes its rows hold.
+    ///
+    /// # Invariant
+    ///
+    /// One query, never one per row. The walk used to ask for the next row on every
+    /// step, which is 2254 asks on a 674k-token session and every one of them crossed the
+    /// connection; measured here, the asks alone cost more than the send they feed.
+    ///
+    /// The rows are held after this, which is what the body costs anyway: the body
+    /// carries those same bytes, so a second copy of them is not a second body.
+    ///
+    /// `LENGTH(CAST(content AS BLOB))` is a byte count, not a character count: on TEXT
+    /// SQLite must decode the whole string to count its characters.
+    pub fn load(&mut self) -> anyhow::Result<(usize, usize)> {
         static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             format!(
                 "SELECT seq, content, kind, display, turn, step FROM messages
-              WHERE session_id = ?1 AND seq > ?2 AND seq <= ?3 AND {}
+              WHERE session_id = ?1 AND seq > ?2 AND seq <= ?3
+                AND {}
                 AND (?4 = 0 OR seq <= ?5 OR seq >= ?6
                      OR EXISTS (SELECT 1 FROM live_compact_artifacts a
                                 WHERE a.session_id = messages.session_id
                                   AND a.message_seq = messages.seq))
-              ORDER BY seq LIMIT 1",
+              ORDER BY seq",
                 crate::store::SENDABLE_ROW
             )
         });
-        let found = self.conn.query_row(
-            SQL.as_str(),
-            params![
+        let mut queued: VecDeque<Row> = VecDeque::new();
+        let mut bytes = 0usize;
+        {
+            let mut statement = self.conn.prepare(SQL.as_str())?;
+            let mut found = statement.query(params![
                 self.session_id,
                 self.after_seq,
                 self.upto_seq,
                 self.projection.is_some(),
                 self.projection.map(|p| p.0).unwrap_or(0),
                 self.projection.map(|p| p.1).unwrap_or(0),
-            ],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<i64>>(4)?,
-                    r.get::<_, Option<i64>>(5)?,
-                ))
-            },
-        );
-        let (seq, item, kind, display, turn, step) = match found {
-            Ok(row) => row,
-            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        self.after_seq = seq;
-        // The pictures ride in `display`, what the row recorded: a copy is read
-        // when a request is built.
-        let pictures = match Kind::parse(&kind) {
-            Some(Kind::Text | Kind::Inject | Kind::ToolResult) => {
-                let value = serde_json::from_str(&display).unwrap_or_default();
-                crate::store::images_of(&value)
+            ])?;
+            while let Some(row) = found.next()? {
+                let seq: i64 = row.get(0)?;
+                let item: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
+                let kind: String = row.get(2)?;
+                let display: String = row.get(3)?;
+                let turn: Option<i64> = row.get(4)?;
+                let step: Option<i64> = row.get(5)?;
+                bytes += item.len();
+                // The pictures ride in `display`, what the row recorded: a copy is read
+                // when a request is built.
+                let pictures = match Kind::parse(&kind) {
+                    Some(Kind::Text | Kind::Inject | Kind::ToolResult) => {
+                        let value = serde_json::from_str(&display).unwrap_or_default();
+                        crate::store::images_of(&value)
+                    }
+                    _ => Vec::new(),
+                };
+                queued.push_back(Row {
+                    seq,
+                    stored: crate::body::Stored {
+                        seq,
+                        item,
+                        pictures,
+                    },
+                    kind: Kind::parse(&kind),
+                    step: turn.zip(step),
+                });
             }
-            Some(
-                Kind::Reasoning
-                | Kind::Error
-                | Kind::Notice
-                | Kind::ThinkingMark
-                | Kind::System
-                | Kind::Tools
-                | Kind::Instructions
-                | Kind::AgentsMd
-                | Kind::PlanRow
-                | Kind::Info
-                | Kind::ToolCall
-                | Kind::BuiltinCall
-                | Kind::LiveCompactRequest,
-            ) => Vec::new(),
-            None => Vec::new(),
-        };
-        Ok(Some(Row {
-            seq,
-            stored: crate::body::Stored {
-                seq,
-                item,
-                pictures,
-            },
-            kind: Kind::parse(&kind),
-            step: turn.zip(step),
-        }))
+        }
+        let count = queued.len();
+        self.prefetched = queued;
+        Ok((bytes, count))
+    }
+
+    /// The next row this walk may send, exactly as it was stored.
+    ///
+    /// The window was read whole by [`Transcript::load`], so this asks nothing of the
+    /// database: the ordering below is the walk's, not a query's.
+    fn read_one(&mut self) -> anyhow::Result<Option<Row>> {
+        Ok(self.prefetched.pop_front())
     }
 
     /// Whether `step` still has a call to make after `seq`: what an output at `seq`

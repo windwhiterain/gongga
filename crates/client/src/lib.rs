@@ -3138,12 +3138,15 @@ fn title_note(session: &protocol::SessionInfo) -> String {
     let mut parts: Vec<String> = Vec::new();
     if usage.context_tokens > 0 {
         parts.push(format!("ctx {}", usage.context_tokens));
-        // SPEC says the share, so the client does the division, not the reader.
+        // SPEC says the share, so the client does the division, not the reader. The
+        // tape is the denominator: a mask lowers what is visible, never what was sent.
         if let Some(cached) = usage.cached_tokens {
-            parts.push(format!(
-                "cached {}%",
-                cached.saturating_mul(100) / usage.tape_tokens.unwrap_or(usage.context_tokens)
-            ));
+            let tape = usage.tape_tokens.unwrap_or(usage.context_tokens);
+            // A share of nothing is not 0% and not 100%: it is unmeasured, and the
+            // reader is shown no figure rather than a made-up one.
+            if tape > 0 {
+                parts.push(format!("cached {}%", cached.saturating_mul(100) / tape));
+            }
         }
     }
     if let Some(tps) = usage.tps {
