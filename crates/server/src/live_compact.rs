@@ -108,64 +108,32 @@ pub fn bounds(conn: &Connection, session_id: i64) -> rusqlite::Result<Bounds> {
     })
 }
 
-/// Adds live compact to an existing home without inferring a baseline from old messages.
-pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    for (column, ddl) in [
-        (
-            "live_compact_origin_seq",
-            "ALTER TABLE sessions ADD COLUMN live_compact_origin_seq INTEGER",
-        ),
-        (
-            "live_compact_baseline_tokens",
-            "ALTER TABLE sessions ADD COLUMN live_compact_baseline_tokens INTEGER",
-        ),
-        (
-            "live_compact_interval_effective",
-            "ALTER TABLE sessions ADD COLUMN live_compact_interval_effective INTEGER",
-        ),
-    ] {
-        if conn
-            .prepare(&format!("SELECT {column} FROM sessions LIMIT 1"))
-            .is_err()
-        {
-            conn.execute(ddl, [])?;
-        }
-    }
-    // The flags the backoff replaced: a column nothing reads is a lie about the schema.
-    for column in ["live_compact_requested", "live_compact_started"] {
-        if conn
-            .prepare(&format!("SELECT {column} FROM sessions LIMIT 1"))
-            .is_ok()
-        {
-            conn.execute(&format!("ALTER TABLE sessions DROP COLUMN {column}"), [])?;
-        }
-    }
-    conn.execute(
-        "DELETE FROM pending_tasks
-          WHERE kind = 'inject'
-            AND json_extract(payload, '$.live_compact') IS NOT NULL",
-        [],
-    )?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS live_compact_checkpoints (
-            id                INTEGER PRIMARY KEY,
-            session_id        INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            segment_after_seq INTEGER NOT NULL,
-            request_seq       INTEGER NOT NULL,
-            round_start_seq   INTEGER NOT NULL,
-            cutoff_seq        INTEGER NOT NULL,
-            result_seq        INTEGER NOT NULL,
-            created_at        INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS live_compact_checkpoints_by_session
-            ON live_compact_checkpoints(session_id, id);
-        CREATE TABLE IF NOT EXISTS live_compact_artifacts (
-            session_id   INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            message_seq  INTEGER NOT NULL,
-            checkpoint_id INTEGER NOT NULL REFERENCES live_compact_checkpoints(id) ON DELETE CASCADE,
-            PRIMARY KEY (session_id, message_seq)
-        );",
-    )
+/// The live-compaction tables a new database carries.
+pub(crate) const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS live_compact_checkpoints (
+    id                INTEGER PRIMARY KEY,
+    session_id        INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    segment_after_seq INTEGER NOT NULL,
+    request_seq       INTEGER NOT NULL,
+    round_start_seq   INTEGER NOT NULL,
+    cutoff_seq        INTEGER NOT NULL,
+    result_seq        INTEGER NOT NULL,
+    created_at        INTEGER NOT NULL,
+    kind              TEXT NOT NULL DEFAULT 'cut'
+);
+CREATE INDEX IF NOT EXISTS live_compact_checkpoints_by_session
+    ON live_compact_checkpoints(session_id, id);
+CREATE TABLE IF NOT EXISTS live_compact_artifacts (
+    session_id   INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    message_seq  INTEGER NOT NULL,
+    checkpoint_id INTEGER NOT NULL REFERENCES live_compact_checkpoints(id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, message_seq)
+);
+"#;
+
+/// Creates the live-compaction schema in a new database.
+pub(crate) fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(SCHEMA)
 }
 
 /// Finds a complete ordinary round; malformed or interrupted rounds suppress compaction.

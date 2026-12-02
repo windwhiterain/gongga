@@ -190,6 +190,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     live_compact INTEGER,
     live_compact_interval_tokens INTEGER,
     live_compact_mode TEXT,
+    live_compact_origin_seq INTEGER,
+    live_compact_baseline_tokens INTEGER,
+    live_compact_interval_effective INTEGER,
     -- Whether this session's head carries the one-shot meta plan. NULL follows the
     -- home's `[agent] prefix_cache_plan`; read once, when the head is stamped.
     prefix_cache_plan INTEGER,
@@ -240,6 +243,23 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_by_status ON sessions(status);
 
+-- One model step and whether its transcript is complete. `start_seq` and `end_seq`
+-- delimit the rows it owns; a crash leaves the newest row incomplete.
+CREATE TABLE IF NOT EXISTS steps (
+    id         INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    turn       INTEGER NOT NULL,
+    step       INTEGER NOT NULL,
+    start_seq  INTEGER NOT NULL,
+    end_seq    INTEGER,
+    completed  INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    UNIQUE (session_id, turn, step, start_seq)
+);
+CREATE INDEX IF NOT EXISTS steps_by_session ON steps(session_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS steps_one_incomplete
+    ON steps(session_id) WHERE completed = 0;
+
 -- SPEC's Goal: the standing instruction a session keeps answering. One row per
 -- session, so the table's primary key is the session and a second `set_goal` is an
 -- update of the same goal rather than a second one. No foreign key: `del_session`
@@ -283,6 +303,10 @@ CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, seq);
 -- call in every session: without this the question is a scan of the session per
 -- call, which is minutes of a large home's start. See `docs/notes/server-store.md`.
 CREATE INDEX IF NOT EXISTS messages_by_call ON messages(session_id, call_id, kind);
+CREATE INDEX IF NOT EXISTS messages_by_step ON messages(session_id, turn, step);
+CREATE INDEX IF NOT EXISTS messages_by_latest_step
+    ON messages(session_id, seq, turn, step)
+   WHERE turn IS NOT NULL AND step IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS tool_calls (
     id          INTEGER PRIMARY KEY,
@@ -364,6 +388,7 @@ CREATE INDEX IF NOT EXISTS pending_by_session ON pending_tasks(session);
 CREATE TABLE IF NOT EXISTS detached_jobs (
     id         INTEGER PRIMARY KEY,
     session    TEXT NOT NULL,
+    name       TEXT NOT NULL DEFAULT '',
     shell      TEXT NOT NULL,
     job        INTEGER NOT NULL,
     pid        INTEGER NOT NULL,
@@ -474,6 +499,7 @@ const CHANNELS: &str = r#"CREATE TABLE IF NOT EXISTS channels (
     -- only unique until it is recycled, and adoption arms a job that kills on
     -- close, so a recycled pid would make this server's death somebody else's.
     relay_started_at INTEGER,
+    start_error TEXT,
     UNIQUE (session, path)
 );"#;
 
@@ -502,19 +528,36 @@ CREATE TABLE IF NOT EXISTS uploads (
 CREATE INDEX IF NOT EXISTS uploads_by_id ON uploads(file_id);
 "#;
 
-/// The Rust store schema revision, independent of the home's Python migrator version.
-///
-/// # Invariant
-///
-/// A change to the schema or to a historical row repair bumps this number. An open at
-/// the same revision runs neither the schema batch nor the migration pass; the repair
-/// of calls and drafts left by a killed harness runs separately before every serve.
-const STORE_SCHEMA_VERSION: u32 = 2;
+/// The guards a new database carries from its first open.
+const TRIGGERS: &str = r#"
+CREATE TRIGGER IF NOT EXISTS session_context_reset
+AFTER UPDATE OF context_tokens ON sessions
+WHEN NEW.context_tokens = 0 AND OLD.context_tokens <> 0
+BEGIN
+    UPDATE sessions
+       SET context_generation = context_generation + 1
+     WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS context_no_update
+BEFORE UPDATE ON messages
+BEGIN
+    SELECT RAISE(ABORT, 'context is append only: no API may change a written row');
+END;
+
+CREATE TRIGGER IF NOT EXISTS context_cut_tail_only
+BEFORE DELETE ON messages
+WHEN OLD.seq < (SELECT MAX(seq) FROM messages WHERE session_id = OLD.session_id)
+     AND EXISTS(SELECT 1 FROM sessions WHERE id = OLD.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'context may only be cut at its tail');
+END;
+"#;
 
 /// The whole schema, with `channels` between the tables it has always stood between.
 fn schema() -> &'static str {
     static WHOLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    WHOLE.get_or_init(|| format!("{BEFORE_CHANNELS}\n{CHANNELS}\n{AFTER_CHANNELS}"))
+    WHOLE.get_or_init(|| format!("{BEFORE_CHANNELS}\n{CHANNELS}\n{AFTER_CHANNELS}\n{TRIGGERS}"))
 }
 
 /// What a character costs when nothing has been measured; see `docs/notes/server-store.md`.
@@ -545,521 +588,6 @@ where
     Ok(Option::<Vec<String>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-/// Whether `table` already has `column`, and adds it when it does not.
-fn add_column_if_missing(
-    conn: &Connection,
-    table: &str,
-    column: &str,
-    ddl: &str,
-) -> rusqlite::Result<()> {
-    if !has_column(conn, table, column) {
-        conn.execute(ddl, [])?;
-    }
-    Ok(())
-}
-
-/// Removes a column a setting left behind, and says nothing if it cannot.
-///
-/// # Invariant
-///
-/// A setting that is gone takes its column with it; a build that cannot drop one
-/// leaves an unused column behind rather than refusing to start.
-fn drop_column_if_present(conn: &Connection, table: &str, column: &str) {
-    if has_column(conn, table, column) {
-        let _ = conn.execute(&format!("ALTER TABLE {table} DROP COLUMN {column}"), []);
-    }
-}
-
-/// Gives a row written before `ended_at` existed the turn end it already had.
-///
-/// # Invariant
-///
-/// Only a session that has rows and no stamp: the last row of a transcript is
-/// written by the last turn, so its time is when that turn ended, while a
-/// session with no rows never ended one and keeps `NULL`. Safe at every start,
-/// which is what makes a home an older build wrote right again.
-/// See `docs/notes/server-store.md`.
-fn backfill_ended_at(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE sessions
-            SET ended_at = (SELECT MAX(m.created_at) FROM messages m
-                             WHERE m.session_id = sessions.id)
-          WHERE ended_at IS NULL
-            AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id)",
-        [],
-    )?;
-    Ok(())
-}
-
-/// Whether `table` already answers a select on `column`.
-fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
-    conn.prepare(&format!("SELECT {column} FROM {table} LIMIT 1"))
-        .is_ok()
-}
-
-/// Whether `column` is part of `table`'s primary key.
-///
-/// # Invariant
-///
-/// A draft's key is what makes two items two items, and a `CREATE TABLE IF NOT EXISTS`
-/// cannot widen one: the table is rebuilt when this says the key is the old shape.
-fn is_key_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(1)?;
-        if name == column {
-            return Ok(row.get::<_, i64>(5)? > 0);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether `channels.session` is still `NOT NULL`: only that constraint changes.
-fn channel_session_refuses_null(conn: &Connection) -> rusqlite::Result<bool> {
-    let mut stmt = conn.prepare("PRAGMA table_info(channels)")?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(1)?;
-        if name == "session" {
-            return Ok(row.get::<_, i64>(3)? != 0);
-        }
-    }
-    Ok(false)
-}
-
-/// The columns a table has, in the order it grew them.
-fn columns_of(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let rows = stmt.query_map([], |row| row.get(1))?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-}
-
-/// Gives `channels.session` its `NULL`: a channel the harness itself holds.
-///
-/// # Invariant
-///
-/// The whole act is one transaction: the old table keeps every value, in the order it
-/// grew its columns, including one an intermediate build added.
-fn widen_channel_session(conn: &Connection) -> anyhow::Result<()> {
-    if !channel_session_refuses_null(conn)? {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    let held = CHANNELS.replace("IF NOT EXISTS channels", "IF NOT EXISTS channels_held");
-    tx.execute_batch(&held)?;
-    let wanted: std::collections::HashSet<String> =
-        columns_of(&tx, "channels_held")?.into_iter().collect();
-    let common: Vec<String> = columns_of(&tx, "channels")?
-        .into_iter()
-        .filter(|column| wanted.contains(column))
-        .collect();
-    let names = common.join(", ");
-    tx.execute(
-        &format!("INSERT INTO channels_held ({names}) SELECT {names} FROM channels"),
-        [],
-    )?;
-    tx.execute_batch("DROP TABLE channels; ALTER TABLE channels_held RENAME TO channels;")?;
-    tx.commit()?;
-    Ok(())
-}
-
-/// Brings an older store schema forward.
-///
-/// # Invariant
-///
-/// Called only when `PRAGMA user_version` is behind [`STORE_SCHEMA_VERSION`]. Every
-/// step is idempotent because a process killed before the version is written retries
-/// the whole pass on its next start.
-fn migrate(conn: &Connection) -> anyhow::Result<()> {
-    // A draft reserves the row its item becomes; every append below counts them.
-    add_column_if_missing(
-        conn,
-        "drafts",
-        "seq",
-        "ALTER TABLE drafts ADD COLUMN seq INTEGER NOT NULL DEFAULT 0",
-    )?;
-    // A draft is one item, not one id: a provider reuses an id across turns.
-    add_column_if_missing(
-        conn,
-        "drafts",
-        "step",
-        "ALTER TABLE drafts ADD COLUMN step INTEGER NOT NULL DEFAULT 0",
-    )?;
-    if !is_key_column(conn, "drafts", "turn")? {
-        conn.execute_batch(
-            "CREATE TABLE drafts_by_item (
-                 session_id INTEGER NOT NULL,
-                 item_id    TEXT NOT NULL,
-                 turn       INTEGER NOT NULL,
-                 step       INTEGER NOT NULL DEFAULT 0,
-                 seq        INTEGER NOT NULL DEFAULT 0,
-                 part       TEXT NOT NULL,
-                 text       TEXT NOT NULL,
-                 summary    TEXT NOT NULL DEFAULT '',
-                 updated_at INTEGER NOT NULL,
-                 PRIMARY KEY (session_id, item_id, turn, step)
-             );
-             INSERT INTO drafts_by_item
-                 (session_id, item_id, turn, step, seq, part, text, summary, updated_at)
-                 SELECT session_id, item_id, turn, step, seq, part, text, summary, updated_at
-                   FROM drafts;
-             DROP TABLE drafts;
-             ALTER TABLE drafts_by_item RENAME TO drafts;",
-        )?;
-    }
-    // Renamed twice as the words settled: `llm` -> the model, `model` -> `model_name`.
-    if has_column(conn, "sessions", "llm") && !has_column(conn, "sessions", "provider") {
-        conn.execute("ALTER TABLE sessions RENAME COLUMN llm TO provider", [])?;
-    }
-    // A layout belongs to the bytes, not a session: its owner is a directory now.
-    if has_column(conn, "prefix_layout", "session") && !has_column(conn, "prefix_layout", "owner") {
-        conn.execute(
-            "ALTER TABLE prefix_layout RENAME COLUMN session TO owner",
-            [],
-        )?;
-    }
-    // `cancel`'s flag, under the name of the verb that owns it.
-    if has_column(conn, "sessions", "interrupted") && !has_column(conn, "sessions", "canceled") {
-        conn.execute(
-            "ALTER TABLE sessions RENAME COLUMN interrupted TO canceled",
-            [],
-        )?;
-    }
-    if has_column(conn, "sessions", "model") && !has_column(conn, "sessions", "model_name") {
-        conn.execute("ALTER TABLE sessions RENAME COLUMN model TO model_name", [])?;
-    }
-    // No reader left: a monitor is an ordinary session, so nothing counts the
-    // models one was switched through.
-    if has_column(conn, "sessions", "monitor_attempts") {
-        conn.execute("ALTER TABLE sessions DROP COLUMN monitor_attempts", [])?;
-    }
-    if has_column(conn, "sessions", "provider") && !has_column(conn, "sessions", "model") {
-        conn.execute("ALTER TABLE sessions RENAME COLUMN provider TO model", [])?;
-    }
-    for (column, ddl) in [
-        ("model", "ALTER TABLE sessions ADD COLUMN model TEXT"),
-        (
-            "model_name",
-            "ALTER TABLE sessions ADD COLUMN model_name TEXT",
-        ),
-        (
-            "context_limit",
-            "ALTER TABLE sessions ADD COLUMN context_limit INTEGER",
-        ),
-        (
-            "context_tokens",
-            "ALTER TABLE sessions ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0",
-        ),
-        (
-            "tape_tokens",
-            "ALTER TABLE sessions ADD COLUMN tape_tokens INTEGER",
-        ),
-        (
-            "context_generation",
-            "ALTER TABLE sessions ADD COLUMN context_generation INTEGER NOT NULL DEFAULT 0",
-        ),
-        (
-            "thinking_effort",
-            "ALTER TABLE sessions ADD COLUMN thinking_effort TEXT",
-        ),
-        (
-            "cached_tokens",
-            "ALTER TABLE sessions ADD COLUMN cached_tokens INTEGER",
-        ),
-        ("tps", "ALTER TABLE sessions ADD COLUMN tps REAL"),
-        ("remote", "ALTER TABLE sessions ADD COLUMN remote TEXT"),
-        ("worktree", "ALTER TABLE sessions ADD COLUMN worktree TEXT"),
-        (
-            "worktree_merged",
-            "ALTER TABLE sessions ADD COLUMN worktree_merged INTEGER",
-        ),
-        (
-            "worktree_changed",
-            "ALTER TABLE sessions ADD COLUMN worktree_changed INTEGER",
-        ),
-        ("ttft_ms", "ALTER TABLE sessions ADD COLUMN ttft_ms INTEGER"),
-        (
-            "monitor_seq",
-            "ALTER TABLE sessions ADD COLUMN monitor_seq INTEGER NOT NULL DEFAULT 0",
-        ),
-        (
-            "cache_tier",
-            "ALTER TABLE sessions ADD COLUMN cache_tier TEXT",
-        ),
-        (
-            "cache_keepalive",
-            "ALTER TABLE sessions ADD COLUMN cache_keepalive INTEGER NOT NULL DEFAULT 0",
-        ),
-        ("mode", "ALTER TABLE sessions ADD COLUMN mode TEXT"),
-        (
-            "live_compact",
-            "ALTER TABLE sessions ADD COLUMN live_compact INTEGER",
-        ),
-        (
-            "live_compact_interval_tokens",
-            "ALTER TABLE sessions ADD COLUMN live_compact_interval_tokens INTEGER",
-        ),
-        (
-            "live_compact_mode",
-            "ALTER TABLE sessions ADD COLUMN live_compact_mode TEXT",
-        ),
-        (
-            "prefix_cache_plan",
-            "ALTER TABLE sessions ADD COLUMN prefix_cache_plan INTEGER",
-        ),
-        (
-            "dream_of",
-            "ALTER TABLE sessions ADD COLUMN dream_of INTEGER",
-        ),
-        (
-            "dreamed_checkpoint_id",
-            "ALTER TABLE sessions ADD COLUMN dreamed_checkpoint_id INTEGER",
-        ),
-        (
-            "keepalive_handoff_at",
-            "ALTER TABLE sessions ADD COLUMN keepalive_handoff_at INTEGER",
-        ),
-        (
-            "mentor_of",
-            "ALTER TABLE sessions ADD COLUMN mentor_of INTEGER",
-        ),
-        (
-            "answer_headers_ms",
-            "ALTER TABLE sessions ADD COLUMN answer_headers_ms INTEGER",
-        ),
-    ] {
-        add_column_if_missing(conn, "sessions", column, ddl)?;
-    }
-    // The count this home used to keep is gone: the provider's window is the limit.
-    drop_column_if_present(conn, "sessions", "memory_max_unmasked_blocks");
-    // Rebuild before the column steps below, so a column the base statement omits is
-    // added again afterwards.
-    widen_channel_session(conn)?;
-    // A channel says when a caller waits on it, and for what.
-    add_column_if_missing(
-        conn,
-        "channels",
-        "wait_marker",
-        "ALTER TABLE channels ADD COLUMN wait_marker TEXT",
-    )?;
-    // A channel says when a caller waits on it, and for what.
-    add_column_if_missing(
-        conn,
-        "channels",
-        "wait_marker",
-        "ALTER TABLE channels ADD COLUMN wait_marker TEXT",
-    )?;
-    // A channel a `cancel` was asked to keep alive: a state on the row, so the next stop
-    // can tell it apart.
-    add_column_if_missing(
-        conn,
-        "channels",
-        "detached",
-        "ALTER TABLE channels ADD COLUMN detached INTEGER NOT NULL DEFAULT 0",
-    )?;
-    // The relay's own pid and start: `pid` alone cannot find a relay to adopt.
-    add_column_if_missing(
-        conn,
-        "channels",
-        "relay_pid",
-        "ALTER TABLE channels ADD COLUMN relay_pid INTEGER",
-    )?;
-    add_column_if_missing(
-        conn,
-        "channels",
-        "relay_started_at",
-        "ALTER TABLE channels ADD COLUMN relay_started_at INTEGER",
-    )?;
-    add_column_if_missing(
-        conn,
-        "sessions",
-        "ended_at",
-        "ALTER TABLE sessions ADD COLUMN ended_at INTEGER",
-    )?;
-    add_column_if_missing(
-        conn,
-        "sessions",
-        "canceled",
-        "ALTER TABLE sessions ADD COLUMN canceled INTEGER NOT NULL DEFAULT 0",
-    )?;
-    add_column_if_missing(
-        conn,
-        "sessions",
-        "waiting_until",
-        "ALTER TABLE sessions ADD COLUMN waiting_until INTEGER",
-    )?;
-    backfill_ended_at(conn)?;
-    settle_handover(conn)?;
-    // An old row needs a name before it can be listed or deleted.
-    add_column_if_missing(
-        conn,
-        "detached_jobs",
-        "name",
-        "ALTER TABLE detached_jobs ADD COLUMN name TEXT NOT NULL DEFAULT ''",
-    )?;
-    add_column_if_missing(
-        conn,
-        "detached_jobs",
-        "noticed",
-        "ALTER TABLE detached_jobs ADD COLUMN noticed INTEGER NOT NULL DEFAULT 0",
-    )?;
-    // A draft keeps the two texts apart, so a cut stream can still be sent back.
-    add_column_if_missing(
-        conn,
-        "drafts",
-        "summary",
-        "ALTER TABLE drafts ADD COLUMN summary TEXT NOT NULL DEFAULT ''",
-    )?;
-    conn.execute(
-        "UPDATE detached_jobs SET name = shell || '-' || job WHERE name = ''",
-        [],
-    )?;
-    // The table `detached` calls were copied into is gone: drop the source too.
-    if has_column(conn, "detached_calls", "call_id") {
-        conn.execute_batch("DROP TABLE detached_calls;")?;
-    }
-    add_column_if_missing(
-        conn,
-        "messages",
-        "call_id",
-        "ALTER TABLE messages ADD COLUMN call_id TEXT",
-    )?;
-    // A row's step was only in its payload; as columns it is a range read.
-    if !has_column(conn, "messages", "step") {
-        let answered = seal_calls(conn)?;
-        if answered > 0 {
-            tracing::info!(answered, "answered the calls a transcript ended inside");
-        }
-        conn.execute("ALTER TABLE messages ADD COLUMN turn INTEGER", [])?;
-        conn.execute("ALTER TABLE messages ADD COLUMN step INTEGER", [])?;
-        backfill_steps(conn)?;
-    }
-    conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS messages_by_step ON messages(session_id, turn, step)",
-    )?;
-    // Repair probes each session's newest step by seq. This partial
-    // covering index keeps that probe off message payloads.
-    conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS messages_by_latest_step\n           ON messages(session_id, seq, turn, step)\n          WHERE turn IS NOT NULL AND step IS NOT NULL",
-    )?;
-    add_column_if_missing(
-        conn,
-        "channels",
-        "wrote_at",
-        "ALTER TABLE channels ADD COLUMN wrote_at INTEGER",
-    )?;
-    add_column_if_missing(
-        conn,
-        "channels",
-        "until_sentinel",
-        "ALTER TABLE channels ADD COLUMN until_sentinel TEXT NOT NULL DEFAULT ''",
-    )?;
-    // A peer's start runs after its row exists, so a failed start has somewhere to say why.
-    add_column_if_missing(
-        conn,
-        "channels",
-        "start_error",
-        "ALTER TABLE channels ADD COLUMN start_error TEXT",
-    )?;
-    // An older build's ended rows held names for nothing: swept, then their columns go.
-    if has_column(conn, "channels", "ended_at") {
-        let corpses = conn.execute("DELETE FROM channels WHERE ended_at IS NOT NULL", [])?;
-        if corpses > 0 {
-            tracing::info!(
-                corpses,
-                "released the names of channels whose program had ended"
-            );
-        }
-        conn.execute("ALTER TABLE channels DROP COLUMN ended_at", [])?;
-    }
-    if has_column(conn, "channels", "exit") {
-        conn.execute("ALTER TABLE channels DROP COLUMN exit", [])?;
-    }
-    add_column_if_missing(
-        conn,
-        "subscriptions",
-        "name",
-        "ALTER TABLE subscriptions ADD COLUMN name TEXT NOT NULL DEFAULT ''",
-    )?;
-    for (column, ddl) in [
-        ("bash", "ALTER TABLE subscriptions ADD COLUMN bash TEXT"),
-        ("cmd", "ALTER TABLE subscriptions ADD COLUMN cmd TEXT"),
-        ("python", "ALTER TABLE subscriptions ADD COLUMN python TEXT"),
-        ("code", "ALTER TABLE subscriptions ADD COLUMN code TEXT"),
-        ("action", "ALTER TABLE subscriptions ADD COLUMN action TEXT"),
-    ] {
-        add_column_if_missing(conn, "subscriptions", column, ddl)?;
-    }
-    backfill_wire_items(conn)?;
-    repair_reasoning_items(conn)?;
-    crate::live_compact::migrate(conn)?;
-    crate::memory::migrate(conn)?;
-    conn.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS session_context_reset
-         AFTER UPDATE OF context_tokens ON sessions
-         WHEN NEW.context_tokens = 0 AND OLD.context_tokens <> 0
-         BEGIN
-             UPDATE sessions
-             SET context_generation = context_generation + 1
-             WHERE id = NEW.id;
-         END;
-
-         CREATE TRIGGER IF NOT EXISTS context_no_update
-         BEFORE UPDATE ON messages
-         BEGIN
-             SELECT RAISE(ABORT, 'context is append only: no API may change a written row');
-         END;
-
-         CREATE TRIGGER IF NOT EXISTS context_cut_tail_only
-         BEFORE DELETE ON messages
-         WHEN OLD.seq < (SELECT MAX(seq) FROM messages WHERE session_id = OLD.session_id)
-              AND EXISTS(SELECT 1 FROM sessions WHERE id = OLD.session_id)
-         BEGIN
-             SELECT RAISE(ABORT, 'context may only be cut at its tail');
-         END;",
-    )?;
-    Ok(())
-}
-
-/// Turns a home's handover notes into the messages they are now, and drops the column.
-///
-/// # Invariant
-///
-/// Appended, never placed ahead of rows already sent; and in one transaction, because a
-/// start that stopped between the insert and the drop would append the lesson twice.
-/// See `docs/notes/server-handover.md`.
-fn settle_handover(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    if !has_column(conn, "sessions", "handover") {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    let notes: Vec<(i64, String)> = {
-        let mut statement = tx.prepare(
-            "SELECT id, handover FROM sessions
-              WHERE handover IS NOT NULL AND TRIM(handover) <> ''",
-        )?;
-        let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.collect::<Result<_, _>>()?
-    };
-    for (session_id, note) in notes {
-        let value = json!({"role": "user", "text": note});
-        tx.execute(
-            "INSERT INTO messages (session_id, seq, kind, content, display, call_id, created_at)
-             VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = ?1),
-                     'inject', ?2, ?3, NULL, ?4)",
-            params![
-                session_id,
-                wire_item(Kind::Inject, &value).map(|item| item.to_string()),
-                value.to_string(),
-                now_millis()
-            ],
-        )?;
-    }
-    tx.execute("ALTER TABLE sessions DROP COLUMN handover", [])?;
-    tx.commit()
-}
-
 /// The row that answers a call nothing answered, in the step the call is in.
 fn interrupted_result(call_id: &str, call: &serde_json::Value) -> serde_json::Value {
     let mut payload = json!({
@@ -1078,175 +606,8 @@ fn interrupted_result(call_id: &str, call: &serde_json::Value) -> serde_json::Va
     payload
 }
 
-/// Answers the calls a transcript ended inside, before a row stated its own step.
-///
-/// # Invariant
-///
-/// Runs once, on the open that adds `turn` and `step`, and *before* it: from then
-/// on the question is a row's own columns, so an older call has to be answered while
-/// the transcript still answers for it. A crash leaves the columns absent and the
-/// next start asks again; answering twice does nothing, since the result it writes
-/// is what the next question sees.
-fn seal_calls(conn: &Connection) -> anyhow::Result<usize> {
-    let rows: Vec<(i64, String, String)> = {
-        let mut stmt = conn.prepare(
-            "SELECT c.session_id, c.call_id, c.display FROM messages c
-              WHERE c.kind = 'tool_call' AND c.call_id IS NOT NULL
-                AND NOT EXISTS (
-                    SELECT 1 FROM messages r
-                     WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
-                       AND r.call_id = c.call_id)
-              ORDER BY c.session_id, c.seq",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get(2)?))
-        })?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    let mut answered = 0;
-    for (session_id, call_id, display) in rows {
-        let call: serde_json::Value = serde_json::from_str(&display).unwrap_or_default();
-        let payload = interrupted_result(&call_id, &call);
-        // Its own insert: `append_message` writes the columns this makes room for.
-        conn.query_row(
-            "INSERT INTO messages (session_id, seq, kind, content, display, call_id, created_at)
-             VALUES (
-                ?1,
-                (SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = ?1),
-                ?2, ?3, ?4, ?5, ?6
-             )
-             RETURNING seq",
-            params![
-                session_id,
-                Kind::ToolResult.as_str(),
-                wire_item(Kind::ToolResult, &payload).map(|item| item.to_string()),
-                serde_json::to_string(&payload)?,
-                call_id,
-                now_millis()
-            ],
-            |r| r.get::<_, i64>(0),
-        )?;
-        conn.execute(
-            "UPDATE tool_calls SET output = ?1, status = 'cancelled', finished_at = ?2
-              WHERE session_id = ?3 AND call_id = ?4",
-            params![interrupted_call(), now_millis(), session_id, call_id],
-        )?;
-        answered += 1;
-    }
-    Ok(answered)
-}
-
-/// Gives the rows written before turn and step were columns the ones their payload
-/// already names.
-///
-/// # Invariant
-///
-/// Reads the payload, never guesses: a row that names neither stays NULL, which is
-/// how "belongs to no step" is spelled. A payload that is not JSON is skipped
-/// rather than failing the migration of a whole home.
-fn backfill_steps(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE messages
-            SET turn = json_extract(display, '$.turn'),
-                step = json_extract(display, '$.step')
-          WHERE json_valid(display)
-            AND (json_extract(display, '$.turn') IS NOT NULL
-                 OR json_extract(display, '$.step') IS NOT NULL)",
-        [],
-    )?;
-    Ok(())
-}
-
-/// Gives the rows a version-1 home wrote the item their requests will send.
-///
-/// # Invariant
-///
-/// The split itself is the version step, which renames the column before the database
-/// opens; this applies the writer's own rule to the rows that predate it, so what a row
-/// sends has one spelling. A row with no `content` and a wire form of its own was never
-/// split, which makes this a no-op on a home that has been through it.
-fn backfill_wire_items(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    if !has_column(conn, "messages", "content") || !has_column(conn, "messages", "display") {
-        return Ok(());
-    }
-    let rows: Vec<(i64, String)> = conn
-        .prepare("SELECT id, kind FROM messages WHERE content IS NULL ORDER BY id")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    for (id, kind) in rows {
-        let display: String = conn.query_row(
-            "SELECT display FROM messages WHERE id = ?1",
-            params![id],
-            |r| r.get(0),
-        )?;
-        let value = serde_json::from_str(&display).unwrap_or(serde_json::Value::Null);
-        // No wire form is no split: a `system` or `tools` row keeps `content` empty.
-        let Some(content) = Kind::parse(&kind).and_then(|kind| wire_item(kind, &value)) else {
-            continue;
-        };
-        conn.execute(
-            "UPDATE messages SET content = ?1, call_id = ?2 WHERE id = ?3",
-            params![
-                content.to_string(),
-                value.get("call_id").and_then(|v| v.as_str()),
-                id
-            ],
-        )?;
-    }
-    Ok(())
-}
-
-/// Gives every reasoning row already on disk the two arrays an input item has.
-///
-/// # Invariant
-///
-/// Additive and idempotent: a field the item already states as an array keeps its
-/// bytes, no text moves between the two streams, and no row is dropped. A row that
-/// omits one was written by a build that omitted it, and re-sending that row is what a
-/// session cannot recover from on its own. See `docs/notes/server-store.md`.
-fn repair_reasoning_items(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    if !has_column(conn, "messages", "content") {
-        return Ok(());
-    }
-    let rows: Vec<(i64, String)> = conn
-        .prepare(
-            "SELECT id, content FROM messages
-              WHERE kind = 'reasoning' AND content IS NOT NULL
-                AND json_extract(content, '$.type') = 'reasoning'
-                AND (COALESCE(json_type(content, '$.content'), '') <> 'array'
-                     OR COALESCE(json_type(content, '$.summary'), '') <> 'array')",
-        )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    if rows.is_empty() {
-        return Ok(());
-    }
-    // The append-only guard refuses this UPDATE. Drop it for the rewrite;
-    // the final batch restores it.
-    conn.execute_batch("DROP TRIGGER IF EXISTS context_no_update")?;
-    for (id, content) in rows {
-        let Ok(mut item) = serde_json::from_str::<serde_json::Value>(&content) else {
-            continue;
-        };
-        for key in ["content", "summary"] {
-            if !item
-                .get(key)
-                .map(serde_json::Value::is_array)
-                .unwrap_or(false)
-            {
-                item[key] = json!([]);
-            }
-        }
-        conn.execute(
-            "UPDATE messages SET content = ?1 WHERE id = ?2",
-            params![item.to_string(), id],
-        )?;
-    }
-    Ok(())
-}
-
 impl Store {
-    /// Opens (and creates) the database at `path`, taking `:memory:` literally.
+    /// Opens the database, creating the current schema only when it has no tables.
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         if path != Path::new(":memory:") {
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -1259,23 +620,17 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        let version = conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
-        if version > STORE_SCHEMA_VERSION {
-            anyhow::bail!(
-                "the store schema is version {version}, newer than this build's {STORE_SCHEMA_VERSION}"
-            );
-        }
-        if version < STORE_SCHEMA_VERSION {
-            // Retries can find the old guard; repairs rewrite rows and migrate restores it.
-            conn.execute_batch("DROP TRIGGER IF EXISTS context_no_update;")?;
-            conn.execute_batch(schema())?;
-            migrate(&conn)?;
-            conn.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            tracing::info!(
-                from = version,
-                to = STORE_SCHEMA_VERSION,
-                "store schema migrated"
-            );
+        let has_tables: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_tables {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(schema())?;
+            crate::live_compact::create_schema(&tx)?;
+            crate::memory::create_schema(&tx)?;
+            tx.commit()?;
         }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -2172,8 +1527,17 @@ impl Store {
         kind: Kind,
         content: &serde_json::Value,
     ) -> anyhow::Result<()> {
-        let conn = self.lock();
-        check_tool_result(&conn, session_id, kind, content)?;
+        Self::append_message_at_conn(&self.lock(), session_id, seq, kind, content)
+    }
+
+    pub(crate) fn append_message_at_conn(
+        conn: &rusqlite::Connection,
+        session_id: i64,
+        seq: i64,
+        kind: Kind,
+        content: &serde_json::Value,
+    ) -> anyhow::Result<()> {
+        check_tool_result(conn, session_id, kind, content)?;
         let taken: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1 AND seq = ?2)",
             params![session_id, seq],
@@ -2737,129 +2101,338 @@ impl Store {
         Ok(())
     }
 
-    /// Forgets every draft of `session`: a new step's stream is new items.
-    pub fn drop_drafts(&self, session_id: i64) -> anyhow::Result<usize> {
-        let conn = self.lock();
-        Ok(conn.execute(
-            "DELETE FROM drafts WHERE session_id = ?1",
+    /// Opens one step and repairs an older incomplete step if a failed repair left one.
+    pub fn begin_step(&self, session_id: i64, turn: u64, step: u32) -> anyhow::Result<i64> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let incomplete: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM steps WHERE session_id = ?1 AND completed = 0 ORDER BY id LIMIT 1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(id) = incomplete {
+            Self::repair_step_conn(&tx, id)?;
+        }
+        let start_seq: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = ?1",
             params![session_id],
-        )?)
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO steps (session_id, turn, step, start_seq, completed, created_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+            params![
+                session_id,
+                i64::try_from(turn)?,
+                i64::from(step),
+                start_seq,
+                now_millis()
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(id)
     }
 
-    /// The sessions a startup draft repair can change.
-    ///
-    /// # Invariant
-    ///
-    /// Asked from the draft table itself, not from a list of every session: a clean
-    /// home has no drafts, so startup does not materialize session rows or count their
-    /// transcripts just to discover that there is nothing to settle.
-    pub fn sessions_with_drafts(&self) -> anyhow::Result<Vec<(i64, String)>> {
-        self.session_names(
-            "SELECT DISTINCT s.id, s.name
-               FROM drafts d JOIN sessions s ON s.id = d.session_id
-              ORDER BY s.name",
-        )
-    }
-
-    /// The sessions whose newest step a startup call repair can change.
-    ///
-    /// # Invariant
-    ///
-    /// The candidate query is the same latest-step rule as `open_calls`, expressed
-    /// once for the whole home. Historical unmatched calls outside that step do not
-    /// make every start visit every session, and a clean transcript is one indexed
-    /// query rather than one query per session.
-    pub fn sessions_with_open_calls(&self) -> anyhow::Result<Vec<(i64, String)>> {
-        self.session_names(
-            "SELECT s.id, s.name
-               FROM sessions s
-              WHERE EXISTS (
-                    SELECT 1
-                      FROM messages c
-                     WHERE c.session_id = s.id
-                       AND c.kind = 'tool_call'
-                       AND c.call_id IS NOT NULL
-                       AND c.turn = (
-                           SELECT turn FROM messages
-                            WHERE session_id = s.id AND turn IS NOT NULL AND step IS NOT NULL
-                            ORDER BY seq DESC LIMIT 1)
-                       AND c.step = (
-                           SELECT step FROM messages
-                            WHERE session_id = s.id AND turn IS NOT NULL AND step IS NOT NULL
-                            ORDER BY seq DESC LIMIT 1)
-                       AND NOT EXISTS (
-                           SELECT 1 FROM messages r
-                            WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
-                              AND r.call_id = c.call_id))
-              ORDER BY s.name",
-        )
-    }
-
-    /// Session ids and names a candidate query returned.
-    fn session_names(&self, query: &str) -> anyhow::Result<Vec<(i64, String)>> {
+    /// The incomplete steps a startup repair can change, oldest first.
+    pub fn incomplete_steps(&self) -> anyhow::Result<Vec<(i64, i64, String)>> {
         let conn = self.lock();
-        let mut statement = conn.prepare(query)?;
+        let mut statement = conn.prepare(
+            "SELECT st.id, s.id, s.name FROM steps st JOIN sessions s ON s.id = st.session_id
+             WHERE st.completed = 0 ORDER BY st.session_id, st.id",
+        )?;
         let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Appends a row for every draft a stopped process left behind, and clears them.
-    ///
-    /// # Invariant
-    ///
-    /// The text is stored as it stood, `interrupted: true`, and in the order the
-    /// drafts were reserved (a draft written before numbers were kept follows the
-    /// numbered ones, so it cannot take a number one of them is owed). Half a message
-    /// is what the reader was shown, and a transcript that dropped it would say the
-    /// model said nothing at all.
-    ///
-    /// # Invariant
-    ///
-    /// A draft that reserved a number is written at it: the reader keyed its block by
-    /// that number, and a row beside it would be the same words twice.
-    pub fn settle_drafts(&self, session_id: i64) -> anyhow::Result<usize> {
-        let pending: Vec<(String, i64, u64, String, String, String)> = {
-            let conn = self.lock();
-            let mut stmt = conn.prepare(
-                "SELECT item_id, seq, turn, part, text, summary FROM drafts
-                  WHERE session_id = ?1 AND (text <> '' OR summary <> '')
-                  ORDER BY (seq = 0), seq, updated_at, item_id",
-            )?;
-            let rows = stmt.query_map(params![session_id], |row| {
+    /// Repairs one step and marks it complete only after every repair invariant holds.
+    pub fn repair_step(&self, step_id: i64) -> anyhow::Result<usize> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let repaired = Self::repair_step_conn(&tx, step_id)?;
+        tx.commit()?;
+        Ok(repaired)
+    }
+
+    fn repair_step_conn(conn: &rusqlite::Connection, step_id: i64) -> anyhow::Result<usize> {
+        let (session_id, turn, step, start_seq, end_seq, completed): (
+            i64,
+            i64,
+            i64,
+            i64,
+            Option<i64>,
+            bool,
+        ) = conn.query_row(
+            "SELECT session_id, turn, step, start_seq, end_seq, completed FROM steps WHERE id = ?1",
+            params![step_id],
+            |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)? as u64,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get::<_, i64>(5)? != 0,
                 ))
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row?);
-            }
-            out
+            },
+        )?;
+        if completed {
+            return Ok(0);
+        }
+        let last_seq: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )?;
+        let last_draft: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM drafts WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )?;
+        let end = end_seq.unwrap_or(last_seq.max(last_draft));
+        let mut repaired = 0;
+
+        let drafts: Vec<(String, i64, u64, String, String, String)> = {
+            let mut statement = conn.prepare(
+                "SELECT item_id, seq, turn, part, text, summary FROM drafts
+                 WHERE session_id = ?1 AND (
+                     seq BETWEEN ?2 AND ?3 OR (seq = 0 AND turn = ?4 AND step = ?5))
+                 ORDER BY (seq = 0), seq, updated_at, item_id",
+            )?;
+            let rows =
+                statement.query_map(params![session_id, start_seq, end, turn, step], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?.max(0) as u64,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
-        let mut settled = 0;
-        for (item_id, at, turn, part, text, summary) in pending {
-            if self.settle_draft_row(session_id, at, &item_id, turn, &part, &text, &summary)? {
-                settled += 1;
+        for (item_id, at, draft_turn, part, text, summary) in drafts {
+            if Self::settle_draft_conn(
+                conn,
+                session_id,
+                at,
+                &item_id,
+                draft_turn,
+                step.max(0) as u64,
+                &part,
+                &text,
+                &summary,
+            )? {
+                repaired += 1;
             }
         }
-        self.drop_drafts(session_id)?;
-        Ok(settled)
+        conn.execute(
+            "DELETE FROM drafts WHERE session_id = ?1 AND (
+                 seq BETWEEN ?2 AND ?3 OR (seq = 0 AND turn = ?4 AND step = ?5))",
+            params![session_id, start_seq, end, turn, step],
+        )?;
+
+        let calls: Vec<(String, String)> = {
+            let mut statement = conn.prepare(
+                "SELECT c.call_id, c.display FROM messages c
+                 WHERE c.session_id = ?1 AND c.seq BETWEEN ?2 AND ?3
+                   AND c.kind = 'tool_call' AND c.call_id IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM messages r
+                                   WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
+                                     AND r.call_id = c.call_id)
+                 ORDER BY c.seq",
+            )?;
+            let rows = statement.query_map(params![session_id, start_seq, end], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (call_id, display) in calls {
+            let call: serde_json::Value = serde_json::from_str(&display).unwrap_or_default();
+            let payload = interrupted_result(&call_id, &call);
+            Self::append_message_conn(conn, session_id, Kind::ToolResult, &payload)?;
+            conn.execute(
+                "UPDATE tool_calls SET output = ?1, status = 'cancelled', finished_at = ?2
+                 WHERE session_id = ?3 AND call_id = ?4",
+                params![interrupted_call(), now_millis(), session_id, call_id],
+            )?;
+            repaired += 1;
+        }
+
+        let needs_steps: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages
+             WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND json_valid(display)
+               AND ((turn IS NULL AND json_extract(display, '$.turn') IS NOT NULL)
+                 OR (step IS NULL AND json_extract(display, '$.step') IS NOT NULL)))",
+            params![session_id, start_seq, end],
+            |row| row.get(0),
+        )?;
+        let wire_rows: Vec<(i64, String, String)> = {
+            let mut statement = conn.prepare(
+                "SELECT id, kind, display FROM messages
+                 WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND content IS NULL ORDER BY id",
+            )?;
+            let rows = statement.query_map(params![session_id, start_seq, end], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut wire_updates = Vec::new();
+        for (id, kind, display) in wire_rows {
+            let value: serde_json::Value = serde_json::from_str(&display).unwrap_or_default();
+            let Some(content) = Kind::parse(&kind).and_then(|kind| wire_item(kind, &value)) else {
+                continue;
+            };
+            wire_updates.push((
+                id,
+                content.to_string(),
+                value
+                    .get("call_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+            ));
+        }
+        let reasoning: Vec<(i64, String)> = {
+            let mut statement = conn.prepare(
+                "SELECT id, content FROM messages
+                 WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND kind = 'reasoning'
+                   AND content IS NOT NULL AND json_extract(content, '$.type') = 'reasoning'
+                   AND (COALESCE(json_type(content, '$.content'), '') <> 'array'
+                     OR COALESCE(json_type(content, '$.summary'), '') <> 'array')",
+            )?;
+            let rows = statement.query_map(params![session_id, start_seq, end], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let update_guard = needs_steps || !wire_updates.is_empty() || !reasoning.is_empty();
+        if update_guard {
+            conn.execute("DROP TRIGGER IF EXISTS context_no_update", [])?;
+        }
+        if needs_steps {
+            repaired += conn.execute(
+                "UPDATE messages SET turn = json_extract(display, '$.turn'),
+                                    step = json_extract(display, '$.step')
+                 WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND json_valid(display)
+                   AND ((turn IS NULL AND json_extract(display, '$.turn') IS NOT NULL)
+                     OR (step IS NULL AND json_extract(display, '$.step') IS NOT NULL))",
+                params![session_id, start_seq, end],
+            )?;
+        }
+        for (id, content, call_id) in wire_updates {
+            conn.execute(
+                "UPDATE messages SET content = ?1, call_id = ?2 WHERE id = ?3",
+                params![content, call_id, id],
+            )?;
+            repaired += 1;
+        }
+        for (id, content) in reasoning {
+            let Ok(mut item) = serde_json::from_str::<serde_json::Value>(&content) else {
+                continue;
+            };
+            for key in ["content", "summary"] {
+                if !item
+                    .get(key)
+                    .map(serde_json::Value::is_array)
+                    .unwrap_or(false)
+                {
+                    item[key] = json!([]);
+                }
+            }
+            conn.execute(
+                "UPDATE messages SET content = ?1 WHERE id = ?2",
+                params![item.to_string(), id],
+            )?;
+            repaired += 1;
+        }
+        if update_guard {
+            conn.execute_batch(TRIGGERS)?;
+        }
+
+        let drafts_left: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM drafts WHERE session_id = ?1 AND (
+                 seq BETWEEN ?2 AND ?3 OR (seq = 0 AND turn = ?4 AND step = ?5)))",
+            params![session_id, start_seq, end, turn, step],
+            |row| row.get(0),
+        )?;
+        let calls_left: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages c
+             WHERE c.session_id = ?1 AND c.seq BETWEEN ?2 AND ?3
+               AND c.kind = 'tool_call' AND c.call_id IS NOT NULL
+               AND NOT EXISTS(SELECT 1 FROM messages r
+                              WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
+                                AND r.call_id = c.call_id))",
+            params![session_id, start_seq, end],
+            |row| row.get(0),
+        )?;
+        let wire_left: Vec<(i64, String, String)> = {
+            let mut statement = conn.prepare(
+                "SELECT id, kind, display FROM messages
+                 WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND content IS NULL ORDER BY id",
+            )?;
+            let rows = statement.query_map(params![session_id, start_seq, end], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (_, kind, display) in wire_left {
+            let value: serde_json::Value = serde_json::from_str(&display).unwrap_or_default();
+            if Kind::parse(&kind)
+                .and_then(|kind| wire_item(kind, &value))
+                .is_some()
+            {
+                anyhow::bail!("step {step_id} still has a row without its wire item");
+            }
+        }
+        let reasoning_left: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages
+             WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND kind = 'reasoning'
+               AND content IS NOT NULL AND json_extract(content, '$.type') = 'reasoning'
+               AND (COALESCE(json_type(content, '$.content'), '') <> 'array'
+                 OR COALESCE(json_type(content, '$.summary'), '') <> 'array'))",
+            params![session_id, start_seq, end],
+            |row| row.get(0),
+        )?;
+        let steps_left: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages
+             WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND json_valid(display)
+               AND ((turn IS NULL AND json_extract(display, '$.turn') IS NOT NULL)
+                 OR (step IS NULL AND json_extract(display, '$.step') IS NOT NULL)))",
+            params![session_id, start_seq, end],
+            |row| row.get(0),
+        )?;
+        if drafts_left || calls_left || reasoning_left || steps_left {
+            anyhow::bail!("step {step_id} still has unfinished transcript repair");
+        }
+        let current_last: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )?;
+        let final_end = end_seq.unwrap_or(last_seq).max(current_last);
+        conn.execute(
+            "UPDATE steps SET end_seq = ?2, completed = 1 WHERE id = ?1",
+            params![step_id, final_end],
+        )?;
+        Ok(repaired)
     }
 
-    /// The one way a draft becomes a row, at the number it reserved.
-    fn settle_draft_row(
-        &self,
+    fn settle_draft_conn(
+        conn: &rusqlite::Connection,
         session_id: i64,
         at: i64,
         item_id: &str,
         turn: u64,
+        step: u64,
         part: &str,
         text: &str,
         summary: &str,
@@ -2867,83 +2440,20 @@ impl Store {
         if text.trim().is_empty() && summary.trim().is_empty() {
             return Ok(false);
         }
-        let Some((kind, payload)) = draft_row(part, item_id, turn, text, summary) else {
+        let Some((kind, payload)) = draft_row(part, item_id, turn, step, text, summary) else {
             return Ok(false);
         };
-        let written = match (at > 0).then_some(at) {
-            Some(at) => self.append_message_at(session_id, at, kind, &payload),
-            None => self.append_message(session_id, kind, &payload).map(|_| ()),
-        };
-        if let Err(e) = written {
-            // The row's number is gone from the table (or was never reserved):
-            // kept at the end is still better than lost.
-            tracing::warn!(
-                session = session_id, seq = at, error = %e,
-                "a draft's reserved row could not be written; appending it"
-            );
-            self.append_message(session_id, kind, &payload)?;
+        if at > 0 {
+            match Self::append_message_at_conn(conn, session_id, at, kind, &payload) {
+                Ok(()) => return Ok(true),
+                Err(e) => tracing::warn!(
+                    session = session_id, seq = at, error = %e,
+                    "a draft's reserved row could not be written; appending it"
+                ),
+            }
         }
+        Self::append_message_conn(conn, session_id, kind, &payload)?;
         Ok(true)
-    }
-
-    /// The calls the step this session stops in left unanswered.
-    ///
-    /// # Invariant
-    ///
-    /// Read from the rows' own `(turn, step)`: a turn answers its calls before it
-    /// ends, so the newest step in the transcript names the only one that can still
-    /// be half-written. A call there with no result naming it is what a provider
-    /// refuses to continue. Rows written before these were columns are settled by
-    /// [`seal_calls`] on the open that adds them.
-    ///
-    /// # Invariant
-    ///
-    /// The newest step is the row `seq` puts last, never the largest `(turn, step)`:
-    /// a turn number is counted in memory from one at every start, so a transcript
-    /// that outlived a run holds numbers that go backwards. Read by number, this
-    /// asked about the wrong step in exactly the transcripts it exists for -- the
-    /// ones a dead run left behind.
-    pub fn open_calls(&self, session_id: i64) -> anyhow::Result<Vec<(String, serde_json::Value)>> {
-        let conn = self.lock();
-        let mut stmt = conn.prepare(
-            "SELECT c.call_id, c.display FROM messages c
-               JOIN (SELECT turn, step FROM messages
-                      WHERE session_id = ?1 AND turn IS NOT NULL AND step IS NOT NULL
-                      ORDER BY seq DESC LIMIT 1) last
-                 ON c.turn = last.turn AND c.step = last.step
-              WHERE c.session_id = ?1 AND c.kind = 'tool_call' AND c.call_id IS NOT NULL
-                AND NOT EXISTS (
-                    SELECT 1 FROM messages r
-                     WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
-                       AND r.call_id = c.call_id)
-              ORDER BY c.seq",
-        )?;
-        let rows = stmt.query_map(params![session_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (call_id, display) = row?;
-            out.push((call_id, serde_json::from_str(&display).unwrap_or_default()));
-        }
-        Ok(out)
-    }
-
-    /// Answers a call nothing answered: what the tool that died is said to have done.
-    ///
-    /// # Invariant
-    ///
-    /// Appended, never rewritten, and written once: a second pass finds the result it
-    /// wrote and leaves the row alone. That is what makes this safe to run at every
-    /// start rather than only after a crash the last run knew about.
-    pub fn answer_open_calls(&self, session_id: i64) -> anyhow::Result<usize> {
-        let open = self.open_calls(session_id)?;
-        for (call_id, call) in &open {
-            let payload = interrupted_result(call_id, call);
-            self.append_message(session_id, Kind::ToolResult, &payload)?;
-            self.finish_tool_call(session_id, call_id, &interrupted_call(), "cancelled")?;
-        }
-        Ok(open.len())
     }
 
     /// The text of every message waiting in the inbox, oldest first.
@@ -5397,6 +4907,7 @@ fn draft_row(
     part: &str,
     item_id: &str,
     turn: u64,
+    step: u64,
     text: &str,
     summary: &str,
 ) -> Option<(Kind, serde_json::Value)> {
@@ -5404,7 +4915,7 @@ fn draft_row(
         "output" => Some((
             Kind::Text,
             json!({"role": "assistant", "text": text, "interrupted": true,
-                   "item_id": item_id, "turn": turn}),
+                   "item_id": item_id, "turn": turn, "step": step}),
         )),
         // The item itself: a row a kill interrupted is one a request can send.
         "reasoning" => reasoning_item(item_id, text, summary).map(|item| {
@@ -5416,7 +4927,7 @@ fn draft_row(
             (
                 Kind::Reasoning,
                 json!({"item": item, "summary": shown, "interrupted": true,
-                       "item_id": item_id, "turn": turn}),
+                       "item_id": item_id, "turn": turn, "step": step}),
             )
         }),
         _ => None,

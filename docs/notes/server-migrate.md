@@ -5,17 +5,21 @@ expects. The gap is what this module closes, before the database is opened -- an
 before the shipped content is installed, which is the order that keeps a home's data
 from depending on a network: see `docs/notes/server-lib.md`.
 
-## two_versions
+## one_version
 
-The Python migrator version in `<home>/version` is not the store schema revision.
-Rust schema and historical row repairs use SQLite `PRAGMA user_version`, which travels
-with the database. `Store::open` runs the schema batch and `store::migrate` only when
-that revision is behind, and writes the new revision only after the pass succeeds. A
-same-revision start does no schema repair. A newer database is refused.
+`<home>/version` is the only home migration version. The build carries the version
+it expects, and the Python migrator chain brings an older home forward before the
+database is opened. There is no SQLite `PRAGMA user_version` gate and no Rust
+historical repair pass.
 
-The every-start repair of an open tool call or draft is neither migration: it stays in
-`commands::answer_open_calls` and `commands::settle_drafts`, immediately before the
-server serves.
+`Store::open` creates the current schema only when the database has no tables. An
+existing database is already the shape its home version promises, so opening it
+performs no schema repair. Version 10's `9-to-10.py` owns the catch-up work that the
+removed Rust pass performed, including the `steps` table and its completion markers.
+
+The every-start repair is neither migration: it visits only `steps.completed = 0`.
+A completed step has already passed every repair invariant, so startup does not scan
+completed transcript rows.
 
 ## nothing_is_copied_first
 
@@ -56,26 +60,21 @@ behind, with `6-to-7.py` only in the fetched commit. The server used to wait for
 fetch before every migration; now the content needed to serve the build is validated
 first, and the background update never holds the port.
 
-## a_column_with_no_reader_is_dropped_where_the_schema_heals
+## a_column_with_no_reader_is_dropped_by_the_home_migrator
 
-`sessions.monitor_attempts` went when the model search it counted went, and it is
-not a Python migrator step. A Python version bump would make every home's *start*
-depend on a migrator being fetchable, and the start resolves content without fetching
-(`ship::resolve`) -- a home that had not yet seen the new content would refuse to start
-over a column nothing reads. Dropping it is order-free and idempotent, so it belongs to
-the store schema pass. That pass runs only when `PRAGMA user_version` changes, not on
-every open.
+`sessions.monitor_attempts` went when the model search it counted went. Version 10's
+`9-to-10.py` drops it with the other historical schema repairs. The home version is
+written only after that script exits zero, so a failed or interrupted step retries the
+same idempotent work.
 
 ## an_ordered_rewrite_is_a_versioned_step
 
 The 5-to-6 step moves each session's head into reserved slots: the prompt to
 seq 1, the tool schema to seq 2, the rows they displaced following in order.
-That is a rewrite of rows already sent, not a column heal, so it remains a Python
-migrator rather than part of `store::migrate`. It drops `context_no_update` for the
-duration and leaves the server to recreate it with `CREATE TRIGGER IF NOT EXISTS`
-when it opens; a migrator runs before that open. Only the head region moves: monitor
-marks and compact checkpoints name seqs far past it, so they keep pointing at the same
-rows.
+That is a rewrite of rows already sent, so it remains a Python migrator. It drops
+`context_no_update` for the duration; `9-to-10.py` recreates the transcript triggers
+after the earlier steps have finished. Only the head region moves: monitor marks and
+compact checkpoints name seqs far past it, so they keep pointing at the same rows.
 
 ## an_interpreter_is_asked_not_looked_for
 
