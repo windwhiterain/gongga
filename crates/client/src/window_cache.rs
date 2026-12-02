@@ -525,6 +525,40 @@ impl Cache {
         .unwrap_or_default()
     }
 
+    /// Records a line this client drew itself: no transcript row stands behind it.
+    ///
+    /// # Invariant
+    ///
+    /// Only a line the client printed as its own command echo reaches here. A
+    /// transcript row is an `Event` with its seq, and an answer is a block; a line
+    /// is the one thing a reopen cannot ask the server for.
+    pub fn line(&self, window: &str, kind: LineKind, text: &str) {
+        self.append(
+            window,
+            &Record::Line {
+                id: 0,
+                kind,
+                text: text.to_string(),
+            },
+        );
+    }
+
+    /// The lines this client drew itself, oldest first.
+    ///
+    /// # Invariant
+    ///
+    /// Only after the newest `Clear`: a window that was emptied starts over, and
+    /// the lines before the cut belong to the view that was dropped.
+    pub fn local_lines(&self, window: &str) -> Vec<(LineKind, String)> {
+        self.forward(window, 0)
+            .into_iter()
+            .filter_map(|(_, record)| match record {
+                Record::Line { kind, text, .. } => Some((kind, text)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Writes down that the tail above the last stamp is thrown away.
     pub fn rewind(&self, window: &str) {
         self.append(window, &Record::Rewind);

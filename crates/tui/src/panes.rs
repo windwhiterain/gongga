@@ -170,14 +170,13 @@ impl Panes {
     }
 
     /// The windows whose operator asked for a page above what they had.
-    pub fn take_wants(&mut self) -> Vec<(String, i64)> {
-        std::mem::take(&mut self.wants)
-            .into_iter()
-            .map(|name| {
-                let oldest = self.log.held(&name).map(|(oldest, _)| oldest).unwrap_or(0);
-                (name, oldest)
-            })
-            .collect()
+    ///
+    /// # Invariant
+    ///
+    /// A name, never a row: which rows a window holds is the copy's record, and the
+    /// drawing answers only for what it drew. See `UiIntent::Older`.
+    pub fn take_wants(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.wants).into_iter().collect()
     }
 
     /// The windows whose operator asked for a page below what they had.
@@ -187,14 +186,8 @@ impl Panes {
     /// A keystroke, never a frame: a page below is owed because someone pushed
     /// against the newest row this window holds, so a window sitting at it is not
     /// asked about again. See `docs/notes/tui-panes.md`.
-    pub fn take_newer(&mut self) -> Vec<(String, i64)> {
-        std::mem::take(&mut self.wants_newer)
-            .into_iter()
-            .map(|name| {
-                let newest = self.log.held(&name).map(|(_, newest)| newest).unwrap_or(0);
-                (name, newest)
-            })
-            .collect()
+    pub fn take_newer(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.wants_newer).into_iter().collect()
     }
 
     /// Every window this view holds blocks for.
@@ -501,6 +494,24 @@ impl Panes {
         self.log.held(window)
     }
 
+    /// What each shown window draws: its oldest row, its newest row and its offset.
+    ///
+    /// # Invariant
+    ///
+    /// Facts, not decisions: a window states which of the rows it was given it now
+    /// shows, so the copy in the client follows it at both ends. A window with no
+    /// transcript row behind what it draws states nothing.
+    pub fn landed(&self) -> Vec<(String, i64, i64, i64)> {
+        self.panes
+            .iter()
+            .filter(|pane| pane.kind == Kind::Shown)
+            .filter_map(|pane| {
+                let (first, last) = self.log.held(&pane.name)?;
+                Some((pane.name.clone(), first, last, pane.scroll as i64))
+            })
+            .collect()
+    }
+
     /// Holds a pane's rows while a page goes in above them.
     ///
     /// # Invariant
@@ -523,32 +534,18 @@ impl Panes {
         self.log.set_block_size(lines);
     }
 
-    /// Keeps the visible rows and the optional margin, dropping everything else.
+    /// Drops the rows of one window the client no longer includes.
     ///
     /// # Invariant
     ///
-    /// Only the frame knows the pane's height and scroll, so the trim is here.
-    /// This is renderer cache eviction only: the client's journal keeps the complete
-    /// transcript and supplies either end again when the operator pages for it.
-    /// See `docs/notes/tui-panes.md`.
-    pub fn trim(&mut self, window: &str, height: usize) {
-        if height == 0 {
-            return;
+    /// The range is the client's; this only keeps the drawing consistent with it, by
+    /// moving the offset by the rows that left below the viewport -- the ones the
+    /// offset was counting.
+    pub fn trim_range(&mut self, window: &str, first: i64, last: i64) {
+        let (_, below) = self.log.trim_range(window, first, last);
+        if let Some(pane) = self.get_mut(window) {
+            pane.scroll = pane.scroll.saturating_sub(below);
         }
-        let keep = self.log.keep_rows();
-        let below = self.scroll_of(window);
-        if below > keep {
-            // Drop newer offscreen rows first; keep the viewport fixed.
-            // The previous frame's total shrinks with them.
-            let dropped = self.log.trim_newest(window, below, keep);
-            if let Some(pane) = self.panes.iter_mut().find(|pane| pane.name == window) {
-                pane.scroll = pane.scroll.saturating_sub(dropped);
-                pane.last_rows = pane.last_rows.saturating_sub(dropped);
-            }
-        }
-        let scroll = self.scroll_of(window);
-        // Then the rows above it, down to what the reader scrolled through.
-        self.log.trim(window, keep + height + scroll);
     }
 
     /// How far a window is scrolled up from its newest row.
@@ -558,11 +555,6 @@ impl Panes {
             .find(|pane| pane.name == window)
             .map(|pane| pane.scroll)
             .unwrap_or(0)
-    }
-
-    /// The renderer's optional margin beyond the rows its viewport needs.
-    pub fn set_keep_rows(&mut self, rows: usize) {
-        self.log.set_keep_rows(rows);
     }
 
     pub fn set_box_edge(&mut self, columns: usize) {

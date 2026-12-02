@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use crate::LineKind;
 use crate::protocol;
 use crate::render_wire::CursorMessage;
 use crate::window_cache::{Cache, Record};
@@ -149,6 +150,11 @@ impl WindowJournal {
     /// The rows this window holds above `before`, newest first, at most `count`.
     pub fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
         self.cache.events(window, before, count)
+    }
+
+    /// The lines this client drew itself: the command echoes a reopen replays.
+    pub fn local_lines(&self, window: &str) -> Vec<(LineKind, String)> {
+        self.cache.local_lines(window)
     }
 
     /// What a window has drawn, and of which session: the disk is the authority.
