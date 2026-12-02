@@ -1800,7 +1800,7 @@ impl Log {
                 .iter()
                 .all(|row| row.iter().all(|span| span.text.is_empty()))
         {
-            self.seal_active(name);
+            self.finish_tail(name);
             return;
         }
         // One block per key: a body that arrives as rows fills the one its text opened.
@@ -1813,10 +1813,7 @@ impl Log {
                 entry.document = true;
                 let at = self.allocate(entry);
                 self.stamp_block(at);
-                match done {
-                    true => self.attach(at),
-                    false => self.attach_stream(at),
-                }
+                self.attach_stream(at);
                 at
             }
         };
@@ -1841,13 +1838,23 @@ impl Log {
         self.shift(at, before, after);
         if done {
             self.close(name, key);
-            self.attach(at);
         } else {
             self.attach_stream(at);
             self.open
                 .entry(Arc::from(name))
                 .or_default()
                 .insert(key.to_string(), at);
+        }
+    }
+
+    /// Keeps the finished answer in the streaming region until the next stream.
+    fn finish_tail(&mut self, window: &str) {
+        let Some(at) = self.views.get(window).and_then(|ledger| ledger.streaming) else {
+            return;
+        };
+        self.seal_quiet(at);
+        if let Some(streams) = self.open.get_mut(window) {
+            streams.retain(|_, id| *id != at);
         }
     }
 
