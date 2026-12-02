@@ -1026,6 +1026,9 @@ impl Tui {
             return;
         }
         // The target moved, so the view starts at its own newest line.
+        if let Some(name) = &name {
+            self.screen.panes.pin(name);
+        }
         self.screen.sticky_session = name;
         self.dirty = true;
     }
