@@ -2,8 +2,6 @@
 //!
 //! See `docs/notes/client-refill.md`.
 
-use crate::LineKind;
-
 /// The window's own facts, read by a refill without naming a terminal.
 ///
 /// # Invariant
@@ -44,17 +42,6 @@ pub trait WindowFacts {
     /// from here first, and from the server only when the journal has nothing above
     /// `before`. See `docs/notes/client-window-journal.md`.
     fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)>;
-
-    /// The lines this client drew itself, oldest first: no transcript row stands
-    /// behind them.
-    ///
-    /// # Invariant
-    ///
-    /// A command echo and its answer are the client's own, so only the journal can
-    /// give them back when the window opens again: the server never wrote them.
-    fn local_lines(&self, _window: &str) -> Vec<(LineKind, String)> {
-        Vec::new()
-    }
 }
 
 /// One input line, handed to the command layer or sent as a message.
@@ -155,12 +142,8 @@ pub async fn answer_transcripts(
                 // so the tail after it is still fetched.
                 let newest = held.last().map(|(seq, _)| *seq as i64).unwrap_or(floor);
                 {
-                    let local = ui.local_lines(&name);
                     let mut sink = ui.sink();
                     sink.clear(&name);
-                    for (kind, text) in &local {
-                        sink.line(&name, *kind, text);
-                    }
                     for (_, event) in held {
                         client.handle_event(event, &mut *sink);
                     }

@@ -332,9 +332,6 @@ impl WindowFacts for PipeFrontend {
     fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
         self.journal.events(window, before, count)
     }
-    fn local_lines(&self, window: &str) -> Vec<(LineKind, String)> {
-        self.journal.local_lines(window)
-    }
     // Only a real vocabulary change is a frame; the UI asks for candidates itself.
     fn refresh_completion(&mut self, version: u64) {
         self.send(RenderMessage::Vocabulary { version });
@@ -478,19 +475,17 @@ impl Drop for PipeSink<'_> {
 
 impl Sink for PipeSink<'_> {
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
-        // A line the client printed itself has no transcript seq: only its journal
-        // can restore it.
+        // Nothing here is written down: a journal holds the rows the server sent and
+        // nothing else.
         //
         // # Invariant
         //
-        // A user message is not one: it is a transcript row, journaled as an `Event`
-        // and replayed from `events()`. Recording it here too drew it twice.
-        if matches!(
-            kind,
-            LineKind::Command | LineKind::Result | LineKind::System | LineKind::Error
-        ) {
-            self.front.journal.cache().line(window, kind, text);
-        }
+        // The journal is this client's copy of a *transcript*, so the one writer of a
+        // row is [`Sink::row`], which only the server's events reach. A command echo
+        // or an answer this client printed is not a transcript row: filed beside them
+        // it would be restored as though the server had said it, and the numbers the
+        // copy compares with a greeting would count rows nobody wrote. What the client
+        // drew of its own is drawn again by the command that asks for it.
         self.wire.line(window, kind, text);
     }
     fn stream(
