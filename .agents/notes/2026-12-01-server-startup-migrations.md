@@ -168,13 +168,23 @@ a failing `git` first on `PATH`:
 - `comments-check` against HEAD: no new violations.
 - `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
   in agreement and published, exit 0.
-- `mbx build` and `mbx fmt --check`: pass.
-- `comments-check` against HEAD: no new violations.
-- `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
-  in agreement and published, exit 0.
-- `mbx build` and `mbx fmt --check`: pass.
-- `comments-check` against HEAD: no new violations.
-- `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
-  in agreement and published, exit 0.
+
+## Current repository state
+
+- Feature worktree: `.worktrees/server-startup-migrations`, clean at `2455f6cd`.
+- Main has moved on to `ea7289ce` and is 13 commits ahead / 7 behind this feature;
+  it also has untracked `scripts/monitor_drive.py` from another session.
+- Content checkout is clean at `45214c2` on protocol 19.
+- The feature is not merged. Do not force it into the shared main without checking
+  the other session's work.
+
+## Remaining acceleration
+
+The latest no-`.git` warm start is 421.7 ms. The largest remaining synchronous phase
+is `shell command` at roughly 217–240 ms, which hashes and installs the server/relay
+pair. The next safe step is to run `ensure_pair` after validation in parallel with
+config/store/catalog work and join it before serving. After that, profile the real
+830 MB database again: `answer_open_calls` and `settle_drafts` previously cost about
+335 ms there and can use existence fast paths instead of visiting every session.
 
 No new test was written.
