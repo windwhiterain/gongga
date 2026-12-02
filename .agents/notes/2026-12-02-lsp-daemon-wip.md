@@ -22,16 +22,16 @@ and an IDE stdio proxy use the same daemon and language server process.
 
 ## Current branch and publication state
 
-- Main and `feature/lsp-daemon` were aligned at `7c444868` before this note.
+- Main and `feature/lsp-daemon` were aligned at `cb8f6417` before this note.
 - The final runtime harness build was `86ccd7d3`; `7c444868` only formats the test file
   added by main and is the bundle used for the live handover.
-- `ship/main` is published at `1200616`; the live home's `main` and `origin/main` both
-  point there, with local config commit `099486c` on top.
-- The live server is pid `35672` after evolve stamp `20261202-102159`; `ls_skill lsp`
-  succeeds and the catalog offers only `create` and `close`.
-- Community package is published at `8cdb535`. The 31 public commits that had been
-  sitting on `local` were moved to `main`, the LSP package was committed on top, and
-  `pub:main` was pushed. `local`, `main` and `origin/main` now all point to `8cdb535`.
+- `ship/main` is published at `45214c2`, which removes `ship/skills/lsp`; the live
+  home's `main` and `origin/main` both point there, with local config commit
+  `0916577` on top.
+- The live server is pid `30672`; `ls_skill lsp` succeeds from the `general` bucket
+  and the catalog offers only `create` and `close`.
+- Community package and skill are published at `116763d`. `skills/lsp` is linked from
+  `~/.agents/skills/lsp`; `local`, `main` and `origin/main` all point to `116763d`.
   The pre-existing uncommitted `skills/proxy/guard.py` change was preserved.
 
 ## Harness integration test status
@@ -62,8 +62,9 @@ No implementation actions remain. After final approval, remove the
 - @file(.dev/verify/8cdb535-community-lsp.json)
 - @file(.dev/verify/86ccd7d3-lsp-final.json)
 - @file(.dev/verify/7c444868-lsp-live.json)
+- @file(.dev/verify/116763d-lsp-skill-move.json)
 - @file(C:/Users/17124/.agents/gongga-agents/.worktrees/lsp-daemon/.agents/notes/2026-12-02-lsp-daemon.md)
-- @file(ship/skills/lsp/SKILL.md)
+- @file(C:/Users/17124/.agents/gongga-agents/skills/lsp/SKILL.md)
 
 No test or selftest script was written. No scratch daemon, proxy, server or registry
 entry remains.

@@ -380,8 +380,8 @@ language server、端点都写成 `local` 上的提交；上游更新是 rebase�
   （如 `Cargo.toml`、`pyproject.toml`）说明自己说哪种语言；项目自己的 `.agents/lsp.toml`
   可以点名其中一个 server，没点名就依次尝试。这个 per-project 的文件不向上找。
 - `gongga_lsp/`：独立的系统级 LSP daemon、client、`gongga-lsp` CLI 和 IDE stdio proxy。
-  daemon 每个项目+语言一个，不属于 Gongga server/session；`ship/skills/lsp` 只提供非阻塞的
-  `create/close`，LSP 请求由系统 CLI/client 完成。
+  daemon 每个项目+语言一个，不属于 Gongga server/session；`skills/lsp` 是 general skill，
+  只提供非阻塞的 `create/close`，LSP 请求由系统 CLI/client 完成。
 - `skills/`：社区技能，链接到 `~/.agents/skills/`。
 
 **社区那份永远不带密钥**：它公开，provider 只用 `key_env` 指环境变量。改 provider 的事实
