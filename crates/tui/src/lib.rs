@@ -990,7 +990,13 @@ impl Tui {
         if !layout.command.is_empty() {
             self.note_window = layout.command.clone();
         }
-        self.screen.panes.layout(layout);
+        let mut shown = layout.clone();
+        if let Some(sticky) = &self.screen.sticky_session
+            && !shown.shown.contains(sticky)
+        {
+            shown.shown.push(sticky.clone());
+        }
+        self.screen.panes.layout(&shown);
         self.dirty = true;
     }
 

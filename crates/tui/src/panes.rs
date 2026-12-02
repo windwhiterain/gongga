@@ -578,6 +578,9 @@ impl Panes {
     }
 
     pub fn line(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
+        if kind == LineKind::User {
+            self.pin(name);
+        }
         self.log.push(name, kind, text);
     }
 
