@@ -745,8 +745,8 @@ impl Panes {
     }
 
     /// Rows occupied by active streams at `width`.
-    pub fn streaming_rows(&mut self, window: &str, width: usize) -> usize {
-        self.log.streaming_rows(window, width)
+    pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
+        self.log.streaming_rows(window, width, height)
     }
 
     /// Scrollable history and the active tail, measured as one pane.

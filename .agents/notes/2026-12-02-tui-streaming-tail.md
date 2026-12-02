@@ -38,3 +38,20 @@ separately, and remain visible at the newest position while history scrolls.
 The live harness's generated fake roster needed explicit zero pricing for this
 build. That temporary harness edit was reverted; no test or harness workaround is
 part of the change.
+
+## Follow-up: one fixed-fold streaming block
+
+The operator corrected the first shape: a window may have only one streaming
+block, and its height must not grow with content. `Ledger.streaming` is now an
+`Option<BlockId>`; starting a new stream seals the previous one. The active block
+is collapsed to one summary row or expanded to the whole pane, with a separator
+above it when history remains.
+
+The operator also exposed a blank collapsed summary for client-rendered markdown:
+the summary now reads the first styled document row rather than empty `text`.
+
+The single-block/fixed-fold implementation built and its existing tests passed
+before that last summary fix. The final summary fix is not yet compiled because
+the machine's real Cargo/rustc binaries disappeared (`mbx doctor` cannot find the
+real Cargo after excluding its shim). Restore the Rust toolchain, then run
+`mbx fmt`, `mbx build`, targeted tests, and `.dev/verify/streaming-fold.script`.

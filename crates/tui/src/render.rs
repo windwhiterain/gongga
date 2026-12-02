@@ -923,6 +923,10 @@ fn ruled_row(kind: LineKind, text: &str, rule: crate::log::Rule, width: u16) -> 
             Style::default().fg(Color::Cyan),
         )],
         Rule::Top => top_rule(kind, text, full),
+        Rule::Separator => vec![Span::styled(
+            "\u{2500}".repeat(full),
+            Style::default().fg(Color::Cyan),
+        )],
     })
 }
 
@@ -1063,10 +1067,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     // One column short: a full-width row would otherwise be wrapped again.
     let width = area.width.saturating_sub(1).max(1) as usize;
     // Active rows are reserved first: only the remaining history scrolls or trims.
-    let tail_height = s
-        .panes
-        .streaming_rows(name, width)
-        .min(area.height as usize);
+    let tail_height = s.panes.streaming_rows(name, width, area.height as usize);
     let history_height = area.height as usize - tail_height;
     s.panes.trim(name, history_height);
     let rows = s.panes.rows(name, width);
