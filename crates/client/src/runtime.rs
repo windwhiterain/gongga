@@ -370,25 +370,33 @@ pub async fn run(
                     WindowFacts::note_columns(&mut *ui, &name, columns);
                 }
             }
-            // What each window draws now: the copy holds exactly that range, so both
-            // ends of it are known to the layer that can ask for what is missing.
+            // What each window draws now: the copy holds one interval, and this is
+            // where the view says which one.
             Step::Input(FrontendEvent::Intent(UiIntent::Landed { windows })) => {
-                let keep = state.keep_rows().0 as i64;
                 for (name, first, last, scroll) in windows {
+                    // Where the window ends; what the copy holds is `hand_over`'s.
                     client.note_landed(&name, first, last);
-                    // The margin is the copy's: a window holds what it draws plus
-                    // `keep` rows on each side. Only a range past that margin is a
-                    // trim, so the frame after one settles instead of trimming again.
                     let room = WindowFacts::room_of(&mut *ui, &name) as i64;
                     let bottom = (last - scroll).max(first);
                     let top = (bottom - room + 1).max(first);
-                    let want_first = (top - keep).max(1);
-                    // The newest end is never dropped. A row below the viewport is one
-                    // the operator has not read yet, and dropping it lost the message
-                    // that had just arrived while they were reading above.
-                    if want_first > first {
-                        ui.sink().trim(&name, want_first, last);
+                    // One step is one screen; the margin is two, so a whole step costs
+                    // no fill.
+                    let step = room.max(1);
+                    let margin = step * 2;
+                    let (want_first, want_last) = client.expected_of(&name);
+                    // Moved only from outside the band one step clear of each edge.
+                    let settled =
+                        want_first > 0 && top >= want_first + step && bottom <= want_last - step;
+                    if settled {
+                        continue;
                     }
+                    let first = (top - margin).max(1);
+                    let last = bottom + margin;
+                    client.note_expected(&name, first, last);
+                    // Both halves drop what the interval excludes, or a row outside it
+                    // would be believed held and never asked for again.
+                    ui.sink().trim(&name, first, last);
+                    client.trim_held(&name, first, last);
                 }
             }
             Step::Input(FrontendEvent::Intent(UiIntent::Quit)) => break Ok(()),

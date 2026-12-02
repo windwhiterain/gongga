@@ -1115,6 +1115,24 @@ impl Held {
         });
     }
 
+    /// Keeps only the rows inside `first..=last`.
+    ///
+    /// # Invariant
+    ///
+    /// The copy follows the interval the view stated: a row outside it is one nobody
+    /// holds any more, so it is owed again when the view scrolls back to it rather
+    /// than believed held. A run that straddles an end keeps the part inside.
+    fn retain(&mut self, first: i64, last: i64) {
+        self.runs.retain_mut(|run| {
+            if run.1 < first || run.0 > last {
+                return false;
+            }
+            run.0 = run.0.max(first);
+            run.1 = run.1.min(last);
+            true
+        });
+    }
+
     /// The first gap below `upto`: rows the copy is owed inside the range it ends at.
     ///
     /// # Invariant
@@ -2235,8 +2253,9 @@ impl Client {
         sink: &mut dyn Sink,
     ) {
         // A range write below the end (a re-stamped head): owed the interval, not a
-        // truncation; held is only rows drawn.
-        if let Some(from) = first {
+        // truncation; held is only rows drawn. `first` says the write named a range and
+        // its start is the page above, which `ask_owed_range` reads from `held`.
+        if first.is_some() {
             if let Some(sync) = self.sync.get_mut(session) {
                 sync.server = sync.server.max(seq);
             }
@@ -2636,30 +2655,20 @@ impl Client {
         }
     }
 
-    /// Declares that this front-end holds nothing of the session: an empty journal,
-    /// so the whole transcript is owed.
+    /// Where a window's rows end, and nothing else.
     ///
     /// # Invariant
     ///
-    /// A window with no record is behind by everything, never "in sync": a session
-    /// that ran before this window existed is exactly what the operator came to
-    /// read. Declaring `0` says so without claiming to know where its record ends.
-    /// The front-end holds nothing of this window, and a fill on its way stands.
-    /// Records what a window says it draws: the copy holds exactly that range.
-    ///
-    /// # Invariant
-    ///
-    /// The drawing is the only witness to what it shows, so this replaces the copy's
-    /// range instead of merging with it: a window trimmed at either end owes the rows
-    /// beyond that end, and one that scrolled back holds them again. The oldest row a
-    /// window states is also the floor a page above it is anchored on.
+    /// Never what the copy *holds*: the report was drawn a frame before it is read, so
+    /// a fill that landed in between would be forgotten here. `held` is written by
+    /// `hand_over` for a row handed over and by `trim_held` for the rows an interval
+    /// took away. Rewriting it from a report drew one row twice and lost a fill's rows.
     pub(crate) fn note_landed(&mut self, name: &str, first: i64, last: i64) {
         let Some(sync) = self.sync.get_mut(name) else {
             return;
         };
         let created = sync.created;
         // A window that holds no row: it cleared itself and is owed the tail again.
-        // The question is the drawing's, so the copy must be able to hear it.
         if first <= 0 || last < first {
             sync.held.clear();
             sync.drawn = Drawn::At { created, seq: 0 };
@@ -2668,12 +2677,64 @@ impl Client {
             sync.blocked = false;
             return;
         }
-        sync.held.clear();
-        sync.held.insert_run(first, last);
         sync.drawn = Drawn::At { created, seq: last };
-        sync.loaded = true;
     }
 
+    /// The interval this window's view wants, `(0, 0)` until one is stated.
+    pub(crate) fn expected_of(&self, name: &str) -> (i64, i64) {
+        self.sync
+            .get(name)
+            .map(|sync| sync.expected)
+            .unwrap_or((0, 0))
+    }
+
+    /// The interval the copy holds, `(0, 0)` when it holds nothing.
+    pub(crate) fn held_of(&self, name: &str) -> (i64, i64) {
+        self.sync
+            .get(name)
+            .map(|sync| sync.held.bounds())
+            .unwrap_or((0, 0))
+    }
+
+    /// States the interval the view wants, and answers whether it moved.
+    ///
+    /// # Invariant
+    ///
+    /// Moved by the view's own rule and never by a row arriving: the caller decides
+    /// with the viewport, the step and the margin, so a new row inside the interval
+    /// costs no trim and no fill. See `crates/client/src/runtime.rs`.
+    pub(crate) fn note_expected(&mut self, name: &str, first: i64, last: i64) -> bool {
+        let Some(sync) = self.sync.get_mut(name) else {
+            return false;
+        };
+        let want = (first.max(1), last.max(first));
+        if want == sync.expected {
+            return false;
+        }
+        sync.expected = want;
+        true
+    }
+
+    /// Drops the rows the interval no longer covers, on both sides.
+    ///
+    /// # Invariant
+    ///
+    /// The same interval the window was told to trim to, applied to the copy: what the
+    /// drawing dropped is what the copy stops believing it holds, or the rows would be
+    /// believed present and never asked for again.
+    pub(crate) fn trim_held(&mut self, name: &str, first: i64, last: i64) {
+        if let Some(sync) = self.sync.get_mut(name) {
+            sync.held.retain(first, last);
+        }
+    }
+
+    /// Declares that this front-end holds nothing of the session: an empty journal,
+    /// so the whole transcript is owed.
+    ///
+    /// # Invariant
+    ///
+    /// A window with no record is behind by everything, never "in sync": a session
+    /// that ran before this window existed is exactly what the operator came to read.
     pub fn declare_empty(&mut self, name: &str) {
         if let Some(sync) = self.sync.get_mut(name) {
             let created = sync.created;

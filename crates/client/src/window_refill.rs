@@ -170,7 +170,7 @@ pub async fn answer_transcripts(
         }
         let message = match client.ask_owed_range(&name) {
             Some(message) => Some(message),
-            None => client.ask_transcript(&name, ui.room_of(&name)),
+            None => ask_the_interval(client, &name, ui.room_of(&name)),
         };
         let Some(message) = message else {
             continue;
@@ -239,6 +239,35 @@ pub async fn answer_newer(
             None => {}
         }
     }
+}
+
+/// The one question a window's interval owes: the rows it wants and does not hold.
+///
+/// # Invariant
+///
+/// One interval, asked at its own edges. A copy holding nothing is owed the *tail* --
+/// the rows a pane can draw -- and not the transcript's first row. A copy whose
+/// interval reaches past what it holds is owed the gap on that side, and nothing is
+/// asked for a row it already has.
+///
+/// See `crates/client/src/runtime.rs` for the interval itself.
+fn ask_the_interval(
+    client: &mut crate::Client,
+    name: &str,
+    room: usize,
+) -> Option<protocol::ClientMessage> {
+    let (want_first, want_last) = client.expected_of(name);
+    let (held_first, held_last) = client.held_of(name);
+    if held_last == 0 {
+        return client.ask_transcript(name, room);
+    }
+    if want_last > held_last {
+        return client.ask_newer(name, held_last, (want_last - held_last) as usize);
+    }
+    if want_first > 0 && want_first < held_first {
+        return client.ask_older(name, held_first, (held_first - want_first) as usize);
+    }
+    None
 }
 
 /// Asks the server for the page above what the windows the operator scrolled past
