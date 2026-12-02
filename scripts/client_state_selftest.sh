@@ -75,6 +75,9 @@ cache_ttl_tiers = { "5m" = 300, "1h" = 3600 }
   name = "Fake Flash"
   context = 100000
   modalities = ["text"]
+  # A model states its rates: zero is free, and a model that states none is not
+  # admitted at all.
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$roster"
 export STATE_SELFTEST_KEY=sk-fake
@@ -100,7 +103,7 @@ before=$(md5sum "$home/client.toml" | cut -d' ' -f1)
 
 # A bare one-shot: no caller session from the environment, and no window state.
 cli=(env -u GONGGA_SESSION "$cli_bin" --home "$home" --server "127.0.0.1:$port")
-"${cli[@]}" '{"name":"set_session","args":{"id":"s1","model":"fake/flash-fake"}}' >/dev/null 2>&1
+"${cli[@]}" '{"name":"set_session","args":{"id":"s1","config":{"model_config":{"model":"fake/flash-fake"}}}}' >/dev/null 2>&1
 after_create=$(md5sum "$home/client.toml" | cut -d' ' -f1)
 
 # 1. A required session is not filled from the window's entry: the line fails,
@@ -133,11 +136,11 @@ done
 
 # 5. `--cache_tier none` is a statement: the value that sends no tier at all, and
 #    the only one a model that declares none can take.
-clear=$("${cli[@]}" '{"name":"set_session","args":{"id":"plain","model":"fake/flash-fake","cache_tier":"none"}}' 2>&1); code=$?
+clear=$("${cli[@]}" '{"name":"set_session","args":{"id":"plain","config":{"model_config":{"model":"fake/flash-fake","cache_tier":"none"}}}}' 2>&1); code=$?
 [[ $code -eq 0 && "$clear" == *'"ok":true'* ]]
 ok "set_session --cache_tier none is accepted" $?
 say "$clear"
-bad=$("${cli[@]}" '{"name":"set_session","args":{"id":"plain","model":"fake/flash-fake","cache_tier":"9h"}}' 2>&1); code=$?
+bad=$("${cli[@]}" '{"name":"set_session","args":{"id":"plain","config":{"model_config":{"model":"fake/flash-fake","cache_tier":"9h"}}}}' 2>&1); code=$?
 [[ $code -ne 0 && "$bad" == *"is not a tier this model declares"* && "$bad" == *"none"* ]]
 ok "an undeclared tier is refused, and none is named among the values" $?
 say "$bad"
