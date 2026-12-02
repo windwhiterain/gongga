@@ -1085,51 +1085,14 @@ impl Log {
         }
         let width = self.width_of(name);
         let mut ids = Vec::with_capacity(rows.len());
-        let mut seen = std::collections::BTreeSet::new();
         for row in rows {
-            let seq = match row {
-                PastRow::Line { seq, .. } | PastRow::Block { seq, .. } => *seq,
-            };
-            if !seen.insert(seq) || self.row_held(name, seq) {
-                continue;
-            }
             ids.push(self.allocate(Self::page_entry(name, row, width)));
-        }
-        if ids.is_empty() {
-            return 0;
         }
         let ledger = self.views.entry(Arc::from(name)).or_default();
         let at = at.min(ledger.blocks.len());
         ledger.blocks.splice(at..at, ids.iter().copied());
         self.reindex_window(name);
         ids.into_iter().map(|at| self.contributions(at)).sum()
-    }
-
-    /// Whether a transcript row is already represented by history or the active tail.
-    fn row_held(&self, name: &str, seq: i64) -> bool {
-        let Some(ledger) = self.views.get(name) else {
-            return false;
-        };
-        if let Some(at) = ledger.streaming {
-            let entry = &self.entries[&at];
-            if entry.from <= seq && seq <= entry.seq {
-                return true;
-            }
-        }
-        let at = ledger
-            .blocks
-            .partition_point(|at| self.entries[at].seq <= seq);
-        for neighbor in [at.checked_sub(1), Some(at)]
-            .into_iter()
-            .flatten()
-            .filter(|at| *at < ledger.blocks.len())
-        {
-            let entry = &self.entries[&ledger.blocks[neighbor]];
-            if entry.from <= seq && seq <= entry.seq {
-                return true;
-            }
-        }
-        false
     }
 
     /// One block of a page: finished, and stamped with the row it came from.

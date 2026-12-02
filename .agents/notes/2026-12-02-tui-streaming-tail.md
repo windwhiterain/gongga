@@ -82,10 +82,5 @@ The live client then exposed a separate cause: sticky `tui` had
 `render_session = false`, so its events had no window. Layout now keeps the sticky
 session in the shown set, and a live `User` row pins its own window to bottom.
 Historical page replay does not pin because it uses finished page entries.
-
-The screenshot exposed the actual duplicate-output cause: the live journal held
-one transcript seq up to five times because overlapping Older pages were appended
-again. `Log::insert_page` now rejects a row whose seq is already represented by
-history or the active tail, and rejects duplicates inside the incoming page. A
-three-turn run with repeated Older requests kept every user marker at most once
-per frame.
+Deduplication was rejected by the operator. The fix must make requests ask only
+for missing rows; journal and renderer apply paths remain append-only.
