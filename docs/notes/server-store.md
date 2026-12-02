@@ -340,15 +340,23 @@ how "belongs to no step" is spelled, and a payload that is not JSON is skipped r
 than failing a whole home's migration.
 
 `steps` carries the completion marker independently of the message rows. A step row
-stores `session_id`, `turn`, `step`, `start_seq`, `end_seq` and `completed`.
+stores `session_id`, `turn`, `step`, `end_seq` and `completed`.
 `begin_step` inserts `completed = 0`; every normal, failed or cancelled step exit calls
-`repair_step`, and only a step whose drafts, calls, labels, wire items and reasoning
+`repair_step`, and only a step whose drafts, calls, wire items and reasoning
 items all satisfy their invariants is marked `completed = 1`. A process killed before
 that write leaves the step incomplete, and startup repair visits only that row.
 
-Turn and step numbers are labels, not identities: a server restart counts them from
-one again. The step's own id and seq range are therefore what repair uses, so a later
-run cannot accidentally select an older step with the same label.
+A step is named by its row id. `turn` restarts with the server and `step` with each
+turn, so a label alone repeats across runs, and no seq is stored for a step: the seq
+the next message would take is not a fact about the step, and it repeats once rows are
+removed. Repair selects a step's rows by the label its own writes carry
+(`messages.turn`, `messages.step`, and the same two on `drafts`), so a later run with
+the same label also sees the earlier run's rows. That is safe because a completed step
+holds no row a repair would change: only a completed step that breaks an invariant --
+corruption, not a crash -- can make a later step with the same label fail its repair.
+
+Version 13's `12-to-13.py` rebuilds `steps` without `start_seq`; the column was part
+of a UNIQUE constraint, which SQLite cannot drop in place.
 
 ## pictures in a row
 

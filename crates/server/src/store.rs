@@ -246,18 +246,18 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_by_status ON sessions(status);
 
--- One model step and whether its transcript is complete. `start_seq` and `end_seq`
--- delimit the rows it owns; a crash leaves the newest row incomplete.
+-- One model step and whether its transcript is complete. A step is named by its row
+-- id and nothing else: `turn` restarts with the server and `step` with each turn, so
+-- neither names one step across runs. The rows a step wrote carry both, in
+-- `messages.turn` and `messages.step`; a crash leaves the newest row incomplete.
 CREATE TABLE IF NOT EXISTS steps (
     id         INTEGER PRIMARY KEY,
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     turn       INTEGER NOT NULL,
     step       INTEGER NOT NULL,
-    start_seq  INTEGER NOT NULL,
     end_seq    INTEGER,
     completed  INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
-    created_at INTEGER NOT NULL,
-    UNIQUE (session_id, turn, step, start_seq)
+    created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS steps_by_session ON steps(session_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS steps_one_incomplete
@@ -2120,19 +2120,13 @@ impl Store {
         if let Some(id) = incomplete {
             Self::repair_step_conn(&tx, id)?;
         }
-        let start_seq: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = ?1",
-            params![session_id],
-            |row| row.get(0),
-        )?;
         tx.execute(
-            "INSERT INTO steps (session_id, turn, step, start_seq, completed, created_at)
-             VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+            "INSERT INTO steps (session_id, turn, step, completed, created_at)
+             VALUES (?1, ?2, ?3, 0, ?4)",
             params![
                 session_id,
                 i64::try_from(turn)?,
                 i64::from(step),
-                start_seq,
                 now_millis()
             ],
         )?;
@@ -2168,27 +2162,20 @@ impl Store {
     }
 
     fn repair_step_conn(conn: &rusqlite::Connection, step_id: i64) -> anyhow::Result<usize> {
-        let (session_id, turn, step, start_seq, end_seq, completed): (
-            i64,
-            i64,
-            i64,
-            i64,
-            Option<i64>,
-            bool,
-        ) = conn.query_row(
-            "SELECT session_id, turn, step, start_seq, end_seq, completed FROM steps WHERE id = ?1",
-            params![step_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get::<_, i64>(5)? != 0,
-                ))
-            },
-        )?;
+        let (session_id, turn, step, end_seq, completed): (i64, i64, i64, Option<i64>, bool) =
+            conn.query_row(
+                "SELECT session_id, turn, step, end_seq, completed FROM steps WHERE id = ?1",
+                params![step_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get::<_, i64>(4)? != 0,
+                    ))
+                },
+            )?;
         if completed {
             return Ok(0);
         }
@@ -2197,23 +2184,15 @@ impl Store {
             params![session_id],
             |row| row.get(0),
         )?;
-        let last_draft: i64 = conn.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM drafts WHERE session_id = ?1",
-            params![session_id],
-            |row| row.get(0),
-        )?;
-        let end = end_seq.unwrap_or(last_seq.max(last_draft));
         let mut repaired = 0;
 
         let drafts: Vec<(String, i64, u64, String, String, String)> = {
             let mut statement = conn.prepare(
                 "SELECT item_id, seq, turn, part, text, summary FROM drafts
-                 WHERE session_id = ?1 AND (
-                     seq BETWEEN ?2 AND ?3 OR (seq = 0 AND turn = ?4 AND step = ?5))
+                 WHERE session_id = ?1 AND turn = ?2 AND step = ?3
                  ORDER BY (seq = 0), seq, updated_at, item_id",
             )?;
-            let rows =
-                statement.query_map(params![session_id, start_seq, end, turn, step], |row| {
+            let rows = statement.query_map(params![session_id, turn, step], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, i64>(1)?,
@@ -2241,22 +2220,21 @@ impl Store {
             }
         }
         conn.execute(
-            "DELETE FROM drafts WHERE session_id = ?1 AND (
-                 seq BETWEEN ?2 AND ?3 OR (seq = 0 AND turn = ?4 AND step = ?5))",
-            params![session_id, start_seq, end, turn, step],
+            "DELETE FROM drafts WHERE session_id = ?1 AND turn = ?2 AND step = ?3",
+            params![session_id, turn, step],
         )?;
 
         let calls: Vec<(String, String)> = {
             let mut statement = conn.prepare(
                 "SELECT c.call_id, c.display FROM messages c
-                 WHERE c.session_id = ?1 AND c.seq BETWEEN ?2 AND ?3
+                 WHERE c.session_id = ?1 AND c.turn = ?2 AND c.step = ?3
                    AND c.kind = 'tool_call' AND c.call_id IS NOT NULL
                    AND NOT EXISTS (SELECT 1 FROM messages r
                                    WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
                                      AND r.call_id = c.call_id)
                  ORDER BY c.seq",
             )?;
-            let rows = statement.query_map(params![session_id, start_seq, end], |row| {
+            let rows = statement.query_map(params![session_id, turn, step], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -2273,20 +2251,12 @@ impl Store {
             repaired += 1;
         }
 
-        let needs_steps: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages
-             WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND json_valid(display)
-               AND ((turn IS NULL AND json_extract(display, '$.turn') IS NOT NULL)
-                 OR (step IS NULL AND json_extract(display, '$.step') IS NOT NULL)))",
-            params![session_id, start_seq, end],
-            |row| row.get(0),
-        )?;
         let wire_rows: Vec<(i64, String, String)> = {
             let mut statement = conn.prepare(
                 "SELECT id, kind, display FROM messages
-                 WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND content IS NULL ORDER BY id",
+                 WHERE session_id = ?1 AND turn = ?2 AND step = ?3 AND content IS NULL ORDER BY id",
             )?;
-            let rows = statement.query_map(params![session_id, start_seq, end], |row| {
+            let rows = statement.query_map(params![session_id, turn, step], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -2309,29 +2279,19 @@ impl Store {
         let reasoning: Vec<(i64, String)> = {
             let mut statement = conn.prepare(
                 "SELECT id, content FROM messages
-                 WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND kind = 'reasoning'
+                 WHERE session_id = ?1 AND turn = ?2 AND step = ?3 AND kind = 'reasoning'
                    AND content IS NOT NULL AND json_extract(content, '$.type') = 'reasoning'
                    AND (COALESCE(json_type(content, '$.content'), '') <> 'array'
                      OR COALESCE(json_type(content, '$.summary'), '') <> 'array')",
             )?;
-            let rows = statement.query_map(params![session_id, start_seq, end], |row| {
+            let rows = statement.query_map(params![session_id, turn, step], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
-        let update_guard = needs_steps || !wire_updates.is_empty() || !reasoning.is_empty();
+        let update_guard = !wire_updates.is_empty() || !reasoning.is_empty();
         if update_guard {
             conn.execute("DROP TRIGGER IF EXISTS context_no_update", [])?;
-        }
-        if needs_steps {
-            repaired += conn.execute(
-                "UPDATE messages SET turn = json_extract(display, '$.turn'),
-                                    step = json_extract(display, '$.step')
-                 WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND json_valid(display)
-                   AND ((turn IS NULL AND json_extract(display, '$.turn') IS NOT NULL)
-                     OR (step IS NULL AND json_extract(display, '$.step') IS NOT NULL))",
-                params![session_id, start_seq, end],
-            )?;
         }
         for (id, content, call_id) in wire_updates {
             conn.execute(
@@ -2364,27 +2324,26 @@ impl Store {
         }
 
         let drafts_left: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM drafts WHERE session_id = ?1 AND (
-                 seq BETWEEN ?2 AND ?3 OR (seq = 0 AND turn = ?4 AND step = ?5)))",
-            params![session_id, start_seq, end, turn, step],
+            "SELECT EXISTS(SELECT 1 FROM drafts WHERE session_id = ?1 AND turn = ?2 AND step = ?3)",
+            params![session_id, turn, step],
             |row| row.get(0),
         )?;
         let calls_left: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM messages c
-             WHERE c.session_id = ?1 AND c.seq BETWEEN ?2 AND ?3
+             WHERE c.session_id = ?1 AND c.turn = ?2 AND c.step = ?3
                AND c.kind = 'tool_call' AND c.call_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM messages r
                               WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
                                 AND r.call_id = c.call_id))",
-            params![session_id, start_seq, end],
+            params![session_id, turn, step],
             |row| row.get(0),
         )?;
         let wire_left: Vec<(i64, String, String)> = {
             let mut statement = conn.prepare(
                 "SELECT id, kind, display FROM messages
-                 WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND content IS NULL ORDER BY id",
+                 WHERE session_id = ?1 AND turn = ?2 AND step = ?3 AND content IS NULL ORDER BY id",
             )?;
-            let rows = statement.query_map(params![session_id, start_seq, end], |row| {
+            let rows = statement.query_map(params![session_id, turn, step], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -2400,22 +2359,14 @@ impl Store {
         }
         let reasoning_left: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM messages
-             WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND kind = 'reasoning'
+             WHERE session_id = ?1 AND turn = ?2 AND step = ?3 AND kind = 'reasoning'
                AND content IS NOT NULL AND json_extract(content, '$.type') = 'reasoning'
                AND (COALESCE(json_type(content, '$.content'), '') <> 'array'
                  OR COALESCE(json_type(content, '$.summary'), '') <> 'array'))",
-            params![session_id, start_seq, end],
+            params![session_id, turn, step],
             |row| row.get(0),
         )?;
-        let steps_left: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages
-             WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND json_valid(display)
-               AND ((turn IS NULL AND json_extract(display, '$.turn') IS NOT NULL)
-                 OR (step IS NULL AND json_extract(display, '$.step') IS NOT NULL)))",
-            params![session_id, start_seq, end],
-            |row| row.get(0),
-        )?;
-        if drafts_left || calls_left || reasoning_left || steps_left {
+        if drafts_left || calls_left || reasoning_left {
             anyhow::bail!("step {step_id} still has unfinished transcript repair");
         }
         let current_last: i64 = conn.query_row(
