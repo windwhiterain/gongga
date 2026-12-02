@@ -752,14 +752,36 @@ impl Panes {
         self.log.window(window, width, height, scroll)
     }
 
-    /// Rows occupied by active streams at `width`.
+    /// Fixed rows reserved for streaming in a shown session pane.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
-        self.log.streaming_rows(window, width, height)
+        if self
+            .get(window)
+            .is_some_and(|pane| pane.kind == Kind::Shown)
+        {
+            self.log.streaming_rows(window, width, height)
+        } else {
+            0
+        }
     }
 
-    /// Scrollable history and the active tail, measured as one pane.
+    /// Scrollable history and the fixed streaming reservation, measured as one pane.
     pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: usize) -> Split<'_> {
-        self.log.split(window, width, height, scroll)
+        if self
+            .get(window)
+            .is_some_and(|pane| pane.kind == Kind::Shown)
+        {
+            self.log.split(window, width, height, scroll)
+        } else {
+            let history = self.log.window(window, width, height, scroll);
+            Split {
+                history,
+                tail: Viewport {
+                    rows: Vec::new(),
+                    max_scroll: 0,
+                },
+                history_height: height,
+            }
+        }
     }
 
     /// The active block under a cell of the streaming tail.
