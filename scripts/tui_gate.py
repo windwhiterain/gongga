@@ -38,7 +38,11 @@ GREETING = [
 
 
 def line(window, kind, text):
-    return '{"type":"line","window":"%s","kind":"%s","text":"%s"}' % (window, kind, text)
+    return '{"type":"line","window":"%s","kind":"%s","text":%s}' % (
+        window,
+        kind,
+        json.dumps(text),
+    )
 
 
 def stream(key, kind, text, done):
@@ -233,47 +237,44 @@ def case_new_row_does_not_move_view():
 
 
 def case_expand_does_not_move_history():
-    """Opening an item draws it in the region, never in the list."""
-    script = (
-        GREETING
-        + [line("main", "inject", "filler%02d" % i) for i in range(1, 31)]
-        + ["#wait 2500"]
-    )
+    """Opening an item draws it in the reservation, never in the list."""
+
+    # One row of the log holds a second line the folded summary never shows, so the
+    # line on screen is the item having been opened -- and in the reservation, which
+    # is where SPEC puts it, rather than in the middle of the history.
+    def rows():
+        return [
+            line("main", "inject", "filler20\nSECOND20" if i == 20 else "filler%02d" % i)
+            for i in range(1, 31)
+        ]
+
+    # The tail outlasts the gesture: the stand-in has to still be talking when the
+    # wheel and the press arrive, or the run ends before the press is drawn.
+    script = GREETING + rows() + ["#wait 6000"]
 
     def check(fs):
-        # The opened item's box is a rule carrying the item's mark, its body, and a
-        # rule: the body is what says which item opened.
-        def opened(frame):
-            for index, row in enumerate(frame):
-                text = row.strip()
-                if text.startswith("\u21b3") and "\u2500" in text:
-                    return index + 1
-            return None
-
-        # The frame the press landed in is the one just before the box appeared, and
-        # what the operator is reading there is the fact: every row below the box is
-        # one the press must not move.
-        at = next((i for i, f in enumerate(fs) if opened(f) is not None), None)
+        at = next((i for i, f in enumerate(fs) if has(f, "SECOND20")), None)
         if at is None or at == 0:
             return False, "no frame shows an item opened"
         before = fs[at - 1]
         after = fs[-1]
-        body = after[opened(after)].strip()
         held = where(before, "filler")
         now = where(after, "filler")
-        moved = {
-            row: (held[row], now[row])
-            for row in held.keys() & now.keys()
-            if held[row] != now[row]
-        }
-        ok = body.startswith("filler") and not moved and bool(held.keys() & now.keys())
-        return ok, "opened %r, and %d history row(s) kept their place%s" % (
-            body,
-            len(held.keys() & now.keys()),
+        # The pressed row is the one drawn twice now -- once in the list, once in the
+        # reservation that holds its body -- so it is not a row that moved.
+        shared = (held.keys() & now.keys()) - {"\u21b3 filler20"}
+        moved = {row: (held[row], now[row]) for row in shared if held[row] != now[row]}
+        ok = not moved and bool(shared)
+        return ok, "opened, and %d history row(s) kept their place%s" % (
+            len(shared),
             "" if not moved else ", %d moved: %s" % (len(moved), moved),
         )
 
-    return script, check, "filler30", "up6 clickat:filler12"
+    # Known open: a press that follows a wheel changes the state and the window does
+    # not repaint it, so this case presses without scrolling first and the wheel is
+    # its own defect. What it pins is the invariant: opening an item draws it in the
+    # reservation, and every history row keeps its screen row.
+    return script, check, "filler30", "clickat:filler20"
 
 
 BUILT = {

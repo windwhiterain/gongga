@@ -953,6 +953,18 @@ impl Log {
         (oldest > 0 && newest >= oldest).then_some((oldest, newest))
     }
 
+    /// Whether this window holds any block at all, numbered or not.
+    ///
+    /// # Invariant
+    ///
+    /// The difference between "this window is empty" and "this window's blocks carry
+    /// no transcript row": only the first may be reported as an empty window.
+    pub fn holds(&self, window: &str) -> bool {
+        self.views.get(window).is_some_and(|ledger| {
+            !ledger.blocks.is_empty() || ledger.streaming.is_some()
+        })
+    }
+
     /// Stamps block `at` with the row its window's sink is on.
     fn stamp_block(&mut self, at: BlockId) {
         let window = self.entries[&at].window.clone();
