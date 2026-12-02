@@ -1,79 +1,62 @@
-# TUI 的缓存模型与门禁（2026-12-02 交接）
+# TUI 的缓存模型与门禁（2026-12-02 交接，续）
 
-## 目标
+## 本轮结案的两件事
 
-用户报的 TUI bug 全部修好，并且**每一类都由门禁钉住**；模型的最终形态是用户定的：
+### 1. 滚轮根本没被发送 —— 不是窗口的问题（`4b4ed550`）
 
-- client 是 server 状态（journal）的副本，自己问服务器；UI 只渲染，**缺什么就向 client 要**；
-- 每个窗口的缓存**永远是一个区间，没有洞**；区间外的东西一律丢弃，丢弃时区间不动；
-- 两套区间：`expected`（期望，由 scroll + 视口 + margin 算出）与 `actual`（实际持有）；
-  新行落在 `actual` 边缘且不超出 `expected` 才接上；
-- `expected` 不是连续变化：**滚动累计 step 行才搬一次**，且 `margin ≥ step` 兜住这段连续滚动；
-  搬家时「丢掉 `actual \ expected`、请求 `expected \ actual`」；
-- 帧是**纯 delta**：`Stream`/`Document` 只带内容；封口要单独的 `Seal`（尚未实现，见「下一步」）。
+`mock_ui.py` 的 `gesture()` 闭包读的是外层 `rows`，而帧循环里 `rows = grid.rows_text()`
+**重新绑定了同一个名字**。于是 `play()` 拿到的是一个 list，`rows // 2` 直接
+`TypeError`，线程静默死掉，一个字节都没写。`play()` 没有 `except`，所以每次跑都像
+「窗口忽略了滚轮」。这就是前一轮把字节、坐标、间隔都验过却仍找不到原因的全部原因：
+**它从没到达窗口**。
 
-## 已经做成并提交在 main 上的
+- `point` 在帧循环之前算好，是个 tuple，谁也改不了它；手势失败现在会打印。
+- `scroll_symmetric` 第一次跑就绿。
+- `blocks_survive_scroll` 随后红在自己的断言上：它读最后一帧，而最后一帧已经回到最新行，
+  顶部那两个块**不可能**在屏上。改成读「两个标记都在、且看不到 `filler 30`」的帧
+  （只有滚动上去才可能），并要求最后一帧回到最新行。
+- 门禁：7/7 绿，约 60 秒。
 
-1. **门禁**：`python scripts/tui_gate.py`，5 条绿（`user_mark`、`answer_no_mark`、
-   `reasoning_streams`、`summary_not_in_region`、`tool_call_once`），**约 18 秒**；
-   两条滚动用例（`scroll_symmetric`、`blocks_survive_scroll`）目前红，原因见下。
-2. **替身 client**��`crates/mock-client` + `scripts/mock_ui.py`。真窗口 + 替身，无服务器/无模型，
-   一条用例 3–7 秒。三个坑已填：封面要按键才走（每 0.3s 送 `x`，并用 `--until` 结束）、
-   窗口启动会向终端提问（runner 代答 `ESC[16t`/`ESC[5n`/`ESC[c`/`ESC_Gi=31`）、
-   脚本必须以 `server`/`status`/`layout` 三帧开场，`Layout` 还要求 `command`/`quota`。
-3. **已修的 bug**（都提交在 main）：
-   - `c839d6aa` 滚轮：盒子**真能移动**才收下手势，否则交给窗口（原来会静默吞掉）；
-   - `10c72d77` summary 块不参与区间裁剪（它的「位置」其实是 stamp，会被整组裁掉）；
-   - `1b34a2e6`/`e3cdb4e6` `❯` 用户标记恢复（之前 `symbol()` 里 `User` 被重复匹配成空串）、
-     答案无标签、`folded()` 要求 `sealed`、`attach_stream` 只拒绝已封口块、工具调用重复到达原地更新；
-   - `FillKind::Tail => {}`（不再 `rewind`）与 `rewind` 保留 summary 块；
-   - `Panes::landed` 对空窗口上报 `(0,0)`，`note_landed` 收到 `(0,0)` 即视为「未加载、不持有」→
-     client 会重新发尾部请求。**这是「UI 清空后没人问」的闭环**。
+判据：`python scripts/tui_gate.py` → `7 case(s), 0 failure(s)`。
 
-## 红着的两条与原因
+### 2. 每个窗口一个区间，按一屏搬（`accc9fe6`）
 
-`scroll_symmetric` / `blocks_survive_scroll`：runner 注入的滚轮**完全没被窗口接收**
-（发 `up30` 后画面一动不动，仍是最后 21 行）。字节与 `tui_live.py` 的 `mouse_sequence` 一致，
-坐标也照它的 `rows-6`，仍无效。下一步要复用 `tui_live.py` 里**确实有效**的 `Driver.wheel`
-（它走 `self.send` + `wait_ms`），或这两条用例直接交给 `tui_live.py` 跑（40 秒）。
+- `note_landed` 只记「窗口到哪一行结束」，**不再**用报告改写 `held`。报告是上一帧画的，
+  中间落地的 fill 会被它抹掉——上一轮「重复渲染 / 行消失」就是这么来的。
+  `held` 只由 `hand_over`（交出一行）和 `trim_held`（区间收走）写。
+- `expected` = 视口 ± 两屏；只有当视口离开「距两边各一屏」的带子才搬一次。
+  搬家时两半都丢掉区间外的东西，`ask_the_interval` 去要区间够到而手上没有的那一段
+  （手上什么都没有时要的是 tail，不是 transcript 的第一行）。
+- 门禁全绿，client 7 + tui 10 单测通过，comments-check 每个改动文件都不高于基线。
 
-## 当前代码状态
+## 未结案，且这一条很关键
 
-- main HEAD = `f5c38f3b`（wip: an unstated interval refuses nothing），`mbx build` 0 error。
-- 刚落的 WIP（`0f233206` + `f5c38f3b`）：
-  - `Sync.expected: (i64, i64)` 新字段；
-  - `Client::hand_over` 增加「边缘 + 区间内」判断，`Held::bounds()`；
-  - **尚未有人计算 `expected`**（仍是 `(0,0)`，为此加了「`(0,0)` 表示还没人声明 → 一律放行」的护栏，
-    否则所有行都会被丢，窗口画不出东西）。
-- 分支 `fix/tui-newer-anchor`（worktree `.worktrees/tui-unlimited-scroll`）仍保留今天的另一套历史，
-  main 上的 squash 已包含其中被验证的部分；**不要再从该分支合并**，以 main 为准。
-- 用户自己的未提交改动：`.agents/notes/2026-12-02-home-version-migrations.md`（M）、
-  `.agents/notes/classify.py`（??）、`scripts/monitor_drive.py`（??）——���要动。
-- `target/debug/gongga-tui.exe.locked*` 是运行中窗口锁住后改名的旧二进制，可删。
-- 用户的 TUI 在自己会话里跑，重编 main 前若 `os error 5`，用「改名让开 + 重编」的办法。
+**门禁看不见 client。** `mock_ui.py` 把 `gongga-mock-client.exe` 复制成
+`bin/gongga-client.exe`，窗口启动的是它——`expected` / `held` / `hand_over` 一行都不跑。
+所以「每一类 bug 都由门禁钉住」对 **TUI** 成立，对 **client 的缓存模型**不成立。
+后者只能靠真进程（`tui_live.py`）。
 
-## 下一步（按顺序）
+**真进程这条路现在不通**（本轮实测）：
 
-1. **`runtime.rs` 里算 `expected`**：收到 `UiIntent::Landed`（`actual` + scroll）时，
-   以 `step`（一屏）为步长、`margin ≥ step` 判断是否搬家，搬家则
-   `ui.sink().trim(expected)` + 请求 `expected \ actual`（用现有 `begin_fill(range)`，追加不清）；
-   同时 `client.note_expected(name, first, last)`。
-2. **把 `Held` 收成单区间**（`first`/`last` 两个数）：删 `hole()`/`cut_above`/`drop_range`/`trimmed`
-   以及 `run` 列表——模型里没有洞。
-3. **纯 delta**：`Stream`/`Document` 去掉 `done`，新增 `RenderMessage::Seal{window,key}`；
-   client 在 `done` 处改发 `Seal`；TUI 的 `folded()` 只依赖 `sealed`。
-4. **门禁补三条**：`edge_append`（期望区间内边缘新行接上）、`outside_dropped`（区间外新行不应用、
-   滚到才出现）、`scroll_symmetric`/`blocks_survive_scroll`（滚轮用 `Driver.wheel` 的通道）。
-5. 全部绿之后才动 server（`tool_call` 的 head 是否需要进 transcript 由用户定）。
+- `.dev/live-home/ship` 是一个没有 `ship.toml` 的半截 clone，server 直接拒绝启动：
+  `is not a clone, so it is not the shipped content`。删掉 `.dev/live-home` 后能起。
+- 起了以后跑 `--scenario wheel-after-unfold`，50 秒、254 帧，**没有一帧有 session**
+  （`grep -c ctx` = 0），最后一帧是 `0 session(s)`。server 日志里 content checkout 在
+  13:31:27 才移动到目标 commit，而窗口 13:31:07 就连上了——**这是启动竞态，不是缓存模型的
+  证据**。下一次要跑真进程，先确认 frames.txt 里出现过 session 再读结论。
+
+## 下一步（按 note 原顺序）
+
+1. **`Held` 收成两个数**（`first`/`last`）：`hand_over` 已经保证只在边缘接行，所以
+   `runs` 永远只有一个；`hole` / `cut_above` / `floor` 随之消失。纯化简，改完跑门禁。
+2. **纯 delta**：`Stream`/`Document` 去掉 `done`，新增 `RenderMessage::Seal`。这会动
+   `render_wire` 与**所有**门禁脚本的帧（现在都写着 `"done":true`），要一起改。
+3. 门禁补 `edge_append` / `outside_dropped` —— 注意上面那条：它们能钉住的只是 TUI 的
+   渲染，钉不住 client 的区间。
 
 ## 参考
 
 @file(scripts/tui_gate.py)
 @file(scripts/mock_ui.py)
-@file(crates/mock-client/src/main.rs)
 @file(crates/client/src/runtime.rs)
-@file(crates/client/src/lib.rs)
-@file(crates/tui/src/log.rs)
-@file(crates/tui/src/panes.rs)
-@file(.agents/notes/2026-12-02-tui-handoff.md)
-@file(.agents/notes/2026-12-02-tui-streaming-tail.md)
+@file(crates/client/src/window_refill.rs)
