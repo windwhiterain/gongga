@@ -95,11 +95,6 @@ def main():
     incoming = queue.Queue()
     stop = threading.Event()
     marked = threading.Event()
-    # Set once the window has drawn its own first frame: the cover is gone, so the
-    # keys that dismissed it stop. They used to be typed for the whole run, and
-    # every one of them repainted the window -- which is why a run never looked
-    # quiet and every case ended on the 20-second deadline instead of on its script.
-    awake = threading.Event()
 
     # The last complete frame, read by `clickat:` and by nothing else. A copy
     # taken by the frame loop rather than a live grid: a gesture that reads the grid
@@ -164,7 +159,7 @@ def main():
             # that ignored it, and the difference is the whole diagnosis.
             print("warning: the gesture %r failed: %s" % (then, error), file=sys.stderr)
             return
-        time.sleep(0.8)
+        time.sleep(1.6)
 
     # The cover is dismissed by a keystroke, not by a frame: the window says
     # "press any key" and waits, so one is sent once the console is up.
@@ -178,7 +173,7 @@ def main():
         # itself yet takes neither, and a resize settles that.
         for step in range(120):
             time.sleep(0.3)
-            if stop.is_set() or awake.is_set():
+            if stop.is_set():
                 return
             if step == 6:
                 try:
@@ -213,19 +208,13 @@ def main():
     # A script is over when the window has been quiet for a while: the stand-in
     # closes its stdout, the window sees the client leave, and the console ends.
     deadline = time.time() + 20
-    # A gesture takes seconds -- a press at a time, with a pause -- so a run that
-    # gestures waits longer for quiet than one that only reads: without this, the
-    # run ends between the wheel and the press it was scripted to follow.
-    quiet = 6.0 if then else 2.5
+    quiet = 2.5
     last = time.time()
     while time.time() < deadline:
         try:
             item = incoming.get(timeout=0.05)
         except queue.Empty:
-            # Quiet is a fact about the *script*, never about the cover: a window
-            # still showing its startup screen has drawn nothing yet, and ending the
-            # run there reports "no frames" for a window that was only slow.
-            if recording and frames and time.time() - last > quiet:
+            if frames and time.time() - last > quiet:
                 break
             continue
         if item is None:
@@ -257,14 +246,9 @@ def main():
         # The cover is not the window: nothing is recorded until the startup screen
         # has gone, or a run's frames are all "press any key".
         if not recording:
-            # Neither a blank screen nor the cover is the window: the first is a paint
-            # that has not happened yet, and the second says so. Recording used to
-            # start on a blank one, so every case's frames were the cover.
-            blank = all(not row.strip() for row in drawn)
-            recording = not blank and not any("press any key" in row for row in drawn)
+            recording = not any("press any key" in row for row in drawn)
             if not recording:
                 continue
-            awake.set()
         frames.append((when, drawn))
         if until and any(until in row for row in drawn):
             if not then:

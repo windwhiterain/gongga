@@ -508,20 +508,9 @@ impl Panes {
             // A window that holds no row says so: `(0, 0)`. Clearing is the drawing's
             // own business, but the copy has to hear about it, or a window the operator
             // emptied would be believed complete and never asked for again.
-            //
-            // # Invariant
-            //
-            // A window that holds blocks but no transcript numbers says *nothing*.
-            // Reporting `(0, 0)` for it was a window claiming to be empty: the copy
-            // dropped what it believed it held, asked for the tail again, and every
-            // replay was journalled a second time -- one window's journal reached
-            // hundreds of megabytes that way.
-            .filter_map(|pane| match self.log.held(&pane.name) {
-                Some((first, last)) => {
-                    Some((pane.name.clone(), first, last, pane.scroll as i64))
-                }
-                None if self.log.holds(&pane.name) => None,
-                None => Some((pane.name.clone(), 0, 0, pane.scroll as i64)),
+            .map(|pane| {
+                let (first, last) = self.log.held(&pane.name).unwrap_or((0, 0));
+                (pane.name.clone(), first, last, pane.scroll as i64)
             })
             .collect()
     }
