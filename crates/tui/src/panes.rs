@@ -662,6 +662,8 @@ impl Panes {
 
     /// Pins one pane to its newest line: what "back to the bottom" means.
     pub fn pin(&mut self, name: &str) {
+        self.wants.remove(name);
+        self.wants_newer.remove(name);
         if let Some(pane) = self.get_mut(name) {
             pane.scroll = 0;
         }
