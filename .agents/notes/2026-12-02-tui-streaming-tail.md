@@ -77,3 +77,8 @@ Pinning a session cancels its pending Older/Newer requests. A late Older page al
 keeps the pane at bottom when it was pinned before the page landed. The combined
 click/user-event scenario passed: click restored the newest marker, the new user
 event block rendered, and the command row remained visible.
+
+The live client then exposed a separate cause: sticky `tui` had
+`render_session = false`, so its events had no window. Layout now keeps the sticky
+session in the shown set, and a live `User` row pins its own window to bottom.
+Historical page replay does not pin because it uses finished page entries.
