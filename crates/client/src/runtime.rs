@@ -383,9 +383,11 @@ pub async fn run(
                     let bottom = (last - scroll).max(first);
                     let top = (bottom - room + 1).max(first);
                     let want_first = (top - keep).max(1);
-                    let want_last = (bottom + keep).min(last);
-                    if want_first > first || want_last < last {
-                        ui.sink().trim(&name, want_first, want_last);
+                    // The newest end is never dropped. A row below the viewport is one
+                    // the operator has not read yet, and dropping it lost the message
+                    // that had just arrived while they were reading above.
+                    if want_first > first {
+                        ui.sink().trim(&name, want_first, last);
                     }
                 }
             }

@@ -183,12 +183,11 @@ impl Entry {
     ///
     /// # Invariant
     ///
-    /// An item of a folding kind, until the operator opens it: it is SPEC's
-    /// `summary` from its first chunk, because that is what the events list shows,
-    /// and an answer, a command or an error is not a `summary` at all. The streaming
-    /// region is `currently stream`, which such an item never is.
+    /// Only a sealed item of a folding kind, and only until the operator opens it:
+    /// a block still streaming is what "currently stream" means, and an answer,
+    /// a command or an error is not a `summary` at all.
     fn folded(&self) -> bool {
-        self.kind.folds() && !self.expanded
+        self.sealed && self.kind.folds() && !self.expanded
     }
 
     /// The first and last lines the model wrote that have anything in them.
@@ -1171,14 +1170,9 @@ impl Log {
     /// sealed block is history, and a re-sent part must not pull it back out and
     /// draw its folded row as though it were news.
     fn attach_stream(&mut self, at: BlockId) {
-        // The region is SPEC's `currently stream`, and a `summary` is not it: a
-        // reasoning item, a tool call and an injection are one folded line in the
-        // events list, from their first chunk to their last.
-        if self
-            .entries
-            .get(&at)
-            .is_some_and(|entry| entry.sealed || entry.kind.folds())
-        {
+        // A sealed block is history: a re-sent part must not pull it back into the
+        // region. A block still being written is the region's, whatever its kind.
+        if self.entries.get(&at).is_some_and(|entry| entry.sealed) {
             self.attach(at);
             return;
         }

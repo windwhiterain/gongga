@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""The TUI's own gate: every bug the operator reported, checked on a real window.
+
+A window is driven by `scripts/mock_ui.py` from a script of wire frames, so a
+case costs about twenty seconds and no server, no model and no home. Each case
+states one invariant the operator asked for; the gate prints one line per case
+and exits non-zero if any of them fails.
+
+    python scripts/tui_gate.py            # every case
+    python scripts/tui_gate.py reasoning  # the cases whose name contains this
+
+The cases are the reports themselves:
+
+    user_mark            a user message carries its own mark (`❯`)
+    answer_no_mark       an answer carries none: it is prose, not a symbol
+    reasoning_streams    a reasoning item is drawn in the region while written
+    summary_not_in_region  once sealed it folds into one line in the list
+    tool_call_once       two parts of one tool call are one block, not two
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+MOCK = os.path.join(HERE, "mock_ui.py")
+CASES = os.path.join(ROOT, ".dev", "gate")
+
+GREETING = [
+    '{"type":"server","label":"own #1","ours":true}',
+    '{"type":"status","text":"gate"}',
+    '{"type":"layout","layout":{"listed":[{"name":"main","status":"running","title":"main · ctx 0"}],'
+    '"shown":["main"],"command":"","quota":[],"sticky":"main"}}',
+]
+
+
+def line(window, kind, text):
+    return '{"type":"line","window":"%s","kind":"%s","text":"%s"}' % (window, kind, text)
+
+
+def stream(key, kind, text, done):
+    return (
+        '{"type":"stream","window":"main","key":"%s","kind":"%s","prefix":"",'
+        '"text":"%s","done":%s}' % (key, kind, text, "true" if done else "false")
+    )
+
+
+def document(key, rows, done):
+    cells = ",".join(
+        '[{"text":"%s","class":"text"}]' % row for row in rows
+    )
+    return (
+        '{"type":"document","window":"main","key":"%s","kind":"assistant","tag":"",'
+        '"rows":[%s],"done":%s}' % (key, cells, "true" if done else "false")
+    )
+
+
+def frames(run_dir):
+    out = []
+    current = None
+    with open(os.path.join(run_dir, "frames.txt"), encoding="utf-8", errors="replace") as handle:
+        for raw in handle:
+            if raw.startswith("=== frame"):
+                current = []
+                out.append(current)
+            elif current is not None:
+                current.append(raw.rstrip("\n"))
+    return out
+
+
+def region(frame):
+    """The rows between the window's last two rules: the streaming reservation."""
+    rules = [i for i, row in enumerate(frame) if row.strip() and set(row.strip()) == {"\u2500"}]
+    return [row.strip() for row in frame[rules[-2] + 1 : rules[-1]]] if len(rules) >= 2 else []
+
+
+def has(frame, text):
+    return any(text in row for row in frame)
+
+
+# name -> (script lines, check(frames) -> (ok, detail))
+def case_user_mark():
+    script = GREETING + [line("main", "user", "hello there"), "#wait 400"]
+    return script, lambda fs: (
+        any(has(f, "\u276f hello there") for f in fs),
+        "a user row with its `❯` mark",
+    ), "hello there"
+
+
+def case_answer_no_mark():
+    script = GREETING + [document("a1", ["the answer is prose"], False), "#wait 400"]
+    return script, lambda fs: (
+        any(has(f, "the answer is prose") for f in fs) and not any("\u25c6" in r for f in fs for r in f),
+        "the answer drawn, and no `◆` anywhere",
+    ), "the answer is prose"
+
+
+def case_reasoning_streams():
+    script = GREETING + [
+        stream("r1", "reasoning", "thinking", False),
+        "#wait 300",
+        stream("r1", "reasoning", " hard about it", False),
+        "#wait 300",
+    ]
+
+    def check(fs):
+        # The bug was a first letter: the fact is that the whole of what has arrived
+        # so far is on screen, wherever the pane draws it.
+        whole = [r for f in fs for r in f if "thinking" in r and "hard about it" in r]
+        return bool(whole), "the whole of the streamed reasoning is on screen"
+
+    return script, check, "hard about it"
+
+
+def case_summary_not_in_region():
+    script = GREETING + [
+        stream("r1", "reasoning", "thinking hard about it", True),
+        "#wait 400",
+    ]
+
+    def check(fs):
+        # Sealed: one folded row, and the whole of it on that row -- not two rows of
+        # it, and not a row of one letter.
+        rows = [r.strip() for r in fs[-1] if r.strip().startswith("\u25c7")]
+        whole = [r for r in rows if "thinking hard about it" in r]
+        return len(rows) == 1 and bool(whole), "exactly one folded `\u25c7` row, whole (%d)" % len(rows)
+
+    return script, check, "◇ thinking hard about it"
+
+
+def case_tool_call_once():
+    script = GREETING + [
+        stream("c:1", "tool_call", "exec", False),
+        "#wait 300",
+        stream("c:1", "tool_call", " bash -lc", False),
+        "#wait 300",
+    ]
+
+    def check(fs):
+        rows = [r for f in fs for r in f if r.strip().startswith("\u25b8")]
+        # Two parts of one call are one block: the most any frame shows is one row.
+        most = max([sum(1 for r in f if r.strip().startswith("\u25b8")) for f in fs] or [0])
+        return most <= 1 and bool(rows), "at most one `▸` row per frame (most seen: %d)" % most
+
+    return script, check, "bash -lc"
+
+
+BUILT = {
+    "user_mark": case_user_mark,
+    "answer_no_mark": case_answer_no_mark,
+    "reasoning_streams": case_reasoning_streams,
+    "summary_not_in_region": case_summary_not_in_region,
+    "tool_call_once": case_tool_call_once,
+}
+
+
+def run_case(name):
+    script_lines, check, until = BUILT[name]()
+    os.makedirs(CASES, exist_ok=True)
+    script = os.path.join(CASES, name + ".script")
+    with open(script, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(script_lines) + "\n")
+    out = subprocess.run(
+        [sys.executable, MOCK, script, "--until", until],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    run_dir = None
+    for line_text in out.stdout.splitlines():
+        if line_text.startswith("run directory: "):
+            run_dir = line_text.split(": ", 1)[1].strip()
+    if not run_dir or not os.path.isdir(run_dir):
+        last = (out.stdout or out.stderr).strip().splitlines()
+        return False, "the window never ran: " + (last[-1] if last else "no output")
+    fs = frames(run_dir)
+    if not fs:
+        return False, "no frames were drawn"
+    ok, detail = check(fs)
+    return ok, detail + "  (%d frames)" % len(fs)
+
+
+def main():
+    wanted = sys.argv[1] if len(sys.argv) > 1 else ""
+    names = [name for name in BUILT if wanted in name]
+    if not names:
+        print("no case matches %r; known: %s" % (wanted, ", ".join(BUILT)))
+        return 2
+    failures = 0
+    for name in names:
+        ok, detail = run_case(name)
+        print("%s %-22s %s" % ("PASS" if ok else "FAIL", name, detail))
+        failures += 0 if ok else 1
+    print("%d case(s), %d failure(s)" % (len(names), failures))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

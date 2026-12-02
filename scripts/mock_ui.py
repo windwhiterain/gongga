@@ -31,9 +31,21 @@ def main():
         print(__doc__.strip().splitlines()[0], file=sys.stderr)
         print("usage: mock_ui.py <script> [cols] [rows]", file=sys.stderr)
         return 2
-    script = os.path.abspath(sys.argv[1])
-    cols = int(sys.argv[2]) if len(sys.argv) > 2 else 100
-    rows = int(sys.argv[3]) if len(sys.argv) > 3 else 30
+    # `--until <text>` ends the run the moment the grid holds it: a case that knows
+    # what it is waiting for should not pay for a quiet gap as well. It is taken out
+    # of the words first, so the rest are the positionals they look like.
+    words = sys.argv[1:]
+    until = None
+    if "--until" in words:
+        at = words.index("--until")
+        until = words[at + 1]
+        del words[at : at + 2]
+    if not words:
+        print("usage: mock_ui.py <script> [cols] [rows] [--until <text>]", file=sys.stderr)
+        return 2
+    script = os.path.abspath(words[0])
+    cols = int(words[1]) if len(words) > 1 else 100
+    rows = int(words[2]) if len(words) > 2 else 30
     stamp = time.strftime("%Y%m%d-%H%M%S")
     run_dir = os.path.join(live.DEV, "mock", stamp)
     bin_dir = os.path.join(run_dir, "bin")
@@ -79,10 +91,18 @@ def main():
         # ready varies with the build and the machine: a key every third of a second
         # costs nothing and cannot be too early. A stray `x` in an empty line is
         # harmless, and the run deletes its own home.
-        for _ in range(120):
+        # A resize is what makes a window repaint from scratch, so one is offered as
+        # well: the cover goes on a keystroke, but a window that has not measured
+        # itself yet takes neither, and a resize settles that.
+        for step in range(120):
             time.sleep(0.3)
             if stop.is_set():
                 return
+            if step == 6:
+                try:
+                    conpty.resize(cols, rows)
+                except Exception:  # noqa: BLE001 - a console that refuses is not fatal
+                    pass
             try:
                 conpty.write(b"x")
             except Exception as error:  # noqa: BLE001 - a closed console ends the run anyway
@@ -148,6 +168,8 @@ def main():
             if not recording:
                 continue
         frames.append((when, rows))
+        if until and any(until in row for row in rows):
+            break
     stop.set()
     try:
         conpty.close()

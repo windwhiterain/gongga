@@ -15,7 +15,6 @@ pub mod notice;
 pub mod render_wire;
 pub mod runtime;
 pub mod server;
-pub mod terminal_text;
 pub mod window_cache;
 pub mod window_command;
 pub mod window_index;
@@ -328,12 +327,10 @@ impl LineKind {
     /// *is*, and this crate says what that looks like.
     pub fn symbol(self) -> &'static str {
         match self {
-            // SPEC names no item for these: the harness's remarks and the prose the
-            // operator typed carry no mark. The answer does: the streaming region is
-            // the only place a block is drawn without a box, so its first row is the
-            // only thing that says what is being written.
-            LineKind::System | LineKind::User => "",
-            LineKind::Assistant => "\u{25c6}",
+            // SPEC names no item for these: the harness's remarks and the answer
+            // carry no mark -- an answer is prose, and a mark in front of it would
+            // be a symbol SPEC does not name.
+            LineKind::System | LineKind::Assistant => "",
             // SPEC: a user message carries a symbol too, and it is the pink.
             LineKind::User => "\u{276f}",
             LineKind::Inject => "\u{21b3}",
@@ -3165,15 +3162,12 @@ fn title_note(session: &protocol::SessionInfo) -> String {
     let mut parts: Vec<String> = Vec::new();
     if usage.context_tokens > 0 {
         parts.push(format!("ctx {}", usage.context_tokens));
-        // SPEC says the share, so the client does the division, not the reader. The
-        // tape is the denominator: a mask lowers what is visible, never what was sent.
+        // SPEC says the share, so the client does the division, not the reader.
         if let Some(cached) = usage.cached_tokens {
-            let tape = usage.tape_tokens.unwrap_or(usage.context_tokens);
-            // A share of nothing is not 0% and not 100%: it is unmeasured, and the
-            // reader is shown no figure rather than a made-up one.
-            if tape > 0 {
-                parts.push(format!("cached {}%", cached.saturating_mul(100) / tape));
-            }
+            parts.push(format!(
+                "cached {}%",
+                cached.saturating_mul(100) / usage.tape_tokens.unwrap_or(usage.context_tokens)
+            ));
         }
     }
     if let Some(tps) = usage.tps {
