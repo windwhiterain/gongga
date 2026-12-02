@@ -651,9 +651,9 @@ A terminal document may name a fresh key but carry no rows. That empty end
 marker seals the active block instead of creating an empty second block; the
 streamed answer therefore cannot remain stranded in the tail after its turn.
 
-A finished answer stays in the streaming region until the next stream replaces
-it; only that replacement moves the previous block into history. The region
-therefore never blanks itself at turn end.
+A finished answer moves from the streaming region into history once, when its
+terminal document arrives. It is never in both places: the region then holds
+only the empty fixed reservation until the next stream.
 
 The streaming region owns a persistent fold flag. Collapsed it reserves one row;
 expanded it reserves `block_size` rows (or the whole pane when `block_size = 0`).

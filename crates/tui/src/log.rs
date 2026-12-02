@@ -1497,7 +1497,8 @@ impl Log {
         column: usize,
     ) -> Option<(BlockId, usize)> {
         let hit = self.streaming_hit(window, width, height, row, column)?;
-        self.box_hit(&hit)
+        let entry = self.entries.get(&hit.block)?;
+        (entry.rows() > hit.shown.max(1)).then_some((hit.block, hit.shown.max(1)))
     }
 
     fn box_hit(&self, hit: &Hit) -> Option<(BlockId, usize)> {
@@ -1544,18 +1545,12 @@ impl Log {
         if row >= tail_height {
             return None;
         }
-        let boxed = tail_height > 1;
-        if boxed {
-            let margin = box_margin(entry.width, self.edge);
-            if column < margin || column + margin >= entry.width {
-                return None;
-            }
-        }
+        let _ = column;
         Some(Hit {
             block,
             index: row,
             shown: tail_height,
-            boxed,
+            boxed: true,
         })
     }
 
@@ -1838,6 +1833,7 @@ impl Log {
         self.shift(at, before, after);
         if done {
             self.close(name, key);
+            self.attach(at);
         } else {
             self.attach_stream(at);
             self.open
@@ -1847,15 +1843,9 @@ impl Log {
         }
     }
 
-    /// Keeps the finished answer in the streaming region until the next stream.
+    /// Moves the finished answer out of the streaming region into history, once.
     fn finish_tail(&mut self, window: &str) {
-        let Some(at) = self.views.get(window).and_then(|ledger| ledger.streaming) else {
-            return;
-        };
-        self.seal_quiet(at);
-        if let Some(streams) = self.open.get_mut(window) {
-            streams.retain(|_, id| *id != at);
-        }
+        self.seal_active(window);
     }
 
     /// Ends a block: no later chunk may append to it.
@@ -2053,11 +2043,14 @@ impl Log {
         if !expanded {
             pad_rows(&mut rows, tail_height.saturating_sub(1));
             if tail_height > 0 {
+                // Collapsed is one row of the newest output, never the opening line:
+                // a stream is read at its end, and the region does not scroll.
                 let room = width.saturating_sub(entry.kind.mark().width()).max(1);
-                let summary = cut(&entry.summary_text(), room);
+                let newest = entry.rows().saturating_sub(1);
+                let row = cut(&entry.shown(newest, false).text(), room);
                 rows.push((
                     entry.kind,
-                    Shown::Text(Cow::Owned(format!("{}{}", entry.kind.mark(), summary))),
+                    Shown::Text(Cow::Owned(format!("{}{}", entry.kind.mark(), row))),
                     Rule::Free,
                 ));
             }
@@ -2083,15 +2076,16 @@ impl Log {
                 max_scroll: 0,
             };
         }
-        let body = tail_height - 2;
+        let total = entry.rows();
+        let start = entry.inner.min(total.saturating_sub(tail_height));
         let shown_blocks = [ShownBlock {
             block,
             first: 0,
-            top: 0,
-            bottom: tail_height,
-            head: entry.inside(body),
+            top: start,
+            bottom: (start + tail_height).min(total),
+            head: start,
             shown: tail_height,
-            boxed: true,
+            boxed: false,
             labelled: false,
         }];
         rows.extend(draw_blocks(&self.entries, &shown_blocks));
