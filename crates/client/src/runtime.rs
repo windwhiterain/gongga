@@ -350,12 +350,10 @@ pub async fn run(
                 });
             }
             // A scroll past the oldest row a window holds: a page above it.
-            Step::Input(FrontendEvent::Intent(UiIntent::Older { windows })) => {
-                owed.extend(windows.into_iter().map(|name| (name, 0)));
-            }
+            Step::Input(FrontendEvent::Intent(UiIntent::Older { windows })) => owed.extend(windows),
             // And past the newest one: the page below it. See `ask_newer`.
             Step::Input(FrontendEvent::Intent(UiIntent::Newer { windows })) => {
-                owed_newer.extend(windows.into_iter().map(|name| (name, 0)));
+                owed_newer.extend(windows);
             }
             // How tall each pane is drawn: what one page of the past is sized by.
             Step::Input(FrontendEvent::Intent(UiIntent::Room { windows })) => {
@@ -368,26 +366,6 @@ pub async fn run(
             Step::Input(FrontendEvent::Intent(UiIntent::Columns { windows })) => {
                 for (name, columns) in windows {
                     WindowFacts::note_columns(&mut *ui, &name, columns);
-                }
-            }
-            // What each window draws now: the copy holds exactly that range, so both
-            // ends of it are known to the layer that can ask for what is missing.
-            Step::Input(FrontendEvent::Intent(UiIntent::Landed { windows })) => {
-                let keep = state.keep_rows().0 as i64;
-                for (name, first, last, scroll) in windows {
-                    client.note_landed(&name, first, last);
-                    // The margin is the copy's: a window holds what it draws plus
-                    // `keep` rows on each side. Only a range past that margin is a
-                    // trim, so the frame after one settles instead of trimming again.
-                    let room = WindowFacts::room_of(&mut *ui, &name) as i64;
-                    let bottom = (last - scroll).max(first);
-                    let top = (bottom - room + 1).max(first);
-                    let want_first = (top - keep).max(1);
-                    let want_last = (bottom + keep).min(last);
-                    if want_first > first || want_last < last {
-                        ui.sink().trim(&name, want_first, want_last);
-                        client.trimmed(&name, want_first, want_last, last);
-                    }
                 }
             }
             Step::Input(FrontendEvent::Intent(UiIntent::Quit)) => break Ok(()),

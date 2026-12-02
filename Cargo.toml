@@ -13,7 +13,6 @@ members = [
     "crates/lock",
     "crates/relay",
     "crates/webui",
-    "crates/mock-client",
 ]
 # `crates/bundle` is the distribution, not a library anybody links: a plain
 # `cargo build`/`check`/`test` must not compile a second copy of the whole

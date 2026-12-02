@@ -217,7 +217,7 @@ impl Screen {
     }
 
     /// The windows whose operator asked to read above what they had.
-    pub fn take_wants(&mut self) -> Vec<String> {
+    pub fn take_wants(&mut self) -> Vec<(String, i64)> {
         self.panes.take_wants()
     }
 
@@ -615,8 +615,6 @@ pub struct Tui {
     /// these rows, and a height that has not moved is a page already sized.
     rooms: Vec<(String, usize)>,
     columns: Vec<(String, usize)>,
-    /// What each window drew last: the fact the client's copy follows at both ends.
-    landed: Vec<(String, i64, i64, i64)>,
     /// The calls still running, by the key their own block was opened under.
     ///
     /// # Invariant
@@ -889,7 +887,6 @@ impl Tui {
             tab_asked: false,
             rooms: Vec::new(),
             columns: Vec::new(),
-            landed: Vec::new(),
             running: HashMap::new(),
             input: vt_input::Input::open(),
             restored: false,
@@ -1012,21 +1009,10 @@ impl Tui {
 
     /// The cap and margin the command layer last set: `block_size` rows (0 caps
     /// nothing), and `box_edge` columns back.
-    pub fn set_render(&mut self, block_size: usize, box_edge: usize) {
+    pub fn set_render(&mut self, block_size: usize, box_edge: usize, keep_rows: usize) {
         self.screen.panes.set_block_size(block_size);
         self.screen.panes.set_box_edge(box_edge);
-        self.dirty = true;
-    }
-
-    /// Applies the row range the client says this window holds.
-    ///
-    /// # Invariant
-    ///
-    /// A fact from the client, never a decision of the drawing: the copy is the
-    /// authority on which rows a window has, and the pane drops what the range
-    /// excludes at either end.
-    pub fn trim(&mut self, window: &str, first: i64, last: i64) {
-        self.screen.panes.trim_range(window, first, last);
+        self.screen.panes.set_keep_rows(keep_rows);
         self.dirty = true;
     }
 
@@ -1145,7 +1131,7 @@ impl Tui {
     ///
     /// Taken, not read: each request is one page, so the one who answers it holds
     /// it from here on and the window does not keep asking on its behalf.
-    pub fn take_wants(&mut self) -> Vec<String> {
+    pub fn take_wants(&mut self) -> Vec<(String, i64)> {
         self.screen.take_wants()
     }
 
@@ -1392,13 +1378,6 @@ impl Tui {
                     self.columns = columns.clone();
                     return Some(UiEvent::Intent(UiIntent::Columns { windows: columns }));
                 }
-                // What each window draws now: the copy follows the drawing at both
-                // ends, so a window trimmed below owes the rows above its newest.
-                let landed = self.screen.panes.landed();
-                if landed != self.landed {
-                    self.landed = landed.clone();
-                    return Some(UiEvent::Intent(UiIntent::Landed { windows: landed }));
-                }
                 // A push against a window's newest row: the page below it.
                 let newer = self.screen.panes.take_newer();
                 if !newer.is_empty() {
@@ -1409,13 +1388,19 @@ impl Tui {
             // the one the window holds.
             let pinned = self.screen.panes.pinned();
             self.wished.retain(|name| pinned.contains(name));
-            let owed: Vec<String> = pinned
+            let owed: Vec<(String, i64)> = pinned
                 .into_iter()
                 .filter(|name| !self.wished.contains(name))
-                .filter(|name| self.screen.panes.held(name).is_some())
+                .filter_map(|name| {
+                    self.screen
+                        .panes
+                        .held(&name)
+                        .map(|(oldest, _)| (name, oldest))
+                })
                 .collect();
             if !owed.is_empty() {
-                self.wished.extend(owed.iter().cloned());
+                self.wished
+                    .extend(owed.iter().map(|(name, _)| name.clone()));
                 return Some(UiEvent::Intent(UiIntent::Older { windows: owed }));
             }
             let next = self.next_term().await?;

@@ -105,19 +105,8 @@ pub enum RenderMessage {
     Render {
         block_size: usize,
         box_edge: usize,
-    },
-    /// The rows this window holds: `first..=last` of the transcript.
-    ///
-    /// # Invariant
-    ///
-    /// A decision of the copy, not of the drawing: the client owns which rows a
-    /// window has, and the pane drops what the range excludes at either end. Sent
-    /// only when the range the pane reports has drifted past the margin, so a frame
-    /// that changes nothing sends nothing.
-    Trim {
-        window: String,
-        first: i64,
-        last: i64,
+        /// The rows of history one window keeps as blocks.
+        keep_rows: usize,
     },
     /// A body as finished rows: SPEC's `output`, already parsed and already fitted to
     /// the width the front-end stated.
@@ -333,27 +322,14 @@ pub enum UiIntent {
     /// Each pair is `(window, oldest row)`. It anchors the page in the client's
     /// complete journal without narrowing that journal. Zero falls back to the
     /// journal's own floor for a front-end that cannot state a row.
-    Older { windows: Vec<String> },
+    Older { windows: Vec<(String, i64)> },
     /// The operator asked to read below these renderer ranges.
     ///
     /// # Invariant
     ///
     /// The mirror of `Older`: each pair is `(window, newest row)`, and the page
     /// starts at the following row. Zero falls back to the journal's stamp.
-    Newer { windows: Vec<String> },
-    /// What each window draws now: `(window, oldest row, newest row, offset)`.
-    ///
-    /// # Invariant
-    ///
-    /// A fact about the drawing, never a request: the client keeps the copy of the
-    /// server's rows and decides which of them a window is given, so this is the one
-    /// statement of which of those rows it shows. It replaces the copy's range at
-    /// both ends, because a window trimmed below owes the rows above its newest just
-    /// as one trimmed above owes the rows below its oldest. Sent when a number
-    /// changes, never per frame. See `UiIntent::Room`.
-    Landed {
-        windows: Vec<(String, i64, i64, i64)>,
-    },
+    Newer { windows: Vec<(String, i64)> },
     /// How many rows each pane could draw: what one page of the past is sized by.
     ///
     /// # Invariant
@@ -553,14 +529,6 @@ impl Sink for WireSink {
             session: session.to_string(),
             created,
             seq,
-        });
-    }
-
-    fn trim(&mut self, window: &str, first: i64, last: i64) {
-        self.render.push(RenderMessage::Trim {
-            window: window.to_string(),
-            first,
-            last,
         });
     }
 

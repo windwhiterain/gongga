@@ -761,11 +761,6 @@ def fake_roster(port, model, run_dir):
             "  context = 100000\n"
             '  modalities = ["text"]\n'
             "\n"
-            "  [provider.model.price]\n"
-            "  input = 0.0\n"
-            "  cache_read = 0.0\n"
-            "  output = 0.0\n"
-            "\n"
             "  [[provider.quota_query]]\n"
             '  id = "plan"\n'
             '  unit = "percent-left"\n'
@@ -2130,10 +2125,6 @@ class Stack:
                 "GONGGA_NOTICE_DUMP": os.path.join(self.run_dir, "notices.jsonl"),
             }
         )
-        # A run that records its frames is how a script for `mock_ui.py` is made.
-        # The scrub above drops every `GONGGA_` name, so this one is put back here.
-        if os.environ.get("GONGGA_MOCK_RECORD"):
-            environment["GONGGA_MOCK_RECORD"] = os.environ["GONGGA_MOCK_RECORD"]
         bridge = os.path.join(self.run_dir, "pty_bridge.py")
         write_bridge(bridge)
         self.conpty = ConPty(cols, rows, bridge, self.options.python, os.path.join(self.run_dir, "client.status"))

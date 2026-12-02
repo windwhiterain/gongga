@@ -1011,7 +1011,6 @@ fn shown_row(
     match shown {
         // Cloned: the frame outlives the borrow of the log it read.
         Shown::Styled(spans) => Line::from(spans.to_vec()),
-        Shown::StyledOwned(spans) => Line::from(spans.clone()),
         Shown::Text(text) => ruled_row(kind, text.as_ref(), rule, width),
     }
 }
@@ -1070,6 +1069,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     // Active rows are reserved first: only the remaining history scrolls or trims.
     let tail_height = s.panes.streaming_rows(name, width, area.height as usize);
     let history_height = area.height as usize - tail_height;
+    s.panes.trim(name, history_height);
     let rows = s.panes.rows(name, width);
     let Some(pane) = s.panes.get_mut(name) else {
         return;
@@ -1415,7 +1415,7 @@ fn bright() -> Style {
 /// two things means neither. The one shared colour is deliberate: the harness's
 /// own remarks and the model's thinking are both asides, and italic is what tells
 /// the second from the first. See `docs/notes/tui-render.md`.
-pub(crate) fn style_for(kind: LineKind) -> Style {
+fn style_for(kind: LineKind) -> Style {
     match kind {
         // The harness about itself: the quietest thing on screen.
         LineKind::System => dim(),
