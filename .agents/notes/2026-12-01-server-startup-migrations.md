@@ -124,4 +124,32 @@ Real-process verification in a new worktree-local home:
 - `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
   in agreement and published, exit 0.
 
+## ship validate/update split
+
+User verdict: `ship content` becomes read-only `ship validate`. All writing work lives
+in `ship update`, which runs in the background after the port binds. If validation fails
+and update may recover the home, startup awaits update and validates again; a second
+failure refuses the start.
+
+- `validate` resolves only the current checkout, requires `HEAD` to be the readable
+  commit, checks declared paths, and records the live answer. It performs no writes or
+  network work.
+- `update` owns adopt, clone, origin pointing, fetch, rebase, settle, tidy and live-answer
+  replacement.
+- Normal startup no longer has a `ship follow` phase and migration never waits for the
+  background fetch.
+
+Real-process verification:
+
+- missing checkout: validation failed, synchronous update took 3274 ms, revalidation
+  took 801 ms, and the server listened after the cold uv setup.
+- valid checkout with an unreachable configured remote: validation took 614 ms, the
+  server listened in 1142 ms, the background update failed afterwards, and the server
+  stayed alive.
+- verdict: PASS. Data: `.dev/verify/9ef96581-dirty-ship-split.json`.
+- `mbx build` and `mbx fmt --check`: pass.
+- `comments-check` against HEAD: no new violations.
+- `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
+  in agreement and published, exit 0.
+
 No new test was written.

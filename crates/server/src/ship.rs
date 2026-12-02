@@ -312,32 +312,73 @@ fn mapped(home: &Path, of: fn(&Declared) -> &str, otherwise: &str) -> PathBuf {
     checkout(home).join(rel)
 }
 
-/// The start's first half: this home's checkout, on the commit this build reads.
+/// Reads and validates the checkout this home already has, without writing to it.
 ///
 /// # Invariant
 ///
-/// Nothing is copied into the home. The checkout is cloned if the home has none, moved
-/// to the commit this build reads (usually it is already there, and no git runs), and
-/// from then on every reader opens the checkout's own files.
-pub fn prepare(home: &Path) -> anyhow::Result<Paths> {
+/// No clone, adopt, fetch, checkout or tidy runs here. A failure is handed to `update`
+/// by the caller only when update may recover it; a valid checkout returns immediately.
+pub fn validate(home: &Path) -> anyhow::Result<Paths> {
     let _ = ROOTS.set(Roots::of(home));
     let fork = Fork::at(&checkout(home));
-    let named = url(None);
-    adopt(home, &named)?;
+    let content = resolve_current(&fork)?;
+    if fork.head().as_deref() != Some(content.commit.as_str()) {
+        anyhow::bail!(
+            "{} is on {}, not the content commit {}; ship update can settle it",
+            fork.dir().display(),
+            fork.head().as_deref().unwrap_or("no commit"),
+            content.commit
+        );
+    }
+    let paths = paths_of(&fork, &content)?;
+    set_content(content);
+    Ok(paths)
+}
+
+/// The same read-only question `--check-config` asks before a handover.
+pub fn inspect(home: &Path) -> anyhow::Result<Paths> {
+    validate(home)
+}
+
+/// Brings this home's content current, then leaves the live answer on that commit.
+///
+/// # Invariant
+///
+/// This is the only writing path: adopt, clone, point, fetch, settle and tidy all live
+/// here. The server calls it in the background after validation, or synchronously only
+/// when validation failed and this update may make the home readable.
+pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
+    let _ = ROOTS.set(Roots::of(home));
+    let fork = Fork::at(&checkout(home));
+    let named = named
+        .map(str::to_string)
+        .or_else(|| crate::config::ship_url_of(&config_at_rest(home)));
+    let url = url(named.as_deref());
+    adopt(home, &url)?;
     if !fork.exists() {
-        match fork.ensure(&[named.clone()])? {
+        match fork.ensure(&[url.clone()])? {
             Sync::Foreign => anyhow::bail!(
-                "{} is not a clone, so it is not the shipped content; move it away and \
-                 start again",
+                "{} is not a clone, so it is not the shipped content; move it away and \\\n                 start again",
                 fork.dir().display()
             ),
             _ => tracing::info!("content: this home had no checkout, and one is cloned into it"),
         }
     }
-    let content = content(home)?;
+    start_fetch(home, fork.clone(), &url);
+    let state = fetched()
+        .clone()
+        .map_err(|why| anyhow::anyhow!("the content fetch failed: {why}"))?;
+    if state == Sync::Conflicted {
+        tracing::error!(
+            fork = %fork.dir().display(),
+            "the personal branch was not rebased; the checkout keeps the content it had"
+        );
+    }
+    let content = resolve_current(&fork)?;
     settle(&fork, &content.commit)?;
     let paths = paths_of(&fork, &content)?;
     tidy(home, &paths, &content);
+    set_content(content);
     tracing::info!(
         content = %paths.commit.get(..10).unwrap_or(paths.commit.as_str()),
         config = %paths.config.display(),
@@ -348,52 +389,12 @@ pub fn prepare(home: &Path) -> anyhow::Result<Paths> {
     Ok(paths)
 }
 
-/// The same, for a question: read what this home holds, and write nothing.
-///
-/// # Invariant
-///
-/// A handover asks this with the successor's binary *before* it cancels the server the
-/// config belongs to, so no clone, no fetch and no move happens here: a checkout that
-/// speaks no protocol this build reads answers with its own refusal, and nothing that
-/// was there has changed.
-pub fn inspect(home: &Path) -> anyhow::Result<Paths> {
-    let fork = Fork::at(&checkout(home));
-    if !fork.exists() {
-        anyhow::bail!(
-            "this home reads its content from {}, and there is no checkout there",
-            fork.dir().display()
-        );
-    }
-    let tip = fork.content().ok_or_else(|| {
-        anyhow::anyhow!(
-            "{} holds no branch to take content from",
-            fork.dir().display()
-        )
-    })?;
-    let link = link();
-    let commit = newest_for(&fork, &tip, link)?;
-    let declared = declared_at(&fork, &commit)?;
-    let content = Content { commit, declared };
-    paths_of(&fork, &content)
-}
-
-/// Points this home's checkout at the repository its config names, and starts the one
-/// fetch this start makes.
-///
-/// # Invariant
-///
-/// Only `origin` moves: the commits, the personal branch and the working tree stay this
-/// home's own. See `docs/notes/server-fork.md`.
-pub fn follow(home: &Path, named: Option<&str>) {
-    start_fetch(home, Fork::at(&checkout(home)), &url(named));
-}
-
 /// Starts the one fetch this process makes, unless one has already started.
 ///
 /// # Invariant
 ///
-/// One round trip per process, whoever calls: `follow` is the ordinary caller and
-/// `wait_for_fetch` the other, and both read the answer through `fetched`.
+/// One round trip per process, shared through `fetched`. The caller decides whether to
+/// wait: normal startup does not, while a failed validation awaits the update it needs.
 fn start_fetch(home: &Path, fork: Fork, url: &str) {
     let slot = FETCH.get_or_init(|| Mutex::new(None));
     let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -414,7 +415,7 @@ fn start_fetch(home: &Path, fork: Fork, url: &str) {
             let _ = tx.send(fork.sync().map_err(|e| format!("{e:#}")));
         });
     if let Err(e) = started {
-        tracing::warn!(error = %e, "the content fetch could not start");
+        let _ = FETCHED.set(Err(format!("the content fetch could not start: {e}")));
     }
 }
 
@@ -433,59 +434,13 @@ fn fetched() -> &'static Result<Sync, String> {
     })
 }
 
-/// Waits for this start's fetch, for the one caller that cannot go on without it.
-///
-/// # Invariant
-///
-/// Only a home behind this build asks: a migration step can exist in the fetched
-/// commit and nowhere in the pin, and a home that cannot start at all is owed the
-/// wait. Every other start reads what it has and lets `refresh` move the checkout
-/// behind the port. The answer is the caller's to log, never to abort on. See
-/// `docs/notes/server-migrate.md`.
-pub fn await_fetch() -> Result<Sync, String> {
-    fetched().clone()
-}
-
-/// Resolves the moved checkout again and moves the roots' readers onto it.
-///
-/// # Invariant
-///
-/// Live tracked: `resolve` reads the tip as it is, the checkout is moved to the commit
-/// it names, and the live answer moves only after that. A start with nothing new runs
-/// no git; protocol drift still walks back.
-pub fn refresh(home: &Path) -> anyhow::Result<Option<String>> {
-    let fork = Fork::at(&checkout(home));
-    if !fork.exists() {
-        return Ok(None);
-    }
-    let state = fetched()
-        .as_ref()
-        .map_err(|why| anyhow::anyhow!("the content fetch failed: {why}"))?;
-    if *state != Sync::Fetched {
-        return Ok(None);
-    }
-    let fresh = resolve(home)?;
-    // Settled before the comparison: a fetch can move the tree, and not the commit.
-    settle(&fork, &fresh.commit)?;
-    if fresh.commit == content(home)?.commit {
-        return Ok(None);
-    }
-    let commit = fresh.commit.clone();
-    set_content(fresh);
-    Ok(Some(commit))
-}
-
-/// Reads this home's checkout and names the commit this build reads from it.
-///
-/// # Invariant
-///
-/// Protocol drift walks *back*, never forward: content that has moved to a protocol
-/// this build cannot read still serves this build the last commit it could read. The
-/// alternative is a machine that cannot start because somebody else's repository
-/// advanced. A checkout holding nothing readable makes this start's fetch, since
-/// `prepare` resolves before `follow` runs.
+/// Reads this home's current checkout and names the commit this build reads from it.
 fn resolve(home: &Path) -> anyhow::Result<Content> {
-    let fork = Fork::at(&checkout(home));
+    resolve_current(&Fork::at(&checkout(home)))
+}
+
+/// Resolves only what is already on disk; it never starts or waits for a fetch.
+fn resolve_current(fork: &Fork) -> anyhow::Result<Content> {
     // Before the walk: walking back is for content that advanced, not a written-on branch.
     fork.refuse_ahead()?;
     let link = link();
@@ -496,45 +451,9 @@ fn resolve(home: &Path) -> anyhow::Result<Content> {
             link.protocol
         )
     })?;
-    let commit = match newest_for(&fork, &tip, link) {
-        Ok(commit) => commit,
-        Err(why) => wait_for_fetch(&fork, &tip, link, why)?,
-    };
-    let declared = declared_at(&fork, &commit)?;
+    let commit = newest_for(fork, &tip, link)?;
+    let declared = declared_at(fork, &commit)?;
     Ok(Content { commit, declared })
-}
-
-/// Waits for the one fetch this start makes, and makes it when nothing has.
-///
-/// # Invariant
-///
-/// The fetch is shared, so waiting costs no second trip. `prepare` runs before `follow`,
-/// so a checkout holding nothing this build reads starts one here, from the repository
-/// the home's config names at `config/config.toml` -- the name this mapping always had,
-/// since the mapping is inside the content this cannot read.
-fn wait_for_fetch(
-    fork: &Fork,
-    tip: &str,
-    link: &Link,
-    first: anyhow::Error,
-) -> anyhow::Result<String> {
-    // `prepare` resolves before `follow` fetches, so this is where the fetch starts.
-    let home = fork.dir().parent().unwrap_or_else(|| fork.dir());
-    let named = crate::config::ship_url_of(&config_at_rest(home));
-    start_fetch(home, fork.clone(), &url(named.as_deref()));
-    let state = match fetched() {
-        Ok(state) => state.clone(),
-        Err(why) => anyhow::bail!("{first:#}; the content fetch this start makes: {why}"),
-    };
-    let after = fork.content().unwrap_or_else(|| tip.to_string());
-    if after == tip {
-        anyhow::bail!(
-            "{first:#}; the content fetch left the checkout at {tip} ({state:?}). A personal \
-             branch that did not rebase keeps its own history: resolve that rebase before starting again"
-        );
-    }
-    newest_for(fork, &after, link)
-        .map_err(|again| anyhow::anyhow!("{first:#}; after the content fetch: {again:#}"))
 }
 
 /// Where this home reads the content this commit describes, refusing a checkout that

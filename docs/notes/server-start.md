@@ -7,61 +7,61 @@ port nobody is listening on.
 ## The order, and why each step is where it is
 
 ```
+ship validate  read the checkout already on disk; require the readable commit to be
+              HEAD and the declared paths to exist. No writes and no network.
 config        config.toml read; the roster file read. No script is joined here --
               unless the file cannot place the model, and then it is, on purpose:
               a home whose default model only a script names has no other answer.
 home lock     one server per home, before the db is opened.
-ship start_fetch  the content fetch, on its own thread. Nobody joins it here.
-ship prepare  resolve the content commit from the checkout. Waits for that fetch
-              only when the checkout declares no protocol this build can read.
-migrate       the db is brought forward before anything opens it; a home behind
-              this build waits for the fetch first, since a step may only be in it.
-ship content  the checkout on the commit this build reads; the config is its own file.
+migrate       the db is brought forward before anything opens it, using the content
+              validation already made readable.
 prompts       templates from this config, over the pin.
 store         the db.
 ...           shell command, scripts, tools, subscriptions, dispatch, repair, sweep.
 bind          the port answers. Everything above is what a client waits for.
 --- behind the port ---
 agents::start      the community clone's fetch + rebase, on its own thread.
-ship::refresh      waits for the start's content fetch; resolves again and
-                   moves the checkout onto the commit it named.
+ship::update       adopt/clone if needed, point origin, fetch, settle and tidy on its
+                   own thread; the validated server never joins it.
 (model scripts)    spawned by the roster read; their models merge in and bump a
                    generation, which is what republishes the roster.
 ```
 
+If `ship validate` fails, startup calls `ship::update` synchronously and validates again.
+That is the one wait a window can pay: a missing checkout, a checkout on the wrong
+commit, or a checkout with no protocol this build can read may be recoverable, and there
+is no config to read until it is. If update cannot make validation pass, the start
+refuses. A valid checkout never waits for the network.
+
 Measured on 2026-11-14, live home (`~/.gongga`, 233 MB db, 14 providers), on the
-build that started the content fetch entirely behind the port:
+build that moved the content fetch behind the port:
 
 | | before | after |
 | --- | --- | --- |
 | process → `listening` | 10.3 s | 1.8 s |
 | content fetch finishes | in front of the port | +4.7 s, behind it |
-| community sync finishes | +3.1 s, in front of the port | +4.3 s, behind it |
+| community sync finishes | +3.1 s in front of the port | +4.3 s, behind it |
 
 ## The invariant
 
-**A window never waits for a network.** Three things are a network away -- the
-content repository, the community clone, and the provider scripts. The content fetch
-starts on its own thread as soon as the home is claimed, so the socket is bound
-without joining it; the community clone and provider scripts start behind the port.
-None of them refuses the start when it fails: an offline machine starts in the same
-time as an online one, and says in one warning what it could not refresh.
+**A validated window never waits for a network.** The content repository, the community
+clone and the provider scripts are all network work. `ship::update` and `agents::start`
+run on their own threads behind the port; provider scripts start with the roster read.
+None of them refuses an already validated start when it fails: an offline machine starts
+in the same time as an online one and says in one warning what it could not refresh.
 
-Two readers do wait, both written down rather than hidden. `ship::resolve` waits for
-the fetch already in flight when the checkout declares no protocol this build can
-read -- a build whose content moved cannot reach the port otherwise, and waiting for
-one fetch is not a second round trip. A home with **no content checkout at all**
-clones on that first start, and that clone waits; there is nothing on disk to serve,
-so there is nothing to be early for.
+The only synchronous update is validation recovery. It is not a hidden network wait: the
+current checkout cannot serve this build, so the server cannot read its config until the
+update has either recovered it or refused.
 
-## What refresh does
+## What update does
 
-It waits for the fetch this start made, resolves the checkout again and moves the
-checkout onto the commit it names. Content is live tracked (SPEC: `ALL Config File
-Must Be Live Tracked`), so a moved checkout is what a running server reads from now
-rather than a promise for the next start: the config is the checkout's own file and
-`Current::now` re-reads it, and the skill roots are read per call. `ship::content` is
-a `RwLock`, so the new commit is the answer for every later reader in this process.
+It adopts or clones the checkout, applies the configured origin, fetches and rebases,
+resolves the readable commit again, settles the working tree, tidies old copies and
+replaces `ship::content`. Content is live tracked (SPEC: `ALL Config File Must Be Live
+Tracked`), so the moved checkout is what later readers open. `ship::content` is an
+`RwLock`: one call gets one `Content`, and no reader holds a reference into state another
+thread may replace.
 
 ## The other half: the client's poll window
 

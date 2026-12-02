@@ -42,23 +42,19 @@ commit first, then in the newest commit of the cache that carries the path, then
 in that checkout's history. It is written into `<home>/migrate/` so the
 next start runs the same bytes, and executed with `--home` and `--db`.
 
-## a_home_behind_waits_for_the_fetch
+## migration_uses_the_validated_content
 
-A start resolves content without waiting for its fetch, so a column heal never
-depends on a network -- unless the checkout holds nothing this build can read, which
-makes the fetch (`wait_for_fetch` in `docs/notes/server-ship.md`); a protocol step is
-the other instance of exactly that. A versioned step is the opposite case: it exists in
-the fetched commit and nowhere in the pin, so a home at an older version would refuse
-to start on every attempt, and the fetch it started dies with the process that
-refused. `run` therefore waits for that one answer before `bring_forward`, and only
-when the home is behind (`version < VERSION`). Every other start still reads what
-the checkout it has holds.
+A normal start does not wait for the background `ship::update` before bringing the
+database forward. `ship::validate` has already made the current checkout readable; if
+validation failed, startup awaited the recovery update and validated again before it
+reached migration. A migrator must therefore exist in that validated checkout, its
+history, or the local source checkout. A step that exists only in a remote update is a
+refusal, not a reason to block the window on a network.
 
-The failure this prevents, seen live: a v6 home on a v7 build, content five commits
-behind, `6-to-7.py` only in the fetched commit -- `Error: this home is at version 6
-and needs migrate/6-to-7.py, which is neither in the shipped content (...) nor
-anywhere else this server can reach`, once per start, with the fetch killed moments
-later.
+The failure this prevents is the old one: a v6 home on a v7 build, content five commits
+behind, with `6-to-7.py` only in the fetched commit. The server used to wait for that
+fetch before every migration; now the content needed to serve the build is validated
+first, and the background update never holds the port.
 
 ## a_column_with_no_reader_is_dropped_where_the_schema_heals
 

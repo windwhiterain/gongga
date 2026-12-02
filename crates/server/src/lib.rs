@@ -246,9 +246,18 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let content = if args.check_config {
         ship::inspect(&home)?
     } else {
-        ship::prepare(&home)?
+        match ship::validate(&home) {
+            Ok(paths) => paths,
+            Err(why) => {
+                tracing::info!(error = %why, "ship validate failed; awaiting ship update");
+                let updated = ship::update(&home, None);
+                clock.step("ship update");
+                updated?;
+                ship::validate(&home)?
+            }
+        }
     };
-    clock.step("ship content");
+    clock.step("ship validate");
     let cfg = config_from(&args)?;
     clock.step("config");
     // An unreadable roster refuses the start; see `docs/notes/server-lib.md`.
@@ -265,20 +274,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let _instance = home_lock::HomeLock::acquire(&cfg.home, "server.lock", "gongga server")?;
     instance::record_dir(&cfg.home);
     clock.step("home lock");
-    // The one fetch this start makes, from the repository the config names.
-    ship::follow(&cfg.home, cfg.ship_url.as_deref());
-    clock.step("ship follow");
-    // A home behind needs a step the pin may not hold: wait for the fetch to bring it.
-    if migrate::version(&cfg.home) < migrate::VERSION {
-        match ship::await_fetch() {
-            Ok(state) => {
-                tracing::info!(?state, "content: the fetch a migration waits for answered")
-            }
-            Err(why) => {
-                tracing::warn!(error = %why, "the content fetch did not answer the migration")
-            }
-        }
-    }
     let migrated = migrate::bring_forward(&cfg.home, &cfg.db_path)?;
     if !migrated.steps.is_empty() {
         tracing::info!(
@@ -699,15 +694,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     agents::start();
     {
         let home = cfg.home.clone();
+        let ship_url = cfg.ship_url.clone();
         // A thread of its own, not a blocking job: a fetch waits on a network.
-        // See `server-lib.md`.
-        std::thread::spawn(move || match ship::refresh(&home) {
-            Ok(Some(commit)) => tracing::info!(
-                content = %commit.get(..10).unwrap_or(commit.as_str()),
-                "the content moved while this server ran; the checkout is on it, and this home reads it"
-            ),
-            Ok(None) => tracing::debug!("content: this home holds what the repository has"),
-            Err(e) => tracing::warn!(error = %e, "cannot refresh the shipped content"),
+        // See `server-lib.md` and `server-ship.md`.
+        std::thread::spawn(move || match ship::update(&home, ship_url.as_deref()) {
+            Ok(_) => tracing::debug!("content: this home holds what the repository has"),
+            Err(e) => tracing::warn!(error = %e, "cannot update the shipped content"),
         });
     }
 

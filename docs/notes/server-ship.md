@@ -24,8 +24,8 @@ server that reads nothing.
 Two answers, most specific first: `GONGGA_SHIP_URL` (one run: a test, a shell) and the
 compiled URL. A home may name its own repository too, in `[ship] url`; that one cannot be an
 answer here, because the config that holds it lives *inside* the checkout the URL would have
-to name first. It is applied at the fetch instead (`follow`), and a change to it lands on the
-same start: point `origin`, fetch, `refresh`.
+to name first. It is applied by `update`, and a change to it lands on the same start:
+point `origin`, fetch, settle, then replace the live answer.
 
 ## Roots, checkout
 
@@ -65,36 +65,24 @@ walk-back named an older commit, git moves the tree there -- onto the branch tha
 commit, or detached when no branch does -- and logs it. Work in the tree that would have to
 go is a refusal: it is the reader's, and discarding it is not the server's to do.
 
-## prepare, inspect, follow, refresh
+## validate, update, inspect
 
-`prepare` is the start's first half, before any config is read: adopt the old cache, clone if
-the home has none, resolve, settle, check the three paths, and tidy what an older build left.
-A checkout missing a declared path is refused, naming it: the home is no longer
-self-contained, and a server that started anyway would have no config to say where anything
-esle is.
+`validate` is the synchronous start step. It reads the checkout already on disk, resolves
+the newest commit that speaks this build's protocol, requires `HEAD` to be that commit,
+checks the declared config/skills/python paths, and records the live answer. It never
+clones, adopts, fetches, checks out or tidies anything.
 
-`inspect` is the same question asked without writing anything -- no clone, no fetch, no
-checkout. It is what `--check-config` runs before a handover cancels the server whose config
-it is asking about: a refusal there costs a home its server, and a cancel cannot be taken
-back.
+`update` is the only writing path. It adopts an old `ship.git`, clones a missing checkout,
+points `origin` at the URL the config names, fetches, fast-forwards `main`, rebases `local`,
+settles the readable commit, tidies old copies, and replaces the live answer. Normal
+startup spawns it on its own thread after the port binds and never joins it.
 
-`follow` points `origin` at the repository this home names and starts the one fetch the
-start makes. `refresh`, behind the port, waits for that fetch, resolves again, settles again,
-and replaces the live answer; a moved checkout therefore reaches a running server without a
-restart. `ship::content` is a `RwLock`, so one call gets one `Content` and no reader holds a
-reference into state another thread may replace.
+Validation failure is the one exception: when update may recover the home, startup awaits
+that update and validates again. A missing checkout, a checkout on the wrong commit, or a
+checkout with no readable protocol takes this path. If the second validation still fails,
+the start refuses. A valid checkout never waits for the network.
 
-`prepare` runs before `follow`, so a checkout whose history holds nothing this build can
-read has no fetch to wait for -- and that is exactly the home a protocol step strands:
-every attempt refuses, and the fetch it made dies with the process that refused. So
-`wait_for_fetch` starts the fetch itself when no caller has (`start_fetch`, the same one
-`follow` uses: one round trip per process, shared through `fetched`). The repository is
-the one this home's config names, read at `config/config.toml` -- the name this mapping
-has always had -- because the mapping that might name another file lives inside the
-content this resolve cannot read, and asking for it sends the reader back here. This is
-the only start that waits on a network; a checkout that answers is read as it stands, and
-`refresh` moves it behind the port as before. Measured with protocol 15: a home whose
-checkout still spoke 14 fetched, rebased `local` onto it, and listened in one start.
+`inspect` is the same read-only validation used by `--check-config` before a handover.
 
 ## Paths, and what reads them
 
@@ -108,7 +96,8 @@ the Python surface, and `config::load_with_home` for the config.
 
 An older build installed copies: `<home>/config.toml`, `<home>/skills/<name>`,
 `<home>/lib/*.py`, and the `.ship-base/` it merged them against. They are no longer read, and
-`tidy` takes them away on every start. Its rule is bytes, because provenance is not on disk:
+`tidy` takes them away during `update`, whether that update ran in the background or as
+validation recovery. Its rule is bytes, because provenance is not on disk:
 
 | path | goes when | stays when |
 | --- | --- | --- |

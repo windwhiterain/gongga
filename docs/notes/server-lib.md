@@ -59,7 +59,7 @@ which there is nothing left for the drain to wait on.
 
 The same hang came back through the fetch: a stopped server logged `server
 stopped`, then `main: dropping runtime`, and sat there for 33 hours. The fix is
-not a shorter deadline -- it is that `ship::refresh` and `agents::start` are
+not a shorter deadline -- it is that `ship::update` and `agents::start` are
 start-of-run jobs, not requests, so they are not in the runtime the drop drains.
 
 ## run (flag overrides)
