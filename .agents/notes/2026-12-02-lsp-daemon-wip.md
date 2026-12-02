@@ -32,26 +32,23 @@ and an IDE stdio proxy use the same daemon and language server process.
 
 ## Harness integration test status
 
-An isolated server loaded feature content and listed `lsp`; its catalog offered only
-`create` and `close`. `skill_create` returned in 0.171s with `state: starting`, and
-`exec bin="gongga_cli"` successfully called it through a channel.
+Completed with one default registry for both the skill and every `gongga-lsp` CLI call.
+The isolated server loaded feature content and listed `lsp`; its catalog offered only
+`create` and `close`. `skill_create` returned in 0.281s with `state: starting`.
+Through the real harness `exec` route, `wait-ready` returned the shared daemon and
+rust-analyzer pids, `workspace/symbol` returned the fixture symbol, and `rename` changed
+both occurrences. Skill `close` returned in 0.203s and `wait-closed` returned `stopped`.
+Both exact process identities were gone and the registry record was removed. The
+isolated server was cancelled and the scratch home was deleted.
 
-The following `wait-ready` probe stalled because the skill-created daemon used the
-default user registry while the probe explicitly set `GONGGA_LSP_REGISTRY_DIR` to a
-scratch directory. The daemon itself was `ready`. The stalled channel, scratch server,
-daemon and registry key were cleaned up. This was a probe configuration mismatch, not
-an observed daemon failure.
+Measurements are in `.dev/verify/8c1ee981-lsp-harness.json`.
 
 ## Next actions
 
-1. Re-run the isolated harness flow with one registry: let skill create and every
-   `gongga-lsp` CLI call use the default registry, or pass the same override to both.
-2. Verify `wait-ready`, `request`, `rename`, skill `close`, and `wait-closed` through the
-   real harness, then record the result under `.dev/verify/`.
-3. Resolve the community pre-commit blocker with the superior; do not bypass the hook.
-4. Commit and publish the community package, then fast-forward `ship/main` to the LSP
+1. Resolve the community pre-commit blocker with the superior; do not bypass the hook.
+2. Commit and publish the community package, then fast-forward `ship/main` to the LSP
    wrapper and publish content.
-5. Restart the live server on the new build and verify `ls_skill lsp` plus completion.
+3. Restart the live server on the new build and verify `ls_skill lsp` plus completion.
 
 ## References
 
