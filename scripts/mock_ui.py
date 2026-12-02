@@ -96,20 +96,45 @@ def main():
     stop = threading.Event()
     marked = threading.Event()
 
+    # The last complete frame, read by `clickat:` and by nothing else. A copy
+    # taken by the frame loop rather than a live grid: a gesture that reads the grid
+    # while it is being fed sees half of one frame and half of the next, and clicks
+    # the row a name had before it moved. A box with an attribute rather than a name
+    # the loop rebinds, for the reason the wheel's point states below.
+    latest = {"rows": []}
+
     def gesture(word):
-        """One wheel gesture as the console spells it: SGR buttons 64 and 65.
+        """One gesture as the console spells it: SGR buttons 64 and 65, or a press.
 
         A click at a time, with a pause: the console reads one event per keystroke, and
         ten writes in one burst are not ten events.
 
+        `clickat:<text>` presses the first row of the frame on screen that holds
+        `<text>`: a case that wants to open an item knows the words it is looking at,
+        never the row they happen to be drawn on.
+
         # Invariant
 
-        The point comes from `point`, measured before the frame loop starts and never
-        rebound: this function used to read `rows` out of this function's scope, and the
-        loop below rebinds `rows` to a frame's text, so every gesture died on a `list //
-        int` before a byte was written -- a wheel that never reached the window, and a
-        thread that said nothing about it.
+        The wheel's point comes from `point`, measured before the frame loop starts and
+        never rebound: this function used to read `rows` out of this function's scope,
+        and the loop below rebinds `rows` to a frame's text, so every gesture died on a
+        `list // int` before a byte was written -- a wheel that never reached the
+        window, and a thread that said nothing about it.
         """
+        if word.startswith("clickat:"):
+            wanted = word[len("clickat:") :]
+            for index, row in enumerate(latest["rows"]):
+                at = row.find(wanted)
+                if at < 0:
+                    continue
+                # Columns are 1-based on the wire: a press on the mark before the
+                # words a case named, which is the column an item is opened from.
+                column = max(1, at)
+                return [
+                    ("\x1b[<0;%d;%dM" % (column, index + 1)).encode("ascii"),
+                    ("\x1b[<0;%d;%dm" % (column, index + 1)).encode("ascii"),
+                ]
+            raise RuntimeError("%r is not on the frame" % wanted)
         direction = "up" if word.startswith("up") else "down"
         count = int(word[len(direction) :] or "1")
         button = 64 if direction == "up" else 65
@@ -216,6 +241,8 @@ def main():
         # Named apart from `rows`, the height: a frame's text here and the pane's own
         # size above are two different things, and one used to shadow the other.
         drawn = grid.rows_text()
+        # What `clickat:` reads: the frame the console finished drawing just now.
+        latest["rows"] = drawn
         # The cover is not the window: nothing is recorded until the startup screen
         # has gone, or a run's frames are all "press any key".
         if not recording:

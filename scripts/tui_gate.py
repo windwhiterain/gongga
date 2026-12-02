@@ -18,6 +18,7 @@ The cases are the reports themselves:
     tool_call_once       two parts of one tool call are one block, not two
 """
 
+import json
 import os
 import re
 import subprocess
@@ -43,7 +44,7 @@ def line(window, kind, text):
 def stream(key, kind, text, done):
     return (
         '{"type":"stream","window":"main","key":"%s","kind":"%s","prefix":"",'
-        '"text":"%s","done":%s}' % (key, kind, text, "true" if done else "false")
+        '"text":%s,"done":%s}' % (key, kind, json.dumps(text), "true" if done else "false")
     )
 
 
@@ -196,6 +197,85 @@ def case_blocks_survive_scroll():
     return script, check, "filler 30", "up10 down10"
 
 
+def where(frame, needle):
+    """The screen row each of `frame`'s rows holding `needle` is drawn on."""
+    return {
+        row.strip(): index for index, row in enumerate(frame) if needle in row and row.strip()
+    }
+
+
+def case_new_row_does_not_move_view():
+    """A row arriving under a reader must not slide what the reader is reading."""
+    script = (
+        GREETING
+        + [line("main", "inject", "filler %02d" % i) for i in range(1, 31)]
+        + ["#wait 4000"]
+        + [line("main", "inject", "filler %02d" % i) for i in range(31, 41)]
+        + ["#wait 300"]
+    )
+
+    def check(fs):
+        # The last frame before the new rows landed is the scrolled view; the last
+        # frame of the run is after them. Every row on screen in both is one the
+        # operator was reading, and its screen row is the fact.
+        scrolled = [f for f in fs if not has(f, "filler 40") and has(f, "filler ")]
+        if not scrolled:
+            return False, "no frame was taken before the new rows arrived"
+        before = where(scrolled[-1], "filler ")
+        after = where(fs[-1], "filler ")
+        moved = {row: (before[row], after[row]) for row in before.keys() & after.keys() if before[row] != after[row]}
+        return not moved, "%d row(s) held their place%s" % (
+            len(before.keys() & after.keys()),
+            "" if not moved else ", %d moved: %s" % (len(moved), moved),
+        )
+
+    return script, check, "filler 30", "up6"
+
+
+def case_expand_does_not_move_history():
+    """Opening an item draws it in the region, never in the list."""
+    script = (
+        GREETING
+        + [line("main", "inject", "filler%02d" % i) for i in range(1, 31)]
+        + ["#wait 2500"]
+    )
+
+    def check(fs):
+        # The opened item's box is a rule carrying the item's mark, its body, and a
+        # rule: the body is what says which item opened.
+        def opened(frame):
+            for index, row in enumerate(frame):
+                text = row.strip()
+                if text.startswith("\u21b3") and "\u2500" in text:
+                    return index + 1
+            return None
+
+        # The frame the press landed in is the one just before the box appeared, and
+        # what the operator is reading there is the fact: every row below the box is
+        # one the press must not move.
+        at = next((i for i, f in enumerate(fs) if opened(f) is not None), None)
+        if at is None or at == 0:
+            return False, "no frame shows an item opened"
+        before = fs[at - 1]
+        after = fs[-1]
+        body = after[opened(after)].strip()
+        held = where(before, "filler")
+        now = where(after, "filler")
+        moved = {
+            row: (held[row], now[row])
+            for row in held.keys() & now.keys()
+            if held[row] != now[row]
+        }
+        ok = body.startswith("filler") and not moved and bool(held.keys() & now.keys())
+        return ok, "opened %r, and %d history row(s) kept their place%s" % (
+            body,
+            len(held.keys() & now.keys()),
+            "" if not moved else ", %d moved: %s" % (len(moved), moved),
+        )
+
+    return script, check, "filler30", "up6 clickat:filler12"
+
+
 BUILT = {
     "user_mark": case_user_mark,
     "answer_no_mark": case_answer_no_mark,
@@ -204,6 +284,8 @@ BUILT = {
     "tool_call_once": case_tool_call_once,
     "scroll_symmetric": case_scroll_symmetric,
     "blocks_survive_scroll": case_blocks_survive_scroll,
+    "new_row_does_not_move_view": case_new_row_does_not_move_view,
+    "expand_does_not_move_history": case_expand_does_not_move_history,
 }
 
 
