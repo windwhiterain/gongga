@@ -89,3 +89,9 @@ again. `Log::insert_page` now rejects a row whose seq is already represented by
 history or the active tail, and rejects duplicates inside the incoming page. A
 three-turn run with repeated Older requests kept every user marker at most once
 per frame.
+
+`Cache::append` now also refuses an `Event` whose seq is already indexed after the
+newest `Clear`. Reads already used a BTreeMap keyed by seq; writes previously did
+not, so serial refills could append the same transcript row repeatedly. Request
+serialization is unchanged: `sync.fill` still rejects a second fill before the
+first settles.
