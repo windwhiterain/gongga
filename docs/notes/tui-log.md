@@ -651,13 +651,13 @@ A terminal document may name a fresh key but carry no rows. That empty end
 marker seals the active block instead of creating an empty second block; the
 streamed answer therefore cannot remain stranded in the tail after its turn.
 
-The streaming reservation is fixed at `block_size` rows (or the whole pane when
-`block_size = 0`), whether or not a block is active. Collapsed content uses its
-bottom summary row; expanded content fills the reservation. Content growth and
-fold state therefore never change the space history receives. When history
-remains above it, a separator row is reserved between the two. `history_height`
-is the remainder, and only that height is used for the history viewport, its
-scroll bound, trimming and anchoring.
+The streaming region owns a persistent fold flag. Collapsed it reserves one row;
+expanded it reserves `block_size` rows (or the whole pane when `block_size = 0`).
+The reservation exists whether or not a block is active, and clicking anywhere
+in it toggles the region. Content growth and block arrival/completion never
+change its height. When history remains above it, a separator row is reserved.
+`history_height` is the remainder, and only that height is used for the history
+viewport, its scroll bound, trimming and anchoring.
 
 A frame, copy and pointer hit all read the same split. A cell below
 `history_height` addresses the tail, except the separator's first row. The

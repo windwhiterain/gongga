@@ -403,6 +403,13 @@ impl Screen {
         })
     }
 
+    /// The session whose fixed streaming reservation contains this cell.
+    fn streaming_at(&mut self, width: u16, height: u16, column: u16, row: u16) -> Option<String> {
+        self.cell_at(width, height, column, row)
+            .filter(|cell| cell.tail_row.is_some())
+            .map(|cell| cell.name)
+    }
+
     /// Scrolls one pane: the wheel reads what the pointer is over, not the keys'.
     pub fn scroll_pane(&mut self, name: &str, rows: i64) {
         self.panes.scroll_by(name, rows);
@@ -1804,6 +1811,13 @@ impl Tui {
             }
             // A press in the events opens or closes SPEC's `abstract` there.
             Part::Pane => {
+                if let Some(name) =
+                    self.screen
+                        .streaming_at(size.width, size.height, mouse.column, mouse.row)
+                {
+                    self.screen.panes.toggle_streaming(&name);
+                    return;
+                }
                 if let Some(at) =
                     self.screen
                         .item_at(size.width, size.height, mouse.column, mouse.row)
