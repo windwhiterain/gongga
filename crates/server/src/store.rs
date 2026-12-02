@@ -2162,8 +2162,8 @@ impl Store {
     }
 
     fn repair_step_conn(conn: &rusqlite::Connection, step_id: i64) -> anyhow::Result<usize> {
-        let (session_id, turn, step, end_seq, completed): (i64, i64, i64, Option<i64>, bool) =
-            conn.query_row(
+        let (session_id, turn, step, end_seq, completed): (i64, i64, i64, Option<i64>, bool) = conn
+            .query_row(
                 "SELECT session_id, turn, step, end_seq, completed FROM steps WHERE id = ?1",
                 params![step_id],
                 |row| {
@@ -2193,15 +2193,15 @@ impl Store {
                  ORDER BY (seq = 0), seq, updated_at, item_id",
             )?;
             let rows = statement.query_map(params![session_id, turn, step], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?.max(0) as u64,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                    ))
-                })?;
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?.max(0) as u64,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         for (item_id, at, draft_turn, part, text, summary) in drafts {
