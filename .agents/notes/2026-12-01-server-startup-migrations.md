@@ -93,4 +93,19 @@ Verdict: PASS. Data: `.dev/verify/c7a6479a-dirty-startup-cache.json`.
 - `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check --local`:
   in agreement, exit 0.
 
+## uv project runner correction
+
+User verdict: the shipped Python package runs through `uv`, not a directly detected
+Python. Use project mode and ignore `python/.venv` in the content repository.
+
+- Default skills, manifests, scripts, migrators, and CLI shims now run
+  `uv run --project <home>/ship/python python ...`.
+- Runner arguments are carried through `PythonConfig`, `Skills`, and `skill::Package`.
+- Direct Python detection remains only for optional provider/quota scripts and is no
+  longer on the normal startup path.
+- Content commit `e3b186b` publishes `python/.venv/` in `ship/.gitignore`.
+
+The feature branch predates the current protocol-19 line and will be rebased before
+final verification.
+
 No new test was written.

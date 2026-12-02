@@ -231,9 +231,9 @@ pub fn image_refusal(
 
 #[derive(Debug, Clone)]
 pub struct PythonConfig {
-    /// Explicit interpreter. `None` means `python3`, then `python`, on PATH.
+    /// Explicit runner. `None` means `uv` on PATH.
     pub program: Option<PathBuf>,
-    /// Arguments before the driver: `uv run python` uses `["run", "python"]`.
+    /// Arguments before the driver. The default is `uv run --project <home>/ship/python python`.
     pub args: Vec<String>,
     /// How long a `python` call waits before the interpreter is stopped.
     pub timeout: Duration,
@@ -285,27 +285,50 @@ pub struct EndpointConfig {
 pub struct ScriptConfig {
     /// The directory scanned for `*.py`; defaults to `<home>/scripts`.
     pub dir: PathBuf,
-    /// Explicit interpreter. `None` means detect one that answers `-V`.
+    /// Explicit runner. `None` means `uv` on PATH.
     pub program: Option<PathBuf>,
+    /// Arguments before the script, defaulting to the shipped uv project.
+    pub args: Vec<String>,
 }
 
 impl ScriptConfig {
-    /// The interpreter to run scripts with: the configured one, else the first
-    /// candidate that is really Python.
-    ///
-    /// # Invariant
-    ///
-    /// A name on `PATH` is not enough: Windows ships a `python3` stub that
-    /// prints an install advert and fails, so the candidate has to answer.
+    /// The runner to execute scripts with: the configured one, else `uv`.
     pub fn interpreter(&self) -> Option<PathBuf> {
         if let Some(explicit) = &self.program {
             return explicit.is_file().then(|| explicit.clone());
         }
-        detect_python()
+        detect_uv()
     }
 }
 
-/// The first Python that answers `-V`, probed once for this process.
+/// `uv` on PATH, resolved once for this process.
+pub fn detect_uv() -> Option<PathBuf> {
+    static UV: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    UV.get_or_init(|| which::which("uv").ok()).clone()
+}
+
+/// The default command prefix for the shipped Python package.
+pub fn uv_project_args(home: &Path) -> Vec<String> {
+    vec![
+        "run".to_string(),
+        "--project".to_string(),
+        crate::ship::python(home).display().to_string(),
+        "python".to_string(),
+    ]
+}
+
+/// Explicit runners keep their own argv; an omitted runner uses the shipped uv project.
+fn runner_args(home: &Path, explicit: bool, args: Option<Vec<String>>) -> Vec<String> {
+    args.unwrap_or_else(|| {
+        if explicit {
+            Vec::new()
+        } else {
+            uv_project_args(home)
+        }
+    })
+}
+
+/// The first Python that answers `-V`, probed once for optional provider/quota scripts.
 ///
 /// # Invariant
 ///
@@ -472,6 +495,7 @@ struct FilePython {
 struct FileScripts {
     dir: Option<PathBuf>,
     program: Option<PathBuf>,
+    args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -721,11 +745,10 @@ impl Config {
         let tools_file = file.tools.clone().unwrap_or_default();
 
         let python_file = tools_file.python.unwrap_or_default();
+        let python_program = env_path("GONGGA_PYTHON").or(python_file.program);
         let python = PythonConfig {
-            program: env_path("GONGGA_PYTHON")
-                .or(python_file.program)
-                .or_else(detect_python),
-            args: python_file.args.unwrap_or_default(),
+            program: python_program.clone().or_else(detect_uv),
+            args: runner_args(&home, python_program.is_some(), python_file.args),
             timeout: Duration::from_millis(
                 python_file
                     .timeout_ms
@@ -760,12 +783,14 @@ impl Config {
         };
 
         let scripts_file = file.scripts.unwrap_or_default();
+        let script_program = env_path("GONGGA_SCRIPT_PYTHON").or(scripts_file.program);
         let scripts = ScriptConfig {
             dir: scripts_file
                 .dir
                 .map(expand)
                 .unwrap_or_else(|| home.join("scripts")),
-            program: env_path("GONGGA_SCRIPT_PYTHON").or(scripts_file.program),
+            program: script_program.clone().or_else(detect_uv),
+            args: runner_args(&home, script_program.is_some(), scripts_file.args),
         };
 
         let compact_mode = file

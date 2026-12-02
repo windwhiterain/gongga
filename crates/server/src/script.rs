@@ -51,9 +51,10 @@ fn release(pid: u32) {
 /// The scripts a server may call, and the commands they declared.
 pub struct Scripts {
     dir: PathBuf,
-    /// Resolved interpreter; `None` means none was found, and every script
-    /// call says so instead of failing obscurely.
+    /// Resolved runner; `None` means none was found, and every script call says so.
     program: Option<PathBuf>,
+    /// Arguments before the script, defaulting to the shipped uv project.
+    args: Vec<String>,
     /// Handed to the script, so it can drive the harness with the CLI.
     env: Vec<(String, String)>,
     state: Mutex<State>,
@@ -83,10 +84,16 @@ struct Fingerprint {
 }
 
 impl Scripts {
-    pub fn new(dir: PathBuf, program: Option<PathBuf>, env: Vec<(String, String)>) -> Arc<Self> {
+    pub fn new(
+        dir: PathBuf,
+        program: Option<PathBuf>,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             dir,
             program,
+            args,
             env,
             state: Mutex::new(State::default()),
             running: Mutex::new(HashMap::new()),
@@ -214,7 +221,12 @@ impl Scripts {
     /// The directory and interpreter this server was built with, for one log line.
     pub fn describe(&self) -> String {
         match &self.program {
-            Some(p) => format!("{} with {}", self.dir.display(), p.display()),
+            Some(p) => format!(
+                "{} with {} {}",
+                self.dir.display(),
+                p.display(),
+                self.args.join(" ")
+            ),
             None => format!("{} (no Python found)", self.dir.display()),
         }
     }
@@ -225,7 +237,8 @@ impl Scripts {
         // resolves twice.
         let script = std::path::absolute(script).unwrap_or_else(|_| script.to_path_buf());
         let mut cmd = Command::new(program);
-        cmd.arg(script)
+        cmd.args(&self.args)
+            .arg(script)
             .current_dir(std::path::absolute(&self.dir).unwrap_or_else(|_| self.dir.clone()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

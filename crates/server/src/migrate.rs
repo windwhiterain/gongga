@@ -148,8 +148,9 @@ fn checkout_copy(home: &Path, path: &str) -> Option<Vec<u8>> {
 
 /// Runs one migrator: the home it may rewrite, and the database it changes.
 fn run(script: &Path, home: &Path, db: &Path) -> anyhow::Result<()> {
-    let python = interpreter()?;
+    let (python, args) = interpreter(home)?;
     let output = Command::new(&python)
+        .args(&args)
         .arg(script)
         .arg("--home")
         .arg(home)
@@ -176,9 +177,21 @@ fn run(script: &Path, home: &Path, db: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The interpreter this machine has, using the process-wide Python probe.
-fn interpreter() -> anyhow::Result<PathBuf> {
-    crate::config::detect_python().ok_or_else(|| {
-        anyhow::anyhow!("a migrator needs python3 or python on PATH, and neither answers `-V`")
-    })
+/// The runner this machine has, defaulting to the shipped uv project.
+fn interpreter(home: &Path) -> anyhow::Result<(PathBuf, Vec<String>)> {
+    let explicit = std::env::var_os("GONGGA_PYTHON")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let program = explicit
+        .clone()
+        .or_else(crate::config::detect_uv)
+        .ok_or_else(|| {
+            anyhow::anyhow!("a migrator needs uv on PATH, or GONGGA_PYTHON naming its runner")
+        })?;
+    let args = if explicit.is_some() {
+        Vec::new()
+    } else {
+        crate::config::uv_project_args(home)
+    };
+    Ok((program, args))
 }

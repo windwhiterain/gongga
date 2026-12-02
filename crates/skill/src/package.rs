@@ -48,8 +48,10 @@ pub fn schema_of(directory: &Path) -> Result<serde_json::Value, String> {
 /// What starts a package skill: this home's interpreter, and the contract it reads.
 #[derive(Debug, Clone)]
 pub struct Package {
-    /// The interpreter, as the caller's config resolved it.
+    /// The runner, as the caller's config resolved it.
     pub python: PathBuf,
+    /// Arguments before the contract, such as `uv run --project <dir> python`.
+    pub args: Vec<String>,
     /// The content's `gongga_skill.py`, in the checkout a home reads, which reads the call.
     pub contract: PathBuf,
 }
@@ -61,7 +63,11 @@ pub struct Package {
 /// The one form a skill runs as. `python` is the interpreter the caller resolved, since
 /// this crate looks none up, and `lib` is this home's: the content installs the contract
 /// there, so changing it is never a rebuild.
-pub fn package_of(python: Option<&Path>, lib: Option<&Path>) -> Result<Package, String> {
+pub fn package_of(
+    python: Option<&Path>,
+    args: &[String],
+    lib: Option<&Path>,
+) -> Result<Package, String> {
     let Some(lib) = lib else {
         return Err(
             "this home has no `lib` directory, so a package skill has no contract to run: \
@@ -85,6 +91,7 @@ pub fn package_of(python: Option<&Path>, lib: Option<&Path>) -> Result<Package, 
     };
     Ok(Package {
         python: python.to_path_buf(),
+        args: args.to_vec(),
         contract,
     })
 }

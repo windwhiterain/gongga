@@ -343,7 +343,11 @@ async fn ask(
     home: &std::path::Path,
     directory: &std::path::Path,
 ) -> Result<Value, String> {
-    let package = ::skill::package_of(skills.python.as_deref(), skills.lib.as_deref())?;
+    let package = ::skill::package_of(
+        skills.python.as_deref(),
+        &skills.args,
+        skills.lib.as_deref(),
+    )?;
     let request = format!(
         "{}\n",
         serde_json::json!({
@@ -358,10 +362,11 @@ async fn ask(
             lib.to_string_lossy().into_owned(),
         ));
     }
-    let contract = package.contract.display().to_string();
+    let mut leading = package.args.clone();
+    leading.push(package.contract.display().to_string());
     let outcome = crate::tools::words::run(
         &package.python,
-        &[contract],
+        &leading,
         Some(&request),
         home,
         &env,

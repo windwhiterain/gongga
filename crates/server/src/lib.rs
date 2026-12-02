@@ -390,6 +390,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let scripts = script::Scripts::new(
         cfg.scripts.dir.clone(),
         cfg.scripts.interpreter(),
+        cfg.scripts.args.clone(),
         script_env,
     );
     if let Err(e) = std::fs::create_dir_all(&cfg.scripts.dir) {
@@ -470,6 +471,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                         .with_python(cfg.python.clone(), lib.clone())
                         .with_skills(
                             cfg.python.program.clone(),
+                            cfg.python.args.clone(),
                             lib.clone(),
                             std::time::Duration::from_millis(crate::config::CALL_TIMEOUT_MS),
                         )

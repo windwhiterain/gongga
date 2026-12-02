@@ -687,11 +687,13 @@ impl ToolRegistry {
     pub fn with_skills(
         mut self,
         python: Option<std::path::PathBuf>,
+        args: Vec<String>,
         lib: Option<std::path::PathBuf>,
         timeout: Duration,
     ) -> Self {
         self.settings.skills = Some(skill::Skills {
             python,
+            args,
             lib,
             timeout,
         });

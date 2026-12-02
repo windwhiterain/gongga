@@ -21,7 +21,7 @@ const RELAY: &str = "gongga-relay";
 /// The file it runs is named relative to `GONGGA_HOME`: the shim is written into the
 /// home's `bin`, so it expands the home itself, and where the Python surface sits is the
 /// content's answer, asked once here rather than spelled twice.
-fn sh(contract: &str) -> String {
+fn sh(contract: &str, project: &str) -> String {
     let mut text = String::new();
     text.push_str("#!/bin/sh\n");
     text.push_str(
@@ -29,25 +29,22 @@ fn sh(contract: &str) -> String {
     );
     text.push_str("here=$(dirname \"$0\")\n");
     text.push_str("home=${GONGGA_HOME:-$(cd \"$here/..\" && pwd)}\n");
-    text.push_str("for candidate in python3 python py; do\n");
-    text.push_str("  if command -v \"$candidate\" >/dev/null 2>&1; then\n");
     text.push_str(&format!(
-        "    exec \"$candidate\" \"$home/{contract}\" \"$@\"\n"
+        "exec uv run --project \"$home/{project}\" python \"$home/{contract}\" \"$@\"\n"
     ));
-    text.push_str("  fi\n");
-    text.push_str("done\n");
-    text.push_str("echo \"gongga-cli: no Python on this machine's PATH\" >&2\n");
-    text.push_str("exit 3\n");
     text
 }
 
 /// The native name: `CreateProcess` knows nothing of `#!`.
-fn cmd(contract: &str) -> String {
+fn cmd(contract: &str, project: &str) -> String {
     let windows = contract.replace('/', &char::from(92).to_string());
+    let project = project.replace('/', &char::from(92).to_string());
     let mut text = String::new();
     text.push_str("@echo off\r\n");
     text.push_str("if \"%GONGGA_HOME%\"==\"\" set GONGGA_HOME=%~dp0..\r\n");
-    text.push_str(&format!("python \"%GONGGA_HOME%\\{windows}\" %*\r\n"));
+    text.push_str(&format!(
+        "uv run --project \"%GONGGA_HOME%\\{project}\" python \"%GONGGA_HOME%\\{windows}\" %*\r\n"
+    ));
     text.push_str("exit /b %ERRORLEVEL%\r\n");
     text
 }
@@ -58,6 +55,16 @@ fn contract(home: &Path) -> String {
     let relative = python.strip_prefix(home).unwrap_or(&python);
     relative
         .join("gongga_cli.py")
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// The shipped Python project, relative to the home it starts in.
+fn project(home: &Path) -> String {
+    let python = crate::ship::python(home);
+    python
+        .strip_prefix(home)
+        .unwrap_or(&python)
         .to_string_lossy()
         .replace('\\', "/")
 }
@@ -84,8 +91,9 @@ pub fn ensure_pair(home: &Path) -> Option<PathBuf> {
     refresh_relay(home);
     // The command line is this home's Python: what a shell needs is a name for it.
     let contract = contract(home);
-    let _ = write(&bin, CLI, &sh(&contract));
-    let _ = write(&bin, "gongga-cli.cmd", &cmd(&contract));
+    let project = project(home);
+    let _ = write(&bin, CLI, &sh(&contract, &project));
+    let _ = write(&bin, "gongga-cli.cmd", &cmd(&contract, &project));
     Some(bin.join(CLI))
 }
 

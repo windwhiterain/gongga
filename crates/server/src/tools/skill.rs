@@ -14,8 +14,10 @@ use skill::Skill;
 
 /// How one skill is started: the interpreter, the home's import, and the run's bounds.
 pub struct Skills {
-    /// The interpreter a package runs under, as the config resolved it.
+    /// The runner a package runs under, as the config resolved it.
     pub python: Option<PathBuf>,
+    /// Arguments before the contract, defaulting to the shipped uv project.
+    pub args: Vec<String>,
     /// The home's `lib`: the content installs the package contract and the client there.
     pub lib: Option<PathBuf>,
     pub timeout: Duration,
@@ -40,10 +42,11 @@ impl Skills {
         if !::skill::is_package(skill.dir()) {
             return ToolOutcome::err(refusal(skill));
         }
-        let package = match ::skill::package_of(self.python.as_deref(), self.lib.as_deref()) {
-            Ok(package) => package,
-            Err(why) => return ToolOutcome::err(why),
-        };
+        let package =
+            match ::skill::package_of(self.python.as_deref(), &self.args, self.lib.as_deref()) {
+                Ok(package) => package,
+                Err(why) => return ToolOutcome::err(why),
+            };
         // The contract and the package are this machine's files, whatever machine the
         // session works on.
         let at = ctx.dir(Machine::Local);
@@ -75,7 +78,8 @@ impl Skills {
         };
         let request = ::skill::request(skill.dir(), function, &arguments);
         // The contract is the interpreter's one word: the call itself arrives on stdin.
-        let leading = [package.contract.display().to_string()];
+        let mut leading = package.args.clone();
+        leading.push(package.contract.display().to_string());
         let outcome = match words::run(
             &package.python,
             &leading,
