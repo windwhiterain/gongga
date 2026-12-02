@@ -175,12 +175,23 @@ def case_blocks_survive_scroll():
     )
 
     def check(fs):
-        # The blocks sit at the top of the history: they are read before the scroll and
-        # again after coming back, so a kind that vanished on the way would be missing
-        # from the last frame.
-        before = any(r.strip().startswith("▸") for r in fs[0])
-        after = [r for r in fs[-1] if r.strip().startswith(("▸", "◇"))]
-        return before and bool(after), "the call and the summary survive the scroll (%d rows)" % len(after)
+        # The blocks sit at the top of the history, so they are only on screen while the
+        # view is scrolled up: the frame to read is one where both marks are drawn and
+        # the newest row is *not*, which is a scrolled view and nothing else. The last
+        # frame is back at the newest row, where they cannot be -- asserting them there
+        # was asserting the wheel had not come back.
+        scrolled = [
+            f
+            for f in fs
+            if not has(f, "filler 30")
+            and any(r.strip().startswith("\u25b8") for r in f)
+            and any(r.strip().startswith("\u25c7") for r in f)
+        ]
+        back = has(fs[-1], "filler 30")
+        return bool(scrolled) and back, (
+            "both blocks drawn while scrolled up (%d frame(s)), and the newest row back"
+            % len(scrolled)
+        )
 
     return script, check, "filler 30", "up10 down10"
 

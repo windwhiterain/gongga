@@ -54,6 +54,9 @@ def main():
     script = os.path.abspath(words[0])
     cols = int(words[1]) if len(words) > 1 else 100
     rows = int(words[2]) if len(words) > 2 else 30
+    # Where a wheel lands: the middle of the window, which is inside a shown
+    # session's events. A tuple, so nothing the loop below rebinds can change it.
+    point = (max(1, cols // 2), max(1, rows // 2))
     stamp = time.strftime("%Y%m%d-%H%M%S") + "-%d" % os.getpid()
     run_dir = os.path.join(live.DEV, "mock", stamp)
     bin_dir = os.path.join(run_dir, "bin")
@@ -98,12 +101,21 @@ def main():
 
         A click at a time, with a pause: the console reads one event per keystroke, and
         ten writes in one burst are not ten events.
+
+        # Invariant
+
+        The point comes from `point`, measured before the frame loop starts and never
+        rebound: this function used to read `rows` out of this function's scope, and the
+        loop below rebinds `rows` to a frame's text, so every gesture died on a `list //
+        int` before a byte was written -- a wheel that never reached the window, and a
+        thread that said nothing about it.
         """
         direction = "up" if word.startswith("up") else "down"
         count = int(word[len(direction) :] or "1")
         button = 64 if direction == "up" else 65
+        column, row = point
         return [
-            ("\x1b[<%d;%d;%dM" % (button, max(1, cols // 2), max(1, rows // 2))).encode("ascii")
+            ("\x1b[<%d;%d;%dM" % (button, column, row)).encode("ascii")
             for _ in range(count)
         ]
 
@@ -111,14 +123,17 @@ def main():
         if not then:
             return
         marked.wait(timeout=20)
-        for word in then:
-            for click in gesture(word):
-                try:
+        try:
+            for word in then:
+                for click in gesture(word):
                     conpty.write(click)
-                except Exception:  # noqa: BLE001 - a closed console ends the run anyway
-                    return
-                time.sleep(0.08)
-            time.sleep(0.4)
+                    time.sleep(0.08)
+                time.sleep(0.4)
+        except Exception as error:  # noqa: BLE001 - a console that closed ends the run
+            # Said out loud: a gesture that never arrived looks exactly like a window
+            # that ignored it, and the difference is the whole diagnosis.
+            print("warning: the gesture %r failed: %s" % (then, error), file=sys.stderr)
+            return
         time.sleep(1.6)
 
     # The cover is dismissed by a keystroke, not by a frame: the window says
@@ -198,15 +213,17 @@ def main():
                     conpty.write(answer.encode("ascii"))
                 except Exception:  # noqa: BLE001 - a closed console ends the run anyway
                     pass
-        rows = grid.rows_text()
+        # Named apart from `rows`, the height: a frame's text here and the pane's own
+        # size above are two different things, and one used to shadow the other.
+        drawn = grid.rows_text()
         # The cover is not the window: nothing is recorded until the startup screen
         # has gone, or a run's frames are all "press any key".
         if not recording:
-            recording = not any("press any key" in row for row in rows)
+            recording = not any("press any key" in row for row in drawn)
             if not recording:
                 continue
-        frames.append((when, rows))
-        if until and any(until in row for row in rows):
+        frames.append((when, drawn))
+        if until and any(until in row for row in drawn):
             if not then:
                 break
             if not marked.is_set():
