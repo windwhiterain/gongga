@@ -1138,13 +1138,56 @@ impl Log {
     }
 
     /// Adds a finished line to the window `name` names. Costs what the line is worth.
+    ///
+    /// # Invariant
+    ///
+    /// One row, one block: a line whose transcript row this window already draws
+    /// replaces that block instead of adding a second one. Applying a row twice is then
+    /// harmless, which is what lets the copy hold a range instead of a set of rows.
     pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
+        let text = text.into();
+        if let Some(at) = self.row_block(name, kind) {
+            let before = self.contributions(at);
+            let width = self.width_of(name);
+            if let Some(entry) = self.entries.get_mut(&at) {
+                entry.text = text;
+                entry.reflow(width);
+            }
+            let after = self.contributions(at);
+            self.shift(at, before, after);
+            return;
+        }
         let width = self.width_of(name);
-        let mut entry = Entry::new(name, kind, text.into(), width);
+        let mut entry = Entry::new(name, kind, text, width);
         entry.sealed = true;
         let at = self.allocate(entry);
         self.stamp_block(at);
         self.attach(at);
+    }
+
+    /// The block `kind` already holds for the row this window's sink is on.
+    ///
+    /// # Invariant
+    ///
+    /// Both numbers and the kind: `from` is the row the block was made at, so a line
+    /// drawn again for that row is the same block, and two identical consecutive lines
+    /// of one transcript are two rows and so two blocks.
+    fn row_block(&self, name: &str, kind: LineKind) -> Option<BlockId> {
+        let seq = *self.stamps.get(name)?;
+        if seq <= 0 {
+            return None;
+        }
+        let ledger = self.views.get(name)?;
+        let pos = ledger
+            .blocks
+            .partition_point(|at| self.entries[at].seq < seq);
+        ledger.blocks[pos..]
+            .iter()
+            .find(|at| {
+                let entry = &self.entries[at];
+                entry.from == seq && entry.kind == kind
+            })
+            .copied()
     }
 
     /// Shares the window's name and records a sealed block in history.

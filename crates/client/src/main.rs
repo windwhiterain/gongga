@@ -478,15 +478,16 @@ impl Drop for PipeSink<'_> {
 
 impl Sink for PipeSink<'_> {
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
-        // The client owns a line it printed itself: a command echo has no transcript
-        // seq, so only its journal can restore it when the window opens again.
+        // A line the client printed itself has no transcript seq: only its journal
+        // can restore it.
+        //
+        // # Invariant
+        //
+        // A user message is not one: it is a transcript row, journaled as an `Event`
+        // and replayed from `events()`. Recording it here too drew it twice.
         if matches!(
             kind,
-            LineKind::Command
-                | LineKind::Result
-                | LineKind::User
-                | LineKind::System
-                | LineKind::Error
+            LineKind::Command | LineKind::Result | LineKind::System | LineKind::Error
         ) {
             self.front.journal.cache().line(window, kind, text);
         }

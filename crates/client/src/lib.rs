@@ -981,7 +981,7 @@ struct Sync {
     /// The oldest row sent to the renderer, which may now have evicted it.
     /// The refill in flight, when one is. See [`Fill`].
     fill: Option<Fill>,
-    /// Every row of the transcript the copy holds, by number. See [`Held`].
+    /// Every row of the transcript the copy holds, by number. See [`Actual`].
     ///
     /// # Invariant
     ///
@@ -989,7 +989,7 @@ struct Sync {
     /// "is this row already mine" exactly -- by number, never by range. A window
     /// whose rows are not one run is a window that read a range of its own, and a
     /// guess about the rows between would either draw one twice or lose it.
-    held: Held,
+    actual: Actual,
     /// The interval the view wants to hold: `(first, last)`, `(0, 0)` for none.
     ///
     /// # Invariant
@@ -1044,132 +1044,106 @@ impl Fill {
     }
 }
 
-/// The rows a copy holds, as runs that touch.
+/// The range a copy holds: one interval, no hole.
 ///
 /// # Invariant
 ///
-/// Sorted, disjoint and never adjacent: two runs that touch are one, so a row lives
-/// in exactly one place and `contains` is a search rather than a claim.
-#[derive(Debug, Default, Clone)]
-struct Held {
-    runs: Vec<(i64, i64)>,
+/// Two numbers and nothing else. A row outside it is not held, so it is owed again
+/// rather than believed present. A range that would leave a gap is not one this model
+/// has: the rows between come back when the view reaches them.
+#[derive(Debug, Default, Clone, Copy)]
+struct Actual {
+    first: i64,
+    last: i64,
 }
 
-impl Held {
+impl Actual {
     fn clear(&mut self) {
-        self.runs.clear();
+        *self = Self::default();
     }
 
-    /// One row: the unit a `sink.row` call states.
-    fn insert(&mut self, seq: i64) {
-        self.insert_run(seq, seq);
+    /// Whether nothing is held; `seq` counts from 1, so `first == 0` says so.
+    fn is_empty(self) -> bool {
+        self.first == 0
     }
 
-    /// A range of rows, merged with the runs it touches.
+    /// The interval, `(0, 0)` when nothing is held.
+    fn bounds(self) -> (i64, i64) {
+        (self.first, self.last)
+    }
+
+    fn contains(&self, seq: i64) -> bool {
+        !self.is_empty() && self.first <= seq && seq <= self.last
+    }
+
+    /// Takes one row at an edge, and answers whether it belonged to this interval.
+    fn insert(&mut self, seq: i64) -> bool {
+        if self.is_empty() {
+            self.first = seq;
+            self.last = seq;
+            return true;
+        }
+        if seq < self.first.saturating_sub(1) || seq > self.last.saturating_add(1) {
+            return false;
+        }
+        self.first = self.first.min(seq);
+        self.last = self.last.max(seq);
+        true
+    }
+
     fn insert_run(&mut self, lo: i64, hi: i64) {
         if lo > hi {
             return;
         }
-        let mut lo = lo;
-        let mut hi = hi;
-        // The first run that ends at or after the row before `lo`: every run from
-        // here on touches the one being inserted.
-        let at = self.runs.partition_point(|(_, end)| *end + 1 < lo);
-        let mut last = at;
-        while last < self.runs.len() && self.runs[last].0 <= hi + 1 {
-            lo = lo.min(self.runs[last].0);
-            hi = hi.max(self.runs[last].1);
-            last += 1;
+        if self.is_empty() {
+            self.first = lo;
+            self.last = hi;
+            return;
         }
-        self.runs.splice(at..last, std::iter::once((lo, hi)));
-    }
-
-    /// The interval the held rows occupy: `(0, 0)` when there are none.
-    fn bounds(&self) -> (i64, i64) {
-        match (self.runs.first(), self.runs.last()) {
-            (Some((lo, _)), Some((_, hi))) => (*lo, *hi),
-            _ => (0, 0),
+        if lo <= self.last.saturating_add(1) && hi.saturating_add(1) >= self.first {
+            self.first = self.first.min(lo);
+            self.last = self.last.max(hi);
         }
     }
 
-    /// Whether the copy holds this row: the whole of what a repeat is judged by.
-    fn contains(&self, seq: i64) -> bool {
-        let at = self.runs.partition_point(|(_, end)| *end < seq);
-        self.runs.get(at).is_some_and(|(lo, _)| *lo <= seq)
-    }
-
-    /// Drops every row above `seq`.
-    ///
-    /// # Invariant
-    ///
-    /// A window states how far its rows reach, and the copy follows it: rows beyond
-    /// that end are not held by anyone, so they are owed again rather than skipped
-    /// as repeats. The same rule the oldest row already obeys, at the other end.
     fn cut_above(&mut self, seq: i64) {
-        self.runs.retain_mut(|run| {
-            if run.0 > seq {
-                return false;
-            }
-            run.1 = run.1.min(seq);
-            true
-        });
-    }
-
-    /// Keeps only the rows inside `first..=last`.
-    ///
-    /// # Invariant
-    ///
-    /// The copy follows the interval the view stated: a row outside it is one nobody
-    /// holds any more, so it is owed again when the view scrolls back to it rather
-    /// than believed held. A run that straddles an end keeps the part inside.
-    fn retain(&mut self, first: i64, last: i64) {
-        self.runs.retain_mut(|run| {
-            if run.1 < first || run.0 > last {
-                return false;
-            }
-            run.0 = run.0.max(first);
-            run.1 = run.1.min(last);
-            true
-        });
-    }
-
-    /// The first gap below `upto`: rows the copy is owed inside the range it ends at.
-    ///
-    /// # Invariant
-    ///
-    /// Derived from the runs, never recorded beside them: a hole is exactly where two
-    /// runs of held rows fail to touch, so a second interval could only disagree with
-    /// the first.
-    fn hole(&self, upto: i64) -> Option<(i64, i64)> {
-        let at = self.runs.partition_point(|(_, end)| *end < upto);
-        let (lo, _) = *self.runs.get(at)?;
-        let previous = at.checked_sub(1).and_then(|i| self.runs.get(i))?;
-        if previous.1 + 1 >= lo {
-            return None;
+        if self.is_empty() || seq >= self.last {
+            return;
         }
-        Some((previous.1 + 1, lo - 1))
+        if seq < self.first {
+            self.clear();
+        } else {
+            self.last = seq;
+        }
     }
 
-    /// The bottom of the run the window ends at -- what a page above is anchored on.
-    ///
-    /// # Invariant
-    ///
-    /// Only the run that holds `top` answers: a run further down is behind a gap,
-    /// and anchoring a page on it would draw the gap's rows as if they were there.
-    /// `top` below every run is no run at all -- the first whose end reaches past
-    /// it is not one that holds it, and answering with its bottom would make every
-    /// row a window has the past of a window that starts above them.
+    fn retain(&mut self, first: i64, last: i64) {
+        if self.is_empty() {
+            return;
+        }
+        let lo = self.first.max(first);
+        let hi = self.last.min(last);
+        if hi < lo {
+            self.clear();
+        } else {
+            self.first = lo;
+            self.last = hi;
+        }
+    }
+
     fn floor(&self, top: i64) -> Option<i64> {
-        let at = self.runs.partition_point(|(_, end)| *end < top);
-        let (lo, hi) = *self.runs.get(at)?;
-        (lo <= top && top <= hi).then_some(lo)
+        self.contains(top).then_some(self.first)
+    }
+
+    fn held_floor(&self) -> Option<i64> {
+        (!self.is_empty()).then_some(self.first)
     }
 }
 
 impl Sync {
     /// The oldest row the copy holds, when it holds any.
     fn held_floor(&self) -> Option<i64> {
-        self.held.runs.first().map(|(lo, _)| *lo)
+        self.actual.held_floor()
     }
 
     /// The oldest row of the run this window ends at, when it has one.
@@ -1177,7 +1151,7 @@ impl Sync {
         let Drawn::At { seq, .. } = self.drawn else {
             return None;
         };
-        self.held.floor(seq)
+        self.actual.floor(seq)
     }
 
     /// Whether the copy holds the row `seq` names: a repeat is not drawn again.
@@ -1187,7 +1161,7 @@ impl Sync {
     /// Exact, by number: `get_messages` asks for rows that exist and a replay asks
     /// for the same ones, so only the rows already handed over may be dropped.
     fn holds(&self, seq: u64) -> bool {
-        self.held.contains(seq as i64)
+        self.actual.contains(seq as i64)
     }
 }
 
@@ -1725,6 +1699,13 @@ impl Client {
             fill.buffered.push((seq, event));
             return;
         }
+        // One writer for a row: recorded, then drawn, so a fill cannot repeat it.
+        if row_of(&event)
+            && let Some(session) = event.session().map(str::to_owned)
+            && !self.apply_row(sink, &session, seq, &event)
+        {
+            return;
+        }
         self.handle_event(event, sink);
     }
 
@@ -1769,7 +1750,7 @@ impl Client {
         if sync.holds(seq) {
             return;
         }
-        self.hand_over(sink, &session, seq, &event);
+        self.apply_row(sink, &session, seq, &event);
         self.handle_event(event, sink);
     }
 
@@ -1777,30 +1758,33 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// The number and the row are one fact: every row that reaches the copy is a
-    /// row no page has to ask for again, so the two are written in the same call
-    /// and by nothing else. See [`Held`].
-    fn hand_over(&mut self, sink: &mut dyn Sink, session: &str, seq: u64, event: &Event) {
+    /// The number and the row are one fact, written here and by nothing else. Every
+    /// path a row takes -- live, buffered, replayed -- comes through here, or one drawn
+    /// live is unknown to `Actual` and a later fill draws it again.
+    ///
+    /// Answers whether the row was the copy's: one outside the interval the view wants,
+    /// or one that would open a hole, is not drawn and comes back later.
+    fn apply_row(&mut self, sink: &mut dyn Sink, session: &str, seq: u64, event: &Event) -> bool {
         let seq = seq as i64;
-        // A row outside the interval the view wants is not this window's to hold: it is
-        // dropped, the interval does not move, and the row comes back when the view
-        // scrolls to it. That is what keeps the cache one interval with no hole in it.
+        // A row outside the interval is not this window's to hold: it is dropped, the
+        // interval does not move, and the row returns when the view scrolls to it.
         let mut applies = true;
         if let Some(sync) = self.sync.get_mut(session) {
             // `(0, 0)` is an interval nobody has stated yet: until the view says what
             // it wants, nothing is refused.
             let wanted = sync.expected != (0, 0);
             let inside = !wanted || (sync.expected.0 <= seq && seq <= sync.expected.1);
-            let (lo, hi) = sync.held.bounds();
+            let (lo, hi) = sync.actual.bounds();
             let edge = hi == 0 || (lo <= seq && seq <= hi + 1) || seq == lo - 1;
             applies = inside && edge;
             if applies {
-                sync.held.insert(seq);
+                sync.actual.insert(seq);
             }
         }
         if applies {
             sink.row(session, seq as u64, event);
         }
+        applies
     }
 
     /// One event from the server, given to the front-end whatever window it names.
@@ -2184,7 +2168,7 @@ impl Client {
                 seq: 0,
             },
             fill: None,
-            held: Held::default(),
+            actual: Actual::default(),
             expected: (0, 0),
             deferred: Vec::new(),
             loaded: false,
@@ -2195,7 +2179,7 @@ impl Client {
             entry.created = row.created_at;
             entry.drawn = Drawn::Unknown;
             entry.fill = None;
-            entry.held.clear();
+            entry.actual.clear();
             entry.deferred.clear();
             entry.loaded = false;
             entry.blocked = false;
@@ -2358,7 +2342,7 @@ impl Client {
         let is_page = fill.page();
         match fill.kind {
             FillKind::Whole => {
-                sync.held.clear();
+                sync.actual.clear();
                 sink.clear(&name);
             }
             // A tail fill is the rows the window lacks, added to the rows it holds.
@@ -2376,7 +2360,7 @@ impl Client {
             if self.sync.get(&name).is_some_and(|sync| sync.holds(seq)) {
                 continue;
             }
-            self.hand_over(sink, &name, seq, &event);
+            self.apply_row(sink, &name, seq, &event);
             if is_page {
                 // The page's own sink is stamped first: a row it makes carries its row.
                 page.row(&name, seq, &event);
@@ -2429,6 +2413,13 @@ impl Client {
         } else {
             for (seq, event) in fill.buffered {
                 if seq > as_of {
+                    // Buffered too: recorded first, then drawn, like every row.
+                    if row_of(&event)
+                        && let Some(session) = event.session().map(str::to_owned)
+                        && !self.apply_row(sink, &session, seq, &event)
+                    {
+                        continue;
+                    }
                     self.handle_event(event, sink);
                 }
             }
@@ -2436,7 +2427,7 @@ impl Client {
                 && !self.holed
                 && let Some(sync) = self.sync.get_mut(&name)
             {
-                sync.held.insert_run(last.saturating_add(1), sync.server);
+                sync.actual.insert_run(last.saturating_add(1), sync.server);
                 sync.drawn = Drawn::At {
                     created,
                     seq: sync.server,
@@ -2590,24 +2581,29 @@ impl Client {
     /// # Invariant
     ///
     /// Where the window ends, never what it holds: the rows the copy holds are
-    /// written by the two places that know them -- `hand_over`, for a row just handed
+    /// written by the two places that know them -- `apply_row`, for a row just handed
     /// over, and `note_landed`, for the range the drawing says it shows. A range
     /// invented from a fill is one the drawing may not have, and every re-sent row
     /// beyond it is then drawn a second time.
-    pub fn declare_drawn(&mut self, name: &str, created: i64, drawn: i64, _floor: Option<i64>) {
+    pub fn declare_drawn(&mut self, name: &str, created: i64, drawn: i64, floor: Option<i64>) {
         let Some(sync) = self.sync.get_mut(name) else {
             return;
         };
         if sync.created != created || drawn > sync.server {
             // A different transcript under the same name: what was held belongs to
             // the old one and goes with it.
-            sync.held.clear();
+            sync.actual.clear();
             sync.drawn = Drawn::At {
                 created: sync.created,
                 seq: 0,
             };
             sync.loaded = false;
             return;
+        }
+        // The journal just drew these rows: what a window draws, the copy has.
+        if let Some(floor) = floor.filter(|floor| *floor >= 1 && *floor <= drawn) {
+            sync.actual.clear();
+            sync.actual.insert_run(floor, drawn);
         }
         sync.loaded = true;
         // A journal's run wants the rows the server has after it: the window is
@@ -2661,7 +2657,7 @@ impl Client {
     ///
     /// Never what the copy *holds*: the report was drawn a frame before it is read, so
     /// a fill that landed in between would be forgotten here. `held` is written by
-    /// `hand_over` for a row handed over and by `trim_held` for the rows an interval
+    /// `apply_row` for a row handed over and by `trim_held` for the rows an interval
     /// took away. Rewriting it from a report drew one row twice and lost a fill's rows.
     pub(crate) fn note_landed(&mut self, name: &str, first: i64, last: i64) {
         let Some(sync) = self.sync.get_mut(name) else {
@@ -2670,7 +2666,7 @@ impl Client {
         let created = sync.created;
         // A window that holds no row: it cleared itself and is owed the tail again.
         if first <= 0 || last < first {
-            sync.held.clear();
+            sync.actual.clear();
             sync.drawn = Drawn::At { created, seq: 0 };
             sync.loaded = false;
             sync.fill = None;
@@ -2692,7 +2688,7 @@ impl Client {
     pub(crate) fn held_of(&self, name: &str) -> (i64, i64) {
         self.sync
             .get(name)
-            .map(|sync| sync.held.bounds())
+            .map(|sync| sync.actual.bounds())
             .unwrap_or((0, 0))
     }
 
@@ -2724,7 +2720,7 @@ impl Client {
     /// believed present and never asked for again.
     pub(crate) fn trim_held(&mut self, name: &str, first: i64, last: i64) {
         if let Some(sync) = self.sync.get_mut(name) {
-            sync.held.retain(first, last);
+            sync.actual.retain(first, last);
         }
     }
 
@@ -2739,7 +2735,7 @@ impl Client {
         if let Some(sync) = self.sync.get_mut(name) {
             let created = sync.created;
             sync.drawn = Drawn::At { created, seq: 0 };
-            sync.held.clear();
+            sync.actual.clear();
             sync.loaded = false;
             sync.fill = None;
             sync.blocked = false;
@@ -2785,7 +2781,7 @@ impl Client {
         if let Some(sync) = self.sync.get_mut(name)
             && sync.created == created
         {
-            sync.held.insert_run(first, through);
+            sync.actual.insert_run(first, through);
         }
     }
 
@@ -2855,22 +2851,15 @@ impl Client {
         self.begin_fill(name, format!("{reach}:{above}"), FillKind::Older)
     }
 
-    /// Fetches the interval a range-write `Transcript` announced and the copy lacks
-    /// (a re-stamped head): one Older page.
+    /// Fetches the rows a range-write `Transcript` announced and the copy lacks.
     ///
     /// # Invariant
     ///
-    /// The ask is kept until a fill carries it, so an in-flight page does not lose it.
-    pub fn ask_owed_range(&mut self, name: &str) -> Option<ClientMessage> {
-        let sync = self.sync.get(name)?;
-        if sync.fill.is_some() || sync.blocked || !sync.loaded {
-            return None;
-        }
-        let Drawn::At { seq, .. } = sync.drawn else {
-            return None;
-        };
-        let (from, through) = sync.held.hole(seq)?;
-        self.begin_fill(name, format!("{from}:{through}"), FillKind::Older)
+    /// One interval has no hole, so a re-stamped head leaves nothing to fetch here:
+    /// the rows below the copy come back through the interval it states. Kept as the
+    /// caller's question, with one answer.
+    pub fn ask_owed_range(&mut self, _name: &str) -> Option<ClientMessage> {
+        None
     }
 
     /// Asks the server for the page of rows just below the newest one a window
@@ -2895,7 +2884,7 @@ impl Client {
         // A window that reaches less than the copy believed lost rows to eviction.
         if after > 0 && after < seq {
             let sync = self.sync.get_mut(name)?;
-            sync.held.cut_above(after);
+            sync.actual.cut_above(after);
             sync.drawn = Drawn::At {
                 created,
                 seq: after,
