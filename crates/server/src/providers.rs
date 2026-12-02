@@ -54,7 +54,7 @@ pub struct Provider {
     /// field nobody documents buys nothing, and an endpoint that rejects an unknown one
     /// fails the request. It is the roster's fact, not the home's.
     pub cache_affinity: Option<bool>,
-    /// The headers that carry a per-conversation id, by exact wire name
+    /// The headers that carry the session affinity key, by exact wire name
     /// (`X-Session-ID`, `x-opencode-session`, ...).
     ///
     /// # Invariant
@@ -62,8 +62,8 @@ pub struct Provider {
     /// These are one kind of thing -- a vendor extension naming the conversation
     /// -- so they are a list of names, not one switch per vendor. A header nobody
     /// documents is not one to send, because an endpoint that rejects an unknown
-    /// header fails the request; the value is always the per-conversation id,
-    /// never the directory. See `docs/notes/server-llm.md`.
+    /// header fails the request; the value is always the stored session affinity
+    /// key, never the directory. See `docs/notes/server-llm.md`.
     pub session_id_headers: Vec<String>,
     /// The face this provider is worth being spoken in, by its endpoint's label.
     ///
@@ -374,7 +374,7 @@ pub struct Entry {
     pub api: String,
     /// The longest answer this model gives, when the roster states it.
     pub max_output_tokens: Option<u32>,
-    /// Header names that carry the per-conversation id; empty sends nothing.
+    /// Header names that carry the session affinity key; empty sends nothing.
     pub session_id_headers: Vec<String>,
     /// What the roster says a session on this model starts with.
     pub defaults: ModelDefaults,
@@ -897,7 +897,7 @@ struct FileProvider {
     /// Whether this provider documents `prompt_cache_key`.
     #[serde(default)]
     cache_affinity: Option<bool>,
-    /// Header names that carry the per-conversation id.
+    /// Header names that carry the session affinity key.
     #[serde(default)]
     session_id_headers: Vec<String>,
     /// The endpoint label this provider is worth being spoken in.

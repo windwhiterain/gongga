@@ -172,11 +172,11 @@ pub struct ModelConfig {
     ///
     /// # Invariant
     ///
-    /// The value is the per-conversation id, the same one `session_id_headers`
-    /// carries: vendors that document it ask for session isolation, not a model
-    /// region and not a directory. See `docs/notes/server-config.md`.
+    /// The value is the session's stored affinity key, the same one
+    /// `session_id_headers` carries. Clones share their source's key; independent
+    /// sessions do not. See `docs/notes/server-config.md`.
     pub cache_affinity: bool,
-    /// Header names that carry the per-conversation id; empty sends nothing.
+    /// Header names that carry the session affinity key; empty sends nothing.
     pub session_id_headers: Vec<String>,
     /// Ask the API not to retain server-side state; we replay the transcript.
     pub store: bool,

@@ -463,10 +463,11 @@ characters.
 `build_head` sends `prompt_cache_options` only when the configured tier appears
 in the roster's `cache_ttl_tiers` for that provider, and `prompt_cache_key` only
 when the roster's `[[provider]] cache_affinity` says this provider documents it (or
-this home overrides that). The key carries the per-conversation id -- the stable
-session database id, prefixed `gongga-` -- because the vendors that document it ask
-for session isolation, not a directory; `docs/notes/server-prefix-cache.md`
-has what each provider does with it. The same id also goes out in headers, named by
+this home overrides that). The key carries the session's stored affinity key. New
+sessions receive opaque independent keys, while a clone copies its source's key so
+the identical transcript can reuse its warmed prefix; it is never a directory.
+`docs/notes/server-prefix-cache.md` has what each provider does with it. The same key
+also goes out in headers, named by
 the roster's `session_id_headers` list rather than one switch per vendor
 (`X-Session-ID`, `x-opencode-session`, ...): each listed name gets the same value.
 The list travels through

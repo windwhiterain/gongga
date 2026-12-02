@@ -117,6 +117,9 @@ pub fn interrupted_call() -> String {
 const BEFORE_CHANNELS: &str = r#"
 CREATE TABLE IF NOT EXISTS sessions (
     id         INTEGER PRIMARY KEY,
+    -- The provider's per-conversation affinity key. Stable for this row and copied
+    -- to its clones, so a clone can reuse the prefix its source already warmed.
+    session_key TEXT NOT NULL,
     name       TEXT NOT NULL UNIQUE,
     status     TEXT NOT NULL DEFAULT 'idle',
     -- The model this session runs on, `provider/model_name`. Not the model's own
@@ -680,9 +683,10 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO sessions (name, status, model, model_name, cwd, created_at, updated_at,
-                                   remote, worktree, worktree_merged, worktree_changed)
-             VALUES (?1, 'idle', ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO sessions (session_key, name, status, model, model_name, cwd, created_at,
+                                   updated_at, remote, worktree, worktree_merged, worktree_changed)
+             VALUES ('gongga-' || lower(hex(randomblob(16))), ?1, 'idle', ?2, ?3, ?4, ?5, ?5,
+                     ?6, ?7, ?8, ?9)",
             params![
                 name,
                 model,
@@ -742,6 +746,7 @@ impl Store {
         // See `docs/notes/server-store.md`.
         const PLACED: &[&str] = &[
             // Sent as they are.
+            "session_key",
             "model",
             "model_name",
             "cwd",
@@ -799,7 +804,7 @@ impl Store {
         // `status` says what the session is doing now; the copy is doing nothing.
         let copied = tx
             .execute(
-                "INSERT INTO sessions (name, status, model, model_name, cwd, created_at,
+                "INSERT INTO sessions (session_key, name, status, model, model_name, cwd, created_at,
                                        updated_at, context_limit, thinking_effort,
                                        context_tokens, tape_tokens, context_generation, cached_tokens,
                                        tps, ttft_ms, remote, monitor_seq,
@@ -807,7 +812,7 @@ impl Store {
                                        live_compact_mode,
                                        prefix_cache_plan,
                                        dream_of, dreamed_checkpoint_id)
-                 SELECT ?2, 'idle', model, model_name, cwd, ?3, ?3, context_limit,
+                 SELECT session_key, ?2, 'idle', model, model_name, cwd, ?3, ?3, context_limit,
                         thinking_effort, context_tokens, tape_tokens, context_generation, cached_tokens,
                         tps, ttft_ms, remote, monitor_seq, cache_tier,
                         CASE WHEN ?4 IS NULL THEN cache_keepalive ELSE 0 END,
@@ -2923,6 +2928,11 @@ impl Store {
         mode: crate::live_compact::CompactMode,
     ) -> anyhow::Result<crate::llm::RequestSource> {
         let upto_seq = self.last_seq(session_id)?;
+        let session_key: String = self.lock().query_row(
+            "SELECT session_key FROM sessions WHERE id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )?;
         let memory = match mode {
             crate::live_compact::CompactMode::Mask => Some(self.memory_view(session_id, upto_seq)?),
             crate::live_compact::CompactMode::Cut => None,
@@ -2930,6 +2940,7 @@ impl Store {
         Ok(crate::llm::RequestSource {
             db_path: self.path.clone(),
             session_id,
+            session_key,
             upto_seq,
             store: self.clone(),
             memory,

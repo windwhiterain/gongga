@@ -60,12 +60,21 @@ behind, with `6-to-7.py` only in the fetched commit. The server used to wait for
 fetch before every migration; now the content needed to serve the build is validated
 first, and the background update never holds the port.
 
+## session_affinity_is_a_stored_key
+
+Version 12 adds `sessions.session_key`. The 11-to-12 step gives each existing session
+its previous wire value, `gongga-<row id>`, so an upgrade does not cool its route. New
+sessions receive an opaque key when their row is inserted, and `clone_session` copies
+it. The step is idempotent: a missing column is added, and only an empty key is
+backfilled.
+
 ## a_column_with_no_reader_is_dropped_by_the_home_migrator
 
 `sessions.monitor_attempts` went when the model search it counted went. Version 10's
 `9-to-10.py` drops it with the other historical schema repairs. The home version is
 written only after that script exits zero, so a failed or interrupted step retries the
 same idempotent work.
+
 
 ## an_ordered_rewrite_is_a_versioned_step
 

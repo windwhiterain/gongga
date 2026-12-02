@@ -501,6 +501,10 @@ SELECT` copies its rows at their own `seq`. Nothing is read into Rust and writte
 so a copy taken while a turn appends holds every row or none, and the source cannot lose
 a row to it.
 
+`session_key` travels unchanged: provider affinity belongs to the copied transcript,
+so the source and clone can reuse the same warmed prefix. The row id remains their
+distinct database identity.
+
 A message row travels whole: the column list is read from `pragma_table_info` and only
 `id` and `session_id` are replaced, so a column a later version adds rides along without
 this file changing. That is not tidiness. The walk orders a step's outputs after its

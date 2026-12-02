@@ -336,15 +336,15 @@ explained by a key. A provider that states nothing is sent nothing -- a field no
 documents buys nothing, and an endpoint that rejects an unknown one fails the request.
 
 `[model] cache_affinity` (or `GONGGA_CACHE_AFFINITY`) still overrides the roster for one
-home. The value is the **per-conversation id**, not a directory: the vendors that
-document it ask for session isolation -- Ark's guide requires an unreadable internal
-session id and Tencent's says fill in a conversation id -- so a directory value
-would merge distinct conversations. It creates no cache and costs nothing; it only
-routes. See `docs/notes/server-prefix-cache.md`.
+home. The value is the session's stored **affinity key**, not a directory or its row
+id. Independent sessions receive independent opaque keys; `clone_session` copies the
+source's key, because its transcript is a copy and should reuse the prefix the source
+warmed. It creates no cache and costs nothing; it only routes. See
+`docs/notes/server-prefix-cache.md`.
 
 ## session id headers
 
-The same per-conversation id also travels in headers when a provider documents one.
+The same stored affinity key also travels in headers when a provider documents one.
 Rather than one switch per vendor, the roster lists exact wire names:
 
     [[provider]]

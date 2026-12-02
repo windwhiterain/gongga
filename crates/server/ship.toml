@@ -22,6 +22,10 @@
 # 19: `goal_notice` is one of the templates the server requires (`prompts::REQUIRED`), so
 # content that does not carry it cannot serve a build that reads this protocol. A build
 # reading 18 installs the last commit that speaks 18 instead of refusing to start.
+#
+# 20: a transcript row states its author in `display.by`, and `10-to-11.py` backfills
+# it. A protocol-19 server guesses from the row kind, so it must keep the last content
+# that speaks 19.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 19
+protocol = 20

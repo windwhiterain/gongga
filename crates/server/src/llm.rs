@@ -22,10 +22,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// `docs/notes/server-llm.md`.
 const HARNESS_AGENT: &str = concat!("gongga-harness/", env!("CARGO_PKG_VERSION"));
 
-/// Prefix for the per-conversation id every session-id header carries: the session's
-/// stable database id, pure ASCII.
-const SESSION_ID_PREFIX: &str = "gongga-";
-
 /// A Responses endpoint that understands the harness's declarative memory view.
 pub const MEMORY_MASK_API: &str = "openai-responses-memory-mask";
 
@@ -181,6 +177,8 @@ pub fn complement(ranges: &[[i64; 2]], upto_seq: i64) -> Vec<[i64; 2]> {
 pub struct RequestSource {
     pub db_path: std::path::PathBuf,
     pub session_id: i64,
+    /// The stored provider-affinity key, shared by this session and its clones.
+    pub session_key: String,
     pub upto_seq: i64,
     /// Where the pictures are kept: owned, because the body outlives the call.
     pub store: crate::store::Store,
@@ -409,9 +407,9 @@ impl LlmClient {
         }
         let (tx, rx) = mpsc::channel(256);
         let build_started = Instant::now();
-        // One per-conversation id -- the stable database id -- for every affinity field:
-        // body key and headers alike.
-        let session_id = format!("{SESSION_ID_PREFIX}{}", source.session_id);
+        // One stored key for every affinity field: body and headers alike.
+        // A clone carries its source's key.
+        let session_id = source.session_key.clone();
         let memory_mask = self.memory_mask && source.memory.is_some();
         // Owned for the attempt loop: an output-reservation refusal rebuilds the head past these borrows.
         let client = self.clone();
@@ -822,7 +820,7 @@ impl LlmClient {
         parameters: Option<&str>,
         parameters_before_card: Option<&str>,
         card: Option<&str>,
-        session_id: &str,
+        session_key: &str,
         tools: &Value,
         effort: Option<&str>,
         cache_tier: Option<&str>,
@@ -863,7 +861,7 @@ impl LlmClient {
         // Invariant: vendors that document the key want session isolation, so its value
         // is the headers' per-conversation id.
         if self.cache_affinity {
-            body["prompt_cache_key"] = json!(session_id);
+            body["prompt_cache_key"] = json!(session_key);
         }
         if !instructions.is_empty() {
             body["instructions"] = json!(instructions);
