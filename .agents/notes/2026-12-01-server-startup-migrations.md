@@ -105,7 +105,23 @@ Python. Use project mode and ignore `python/.venv` in the content repository.
   longer on the normal startup path.
 - Content commit `e3b186b` publishes `python/.venv/` in `ship/.gitignore`.
 
-The feature branch predates the current protocol-19 line and will be rebased before
-final verification.
+The feature branch was rebased onto current main (`63d32407`), so final verification uses
+the same protocol-19 line as the main checkout and live home. Content commits `e3b186b`
+and `b0474e6` publish the ignore rule and the uv configuration prose.
+
+Real-process verification in a new worktree-local home:
+
+- first start: 3428.8 ms; `ship/python/.venv` created; manifest cache written;
+  `declared` 1589 ms.
+- second start: 1132.3 ms; manifest cache hit; `declared` 18 ms.
+- `git -C <home>/ship status --short` is empty after uv creates `.venv`.
+- both POSIX and native CLI shims run `ls_session` against the real server and exit 0.
+- verdict: PASS. Data: `.dev/verify/a73e08a5-dirty-uv-project.json`.
+- `mbx build` and `mbx fmt --check`: pass.
+- Existing focused tests: 10 tool tests and the first-prompt command test pass; the skill
+  crate has no tests.
+- `comments-check` against the uv commit's parent: no new violations.
+- `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
+  in agreement and published, exit 0.
 
 No new test was written.

@@ -11,9 +11,8 @@ a call that states `skill` and by nothing else.
 Four functions and a struct, and the split is the caller's: `is_package` answers whether this
 directory is one (the server refuses before it builds anything else), `package_of` answers what
 starts it, `request` writes the line that start reads, and `schema_text` reads back what the
-publisher generated. Nothing here looks for a program --
-that is the caller's half: the server hands `package_of` the single interpreter its config
-resolved.
+publisher generated. Nothing here looks for a program -- that is the caller's half: the
+server hands `package_of` the runner and argv its config resolved.
 
 ## The package form
 
@@ -32,16 +31,18 @@ with its signature rather than a traceback, so a wrong call reads like a diagnos
 
 ## Package
 
-`python` is the interpreter the caller resolved, and `contract` is this home's
-`lib/gongga_skill.py`; the caller runs the pair, with the contract as the only word.
-`package_of` refuses a home with no `lib/`, a `lib/` with no contract, and a machine with no
-interpreter -- each naming the thing to install or point at, because none of the three is a
-skill's fault.
+`python` is the runner the caller resolved, `args` are the words before the contract,
+and `contract` is this home's `lib/gongga_skill.py`. The default runner is
+`uv run --project <home>/ship/python python`; an explicit `[tools.python]` runner keeps
+its own argv. `package_of` refuses a home with no `lib/`, a `lib` with no contract, and a
+machine with no runner -- each naming the thing to install or point at, because none of
+the three is a skill's fault.
 
 ## The request, and where the contract lives
 
-A package's process is `python <home>/lib/gongga_skill.py` with **no other argv**: the call is
-one JSON line on stdin.
+A package's process is `uv run --project <home>/ship/python python <home>/lib/gongga_skill.py`
+with the call as one JSON line on stdin. The project environment is `ship/python/.venv`,
+which the content repository ignores.
 
     {"skill": "<skill directory, absolute>", "function": "<name>", "args": {...}}
 

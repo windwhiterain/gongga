@@ -67,7 +67,9 @@ peer is handed that peer's `.agents/skills` too -- read through its `Space`, nev
 through this disk. The package is handed `GONGGA_SKILL_LIB`, so a skill's own `import
 gongga` resolves against the home's client; its contract file is the content
 repository's `gongga_skill.py`, read in the checkout (`<home>/ship/python/gongga_skill.py`
-under the shipped mapping).
+under the shipped mapping). The default process is
+`uv run --project <home>/ship/python python <contract>`; its `.venv` lives beside the
+project and is ignored by the content repository.
 
 A session whose own directory is on a peer has none *here*, so the process stands in this
 server's own directory (`tools::standing_dir`): a package takes no `cwd` argument, so a

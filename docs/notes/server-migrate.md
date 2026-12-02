@@ -83,9 +83,7 @@ rows.
 
 ## an_interpreter_is_asked_not_looked_for
 
-`python3` on a Windows PATH can be an execution alias that exits 9009 because the
-Store app behind it was never installed. A name that resolves is therefore not a
-Python: `config::detect_python` tries `python` first on Windows, runs each candidate
-with `-V`, and keeps the first answer for this process. The migrator uses that same
-answer. The failure this prevents was a migration that never ran and a server that
-would not start, with only an exit code to say so.
+A migrator runs through `uv run --project <home>/ship/python python`, the same shipped
+package environment as a skill. `GONGGA_PYTHON` can name an explicit runner instead;
+then the migrator uses that program with no added argv. Normal startup therefore
+resolves `uv` on `PATH` and does not probe `python3` or `python`.

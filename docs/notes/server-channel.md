@@ -171,7 +171,8 @@ its sentinel is the table's, and the model never carries it.
 ## The `gongga_cli` route
 
 `exec` translates `bin = "gongga_cli"` before it starts a channel. The route runs the
-home's `ship/python/gongga_cli.py` with the detected Python, prefixes the call's `args`
+home's `ship/python/gongga_cli.py` with `uv run --project <home>/ship/python python`,
+prefixes the call's `args`
 with that script, and supplies the server's key for the client. It is a real channel:
 `wait` belongs to `exec`, the command keeps running when that wait ends, and a later
 call reads the same `id`.

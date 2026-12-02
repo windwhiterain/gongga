@@ -23,19 +23,14 @@ reads `PATH` split on `:` with `/c/...` entries, and a script's interpreter read
 the platform's own `;` and `C:\...`. Both are built from one list, so `gongga-cli` is
 one file whichever of them looks it up.
 
-## Why one name is enough
+## The command shim
 
-The name in that directory is not a script, it is the program itself under
-`gongga-cli`'s name (`client-server.md`). That is what makes both spellings useful: bash
-resolves `gongga-cli` to `gongga-cli.exe` on its own, and `subprocess.run(["gongga-cli"])`
-from a script starts the same file. Measured both ways on Windows, where the
-`#!/bin/sh` name this replaced had failed with `WinError 2` -- Windows appends
-`.exe` and nothing else when a command has no extension.
-
-A per-platform launcher (`gongga.cmd` beside a `gongga-cli` script) does not get
-there: a native process has to spell `.cmd`, and a shell looks for `gongga-cli`. One
-name both can run has to be the program, which is why the link is what this
-module's `PATH` is for.
+`ensure_pair` writes two spellings of the same command: `gongga-cli` for a POSIX shell
+and `gongga-cli.cmd` for a native caller. Both run
+`uv run --project <home>/ship/python python <home>/ship/python/gongga_cli.py`, so the CLI
+uses the shipped package environment rather than probing for a system Python. The
+project path is relative to `GONGGA_HOME`, which the shim resolves from its own location
+when the variable is absent. The project's `.venv` is ignored by the content repository.
 
 ## Why the `PATH` is rebuilt rather than inherited
 
