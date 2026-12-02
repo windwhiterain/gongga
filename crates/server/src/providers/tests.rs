@@ -119,3 +119,65 @@ fn a_paid_row_is_planned_at_the_numbers_the_roster_stated() {
     };
     assert!(partial.stated());
 }
+
+#[test]
+fn a_serving_that_charges_nothing_is_still_a_model_a_session_can_name() {
+    // The shape the roster uses for the built-in default: one local route, one
+    // model, and a price that is three zeros because nothing is charged.
+    let roster = r#"
+[[model]]
+id = "minicpm5-2b"
+name = "MiniCPM5 2B"
+context = 32768
+max_output = 4096
+
+[[route]]
+id = "gongga-official"
+name = "Gongga official"
+
+[[route.endpoint]]
+id = "openai"
+api = "openai-responses"
+base_url = "http://127.0.0.1:8311/v1"
+
+[[serving]]
+route = "gongga-official"
+model = "minicpm5-2b"
+
+[serving.price]
+currency = "CNY"
+unit = "per_1m_tokens"
+input = 0
+output = 0
+cache_read = 0
+"#;
+    let path = std::env::temp_dir().join(format!(
+        "gongga-free-roster-{}.toml",
+        std::process::id()
+    ));
+    std::fs::write(&path, roster).expect("the fixture is written");
+    let catalog = super::Catalog::load_file(&path);
+    let _ = std::fs::remove_file(&path);
+
+    assert!(
+        catalog.problem().is_none(),
+        "the roster is read: {:?}",
+        catalog.problem()
+    );
+    // Naming it works: a zero price is a price, not a missing answer.
+    let entry = catalog
+        .entry("gongga-official/minicpm5-2b")
+        .expect("a free serving resolves");
+    assert_eq!(entry.price, Price { input: 0.0, cache_read: 0.0, output: 0.0 });
+    // And it can be the model a session that names none lands on.
+    let default = catalog.default_entry().expect("a default is found");
+    assert_eq!(default.model, "gongga-official/minicpm5-2b");
+}
+
+#[test]
+fn a_negative_rate_is_refused_and_zero_is_not() {
+    assert!(Price { input: 0.0, cache_read: 0.0, output: 0.0 }.stated());
+    assert!(Price { input: 2.0, cache_read: 0.0, output: 8.0 }.stated());
+    assert!(!Price { input: -0.01, cache_read: 0.0, output: 8.0 }.stated());
+    assert!(!Price { input: 2.0, cache_read: f64::NAN, output: 8.0 }.stated());
+}
