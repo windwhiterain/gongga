@@ -1346,12 +1346,25 @@ impl Log {
         if !entry.boxed() && !streaming {
             return false;
         }
-        // The rows `box_at` measured for this box: the only bound this gesture may move
-        // within.
-        let bound = entry.travel(body);
+        // The rows `box_at` measured: the only bound this gesture may move within.
+        // A streaming region is not a box -- it has no rules -- so its bound is
+        // simply the rows outside the visible window.
+        let bound = if streaming {
+            entry.rows().saturating_sub(body)
+        } else {
+            entry.travel(body)
+        };
         // The stored row is the first one shown, so a notch into the past lowers it.
-        // `usize::MAX` is the active stream's follow-newest state.
-        let current = entry.inside(body);
+        // `usize::MAX` is the follow-newest state of a running stream.
+        let current = if streaming {
+            if entry.inner == usize::MAX {
+                bound
+            } else {
+                entry.inner.min(bound)
+            }
+        } else {
+            entry.inside(body)
+        };
         let next = (current as i64 - rows).clamp(0, bound as i64) as usize;
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.inner = next;
@@ -1403,12 +1416,10 @@ impl Log {
             if !self.toggle_streaming(&window) {
                 return false;
             }
+            // Both fold states read at the newest row; a wheel replaces this
+            // sentinel with the concrete row it moved to.
             if let Some(entry) = self.entries.get_mut(&at) {
-                entry.inner = if self.views[&window].streaming_expanded {
-                    usize::MAX
-                } else {
-                    0
-                };
+                entry.inner = usize::MAX;
             }
             return true;
         }
@@ -2043,20 +2054,24 @@ impl Log {
         if !expanded {
             pad_rows(&mut rows, tail_height.saturating_sub(1));
             if tail_height > 0 {
-                // Collapsed is one row of the newest output, never the opening line:
-                // a stream is read at its end, and the region does not scroll.
+                let total = entry.rows();
+                let travel = total.saturating_sub(1);
+                let row = if entry.inner == usize::MAX {
+                    travel
+                } else {
+                    entry.inner.min(travel)
+                };
                 let room = width.saturating_sub(entry.kind.mark().width()).max(1);
-                let newest = entry.rows().saturating_sub(1);
-                let row = cut(&entry.shown(newest, false).text(), room);
+                let text = cut(&entry.shown(row, false).text(), room);
                 rows.push((
                     entry.kind,
-                    Shown::Text(Cow::Owned(format!("{}{}", entry.kind.mark(), row))),
+                    Shown::Text(Cow::Owned(format!("{}{}", entry.kind.mark(), text))),
                     Rule::Free,
                 ));
             }
             return Viewport {
                 rows,
-                max_scroll: 0,
+                max_scroll: entry.rows().saturating_sub(1),
             };
         }
         if tail_height == 0 {
@@ -2076,11 +2091,18 @@ impl Log {
                 max_scroll: 0,
             };
         }
+        // One mechanism for both fold states: the visible window is the last
+        // `tail_height` rows of the block, moved by the region's own offset.
         let total = entry.rows();
-        let start = entry.inner.min(total.saturating_sub(tail_height));
+        let travel = total.saturating_sub(tail_height);
+        let start = if entry.inner == usize::MAX {
+            travel
+        } else {
+            entry.inner.min(travel)
+        };
         let shown_blocks = [ShownBlock {
             block,
-            first: start,
+            first: 0,
             top: start,
             bottom: (start + tail_height).min(total),
             head: 0,
@@ -2089,9 +2111,10 @@ impl Log {
             labelled: false,
         }];
         rows.extend(draw_blocks(&self.entries, &shown_blocks));
+        pad_rows(&mut rows, tail_height.saturating_sub(rows.len()));
         Viewport {
             rows,
-            max_scroll: 0,
+            max_scroll: travel,
         }
     }
 
