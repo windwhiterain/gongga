@@ -705,6 +705,14 @@ pub struct Viewport<'a> {
     pub max_scroll: usize,
 }
 
+/// One pane's scrollable history and its always-visible streaming tail.
+pub struct Split<'a> {
+    pub history: Viewport<'a>,
+    pub tail: Viewport<'a>,
+    /// Rows the tail takes, so history uses the rest of the pane.
+    pub history_height: usize,
+}
+
 /// One cell of a window, as the walk that answers a press and a wheel finds it.
 struct Hit {
     /// The block shown there.
@@ -864,13 +872,19 @@ impl Log {
 
     /// The transcript rows the renderer currently holds, oldest and newest.
     pub fn held(&self, window: &str) -> Option<(i64, i64)> {
-        let newest = *self.stamps.get(window)?;
-        let oldest = self
-            .views
-            .get(window)?
+        let ledger = self.views.get(window)?;
+        let oldest = ledger
             .blocks
             .first()
+            .or(ledger.streaming.first())
             .map(|at| self.entries[at].from)?;
+        let newest = ledger
+            .streaming
+            .last()
+            .or(ledger.blocks.last())
+            .map(|at| self.entries[at].seq)
+            .filter(|seq| *seq > 0)
+            .or_else(|| self.stamps.get(window).copied())?;
         (oldest > 0 && newest >= oldest).then_some((oldest, newest))
     }
 
@@ -972,7 +986,7 @@ impl Log {
         let Some(ledger) = self.views.remove(window) else {
             return;
         };
-        for at in ledger.blocks {
+        for at in ledger.blocks.into_iter().chain(ledger.streaming) {
             self.entries.remove(&at);
         }
         self.open.remove(window);
@@ -1014,6 +1028,9 @@ impl Log {
 
     /// Moves one window's row sum by what a change to one block did to it.
     fn shift(&mut self, at: BlockId, before: usize, after: usize) {
+        if self.is_streaming(at) {
+            return;
+        }
         let window = self.entries[&at].window.clone();
         let pos = self.entries[&at].at;
         if let Some(ledger) = self.views.get_mut(&window) {
@@ -1034,9 +1051,17 @@ impl Log {
         self.insert_page(name, 0, rows)
     }
 
-    /// Puts a page of what comes after below what `window` holds.
+    /// Puts a newer page at its transcript position, before live blocks that
+    /// arrived while the request was in flight.
     pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> usize {
-        let at = self.views.get(name).map_or(0, |ledger| ledger.blocks.len());
+        let newest = rows.last().map_or(0, |row| match row {
+            PastRow::Line { seq, .. } | PastRow::Block { seq, .. } => *seq,
+        });
+        let at = self.views.get(name).map_or(0, |ledger| {
+            ledger
+                .blocks
+                .partition_point(|at| self.entries[at].seq <= newest)
+        });
         let added = self.insert_page(name, at, rows);
         let stamp = self
             .views
@@ -1114,9 +1139,41 @@ impl Log {
         self.attach(at);
     }
 
-    /// Records a stable block identity in its window's ledger.
+    /// Shares the window's name and records a sealed block in history.
     fn attach(&mut self, at: BlockId) {
-        let rows = self.contributions(at);
+        self.share_window(at);
+        let window = self.entries[&at].window.clone();
+        let seq = self.entries[&at].seq;
+        let ledger = self.views.entry(window).or_default();
+        ledger.streaming.retain(|id| *id != at);
+        let pos = ledger
+            .blocks
+            .partition_point(|id| self.entries[id].seq <= seq);
+        ledger.blocks.insert(pos, at);
+        let window = self.entries[&at].window.clone();
+        self.reindex_window(&window);
+    }
+
+    /// Shares the window's name and records an active block outside history.
+    fn attach_stream(&mut self, at: BlockId) {
+        self.share_window(at);
+        let window = self.entries[&at].window.clone();
+        let ledger = self.views.entry(window).or_default();
+        let was_sealed = ledger.blocks.iter().any(|id| *id == at);
+        ledger.blocks.retain(|id| *id != at);
+        ledger.streaming.retain(|id| *id != at);
+        let pos = ledger.streaming.len();
+        ledger.streaming.push(at);
+        if let Some(entry) = self.entries.get_mut(&at) {
+            entry.at = pos;
+        }
+        if was_sealed {
+            let window = self.entries[&at].window.clone();
+            self.reindex_window(&window);
+        }
+    }
+
+    fn share_window(&mut self, at: BlockId) {
         let shared = self
             .views
             .get_key_value(self.entries[&at].window.as_ref())
@@ -1126,14 +1183,14 @@ impl Log {
                 entry.window = shared;
             }
         }
-        let window = self.entries[&at].window.clone();
-        let ledger = self.views.entry(window).or_default();
-        let pos = ledger.blocks.len();
-        ledger.blocks.push(at);
-        ledger.index.push(rows);
-        if let Some(entry) = self.entries.get_mut(&at) {
-            entry.at = pos;
-        }
+    }
+
+    fn is_streaming(&self, at: BlockId) -> bool {
+        self.entries.get(&at).is_some_and(|entry| {
+            self.views
+                .get(&entry.window)
+                .is_some_and(|ledger| ledger.streaming.contains(&at))
+        })
     }
 
     /// Finds the open block for a key, else the newest block with that key.
@@ -1141,11 +1198,12 @@ impl Log {
         if let Some(at) = self.open.get(window).and_then(|streams| streams.get(key)) {
             return Some(*at);
         }
-        self.views
-            .get(window)?
+        let ledger = self.views.get(window)?;
+        ledger
             .blocks
             .iter()
             .rev()
+            .chain(ledger.streaming.iter().rev())
             .copied()
             .find(|at| self.entries[&at].key == key)
     }
@@ -1191,6 +1249,7 @@ impl Log {
         let dropping = ledger
             .blocks
             .iter()
+            .chain(ledger.streaming.iter())
             .copied()
             .filter(|at| {
                 let entry = &self.entries[&at];
@@ -1370,18 +1429,73 @@ impl Log {
         column: usize,
     ) -> Option<(BlockId, usize)> {
         let hit = self.hit(window, width, height, scroll, row, column)?;
-        if !hit.boxed {
+        self.box_hit(&hit)
+    }
+
+    /// The active block at a row of the pane's always-visible tail.
+    pub fn streaming_block_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<BlockId> {
+        self.streaming_hit(window, width, height, row, column)
+            .map(|hit| hit.block)
+    }
+
+    /// The opened active block holding a cell of the streaming tail.
+    pub fn streaming_box_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<(BlockId, usize)> {
+        let hit = self.streaming_hit(window, width, height, row, column)?;
+        self.box_hit(&hit)
+    }
+
+    fn box_hit(&self, hit: &Hit) -> Option<(BlockId, usize)> {
+        if !hit.boxed || hit.index == 0 || hit.index + 1 == hit.shown {
             return None;
         }
-        let rule = hit.index == 0 || hit.index + 1 == hit.shown;
-        if rule {
-            return None;
-        }
-        // A body that already fits is no scroll target: the wheel goes to the window
-        // under it. See `docs/notes/tui-log.md`.
         let entry = self.entries.get(&hit.block)?;
         let body = hit.shown.saturating_sub(2).max(1);
         (entry.rows() > body).then_some((hit.block, body))
+    }
+
+    fn streaming_hit(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<Hit> {
+        self.lay_out(window, width);
+        let ledger = self.ledger(window)?;
+        let total: usize = ledger
+            .streaming
+            .iter()
+            .map(|at| self.entries[at].visible(self.room(self.entries[at].kind, ledger.cap)))
+            .sum();
+        let want = total.saturating_sub(height) + row;
+        if row >= height || want >= total {
+            return None;
+        }
+        let mut first = 0;
+        for &block in &ledger.streaming {
+            let entry = self.entries.get(&block)?;
+            let shown = entry.visible(self.room(entry.kind, ledger.cap));
+            if want < first + shown {
+                return hit_for(block, entry, want - first, shown, column, self.edge);
+            }
+            first += shown;
+        }
+        None
     }
 
     /// The block under one row, with where that row sits inside it.
@@ -1417,19 +1531,14 @@ impl Log {
             .min(ledger.blocks.len().checked_sub(1)?);
         let block = *ledger.blocks.get(pos)?;
         let entry = self.entries.get(&block)?;
-        let boxed = entry.boxed();
-        if boxed {
-            let margin = box_margin(width, self.edge);
-            if column < margin || column + margin >= width {
-                return None;
-            }
-        }
-        Some(Hit {
+        hit_for(
             block,
-            index: want - ledger.index.prefix(pos),
-            shown: entry.visible(self.room(entry.kind, ledger.cap)),
-            boxed,
-        })
+            entry,
+            want - ledger.index.prefix(pos),
+            entry.visible(self.room(entry.kind, ledger.cap)),
+            column,
+            self.edge,
+        )
     }
 
     /// Replaces a call's provisional body with its structured name and fields.
@@ -1594,7 +1703,7 @@ impl Log {
                 entry.key = key.to_string();
                 let at = self.allocate(entry);
                 self.stamp_block(at);
-                self.attach(at);
+                self.attach_stream(at);
                 self.open
                     .entry(Arc::from(name))
                     .or_default()
@@ -1633,7 +1742,10 @@ impl Log {
                 entry.document = true;
                 let at = self.allocate(entry);
                 self.stamp_block(at);
-                self.attach(at);
+                match done {
+                    true => self.attach(at),
+                    false => self.attach_stream(at),
+                }
                 at
             }
         };
@@ -1658,7 +1770,9 @@ impl Log {
         self.shift(at, before, after);
         if done {
             self.close(name, key);
+            self.attach(at);
         } else {
+            self.attach_stream(at);
             self.open
                 .entry(Arc::from(name))
                 .or_default()
@@ -1670,6 +1784,7 @@ impl Log {
     fn seal(&mut self, name: &str, key: &str, at: BlockId) {
         self.close(name, key);
         self.seal_quiet(at);
+        self.attach(at);
     }
 
     fn close(&mut self, name: &str, key: &str) {
@@ -1758,11 +1873,6 @@ impl Log {
     }
 
     /// The rows for one frame of one window: the last `height` rows, in order.
-    ///
-    /// # Invariant
-    ///
-    /// The window is the tail of its own ledger, and a block contributes only the
-    /// rows its cap allows: no block is reserved space, and none is cut out mid-pass.
     pub fn window(
         &mut self,
         window: &str,
@@ -1771,6 +1881,97 @@ impl Log {
         scroll: usize,
     ) -> Viewport<'_> {
         self.lay_out(window, width);
+        self.history_window(window, height, scroll)
+    }
+
+    /// Active rows reserved below the scrollable history, measured at `width`.
+    pub fn streaming_rows(&mut self, window: &str, width: usize) -> usize {
+        self.lay_out(window, width);
+        self.ledger(window).map_or(0, |ledger| {
+            ledger
+                .streaming
+                .iter()
+                .map(|at| self.entries[at].visible(self.room(self.entries[at].kind, ledger.cap)))
+                .sum()
+        })
+    }
+
+    /// One pane as two frames: history scrolls, active streams stay at the newest end.
+    pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: usize) -> Split<'_> {
+        self.lay_out(window, width);
+        let tail_height = self.ledger(window).map_or(0, |ledger| {
+            ledger
+                .streaming
+                .iter()
+                .map(|at| self.entries[at].visible(self.room(self.entries[at].kind, ledger.cap)))
+                .sum::<usize>()
+                .min(height)
+        });
+        let history_height = height.saturating_sub(tail_height);
+        let history = self.history_window(window, history_height, scroll);
+        let tail = self.streaming_frame(window, tail_height);
+        Split {
+            history,
+            tail,
+            history_height,
+        }
+    }
+
+    /// The newest rows of the active tail, independent of the history offset.
+    pub fn streaming_window(&mut self, window: &str, width: usize, height: usize) -> Viewport<'_> {
+        self.lay_out(window, width);
+        self.streaming_frame(window, height)
+    }
+
+    fn streaming_frame(&self, window: &str, height: usize) -> Viewport<'_> {
+        let Some(ledger) = self.ledger(window) else {
+            return Viewport {
+                rows: Vec::new(),
+                max_scroll: 0,
+            };
+        };
+        let total: usize = ledger
+            .streaming
+            .iter()
+            .map(|at| self.entries[at].visible(self.room(self.entries[at].kind, ledger.cap)))
+            .sum();
+        let start = total.saturating_sub(height);
+        let mut shown_blocks = Vec::new();
+        let mut first = 0;
+        for &block in &ledger.streaming {
+            let Some(entry) = self.entries.get(&block) else {
+                continue;
+            };
+            let cap = self.room(entry.kind, ledger.cap);
+            let body = entry.rows().min(cap);
+            let shown = entry.visible(cap);
+            let next = first + shown;
+            if next > start {
+                let boxed = entry.boxed();
+                let head = match boxed {
+                    true => entry.inside(cap),
+                    false => entry.rows().saturating_sub(body),
+                };
+                shown_blocks.push(ShownBlock {
+                    block,
+                    first,
+                    top: start.max(first),
+                    bottom: total.min(next),
+                    head,
+                    shown,
+                    boxed,
+                    labelled: head > 0 || start <= first,
+                });
+            }
+            first = next;
+        }
+        Viewport {
+            rows: draw_blocks(&self.entries, &shown_blocks),
+            max_scroll: 0,
+        }
+    }
+
+    fn history_window(&self, window: &str, height: usize, scroll: usize) -> Viewport<'_> {
         let Log {
             entries,
             views,
@@ -1832,36 +2033,10 @@ impl Log {
                 pos += 1;
             }
         }
-        let mut rows: Vec<Row<'_>> = Vec::with_capacity(end - start);
-        for spot in &shown_blocks {
-            let Some(entry) = entries.get(&spot.block) else {
-                continue;
-            };
-            for row in spot.top..spot.bottom {
-                let index = row - spot.first;
-                // SPEC's opened item: a box whose top row carries the label.
-                if spot.boxed && index == 0 {
-                    rows.push((entry.kind, Shown::Text(entry.label()), Rule::Top));
-                    continue;
-                }
-                if spot.boxed && index + 1 == spot.shown {
-                    rows.push((entry.kind, Shown::Text(Cow::Borrowed("")), Rule::Bottom));
-                    continue;
-                }
-                let body_row = match spot.boxed {
-                    true => index - 1 + spot.head,
-                    false => index + spot.head,
-                };
-                // The label is on the box's top row, so no body row repeats it.
-                let print = spot.labelled && !spot.boxed && index == 0;
-                let rule = match spot.boxed {
-                    true => Rule::Inside,
-                    false => Rule::Free,
-                };
-                rows.push((entry.kind, entry.shown(body_row, print), rule));
-            }
+        Viewport {
+            rows: draw_blocks(entries, &shown_blocks),
+            max_scroll,
         }
-        Viewport { rows, max_scroll }
     }
 
     /// Every window this log holds blocks for.
@@ -1884,6 +2059,7 @@ impl Log {
             return;
         };
         ledger.blocks.retain(|at| self.entries.contains_key(at));
+        ledger.streaming.retain(|at| self.entries.contains_key(at));
         for (pos, at) in ledger.blocks.iter().copied().enumerate() {
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.at = pos;
@@ -1917,7 +2093,12 @@ impl Log {
                 return;
             }
             ledger.width = width;
-            ledger.blocks.clone()
+            ledger
+                .blocks
+                .iter()
+                .chain(ledger.streaming.iter())
+                .copied()
+                .collect::<Vec<_>>()
         };
         for at in blocks {
             if let Some(entry) = self.entries.get_mut(&at) {
@@ -1926,6 +2107,65 @@ impl Log {
         }
         self.reindex_window(window);
     }
+}
+
+/// Draws the visible rows of the blocks one frame selected.
+fn draw_blocks<'a>(
+    entries: &'a HashMap<BlockId, Entry>,
+    shown_blocks: &[ShownBlock],
+) -> Vec<Row<'a>> {
+    let mut rows = Vec::new();
+    for spot in shown_blocks {
+        let Some(entry) = entries.get(&spot.block) else {
+            continue;
+        };
+        for row in spot.top..spot.bottom {
+            let index = row - spot.first;
+            if spot.boxed && index == 0 {
+                rows.push((entry.kind, Shown::Text(entry.label()), Rule::Top));
+                continue;
+            }
+            if spot.boxed && index + 1 == spot.shown {
+                rows.push((entry.kind, Shown::Text(Cow::Borrowed("")), Rule::Bottom));
+                continue;
+            }
+            let body_row = match spot.boxed {
+                true => index - 1 + spot.head,
+                false => index + spot.head,
+            };
+            let print = spot.labelled && !spot.boxed && index == 0;
+            let rule = match spot.boxed {
+                true => Rule::Inside,
+                false => Rule::Free,
+            };
+            rows.push((entry.kind, entry.shown(body_row, print), rule));
+        }
+    }
+    rows
+}
+
+/// Applies the box-margin rule to one row of one block.
+fn hit_for(
+    block: BlockId,
+    entry: &Entry,
+    index: usize,
+    shown: usize,
+    column: usize,
+    edge: usize,
+) -> Option<Hit> {
+    let boxed = entry.boxed();
+    if boxed {
+        let margin = box_margin(entry.width, edge);
+        if column < margin || column + margin >= entry.width {
+            return None;
+        }
+    }
+    Some(Hit {
+        block,
+        index,
+        shown,
+        boxed,
+    })
 }
 
 /// One block a window is about to draw, and which of its rows.

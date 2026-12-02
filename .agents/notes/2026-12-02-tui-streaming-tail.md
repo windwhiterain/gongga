@@ -1,0 +1,40 @@
+# TUI streaming tail (2026-12-02)
+
+## Objective
+
+Active streaming blocks live outside each window's sealed-history `Vec`, render
+separately, and remain visible at the newest position while history scrolls.
+
+## Completed
+
+- `Ledger.streaming` holds active stable block IDs; sealed `blocks` and its
+  Fenwick index hold history only.
+- `Log::split` reserves the active tail first and gives history the remaining
+  pane height. History scroll bounds, anchoring, trimming and paging use that
+  history height.
+- Rendering, copying, clicks and box-wheel hit-testing all use the same split.
+  The back-to-bottom hint is confined to history and cannot cover the tail.
+- Late Newer pages retain their seq-ordered insertion before live blocks.
+- Window deletion, clear/rewind, layout and reflow include active blocks.
+
+## Verification
+
+- `mbx build`: pass.
+- `mbx test -p gongga-client`: 7 passed.
+- `mbx test -p gongga-tui`: 10 passed.
+- `mbx fmt --check`: pass.
+- `test-layout-check --config test-layout.toml`: 0 violations.
+- `comments-check` on each changed Rust file: pass.
+- Full-repo comments baseline: pre-existing violations outside this change.
+- `scripts/skill_contract.sh`: pass.
+- `scripts/ship.sh --check`: protocol 19 matches; pre-existing origin/main
+  divergence remains.
+- Real-process L3: `streaming-tail.script`, 245 frames, exit 0. Frames show the
+  active answer at the pane bottom while the history above is scrolled to blank;
+  scrolling down restores the newest user marker. See
+  `.dev/verify/streaming-tail-frames.txt` and
+  `.dev/verify/streaming-tail.json`.
+
+The live harness's generated fake roster needed explicit zero pricing for this
+build. That temporary harness edit was reverted; no test or harness workaround is
+part of the change.
