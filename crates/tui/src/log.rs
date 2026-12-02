@@ -2058,6 +2058,18 @@ impl Log {
         if zoomed {
             return height;
         }
+        // As tall as what it holds, and one row when it holds nothing: this is a
+        // widget beside the history, not a block in it. A taller one clips the
+        // history's viewport and moves no block, because the history is drawn from
+        // its offset downwards. Only a view that follows the tail re-anchors, which
+        // is what following means.
+        let holds = self
+            .views
+            .get(window)
+            .is_some_and(|ledger| ledger.streaming.is_some() || ledger.viewed.is_some());
+        if !holds {
+            return usize::from(height > 0);
+        }
         // `0` is "caps nothing", which says nothing about a height: SPEC's own
         // default is what a window that stated no number gets.
         let rows = match self.block_size {

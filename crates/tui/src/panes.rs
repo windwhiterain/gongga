@@ -103,7 +103,13 @@ impl Pane {
     pub fn scroll_by(&mut self, rows: i64) {
         let next = (self.offset as i64 - rows).clamp(0, self.max_scroll as i64) as usize;
         self.offset = next;
-        self.follow = next >= self.max_scroll;
+        // Pushing into the past leaves the tail, whatever the clamp did: a view with
+        // nowhere to scroll is at its top *and* its bottom, and reading the clamp
+        // would call that following -- so a row arriving would pull it back down.
+        self.follow = match rows > 0 {
+            true => false,
+            false => next >= self.max_scroll,
+        };
     }
 
     /// Shows the newest row and keeps following it.

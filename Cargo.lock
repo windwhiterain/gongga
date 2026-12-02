@@ -852,6 +852,7 @@ dependencies = [
  "gongga-protocol",
  "gongga-skill",
  "jsonc-parser",
+ "rusqlite",
  "serde",
  "serde_json",
  "shell-words",
