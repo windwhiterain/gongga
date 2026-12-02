@@ -321,12 +321,18 @@ fn mapped(home: &Path, of: fn(&Declared) -> &str, otherwise: &str) -> PathBuf {
 pub fn validate(home: &Path) -> anyhow::Result<Paths> {
     let _ = ROOTS.set(Roots::of(home));
     let fork = Fork::at(&checkout(home));
-    let content = resolve_current(&fork)?;
-    if fork.head().as_deref() != Some(content.commit.as_str()) {
+    let content = resolve(home)?;
+    let git_dir = fork.dir().join(".git");
+    let head = disk_head(&git_dir).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{} has no readable HEAD; ship update can recover it",
+            fork.dir().display()
+        )
+    })?;
+    if head != content.commit {
         anyhow::bail!(
-            "{} is on {}, not the content commit {}; ship update can settle it",
+            "{} HEAD is {head}, not the content commit {}; ship update can settle it",
             fork.dir().display(),
-            fork.head().as_deref().unwrap_or("no commit"),
             content.commit
         );
     }
@@ -434,12 +440,85 @@ fn fetched() -> &'static Result<Sync, String> {
     })
 }
 
-/// Reads this home's current checkout and names the commit this build reads from it.
+/// Reads this home's current checkout without starting Git.
 fn resolve(home: &Path) -> anyhow::Result<Content> {
-    resolve_current(&Fork::at(&checkout(home)))
+    let fork = Fork::at(&checkout(home));
+    let git_dir = fork.dir().join(".git");
+    if !git_dir.is_dir() || git_dir.join("commondir").exists() {
+        anyhow::bail!(
+            "{} is not a plain checkout; ship update can recover or refuse it",
+            fork.dir().display()
+        );
+    }
+    let commit = disk_content_commit(&git_dir).ok_or_else(|| {
+        anyhow::anyhow!("{} holds no readable branch or HEAD", fork.dir().display())
+    })?;
+    let declared = disk_declared(&fork)?;
+    let protocol = link().protocol;
+    if declared.protocol != protocol {
+        anyhow::bail!(
+            "{} speaks protocol {}, and this build reads {protocol}; ship update can recover it",
+            fork.dir().display(),
+            declared.protocol
+        );
+    }
+    Ok(Content { commit, declared })
 }
 
-/// Resolves only what is already on disk; it never starts or waits for a fetch.
+/// The commit a ref names, read from a loose ref or `packed-refs` without Git.
+fn disk_ref(git_dir: &Path, reference: &str) -> Option<String> {
+    if let Ok(text) = std::fs::read_to_string(git_dir.join(reference)) {
+        return disk_sha(&text);
+    }
+    let packed = std::fs::read_to_string(git_dir.join("packed-refs")).ok()?;
+    for line in packed.lines() {
+        if line.starts_with('#') || line.starts_with('^') {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let Some(sha) = fields.next() else {
+            continue;
+        };
+        if fields.next() == Some(reference) {
+            return disk_sha(sha);
+        }
+    }
+    None
+}
+
+/// HEAD as a commit, following a symbolic ref when it has one.
+fn disk_head(git_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    match text.trim().strip_prefix("ref:") {
+        Some(reference) => disk_ref(git_dir, reference.trim()),
+        None => disk_sha(&text),
+    }
+}
+
+/// The content tip: `local`, else `main`, else detached HEAD.
+fn disk_content_commit(git_dir: &Path) -> Option<String> {
+    disk_ref(git_dir, &format!("refs/heads/{}", crate::fork::PERSONAL))
+        .or_else(|| disk_ref(git_dir, &format!("refs/heads/{}", crate::fork::OFFICIAL)))
+        .or_else(|| disk_head(git_dir))
+}
+
+/// A full object id, without asking Git to normalize it.
+fn disk_sha(text: &str) -> Option<String> {
+    let text = text.trim();
+    let valid = matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit());
+    valid.then(|| text.to_string())
+}
+
+/// The declaration the working tree actually presents to its readers.
+fn disk_declared(fork: &Fork) -> anyhow::Result<Declared> {
+    let path = fork.dir().join(DECLARATION);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| anyhow::anyhow!("reading {}: {error}", path.display()))?;
+    toml::from_str(&text)
+        .map_err(|error| anyhow::anyhow!("{} does not parse: {error}", path.display()))
+}
+
+/// Git-based resolution used only by `update`, after its fetch has answered.
 fn resolve_current(fork: &Fork) -> anyhow::Result<Content> {
     // Before the walk: walking back is for content that advanced, not a written-on branch.
     fork.refuse_ahead()?;

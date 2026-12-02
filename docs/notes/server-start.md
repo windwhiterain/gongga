@@ -7,8 +7,8 @@ port nobody is listening on.
 ## The order, and why each step is where it is
 
 ```
-ship validate  read the checkout already on disk; require the readable commit to be
-              HEAD and the declared paths to exist. No writes and no network.
+ship validate  read HEAD, loose/packed refs and the working-tree ship.toml;
+              require the current protocol and declared paths. No Git, writes or network.
 config        config.toml read; the roster file read. No script is joined here --
               unless the file cannot place the model, and then it is, on purpose:
               a home whose default model only a script names has no other answer.

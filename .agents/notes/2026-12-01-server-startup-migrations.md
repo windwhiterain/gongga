@@ -131,9 +131,10 @@ in `ship update`, which runs in the background after the port binds. If validati
 and update may recover the home, startup awaits update and validates again; a second
 failure refuses the start.
 
-- `validate` resolves only the current checkout, requires `HEAD` to be the readable
-  commit, checks declared paths, and records the live answer. It performs no writes or
-  network work.
+- `validate` never starts Git. It reads `.git/HEAD`, loose refs or `packed-refs`,
+  and the working-tree `ship.toml`; requires the current protocol and `HEAD` to match;
+  checks declared paths; and records the live answer. It performs no writes or network
+  work. All Git resolution belongs to `update`.
 - `update` owns adopt, clone, origin pointing, fetch, rebase, settle, tidy and live-answer
   replacement.
 - Normal startup no longer has a `ship follow` phase and migration never waits for the
@@ -147,6 +148,19 @@ Real-process verification:
   server listened in 1142 ms, the background update failed afterwards, and the server
   stayed alive.
 - verdict: PASS. Data: `.dev/verify/9ef96581-dirty-ship-split.json`.
+
+After the user removed Git from validation entirely:
+
+- packed refs plus a failing `git` shim first on `PATH`: validation took 12 ms, the
+  server listened in 405 ms, the background update failed afterwards, and the server
+  stayed alive. This proves validation started no Git.
+- missing checkout: synchronous update took 1608 ms, disk-only revalidation took 7 ms,
+  and the server listened normally.
+- verdict: PASS. Data: `.dev/verify/eb4f3ebd-dirty-disk-validate.json`.
+- `mbx build` and `mbx fmt --check`: pass.
+- `comments-check` against HEAD: no new violations.
+- `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
+  in agreement and published, exit 0.
 - `mbx build` and `mbx fmt --check`: pass.
 - `comments-check` against HEAD: no new violations.
 - `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:

@@ -51,12 +51,12 @@ retiring a path must not need a rebuild.
 `commands` is the one entry that places nothing anywhere: it names the functions this content
 publishes as commands of the home's own (see `server-content-commands.md`).
 
-## resolve, settle
+## update resolution, settle
 
-`resolve` reads the checkout's tip as it is and names the newest commit, walking first
+`update` reads the checkout's tip with Git and names the newest commit, walking first
 parents *back* until one speaks this build's protocol. Walking back rather than forward is
 the invariant: content that has moved to a protocol this build cannot read still serves this
-build the last commit it could.
+build the last commit it could. Git belongs to this writing/recovery path, not validation.
 
 `settle` is what makes that commit the one on disk, because nothing is copied: the files a
 home reads are the checkout's own working tree, so the tree has to *be* the content this
@@ -67,10 +67,12 @@ go is a refusal: it is the reader's, and discarding it is not the server's to do
 
 ## validate, update, inspect
 
-`validate` is the synchronous start step. It reads the checkout already on disk, resolves
-the newest commit that speaks this build's protocol, requires `HEAD` to be that commit,
-checks the declared config/skills/python paths, and records the live answer. It never
-clones, adopts, fetches, checks out or tidies anything.
+`validate` is the synchronous start step and never starts Git. It reads `.git/HEAD`,
+loose refs or `packed-refs`, chooses `local` else `main` else detached `HEAD`, reads the
+working tree's `ship.toml`, requires its protocol to match this build and `HEAD` to be the
+chosen commit, then checks the declared config/skills/python paths. A `.git` file,
+`commondir`, protocol mismatch or wrong `HEAD` is a validation failure for `update` to
+recover or refuse. Validation never clones, adopts, fetches, checks out or tidies anything.
 
 `update` is the only writing path. It adopts an old `ship.git`, clones a missing checkout,
 points `origin` at the URL the config names, fetches, fast-forwards `main`, rebases `local`,
