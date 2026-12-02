@@ -76,7 +76,7 @@ impl Store {
         step: Option<i64>,
         created_at: i64,
     ) -> rusqlite::Result<()> {
-        let statement = self.conn.prepare_cached(
+        let mut statement = self.conn.prepare_cached(
             "INSERT OR REPLACE INTO messages
                  (session_id, seq, kind, content, display, call_id, turn, step, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
