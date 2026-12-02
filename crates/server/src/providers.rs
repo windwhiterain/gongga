@@ -264,11 +264,12 @@ impl Model {
 ///
 /// # Invariant
 ///
-/// A price is three positive numbers in the roster's own unit: money, or seconds for a
-/// serving that charges nothing but still takes time. There is no free model, so `0.0` is
-/// not a price -- it states nothing, and a row that states nothing is refused, never
-/// guessed for. The plan only compares sums within one model, so no currency is ever
-/// converted and no unit is ever assumed.
+/// A price is three non-negative numbers in the roster's own unit: money. A relay is
+/// allowed to charge nothing, so `0.0` is a statement -- "free" -- and only a row with no
+/// price at all is refused. The row keeps those zeros: what a free pair of rates means for
+/// a cache plan is the plan's own question, answered by [`Price::FREE`] where the
+/// comparison is made. The plan only compares sums within one model, so no currency is
+/// ever converted and no unit is ever assumed.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 pub struct Price {
     pub input: f64,
@@ -279,9 +280,34 @@ pub struct Price {
 }
 
 impl Price {
-    /// Whether the three numbers are a price at all.
+    /// The rate a free pair of rates is compared at, so a chain can still be judged.
+    ///
+    /// # Invariant
+    ///
+    /// These are a ratio, never a bill: `1 : 0.1 : 1`, a tenfold cache discount between
+    /// the relay-family ratios the roster already carries (4:1 at one end, 50:1 at the
+    /// other). A free model's own rates are both zero, and the plan asks whether a hit
+    /// costs less than a miss -- `0 < 0` is false -- so without this a free model could
+    /// never carry a planned prefix. No caller is charged these numbers and no roster row
+    /// is rewritten with them: they exist only inside the comparison, in
+    /// `prefix_cache::Rates`.
+    pub const FREE: Price = Price {
+        input: 1.0,
+        cache_read: 0.1,
+        output: 1.0,
+    };
+
+    /// Whether the three numbers are a price at all: stated, non-negative, finite.
+    ///
+    /// # Invariant
+    ///
+    /// Zero is a price -- a relay that charges nothing is a relay that stated 0 -- so
+    /// this accepts it. What zero cannot do is answer a comparison; that is the plan's
+    /// business, not this test's.
     pub fn stated(&self) -> bool {
-        self.input > 0.0 && self.cache_read > 0.0 && self.output > 0.0
+        [self.input, self.cache_read, self.output]
+            .iter()
+            .all(|rate| rate.is_finite() && *rate >= 0.0)
     }
 }
 
@@ -712,7 +738,7 @@ impl Catalog {
             .ok_or_else(|| format!("provider {} has no usable endpoint", provider.id))?;
         let price = found.price.filter(Price::stated).ok_or_else(|| {
             format!(
-                "provider {} model {model_name:?} states no price: input, output and cache_read must all be above zero",
+                "provider {} model {model_name:?} states no price: a price is three non-negative numbers (zero is free)",
                 provider.id
             )
         })?;
@@ -994,7 +1020,9 @@ fn parse_value(value: toml::Value) -> Result<Vec<Provider>, toml::de::Error> {
 ///
 /// The same conversion for both sources, so a model's fields mean one thing
 /// whether the TOML named it or a script discovered it. An empty name takes the
-/// id, as the roster has no other title to show.
+/// id, as the roster has no other title to show. A price is read exactly as the
+/// file states it, zeros included: what to do with a free pair of rates is the
+/// plan's question, answered there (`prefix_cache::Rates`), not a rewrite here.
 fn model_from_file(m: FileModel) -> Model {
     Model {
         name: if m.name.is_empty() {

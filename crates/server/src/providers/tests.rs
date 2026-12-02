@@ -76,3 +76,46 @@ fn a_row_with_nothing_to_gain_says_so() {
     assert!(!copy.fill_gaps_from(&settled));
     assert_eq!(copy.context, settled.context);
 }
+
+#[test]
+fn a_free_row_states_a_price_and_the_plan_reads_it_at_an_equivalent_ratio() {
+    let free = Price {
+        input: 0.0,
+        cache_read: 0.0,
+        output: 0.0,
+    };
+    // Zero is what a relay charges, not a missing answer: the row stated a price.
+    assert!(free.stated());
+    let rates = crate::prefix_cache::Rates {
+        price: free,
+        invalid: 0.0,
+        ttl_ms: 0,
+    };
+    // `0 < 0` would be false, which is why the plan reads a double zero at `Price::FREE`.
+    assert!(rates.worth_planning());
+    // 100 cached tokens at the equivalent 0.1, nothing fresh: the ratio, not a bill.
+    assert!((rates.cost(100, 0) - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_paid_row_is_planned_at_the_numbers_the_roster_stated() {
+    let paid = Price {
+        input: 0.3,
+        cache_read: 0.03,
+        output: 1.2,
+    };
+    let rates = crate::prefix_cache::Rates {
+        price: paid,
+        invalid: 0.0,
+        ttl_ms: 0,
+    };
+    assert!(rates.worth_planning());
+    assert!((rates.cost(100, 0) - 3.0).abs() < 1e-9);
+    // A partial zero is still a price: only an unstated row is refused.
+    let partial = Price {
+        input: 0.2,
+        cache_read: 0.0,
+        output: 0.5,
+    };
+    assert!(partial.stated());
+}

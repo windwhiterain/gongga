@@ -272,12 +272,12 @@ first written, not when it was last sent.
 
 The cost model used to be a constant of this module (`MISS_SCALE = 64`). It is now the
 roster's own numbers: every entry carries a `Price` -- `input`, `cache_read` and
-`output`, all above zero, in whatever unit the roster quotes, money or seconds. There is
+`output`, non-negative, in whatever unit the roster quotes, money only. There is
 no ratio and no division: `Rates::cost(cached, fresh)` sums what the covered tokens and
 the uncovered ones cost, so a currency is never converted and a unit is never assumed --
-the plan compares sums within one model and the unit cancels. A `0` is not a price and
-cannot reach a denominator; a row that states one is refused (see
-`docs/notes/server-providers.md`). A model the roster cannot place at all has no
+the plan compares sums within one model and the unit cancels. A row that states no price
+at all is refused (see `docs/notes/server-providers.md`); zeros are a price and stay as
+stated. A model the roster cannot place at all has no
 `Rates`, and `prefix_cache::plan` returns `wanted` as the caller gave it.
 
 `Rates` also carries `cache_invalid_rate`, from `[agent]` or
@@ -293,10 +293,8 @@ At `p = 0` a hit is worth what the roster charges for it; at `p = 1` it is worth
 
 `Rates::worth_planning` is `hit < input`, which is `(1 - p) * (input - cache_read) > 0`.
 When it fails -- `p = 1`, or a cache the roster prices no cheaper than a fresh token --
-no chain can beat the floor, and a plan made that way used to append a node per call and
-grow the layout a branch per request while warming nothing. That was the reason a
-stand-in ratio once stood in for a missing price; the stand-in is gone, and in its place
-the plan returns the caller's order and writes nothing (`prefix_cache::unplanned`).
+no chain can beat the floor, and the plan returns the caller's order and writes nothing
+(`prefix_cache::unplanned`).
 
 ## a measured `invalid` replaces the hyperparameter
 

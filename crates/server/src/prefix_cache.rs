@@ -155,11 +155,31 @@ pub struct Rates {
 }
 
 impl Rates {
+    /// The rates this plan compares: the model's own, or the ratio a free one is
+    /// compared at.
+    ///
+    /// # Invariant
+    ///
+    /// The plan compares a cache hit with a miss, and both sides of that comparison are
+    /// `input` and `cache_read`. A model that charges nothing for either gives no answer:
+    /// `0 < 0` is false, so a free model could never be planned for. A double zero is
+    /// therefore compared at [`Price::FREE`] -- a ratio, not a bill. `output` is not part
+    /// of the comparison and is never substituted; the roster's own numbers are used as
+    /// stated whenever `input` or `cache_read` is above zero.
+    fn plan_price(&self) -> crate::providers::Price {
+        if self.price.input > 0.0 || self.price.cache_read > 0.0 {
+            self.price
+        } else {
+            crate::providers::Price::FREE
+        }
+    }
+
     /// What one cached token is expected to cost: its price while the provider holds
     /// it, and the fresh price once it has dropped.
     fn hit(&self) -> f64 {
+        let price = self.plan_price();
         let invalid = self.invalid.clamp(0.0, 1.0);
-        (1.0 - invalid) * self.price.cache_read + invalid * self.price.input
+        (1.0 - invalid) * price.cache_read + invalid * price.input
     }
 
     /// What sending `cached` tokens a chain covers and `fresh` ones it does not costs,
@@ -170,7 +190,7 @@ impl Rates {
     /// No ratio and no division: the two prices are summed as they stand, so the unit
     /// stays the roster's and nothing here has a denominator.
     pub fn cost(&self, cached: usize, fresh: usize) -> f64 {
-        cached as f64 * self.hit() + fresh as f64 * self.price.input
+        cached as f64 * self.hit() + fresh as f64 * self.plan_price().input
     }
 
     /// Whether any chain can beat sending everything fresh.
@@ -182,7 +202,7 @@ impl Rates {
     /// chosen and recording one would grow the layout for nothing, so the caller's own
     /// order stands and nothing is written.
     pub fn worth_planning(&self) -> bool {
-        self.hit() < self.price.input
+        self.hit() < self.plan_price().input
     }
 }
 

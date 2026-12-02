@@ -45,12 +45,12 @@ what a route that sells a single model keeps using.
 
 The roster records what each model charges -- `[serving.price]`, or the inline
 `[provider.model.price]` -- and the price is not optional: `input`, `cache_read` and
-`output` are three numbers the row must state, each above zero. A price is general: a
-serving that charges nothing still takes time and holds a machine, so the roster prices
-it in seconds rather than writing `0.0`. A missing number fails the roster's parse; a
-zero is caught when a session's model is resolved, and the model is refused with
-`states no price` rather than planned for at a guess. A bare row may still take its price
-from a route's catalogue, which is the one way a price arrives at runtime.
+`output` are three numbers the row must state, and none may be negative. Zero is a price:
+a relay may charge nothing, and a free row says so instead of leaving the field out. A
+missing number fails the roster's parse; a row with no price at all is refused with
+`states no price` when a session's model is resolved. A zero is never rewritten: the plan
+reads the rates as the row states them. A bare row may still take its price from a route's
+catalogue, which is the one way a price arrives at runtime.
 
 The unit is the roster's own and this module never reads it. Converting a currency or
 normalising a unit would need a table of every provider's convention, and it would buy
