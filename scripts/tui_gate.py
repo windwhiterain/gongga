@@ -258,9 +258,18 @@ def case_expand_does_not_move_history():
         if at is None or at == 0:
             return False, "no frame shows an item opened"
         before = fs[at - 1]
-        after = fs[-1]
+        # The first frame that shows it open is the frame to compare: a later one may
+        # be after another press, and closing it is not the gesture under test.
+        after = fs[at]
         held = where(before, "filler")
         now = where(after, "filler")
+        # The wheel and the press are two gestures, so a frame between them is a
+        # different view. The run on screen is the same one only once the wheel has
+        # landed; saying which it was is the difference between a renderer that moved
+        # the reader and a case that compared two scroll positions.
+        top_of = lambda m: sorted(m.values())[0] if m else None
+        if top_of(held) != top_of(now):
+            return False, "the view was still moving between the wheel and the press"
         # The pressed row is drawn twice now -- once in the list, once in the
         # reservation holding its body -- so it is not a row that moved.
         shared = (held.keys() & now.keys()) - {"↳ filler20"}
