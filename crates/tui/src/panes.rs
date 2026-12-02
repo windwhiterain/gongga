@@ -17,8 +17,15 @@ pub struct Pane {
     pub name: String,
     /// What kind of view this is: SPEC's three parts of the window.
     pub kind: Kind,
-    /// Rows scrolled up from this pane's newest row: zero is the bottom.
-    pub scroll: usize,
+    /// The virtual row this view's first drawn row is.
+    ///
+    /// # Invariant
+    ///
+    /// An absolute row of the scrollback, never a distance from its newest one: a row
+    /// arriving below cannot move what the operator is reading.
+    pub offset: usize,
+    /// Whether this view was at its newest row when it was last drawn.
+    pub follow: bool,
     /// The scroll bound, written back by the renderer.
     pub max_scroll: usize,
     /// The height and the row count the last frame drew, so the next one can hold
@@ -58,7 +65,8 @@ impl Pane {
         Self {
             name: name.to_string(),
             kind,
-            scroll: 0,
+            offset: 0,
+            follow: true,
             max_scroll: 0,
             last_height: 0,
             last_rows: 0,
@@ -70,19 +78,16 @@ impl Pane {
     ///
     /// # Invariant
     ///
-    /// A view at its newest row stays there: growing it is what shows more history.
-    /// A view scrolled away from the bottom keeps its *top* row, so a taller window
-    /// or a line that arrived adds rows underneath what the operator was reading
-    /// instead of sliding the paragraph away. See `docs/notes/tui-panes.md`.
-    pub fn anchor(&mut self, height: usize, width: usize, rows: usize) {
-        if self.scroll > 0 && self.last_height != 0 {
-            // start = rows - scroll - height, held across the frame.
-            let start = self
-                .last_rows
-                .saturating_sub(self.scroll)
-                .saturating_sub(self.last_height);
-            self.scroll = rows.saturating_sub(height).saturating_sub(start);
-        }
+    /// A view following the tail stays at it; a view scrolled away holds its own
+    /// offset, so a taller window or a row that arrived adds nothing to what the
+    /// operator was reading and takes nothing away.
+    pub fn settle(&mut self, rows: usize, height: usize, width: usize) {
+        let max = rows.saturating_sub(height);
+        self.max_scroll = max;
+        self.offset = match self.follow {
+            true => max,
+            false => self.offset.min(max),
+        };
         self.last_height = height;
         self.last_rows = rows;
         self.last_width = width;
@@ -96,7 +101,27 @@ impl Pane {
     /// so a scroll between frames stops where the last one ended. See
     /// `docs/notes/tui-panes.md`.
     pub fn scroll_by(&mut self, rows: i64) {
-        self.scroll = (self.scroll as i64 + rows).clamp(0, self.max_scroll as i64) as usize;
+        let next = (self.offset as i64 - rows).clamp(0, self.max_scroll as i64) as usize;
+        self.offset = next;
+        self.follow = next >= self.max_scroll;
+    }
+
+    /// Shows the newest row and keeps following it.
+    pub fn to_bottom(&mut self) {
+        self.offset = self.max_scroll;
+        self.follow = true;
+    }
+
+    /// Rows between this view's newest drawn row and the newest one there is.
+    pub fn from_bottom(&self) -> usize {
+        self.max_scroll.saturating_sub(self.offset)
+    }
+
+    /// Holds this view's rows in place while `rows` are inserted at virtual `top`.
+    pub fn insert_above(&mut self, top: u64, rows: usize) {
+        if (top as usize) < self.offset {
+            self.offset = self.offset.saturating_add(rows);
+        }
     }
 
     /// Writes the bound this view is drawn within, keeping the offset inside it.
@@ -104,10 +129,14 @@ impl Pane {
     /// # Invariant
     ///
     /// Called by the frame that draws it, because only a frame knows how tall the
-    /// view is: the wheel between frames stops at this bound.
-    pub fn bound(&mut self, max_scroll: usize) {
-        self.max_scroll = max_scroll;
-        self.scroll = self.scroll.min(max_scroll);
+    /// view is: a gesture between frames stops at this bound.
+    pub fn bound(&mut self, rows: usize, height: usize) {
+        let max = rows.saturating_sub(height);
+        self.max_scroll = max;
+        self.offset = match self.follow {
+            true => max,
+            false => self.offset.min(max),
+        };
     }
 }
 
@@ -338,17 +367,14 @@ impl Panes {
                 .iter()
                 .find(|old| old.name == pane.name && old.kind == pane.kind);
             if let Some(old) = kept {
-                pane.scroll = old.scroll;
+                pane.offset = old.offset;
+                pane.follow = old.follow;
                 pane.max_scroll = old.max_scroll;
                 // A split that gained a session resizes every pane: the next frame
                 // must see a resize, not a new pane.
                 pane.last_height = old.last_height;
                 pane.last_rows = old.last_rows;
             }
-        }
-        for pane in &panes {
-            // No view caps its blocks on its own: `block_size` is the only cap.
-            self.log.set_cap(&pane.name, 0);
         }
         self.panes = panes;
     }
@@ -476,12 +502,16 @@ impl Panes {
 
     /// Puts a page of the past above what `window` holds, and answers its rows.
     pub fn prepend(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        self.log.prepend(window, rows)
+        let (added, top) = self.log.prepend(window, rows);
+        self.hold_place(window, top, added);
+        added
     }
 
     /// Puts a page of what comes after below what its window holds.
     pub fn append(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        self.log.append_page(window, rows)
+        let (added, top) = self.log.append_page(window, rows);
+        self.hold_place(window, top, added);
+        added
     }
 
     /// The stored row a window's sink moved to: what the rows after it belong to.
@@ -510,7 +540,7 @@ impl Panes {
             // emptied would be believed complete and never asked for again.
             .map(|pane| {
                 let (first, last) = self.log.held(&pane.name).unwrap_or((0, 0));
-                (pane.name.clone(), first, last, pane.scroll as i64)
+                (pane.name.clone(), first, last, pane.from_bottom() as i64)
             })
             .collect()
     }
@@ -523,12 +553,9 @@ impl Panes {
     /// bottom-relative offset so trim cannot delete the page before `anchor`
     /// keeps it above the rows being read. Automatic fill keeps offset zero,
     /// leaving a newly selected short session at its newest row.
-    pub fn hold_place(&mut self, window: &str, rows: usize, preserve: bool) {
+    pub fn hold_place(&mut self, window: &str, top: u64, rows: usize) {
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.name == window) {
-            pane.last_rows = pane.last_rows.saturating_add(rows);
-            if preserve {
-                pane.scroll = pane.scroll.saturating_add(rows);
-            }
+            pane.insert_above(top, rows);
         }
     }
 
@@ -545,9 +572,10 @@ impl Panes {
     /// moving the offset by the rows that left below the viewport -- the ones the
     /// offset was counting.
     pub fn trim_range(&mut self, window: &str, first: i64, last: i64) {
-        let (_, below) = self.log.trim_range(window, first, last);
+        let (above, _) = self.log.trim_range(window, first, last);
         if let Some(pane) = self.get_mut(window) {
-            pane.scroll = pane.scroll.saturating_sub(below);
+            // The rows that left were above the offset, which counted them.
+            pane.offset = pane.offset.saturating_sub(above);
         }
     }
 
@@ -556,7 +584,7 @@ impl Panes {
         self.panes
             .iter()
             .find(|pane| pane.name == window)
-            .map(|pane| pane.scroll)
+            .map(|pane| pane.from_bottom())
             .unwrap_or(0)
     }
 
@@ -631,9 +659,9 @@ impl Panes {
         let mut newer = false;
         if let Some(pane) = self.get_mut(name) {
             pane.scroll_by(rows);
-            older = rows > 0 && pane.kind == Kind::Shown && pane.scroll >= pane.max_scroll;
+            older = rows > 0 && pane.kind == Kind::Shown && pane.offset == 0;
             // A push against the newest row asks for the rows dropped below it.
-            newer = rows < 0 && pane.kind == Kind::Shown && pane.scroll == 0;
+            newer = rows < 0 && pane.kind == Kind::Shown && pane.follow;
         }
         if older {
             self.wants.insert(name.to_string());
@@ -655,7 +683,7 @@ impl Panes {
         self.wants.remove(name);
         self.wants_newer.remove(name);
         if let Some(pane) = self.get_mut(name) {
-            pane.scroll = 0;
+            pane.to_bottom();
         }
     }
 
@@ -669,7 +697,7 @@ impl Panes {
     pub fn pin_newest(&mut self) {
         for pane in &mut self.panes {
             if pane.kind.is_events() {
-                pane.scroll = 0;
+                pane.to_bottom();
             }
         }
     }
@@ -692,7 +720,7 @@ impl Panes {
         self.panes
             .iter()
             .filter(|pane| pane.kind == Kind::Shown)
-            .filter(|pane| pane.scroll >= pane.max_scroll)
+            .filter(|pane| pane.follow)
             .filter(|pane| pane.last_rows < pane.last_height)
             .map(|pane| pane.name.clone())
             .collect()
