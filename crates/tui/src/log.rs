@@ -1398,6 +1398,20 @@ impl Log {
         if !self.entries.contains_key(&at) || (!self.entries[&at].kind.folds() && !streaming) {
             return false;
         }
+        if streaming {
+            let window = self.entries[&at].window.clone();
+            if !self.toggle_streaming(&window) {
+                return false;
+            }
+            if let Some(entry) = self.entries.get_mut(&at) {
+                entry.inner = if self.views[&window].streaming_expanded {
+                    usize::MAX
+                } else {
+                    0
+                };
+            }
+            return true;
+        }
         let before = self.contributions(at);
         let width = self.width_of(&self.entries[&at].window);
         let Some(entry) = self.entries.get_mut(&at) else {
@@ -1406,12 +1420,7 @@ impl Log {
         entry.expanded = !entry.expanded;
         // Read after the flip: whether it is a box is what its own width depends on.
         entry.reflow(width);
-        // An active stream follows its newest row until the operator scrolls it.
-        entry.inner = if streaming && entry.expanded {
-            usize::MAX
-        } else {
-            0
-        };
+        entry.inner = 0;
         let after = self.contributions(at);
         self.shift(at, before, after);
         true
@@ -1471,7 +1480,7 @@ impl Log {
             return Some(hit.block);
         }
         self.lay_out(window, width);
-        let tail = self.streaming_height(height);
+        let tail = self.streaming_height(window, height);
         let total = tail + usize::from(tail > 0 && tail < height);
         (row < total)
             .then(|| self.ledger(window).and_then(|ledger| ledger.streaming))
@@ -1509,15 +1518,19 @@ impl Log {
         column: usize,
     ) -> Option<Hit> {
         self.lay_out(window, width);
-        let tail_height = self.streaming_height(height);
+        let tail_height = self.streaming_height(window, height);
         let separator = tail_height > 0 && tail_height < height;
         let block = self.ledger(window)?.streaming?;
         let entry = self.entries.get(&block)?;
+        let expanded = self
+            .views
+            .get(window)
+            .is_some_and(|ledger| ledger.streaming_expanded);
         if separator && row == 0 {
             return None;
         }
         let row = row - usize::from(separator && row > 0);
-        if !entry.expanded {
+        if !expanded {
             if row + 1 != tail_height {
                 return None;
             }
@@ -1942,8 +1955,15 @@ impl Log {
         self.history_window(window, height, scroll)
     }
 
-    /// Fixed rows reserved for streaming, whether or not a block is active.
-    fn streaming_height(&self, height: usize) -> usize {
+    /// Fixed rows reserved by the streaming region's own fold state.
+    fn streaming_height(&self, window: &str, height: usize) -> usize {
+        let expanded = self
+            .views
+            .get(window)
+            .is_some_and(|ledger| ledger.streaming_expanded);
+        if !expanded {
+            return usize::from(height > 0);
+        }
         if self.block_size == 0 {
             height
         } else {
@@ -1951,17 +1971,26 @@ impl Log {
         }
     }
 
+    /// Toggles the streaming reservation, even when it holds no active block.
+    pub fn toggle_streaming(&mut self, window: &str) -> bool {
+        let Some(ledger) = self.views.get_mut(window) else {
+            return false;
+        };
+        ledger.streaming_expanded = !ledger.streaming_expanded;
+        true
+    }
+
     /// Rows reserved for streaming and its history separator.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
         self.lay_out(window, width);
-        let tail = self.streaming_height(height);
+        let tail = self.streaming_height(window, height);
         tail + usize::from(tail > 0 && tail < height)
     }
 
     /// One pane as two frames: history scrolls below a fixed streaming reservation.
     pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: usize) -> Split<'_> {
         self.lay_out(window, width);
-        let tail_height = self.streaming_height(height);
+        let tail_height = self.streaming_height(window, height);
         let separator = tail_height > 0 && tail_height < height;
         let history_height = height.saturating_sub(tail_height + usize::from(separator));
         let history = self.history_window(window, history_height, scroll);
@@ -1976,7 +2005,7 @@ impl Log {
     /// The fixed streaming reservation at its folded or expanded height.
     pub fn streaming_window(&mut self, window: &str, width: usize, height: usize) -> Viewport<'_> {
         self.lay_out(window, width);
-        let tail_height = self.streaming_height(height);
+        let tail_height = self.streaming_height(window, height);
         let separator = tail_height > 0 && tail_height < height;
         self.streaming_frame(window, width, tail_height, separator)
     }
@@ -2010,7 +2039,11 @@ impl Log {
                 max_scroll: 0,
             };
         };
-        if !entry.expanded {
+        let expanded = self
+            .views
+            .get(window)
+            .is_some_and(|ledger| ledger.streaming_expanded);
+        if !expanded {
             pad_rows(&mut rows, tail_height.saturating_sub(1));
             if tail_height > 0 {
                 let room = width.saturating_sub(entry.kind.mark().width()).max(1);

@@ -204,16 +204,13 @@ rows to follow.
 
 ## Panes::layout — a tree leaves with its window (2026-11-15)
 
-A front-end holds what a frame draws and nothing else: `Panes::layout` drops the log
-of every shown window the new layout no longer draws. The pane for it is gone either
-way, so a tree kept past that point is state nobody can see -- and the client, which
-reports what a frame drew, then believes the front-end still holds rows that it will
-never draw again. Showing the window again is a fresh tree, filled by the page the
-client re-sends.
+A front-end keeps a hidden window's renderer blocks. Local command echoes are
+`Sink::line` values with no transcript seq, so the client journal cannot restore
+them; dropping the window on hide would lose them permanently. Transcript refill
+still clears the window before replay, so showing it again does not duplicate rows.
 
-Measured on the live harness (`hide` then `show` a session whose tool call had already
-run): before, the window grew a second copy of the turn; after, the same window is the
-transcript's rows in order, `blocks = 6` for rows 1, 4, 5, 6, 7, 8, 9.
+Measured on the live harness (`hide` then `show` after two prose messages): the old
+command echo and user rows return, each at most once per frame.
 
 ## A window is bounded at both ends (2026-11-15)
 

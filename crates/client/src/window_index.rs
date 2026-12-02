@@ -87,6 +87,8 @@ pub struct Ledger {
     pub blocks: Vec<u64>,
     /// The one active streaming block, rendered after the sealed history.
     pub streaming: Option<u64>,
+    /// Whether the fixed streaming reservation is expanded.
+    pub streaming_expanded: bool,
     pub index: RowIndex,
     /// Rows one block may fill in this window; 0 defers to the log's `block_size`.
     pub cap: usize,

@@ -92,3 +92,10 @@ keeps history geometry stable across stream start, growth, fold and completion.
 The combined real-process scenario verified user-row keep-bottom, command/event
 visibility, fixed-height expansion and wheel scrolling. Repeated paging without
 dedup kept every user marker at most once per frame.
+
+The fold flag now belongs to the streaming region, not the active block. The
+region reserves one row collapsed or `block_size` expanded even when empty, and
+clicking anywhere in it toggles. Prose messages also echo the expanded
+`send_message` command in the command row. Hidden windows keep renderer blocks
+so local command echoes survive hide/show; transcript refill still clears before
+replay, and the hide/show scenario kept each row at most once.

@@ -327,16 +327,8 @@ impl Panes {
         // to what the session is doing.
         let shown: std::collections::BTreeSet<&str> =
             layout.shown.iter().map(|name| name.as_str()).collect();
-        // A window this frame stops drawing holds nothing: the client re-sends it.
-        let leaving: Vec<String> = self
-            .panes
-            .iter()
-            .filter(|pane| pane.kind == Kind::Shown && !shown.contains(pane.name.as_str()))
-            .map(|pane| pane.name.clone())
-            .collect();
-        for name in leaving {
-            self.log.forget(&name);
-        }
+        // Hiding changes only the split. Local command echoes have no transcript
+        // seq, so the renderer must keep them for the window's next showing.
         self.unseen.retain(|name| !shown.contains(name.as_str()));
         self.rebuild_rows();
         self.quota = layout.quota.clone();
@@ -782,6 +774,11 @@ impl Panes {
                 history_height: height,
             }
         }
+    }
+
+    /// Toggles the fixed streaming region, including when it is empty.
+    pub fn toggle_streaming(&mut self, window: &str) -> bool {
+        self.log.toggle_streaming(window)
     }
 
     /// The active block under a cell of the streaming tail.

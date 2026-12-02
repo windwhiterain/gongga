@@ -2826,6 +2826,14 @@ impl Client {
                     .map(|a| a.name.clone())
             })
             .unwrap_or_else(|| "name".to_string());
+        let mut args = protocol::Args::new();
+        args.insert("message".to_string(), text.to_string());
+        args.insert(name.clone(), session.to_string());
+        let echo = format!(
+            "send_message{}",
+            render_args(&args, self.catalog.command("send_message").as_ref())
+        );
+        self.row(sink, LineKind::Command, &echo);
         self.submit_tokens(
             vec![
                 "send_message".to_string(),
