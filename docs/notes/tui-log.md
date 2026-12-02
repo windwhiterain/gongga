@@ -385,7 +385,9 @@ is the width that block is laid out at. Loading that into the log made the width
 fact about the log, so two panes of two widths re-laid out all of it twice per frame.
 A ledger's order is the order the pane draws, which is not always the order blocks
 arrived: an Older page splices its stable identities in front of the ones already
-there, and a Newer page appends them. Only that window's row index is rebuilt.
+there, and a Newer page is inserted at its transcript position, before any newer
+live block that arrived while the request was in flight. Only that window's row index
+is rebuilt.
 
 The merged view a ledger used to be -- every block in arrival order, drawn when the
 events area was undivided -- is gone with it: no frame ever drew it (`render` only
@@ -746,9 +748,10 @@ the TUI retain it.
 
 A block's `from` is stamped once when it is created. Reindex after eviction never
 restamps an old block with the window's current row, because that would move the
-renderer's oldest boundary forward and ask for rows it already holds. `prepend` also
-refuses any past row whose newest sequence overlaps the held range, so an Older page
-can never draw the same transcript row twice.
+renderer's oldest boundary forward and ask for rows it already holds. `Log::held`
+reads the first block's `from` and the last block's `seq`, so both Older and Newer
+requests are anchored at the renderer's actual cache edges rather than the server's
+newer sink position.
 
 ## A window states the rows it holds, and is bounded at both ends (2026-11-15)
 
@@ -757,8 +760,9 @@ newest row drawn into it, both stamped from `Log::mark`, which is `RenderMessage
 `Log::trim` (oldest end) and `Log::trim_newest` (newest end) share
 `Log::drop_blocks`; the newest end drops a block
 whole or not at all, so a block the pane is drawing always stays however far past the
-margin it reaches. `Log::append_page` inserts a page of what comes after behind the
-window's last block, through the same `insert_page` `Log::prepend` uses.
+margin it reaches. `Log::append_page` inserts a page of what comes after at its seq
+position through the same `insert_page` `Log::prepend` uses, so a late page cannot land
+after a newer streaming block.
 
 Measured on the live harness with `keep_rows = 20` and eight short turns: the first rule
 (a fixed margin below the pane) yanked the view back to the bottom on one PageUp and took

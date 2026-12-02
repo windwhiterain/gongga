@@ -864,13 +864,19 @@ impl Log {
 
     /// The transcript rows the renderer currently holds, oldest and newest.
     pub fn held(&self, window: &str) -> Option<(i64, i64)> {
-        let newest = *self.stamps.get(window)?;
-        let oldest = self
-            .views
-            .get(window)?
+        let ledger = self.views.get(window)?;
+        let oldest = ledger
             .blocks
             .first()
+            .or(ledger.streaming.first())
             .map(|at| self.entries[at].from)?;
+        let newest = ledger
+            .streaming
+            .last()
+            .or(ledger.blocks.last())
+            .map(|at| self.entries[at].seq)
+            .filter(|seq| *seq > 0)
+            .or_else(|| self.stamps.get(window).copied())?;
         (oldest > 0 && newest >= oldest).then_some((oldest, newest))
     }
 
@@ -1014,6 +1020,9 @@ impl Log {
 
     /// Moves one window's row sum by what a change to one block did to it.
     fn shift(&mut self, at: BlockId, before: usize, after: usize) {
+        if self.is_streaming(at) {
+            return;
+        }
         let window = self.entries[&at].window.clone();
         let pos = self.entries[&at].at;
         if let Some(ledger) = self.views.get_mut(&window) {
@@ -1034,9 +1043,17 @@ impl Log {
         self.insert_page(name, 0, rows)
     }
 
-    /// Puts a page of what comes after below what `window` holds.
+    /// Puts a page of what comes after at its transcript position, before any
+    /// newer live block that arrived while the request was in flight.
     pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> usize {
-        let at = self.views.get(name).map_or(0, |ledger| ledger.blocks.len());
+        let newest = rows.last().map_or(0, |row| match row {
+            PastRow::Line { seq, .. } | PastRow::Block { seq, .. } => *seq,
+        });
+        let at = self.views.get(name).map_or(0, |ledger| {
+            ledger
+                .blocks
+                .partition_point(|at| self.entries[*at].seq <= newest)
+        });
         let added = self.insert_page(name, at, rows);
         let stamp = self
             .views
@@ -1109,14 +1126,37 @@ impl Log {
         let width = self.width_of(name);
         let mut entry = Entry::new(name, kind, text.into(), width);
         entry.sealed = true;
-        let at = self.allocate(entry);
-        self.stamp_block(at);
-        self.attach(at);
+                let at = self.allocate(entry);
+                self.stamp_block(at);
+                self.attach_stream(at);
+            }
+    /// Shares the window's name and records a sealed block in history.
+    fn attach(&mut self, at: BlockId) {
+        self.share_window(at);
+        let window = self.entries[&at].window.clone();
+        let seq = self.entries[&at].seq;
+        let ledger = self.views.entry(window).or_default();
+        ledger.streaming.retain(|id| *id != at);
+        let pos = ledger
+            .blocks
+            .partition_point(|id| self.entries[id].seq <= seq);
+        ledger.blocks.insert(pos, at);
+        self.reindex_window(&self.entries[&at].window);
     }
 
-    /// Records a stable block identity in its window's ledger.
-    fn attach(&mut self, at: BlockId) {
-        let rows = self.contributions(at);
+    /// Shares the window's name and records an active block outside history.
+    fn attach_stream(&mut self, at: BlockId) {
+        self.share_window(at);
+        let window = self.entries[&at].window.clone();
+        let ledger = self.views.entry(window).or_default();
+        let pos = ledger.streaming.len();
+        ledger.streaming.push(at);
+        if let Some(entry) = self.entries.get_mut(&at) {
+            entry.at = pos;
+        }
+    }
+
+    fn share_window(&mut self, at: BlockId) {
         let shared = self
             .views
             .get_key_value(self.entries[&at].window.as_ref())
@@ -1126,14 +1166,16 @@ impl Log {
                 entry.window = shared;
             }
         }
-        let window = self.entries[&at].window.clone();
-        let ledger = self.views.entry(window).or_default();
-        let pos = ledger.blocks.len();
-        ledger.blocks.push(at);
-        ledger.index.push(rows);
-        if let Some(entry) = self.entries.get_mut(&at) {
-            entry.at = pos;
-        }
+    }
+
+    fn is_streaming(&self, at: BlockId) -> bool {
+        self.entries
+            .get(&at)
+            .is_some_and(|entry| {
+                self.views
+                    .get(&entry.window)
+                    .is_some_and(|ledger| ledger.streaming.contains(&at))
+            })
     }
 
     /// Finds the open block for a key, else the newest block with that key.
@@ -1141,11 +1183,12 @@ impl Log {
         if let Some(at) = self.open.get(window).and_then(|streams| streams.get(key)) {
             return Some(*at);
         }
-        self.views
-            .get(window)?
+        let ledger = self.views.get(window)?;
+        ledger
             .blocks
             .iter()
             .rev()
+            .chain(ledger.streaming.iter().rev())
             .copied()
             .find(|at| self.entries[&at].key == key)
     }
@@ -1594,7 +1637,7 @@ impl Log {
                 entry.key = key.to_string();
                 let at = self.allocate(entry);
                 self.stamp_block(at);
-                self.attach(at);
+                self.attach_stream(at);
                 self.open
                     .entry(Arc::from(name))
                     .or_default()
@@ -1658,6 +1701,7 @@ impl Log {
         self.shift(at, before, after);
         if done {
             self.close(name, key);
+            self.attach(at);
         } else {
             self.open
                 .entry(Arc::from(name))
@@ -1670,6 +1714,7 @@ impl Log {
     fn seal(&mut self, name: &str, key: &str, at: BlockId) {
         self.close(name, key);
         self.seal_quiet(at);
+        self.attach(at);
     }
 
     fn close(&mut self, name: &str, key: &str) {
