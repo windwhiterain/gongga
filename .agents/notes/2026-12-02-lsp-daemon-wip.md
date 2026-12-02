@@ -22,18 +22,16 @@ and an IDE stdio proxy use the same daemon and language server process.
 
 ## Current branch and publication state
 
-- Main and `feature/lsp-daemon`: `52c97bae`, clean.
+- Main and `feature/lsp-daemon` were aligned at `4f4db20c` before this note.
 - The recorded harness run used build `8c1ee981`; current HEAD adds the provider price
-  commit `b7c6b7f7` and this note, so the final build still needs its gates.
+  commit `b7c6b7f7` and later notes, so the final build still needs its gates.
 - `ship/main`: held at `d24d8ee` to prevent partial publication.
 - LSP wrapper content remains on `feature/lsp-daemon` at `f99a93a`.
 - Live home is protocol 19 and has no `lsp` skill; the user's restart did not install it.
-- Community package is uncommitted. Its worktree is based on `origin/main`
-  `04d6edf`, which lacks `scripts/check_prices.py`; the shared hook therefore cannot
-  run there. The existing community `local` main `c416eee` has the checker and its
-  roster passes all 81 servings, while the feature roster fails 27 of 65. Publication
-  is waiting for the superior's choice between rebasing onto local main, porting the
-  price fixes, or holding.
+- Community package is published at `8cdb535`. The 31 public commits that had been
+  sitting on `local` were moved to `main`, the LSP package was committed on top, and
+  `pub:main` was pushed. `local`, `main` and `origin/main` now all point to `8cdb535`.
+  The pre-existing uncommitted `skills/proxy/guard.py` change was preserved.
 
 ## Harness integration test status
 
@@ -50,15 +48,18 @@ Measurements are in `.dev/verify/8c1ee981-lsp-harness.json`.
 
 ## Next actions
 
-1. Resolve the community pre-commit blocker with the superior; do not bypass the hook.
-2. Commit and publish the community package, then fast-forward `ship/main` to the LSP
-   wrapper and publish content.
-3. Restart the live server on the new build and verify `ls_skill lsp` plus completion.
+1. Rebase the LSP wrapper onto current `ship/main` and publish the content.
+2. Build the current main repo, run every required gate, restart the live server, and
+   verify `ls_skill lsp` plus completion.
+3. Clean the feature branches and worktrees only after final publication and live
+   verification.
 
 ## References
 
 - @file(.agents/notes/2026-12-02-lsp-daemon-plan.md)
 - @file(.dev/verify/ea214f92-lsp-daemon.json)
+- @file(.dev/verify/8c1ee981-lsp-harness.json)
+- @file(.dev/verify/8cdb535-community-lsp.json)
 - @file(C:/Users/17124/.agents/gongga-agents/.worktrees/lsp-daemon/.agents/notes/2026-12-02-lsp-daemon.md)
 - @file(ship/skills/lsp/SKILL.md)
 
