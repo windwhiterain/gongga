@@ -1033,7 +1033,7 @@ fn draw_panes(f: &mut Frame, s: &mut Screen, area: Rect) {
             let line = "─".repeat(rule.width as usize);
             f.render_widget(Paragraph::new(Line::from(Span::styled(line, dim()))), rule);
         }
-        draw_rows(f, s, &slot.name, slot.body);
+        draw_rows(f, s, &slot.name, slot.body, true);
     }
 }
 
@@ -1042,11 +1042,11 @@ fn draw_command(f: &mut Frame, s: &mut Screen, area: Rect) {
     let Some(name) = s.panes.command().map(|pane| pane.name.clone()) else {
         return;
     };
-    draw_rows(f, s, &name, area);
+    draw_rows(f, s, &name, area, false);
 }
 
 /// One pane's rows, and the scroll bound it writes back.
-fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect) {
+fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool) {
     if area.height == 0 {
         return;
     }
@@ -1066,12 +1066,18 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect) {
     let window = s.panes.window(&name, width, area.height as usize, scroll);
     let max_scroll = window.max_scroll;
     // Cloned: the rows a frame draws cannot outlive the log they came from.
-    let lines: Vec<Line> = window
+    let mut lines: Vec<Line> = window
         .rows
         .iter()
         .map(|(kind, shown, rule)| shown_row(*kind, shown, *rule, width as u16))
         .collect();
     drop(window);
+    if bottom && lines.len() < area.height as usize {
+        let mut padded = Vec::with_capacity(area.height as usize);
+        padded.resize(area.height as usize - lines.len(), Line::default());
+        padded.extend(lines);
+        lines = padded;
+    }
     let scroll = scroll.min(max_scroll);
     if let Some(pane) = s.panes.get_mut(&name) {
         // Clamped here too, for a pane that just grew or a log that just shrank.

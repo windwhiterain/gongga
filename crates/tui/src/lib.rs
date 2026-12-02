@@ -1013,13 +1013,13 @@ impl Tui {
     /// # Invariant
     ///
     /// One gesture, one order: the page goes in above, and the rows already there
-    /// stay where the reader left them. A pane at the bottom is following the
-    /// newest row and stays at the bottom, because a page of the past is not news.
-    /// See `docs/notes/tui-log.md`.
+    /// stay where the reader left them. A manually requested page preserves that
+    /// viewport; an automatic page filling a short, bottom-pinned pane leaves it at
+    /// the newest row. See `docs/notes/tui-log.md`.
     pub fn prepend_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
         let added = self.screen.panes.prepend(name, rows);
-        self.wished.remove(name);
-        self.screen.panes.hold_place(name, added);
+        let preserve = !self.wished.remove(name);
+        self.screen.panes.hold_place(name, added, preserve);
         self.dirty = true;
     }
 

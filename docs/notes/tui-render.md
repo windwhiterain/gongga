@@ -502,7 +502,9 @@ One column short: a row that exactly fills the width leaves the terminal free to
 wrap it again on its own, which double-spaces every full line.
 
 Clamping here as well as in the key handler covers the cases the handler cannot
-see: a window that just grew, or a line set that just shrank.
+see: a window that just grew, or a line set that just shrank. A shown session with
+fewer rows than its pane is padded above, keeping its newest row at the bottom
+instead of floating the whole short transcript under the header.
 
 `Pane::anchor` is asked before the window is read, and with the pane's own row
 count: the height alone cannot tell a shorter window from a longer log, and a

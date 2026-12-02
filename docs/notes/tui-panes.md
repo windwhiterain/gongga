@@ -226,6 +226,7 @@ rewrites the client journal's range. A push against a window's newest row is the
 asking for what was dropped there (`Panes::take_newer`), which brings those rows back from
 the client.
 
-`hold_place` advances the bottom-relative scroll by the rows a prepend added. The
-viewport therefore stays on the rows the operator was reading while the new page waits
-above it; trim cannot discard that page before the next frame anchors it.
+`hold_place` advances the bottom-relative scroll only for a manually requested page.
+The viewport then stays on the rows the operator was reading while the new page waits
+above it. An automatic page filling a short pane leaves the offset at zero, so a newly
+selected session stays at its newest row.

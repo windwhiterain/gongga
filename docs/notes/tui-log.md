@@ -752,6 +752,12 @@ memory is asked for again through the journal first, then the server when the jo
 not reach back. This is why scrolling through an arbitrarily long transcript does not make
 the TUI retain it.
 
+A block's `from` is stamped once when it is created. Reindex after eviction never
+restamps an old block with the window's current row, because that would move the
+renderer's oldest boundary forward and ask for rows it already holds. `prepend` also
+refuses any past row whose newest sequence overlaps the held range, so an Older page
+can never draw the same transcript row twice.
+
 ## A window states the rows it holds, and is bounded at both ends (2026-11-15)
 
 A block now carries its place: `Entry::from` is the row it began at and `Entry::seq` the

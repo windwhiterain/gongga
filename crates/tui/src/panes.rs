@@ -513,13 +513,16 @@ impl Panes {
     ///
     /// # Invariant
     ///
-    /// A prepend moves both the newest row and the viewport's bottom-relative
-    /// offset. Without the offset increase, a zero-margin trim would delete the
-    /// page before `anchor` could keep it above the rows the operator was reading.
-    pub fn hold_place(&mut self, window: &str, rows: usize) {
+    /// A prepend moves the newest row. Manual paging also advances the
+    /// bottom-relative offset so trim cannot delete the page before `anchor`
+    /// keeps it above the rows being read. Automatic fill keeps offset zero,
+    /// leaving a newly selected short session at its newest row.
+    pub fn hold_place(&mut self, window: &str, rows: usize, preserve: bool) {
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.name == window) {
             pane.last_rows = pane.last_rows.saturating_add(rows);
-            pane.scroll = pane.scroll.saturating_add(rows);
+            if preserve {
+                pane.scroll = pane.scroll.saturating_add(rows);
+            }
         }
     }
 

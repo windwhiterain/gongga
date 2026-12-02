@@ -1179,7 +1179,9 @@ impl Log {
         // kind is a `summary` from its first frame.
         entry.sealed = true;
         self.entries.push(entry);
-        self.attach(self.entries.len() - 1);
+        let at = self.entries.len() - 1;
+        self.stamp_block(at);
+        self.attach(at);
     }
 
     /// Records block `at` in its own window's ledger.
@@ -1199,8 +1201,6 @@ impl Log {
             self.entries[at].window = shared;
         }
         let window = self.entries[at].window.clone();
-        // A block made now is the row this window's sink is on.
-        self.stamp_block(at);
         let ledger = self.views.entry(window).or_default();
         let pos = ledger.blocks.len();
         ledger.blocks.push(at);
@@ -1658,6 +1658,7 @@ impl Log {
                 entry.key = key.to_string();
                 self.entries.push(entry);
                 let at = self.entries.len() - 1;
+                self.stamp_block(at);
                 self.attach(at);
                 self.open.insert(key.to_string(), at);
                 at
