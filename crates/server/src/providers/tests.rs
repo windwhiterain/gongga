@@ -151,10 +151,7 @@ input = 0
 output = 0
 cache_read = 0
 "#;
-    let path = std::env::temp_dir().join(format!(
-        "gongga-free-roster-{}.toml",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("gongga-free-roster-{}.toml", std::process::id()));
     std::fs::write(&path, roster).expect("the fixture is written");
     let catalog = super::Catalog::load_file(&path);
     let _ = std::fs::remove_file(&path);
@@ -168,7 +165,14 @@ cache_read = 0
     let entry = catalog
         .entry("gongga-official/minicpm5-2b")
         .expect("a free serving resolves");
-    assert_eq!(entry.price, Price { input: 0.0, cache_read: 0.0, output: 0.0 });
+    assert_eq!(
+        entry.price,
+        Price {
+            input: 0.0,
+            cache_read: 0.0,
+            output: 0.0
+        }
+    );
     // And it can be the model a session that names none lands on.
     let default = catalog.default_entry().expect("a default is found");
     assert_eq!(default.model, "gongga-official/minicpm5-2b");
@@ -176,8 +180,36 @@ cache_read = 0
 
 #[test]
 fn a_negative_rate_is_refused_and_zero_is_not() {
-    assert!(Price { input: 0.0, cache_read: 0.0, output: 0.0 }.stated());
-    assert!(Price { input: 2.0, cache_read: 0.0, output: 8.0 }.stated());
-    assert!(!Price { input: -0.01, cache_read: 0.0, output: 8.0 }.stated());
-    assert!(!Price { input: 2.0, cache_read: f64::NAN, output: 8.0 }.stated());
+    assert!(
+        Price {
+            input: 0.0,
+            cache_read: 0.0,
+            output: 0.0
+        }
+        .stated()
+    );
+    assert!(
+        Price {
+            input: 2.0,
+            cache_read: 0.0,
+            output: 8.0
+        }
+        .stated()
+    );
+    assert!(
+        !Price {
+            input: -0.01,
+            cache_read: 0.0,
+            output: 8.0
+        }
+        .stated()
+    );
+    assert!(
+        !Price {
+            input: 2.0,
+            cache_read: f64::NAN,
+            output: 8.0
+        }
+        .stated()
+    );
 }
