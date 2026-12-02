@@ -17,9 +17,8 @@ and `Cache` is still instantiated there.
 
 ## window_index.rs: Ledger
 
-`Ledger` followed in the same module: one window's blocks in arrival order,
-its `RowIndex`, the per-block row cap and the width its blocks were last laid
-out at. It originally carried two more fields -- `pages` and `page_first`,
+`Ledger` followed in the same module: one window's ordered stable block IDs,
+its `RowIndex`, the per-block row cap and the width its blocks were last laid out at. It originally carried two more fields -- `pages` and `page_first`,
 which joined a landed page to a block id. A-4 (2026-11-10) deleted them: on the
 pipe path nothing lands a page into the TUI's log, and the client's journal
 records `Floor` / `Stamp` instead. All four remaining fields are pure data.

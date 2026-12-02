@@ -374,22 +374,18 @@ to `RowIndex`. These sections stay for its invariants. The `pub` fields are
 transitional: `Log` still reads them from the terminal crate. See
 `client-window-index.md`.
 
-One `Log` holds the blocks; a `Ledger` is one window's way of reading them, keyed by
-the window's name. A ledger is a list of block indices plus a row index over them, so
-"which block holds row N" is answered per window in O(log blocks) and a frame never
-walks the log for anybody's benefit.
+One `Log` holds blocks by stable identity; a `Ledger` is one window's own ordered
+`Vec<BlockId>` plus a row index over it. "Which block holds row N" is answered per
+window in O(log blocks), and inserting or removing a block changes only that window's
+vector. No global offset or global renumbering exists.
 
 A ledger also owns the *width* its blocks were laid out at, which is the whole reason
 it is the unit rather than the log: a block is drawn in one pane, and the pane's width
 is the width that block is laid out at. Loading that into the log made the width a
 fact about the log, so two panes of two widths re-laid out all of it twice per frame.
 A ledger's order is the order the pane draws, which is not always the order blocks
-arrived: a page of older rows is fetched when the operator scrolls above what a window
-holds, and its blocks land *in front of* the ones already there. `Log::older` sets the
-position the next block goes to, `attach` inserts there and re-sums the window, and
-`Log::landed` writes the journal in that same order so a restart draws what the pane
-drew. A ledger also remembers each page's first block and its oldest row (`pages`),
-which is where `Log::floor_of` reads how far back the window reaches.
+arrived: an Older page splices its stable identities in front of the ones already
+there, and a Newer page appends them. Only that window's row index is rebuilt.
 
 The merged view a ledger used to be -- every block in arrival order, drawn when the
 events area was undivided -- is gone with it: no frame ever drew it (`render` only
@@ -420,10 +416,9 @@ name is being handed to a new session. The blocks go, the window's ledger goes, 
 stream still open in it goes too -- a half-written token must not append to the next
 session's block because it happens to carry the same key.
 
-The surviving blocks are renumbered, so the open streams of other windows keep naming
-their own blocks; `rebuild` then re-derives both ledgers from what is left. Nothing else
-removes a block: a cap trims rows from a view, and a hidden window keeps every row it
-had.
+Blocks are removed by stable identity, so open streams and other windows keep
+their own targets without renumbering. Nothing else removes a block: a cap trims rows
+from a view, and a hidden window keeps every row it had.
 
 ## Log::set_box_edge
 
@@ -710,13 +705,10 @@ Lays one window's blocks out at `width` and re-derives that window's row sums. T
 only place a width costs a layout, and it returns at once when the width is the one the
 window already has -- so a frame, which asks the same widths every time, pays nothing.
 
-The other whole-log walk is not a layout but a re-count. `reindex` is what `clear`,
-`forget` and `set_block_size` need: a ledger names its blocks by their position in
-`entries`, so taking a block away makes every name stale and every block has to land
-again -- which is a walk over the blocks, not over their text. A cap is the same
-arithmetic in the other direction: it changes how many of a block's rows a window
-shows, not the rows the block has, so `set_cap` re-counts one window
-(`reindex_window`) and lays nothing out.
+A row-index rebuild walks only stable identities, never block text. `clear` and
+`forget` rebuild the affected window; `set_block_size` rebuilds each window because
+it changes every window's shown row counts. `set_cap` and width changes rebuild one
+window (`reindex_window`) and lay nothing out unless the width changed.
 
 ## appending_equals_rewrapping_from_the_top
 

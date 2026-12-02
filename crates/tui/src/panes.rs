@@ -6,7 +6,7 @@
 //! layout says what a frame shows, never what the client holds. See
 //! `docs/notes/tui-panes.md`.
 
-use crate::log::{Log, Viewport};
+use crate::log::{BlockId, Log, Viewport};
 use crate::tree::{self, Row};
 use std::collections::BTreeSet;
 
@@ -411,18 +411,18 @@ impl Panes {
     }
 
     /// Replaces the whole text of one block: an answer re-rendered as markdown.
-    pub fn rewrite(&mut self, key: &str, text: &str) {
-        self.log.rewrite(key, text);
+    pub fn rewrite(&mut self, window: &str, key: &str, text: &str) {
+        self.log.rewrite(window, key, text);
     }
 
     /// Whether one block already exists under this key.
-    pub fn has_block(&self, key: &str) -> bool {
-        self.log.has_block(key)
+    pub fn has_block(&self, window: &str, key: &str) -> bool {
+        self.log.has_block(window, key)
     }
 
     /// Opens or closes the `abstract` `key` names.
-    pub fn toggle(&mut self, key: &str) -> bool {
-        self.log.toggle(key)
+    pub fn toggle(&mut self, window: &str, key: &str) -> bool {
+        self.log.toggle(window, key)
     }
 
     /// The opened block whose own content holds a cell: what a wheel there scrolls.
@@ -439,7 +439,7 @@ impl Panes {
         scroll: usize,
         row: usize,
         column: usize,
-    ) -> Option<(usize, usize)> {
+    ) -> Option<(BlockId, usize)> {
         self.log.box_at(window, width, height, scroll, row, column)
     }
 
@@ -451,12 +451,12 @@ impl Panes {
     /// moves nothing and still holds the wheel: the cell decides, once. A box that
     /// could never move is not one the wheel is offered at all -- see
     /// [`Log::box_at`].
-    pub fn scroll_block(&mut self, at: usize, rows: i64, body: usize) -> bool {
+    pub fn scroll_block(&mut self, at: BlockId, rows: i64, body: usize) -> bool {
         self.log.scroll_block(at, rows, body)
     }
 
     /// Opens or closes the `abstract` at one block, which is what a press names.
-    pub fn toggle_at(&mut self, at: usize) -> bool {
+    pub fn toggle_at(&mut self, at: BlockId) -> bool {
         self.log.toggle_at(at)
     }
 
@@ -469,7 +469,7 @@ impl Panes {
         scroll: usize,
         row: usize,
         column: usize,
-    ) -> Option<usize> {
+    ) -> Option<BlockId> {
         self.log
             .block_at(window, width, height, scroll, row, column)
     }
@@ -480,13 +480,13 @@ impl Panes {
     }
 
     /// Replaces the label of the block `key` names, and the kind it is drawn as.
-    pub fn relabel(&mut self, key: &str, tag: &str, kind: LineKind) {
-        self.log.relabel(key, tag, kind);
+    pub fn relabel(&mut self, window: &str, key: &str, tag: &str, kind: LineKind) {
+        self.log.relabel(window, key, tag, kind);
     }
 
     /// Shows (or clears) the clock a running call is spending on the call's own row.
-    pub fn progress(&mut self, key: &str, elapsed: &str) {
-        self.log.progress(key, elapsed);
+    pub fn progress(&mut self, window: &str, key: &str, elapsed: &str) {
+        self.log.progress(window, key, elapsed);
     }
 
     /// Puts a page of the past above what `window` holds, and answers its rows.

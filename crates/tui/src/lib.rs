@@ -303,7 +303,13 @@ impl Screen {
     /// It reads the rows the frame drew: the slot gives the cell's row inside the
     /// window, and the log answers which block that row belongs to -- counting the
     /// fold, so a press on a summary line toggles the item it summarises.
-    pub fn item_at(&mut self, width: u16, height: u16, column: u16, row: u16) -> Option<usize> {
+    pub fn item_at(
+        &mut self,
+        width: u16,
+        height: u16,
+        column: u16,
+        row: u16,
+    ) -> Option<crate::log::BlockId> {
         let cell = self.cell_at(width, height, column, row)?;
         self.panes.block_at(
             &cell.name,
@@ -321,7 +327,13 @@ impl Screen {
     ///
     /// Only a box's own content answers. A box's rules and its margin, and every
     /// row of any other block, are the pane's. See [`Log::box_at`].
-    fn box_at(&mut self, width: u16, height: u16, column: u16, row: u16) -> Option<(usize, usize)> {
+    fn box_at(
+        &mut self,
+        width: u16,
+        height: u16,
+        column: u16,
+        row: u16,
+    ) -> Option<(crate::log::BlockId, usize)> {
         let cell = self.cell_at(width, height, column, row)?;
         self.panes.box_at(
             &cell.name,
@@ -1124,8 +1136,8 @@ impl Tui {
     }
 
     /// Replaces what one block holds: a call's structure, once it is known.
-    pub fn rewrite(&mut self, _name: &str, key: &str, text: &str) {
-        self.screen.panes.rewrite(key, text);
+    pub fn rewrite(&mut self, name: &str, key: &str, text: &str) {
+        self.screen.panes.rewrite(name, key, text);
         self.dirty = true;
     }
 
@@ -1182,7 +1194,7 @@ impl Tui {
                 continue;
             }
             clock.drawn = elapsed;
-            self.screen.panes.progress(key, &clock.drawn);
+            self.screen.panes.progress(&clock.window, key, &clock.drawn);
             moved = true;
         }
         self.dirty |= moved;
@@ -1201,14 +1213,14 @@ impl Tui {
             return;
         };
         let call_key = format!("{}{call_id}", client::CALL_KEY);
-        if self.running.remove(&call_key).is_some() {
-            self.screen.panes.progress(&call_key, "");
+        if let Some(clock) = self.running.remove(&call_key) {
+            self.screen.panes.progress(&clock.window, &call_key, "");
         }
     }
 
     /// The label of a block that learned its outcome after it opened.
-    pub fn relabel(&mut self, _name: &str, key: &str, tag: &str, kind: LineKind) {
-        self.screen.panes.relabel(key, tag, kind);
+    pub fn relabel(&mut self, name: &str, key: &str, tag: &str, kind: LineKind) {
+        self.screen.panes.relabel(name, key, tag, kind);
         self.dirty = true;
     }
 
