@@ -46,7 +46,7 @@ def main():
     script = os.path.abspath(words[0])
     cols = int(words[1]) if len(words) > 1 else 100
     rows = int(words[2]) if len(words) > 2 else 30
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+    stamp = time.strftime("%Y%m%d-%H%M%S") + "-%d" % os.getpid()
     run_dir = os.path.join(live.DEV, "mock", stamp)
     bin_dir = os.path.join(run_dir, "bin")
     os.makedirs(bin_dir)
