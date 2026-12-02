@@ -1467,8 +1467,15 @@ impl Log {
         row: usize,
         column: usize,
     ) -> Option<BlockId> {
-        self.streaming_hit(window, width, height, row, column)
-            .map(|hit| hit.block)
+        if let Some(hit) = self.streaming_hit(window, width, height, row, column) {
+            return Some(hit.block);
+        }
+        self.lay_out(window, width);
+        let tail = self.streaming_height(height);
+        let total = tail + usize::from(tail > 0 && tail < height);
+        (row < total)
+            .then(|| self.ledger(window).and_then(|ledger| ledger.streaming))
+            .flatten()
     }
 
     /// The opened active block holding a cell of the streaming tail.
