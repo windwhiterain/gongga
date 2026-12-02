@@ -555,9 +555,10 @@ as the script it is.
 ## Log::fold — an item is read from its beginning
 
 `Entry::inner` is the box's *first visible row*, counted from the block's own
-beginning, so the state an item opens in is the state that needs no writing: `0`. An
-item is read from its first row, a second press reads it from there again, and a block
-that comes back from the journal expanded reads the same way without a rule about it.
+beginning. Ordinary history opens at `0`. An active streaming block uses
+`usize::MAX` to mean follow-newest: every append clamps that sentinel to the new
+last visible row. A wheel press replaces it with the concrete row the operator
+chose, so later appends keep that reading position instead of pulling it away.
 
 It used to be rows scrolled *up* from the bottom, with the open state at the end of
 the travel, `rows - min(rows, cap)`. Two things followed from that and both were

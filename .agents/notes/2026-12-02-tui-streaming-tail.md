@@ -50,8 +50,13 @@ above it when history remains.
 The operator also exposed a blank collapsed summary for client-rendered markdown:
 the summary now reads the first styled document row rather than empty `text`.
 
+The expanded active block now uses `inner = usize::MAX` as follow-newest state.
+Appends clamp it to the new newest row; a wheel press stores the concrete row the
+operator chose and later appends preserve that position. Switching sticky sessions
+also pins the target to its newest rows.
+
 The single-block/fixed-fold implementation built and its existing tests passed
-before that last summary fix. The final summary fix is not yet compiled because
+before the summary and follow-newest fixes. Those final fixes are not yet compiled because
 the machine's real Cargo/rustc binaries disappeared (`mbx doctor` cannot find the
 real Cargo after excluding its shim). Restore the Rust toolchain, then run
 `mbx fmt`, `mbx build`, targeted tests, and `.dev/verify/streaming-fold.script`.

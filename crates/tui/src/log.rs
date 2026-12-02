@@ -47,7 +47,7 @@ struct Entry {
     width: usize,
     /// Whether the operator opened it: SPEC's click, and the only state a fold has.
     expanded: bool,
-    /// The box's first visible row, counted from the block's own beginning.
+    /// The box's first visible row; `usize::MAX` follows the newest row.
     inner: usize,
     /// Byte offset of each wrapped row's first character; its length is the row count.
     starts: Vec<usize>,
@@ -1180,6 +1180,9 @@ impl Log {
         let was_sealed = ledger.blocks.iter().any(|id| *id == at);
         ledger.blocks.retain(|id| *id != at);
         ledger.streaming = Some(at);
+        if let Some(entry) = self.entries.get_mut(&at) {
+            entry.inner = usize::MAX;
+        }
         if was_sealed {
             let window = self.entries[&at].window.clone();
             self.reindex_window(&window);
@@ -1344,7 +1347,8 @@ impl Log {
         // within.
         let bound = entry.travel(body);
         // The stored row is the first one shown, so a notch into the past lowers it.
-        let current = entry.inner;
+        // `usize::MAX` is the active stream's follow-newest state.
+        let current = entry.inside(body);
         let next = (current as i64 - rows).clamp(0, bound as i64) as usize;
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.inner = next;
@@ -1399,8 +1403,8 @@ impl Log {
         entry.expanded = !entry.expanded;
         // Read after the flip: whether it is a box is what its own width depends on.
         entry.reflow(width);
-        // The beginning is 0, so this is also what a restored block reads as.
-        entry.inner = 0;
+        // An active stream follows its newest row until the operator scrolls it.
+        entry.inner = if streaming && entry.expanded { usize::MAX } else { 0 };
         let after = self.contributions(at);
         self.shift(at, before, after);
         true
