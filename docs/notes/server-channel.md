@@ -63,6 +63,11 @@ one pair. A check on the commit instead (the guard as first written, 2026-11-11)
 every rebuild, and since a copy it could not replace was reused in silence, a home ended
 up with channels that all died on `exit 3` with nothing but a line in each `relay.log`.
 
+A channel table is constructed before the server/relay install is joined, so it keeps
+the home and resolves `relay_for_channel` on the first launch rather than during
+construction. The installer still finishes before the port binds; lazy resolution only
+keeps two writers from racing for the same relay name while the catalog is built.
+
 A relay of another protocol is therefore not the end of a start. The server asks
 `refresh_relay` for the copy beside itself (a build tree, or a bundle's `payload/<stamp>`),
 places that in the home's `bin`, and tries once more. When there is nothing to update from

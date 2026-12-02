@@ -25,8 +25,9 @@ one file whichever of them looks it up.
 
 ## The command shim
 
-`ensure_pair` writes two spellings of the same command: `gongga-cli` for a POSIX shell
-and `gongga-cli.cmd` for a native caller. Both run
+`command` writes two spellings of the same command: `gongga-cli` for a POSIX shell
+and `gongga-cli.cmd` for a native caller; startup calls `install_pair` and `command`
+separately. Both shims run
 `uv run --project <home>/ship/python python <home>/ship/python/gongga_cli.py`, so the CLI
 uses the shipped package environment rather than probing for a system Python. The
 project path is relative to `GONGGA_HOME`, which the shim resolves from its own location
@@ -86,48 +87,40 @@ Git Bash it already resolves to `/c/Windows/System32/cmd`. A `PATH` entry that
 shadows the operating system's shell would be a surprise nobody asked for; the
 name that wins is the one the harness actually owns.
 
-## ensure_pair
+## install_pair and command
 
 The directory is only half of it: an entry on `PATH` that holds nothing is a
-shell with no command. Before the split the server *was* `gongga`, so its own
-`current_exe()` was the thing to link; now it is `gongga-server`, and the command
-layer is a different program.
+shell with no command. The server therefore installs two programs into `<home>/bin`:
+itself as `gongga-server`, and the relay a channel starts as `gongga-relay`. The
+command itself is Python from the shipped project, so its two shims are written by
+`command` without waiting for either binary to be hashed or copied.
 
-That leaves a hole with real cases behind it: `evolve`'s launcher runs the
-distribution head, `dev.sh server` stages a server into `.dev/`, and a bare
-`cargo run -p gongga-server` starts one too. None of them is a window that spawned
-one, and a home first started that way had an empty `bin` -- an agent whose shell
-cannot reach the server it is running on.
+Startup uses that split deliberately. After the home lock is claimed it starts
+`install_pair` on a blocking task and prepares migration, the catalog and transcript
+repair. The task first asks the operating system whether source and installed name the same
+file. The normal warm path is a hard link, so file identity proves the bytes are shared
+and both FNV hashes are skipped. A different file still uses the same FNV identity as
+every other bundled install, hard-links when the filesystem permits it, and copies when
+it does not. The shims are written separately on the startup thread, and the install is
+joined before channel adoption or a resumed turn can resolve its relay. A clean warm
+start therefore does not put two full binary hashes in front of the listener.
 
-So the server installs the **pair**: itself, and the command from
-`GONGGA_CLI_BIN` / the sibling of its own executable / this home's `bin`.
+The pair is refreshed when it is not this build, not only created when missing. A
+handover replaces the server, and a `bin` still holding yesterday's relay hands the
+next channel a program from another build. A running copy cannot be replaced on
+Windows: that start keeps the old one, and the next one replaces it. Half a program
+is never visible: written beside, renamed in.
 
-The pair is refreshed when it is not this build, not only created when missing.
-A stale copy used to be "the CLI's job", and that reasoning had a hole of its own:
-a handover replaces the server, and a `bin` still holding yesterday's command
-hands the next shell a client for a build that is gone. The running server is the
-one program that knows which build it *is*, and its sibling in `payload/<stamp>/`
-is the command of that same build.
-
-"Same build" is length and modification time -- the two facts `cli::server`
-compares for the same pair -- and both survive because the install is a hard link.
-A program that is running now cannot be replaced: that start keeps the old one and
-the next one replaces it. Half a program is never visible: written beside, renamed
-in.
-
-Not finding one is a warning, not a refusal. Serving without a command still
+Not finding a source is a warning, not a refusal. Serving without a command still
 serves; a server that refused to start would turn a missing file into an outage.
-The warning names every place it looked, so the fix is in the message.
 
 A channel runs the installed copy, not the source. `relay_for_channel` answers this
-home's `bin`, which `ensure_pair` filled before any channel existed: a `cargo build`
-under a server that is still running replaces the sibling in the build tree, and holding
-the installed copy makes that rebuild unable to change what holds this server's channels.
-The pair is held to `relay::PROTOCOL` rather than to the commit, so a rebuild is not a
-reason to replace anything; a protocol bump is, and a copy the server could not install
-then -- a relay still holding a channel pins the file on Windows -- is asked for again by
-the first channel that meets it (`refresh_relay`) and reported with both numbers when
-that cannot land. An explicit `GONGGA_RELAY_BIN` still wins. See `server-channel.md`.
+home's `bin`, and `Channels` keeps the home until the first launch rather than
+resolving it during construction. That is what lets the pair install overlap the
+catalog without two writers racing for the relay's name. The path is resolved once,
+so a later rebuild cannot change the program that holds this server's channels. The
+pair is held to `relay::PROTOCOL` rather than to the commit, and an explicit
+`GONGGA_RELAY_BIN` still wins. See `server-channel.md`.
 
 ## GONGGA_CLI
 

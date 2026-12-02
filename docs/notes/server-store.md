@@ -70,7 +70,10 @@ the store's `PRAGMA user_version` changes. That open drops `context_no_update` b
 the historical repairs and recreates the triggers in the migration's final batch. A
 same-version open runs no migration and leaves the guards in place. Every start still
 answers open calls and settles drafts before serving; those rows are the incomplete
-transcript a killed harness left, not a schema migration.
+transcript a killed harness left, not a schema migration. The two passes ask first which
+sessions can change: drafts come from the draft table itself, and open calls come from
+the same newest-step rule as `open_calls`. A clean home therefore runs two indexed
+candidate queries instead of materializing every session and counting every transcript.
 
 The version gate is also what keeps `backfill_wire_items` from rereading intentional
 `NULL` content on every start. It read `content IS NULL` as "written before the split",
@@ -165,7 +168,9 @@ batch, the way the python migrators do for their own rewrites. A home already at
 store revision does not scan its transcript again.
 
 `open_calls` answers "what would a provider find unpaired" from the rows themselves, by
-`call_id`, because that is what a provider pairs on. Measured over this machine's
+`call_id`, because that is what a provider pairs on. `sessions_with_open_calls` applies
+that same newest-step test once for the whole home, so an old unmatched call outside the
+newest step cannot make every start visit every session. Measured over this machine's
 transcripts: of 2,870 calls, two had no following row at all -- both from a run killed
 inside a tool -- and **none** was followed by something other than its own output. That
 is what makes positional reordering unnecessary rather than merely dropped: a tool runs
@@ -178,7 +183,12 @@ home's Python migrator version. `Store::open` reads it before doing any schema w
 new or older store runs the schema batch and `migrate`, then records the current revision
 only after the pass succeeds. A killed process therefore retries the same idempotent
 pass; a same-revision open runs neither. A database from a newer revision is refused.
-Every future schema or historical row repair changes the revision.
+Every future schema or historical row repair changes the revision. Revision 2 adds
+`messages_by_latest_step`, a partial covering index on `(session_id, seq, turn, step)`
+for rows that stand in a step, plus `events_by_kind_id` and
+`events_by_session_kind_id` for monitor sweeps. They are built once on the version
+change; afterwards the startup open-call candidate query is a short indexed probe per
+session and the monitor reads only the event rows it can still owe.
 
 `CREATE TABLE IF NOT EXISTS` cannot add a column to a table that already exists,
 and a running harness must not lose its transcript just because the schema grew.
@@ -747,7 +757,10 @@ the drop would append the same lesson again on the next one.
 `seq`: one cursor has to mean one place in one stream, and the id is monotonic over the
 whole table while `seq` is only monotonic per session. A reader that keeps the last id
 it saw resumes exactly where it stopped, with no overlap and no gap. `kind` and
-`session` are filters on the way out, never on the way in.
+`session` are filters on the way out, never on the way in. The SQL names only the
+filters a caller stated: an optional `(? IS NULL OR column = ?)` would hide the
+column from SQLite's index planner and turn a monitor sweep into a scan of the
+log's tail.
 
 ## a tool call's start is in the payload, not in the item (2026-11-19)
 

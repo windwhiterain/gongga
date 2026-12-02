@@ -69,17 +69,27 @@ fn project(home: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// Puts this server and its command layer in this home's `bin`, and says where
-/// the command landed.
+/// Puts the command shims in this home's `bin`, and says where the command landed.
 ///
 /// # Invariant
 ///
-/// A shell this server starts must drive *this* server, and this home's `bin` is
-/// the only name it has: a launcher starts one with nothing beside it, so both
-/// programs come from named places, never from `PATH`. The pair is refreshed when
-/// it is not this build, or a handover leaves the next shell a client for a build
-/// that is gone. See `docs/notes/server-shell-command.md`.
-pub fn ensure_pair(home: &Path) -> Option<PathBuf> {
+/// Shell environments need this name before the server and relay finish installing,
+/// so the shims are prepared separately from the binary pair. Both writers use the
+/// same bytes and rename, so preparing them first cannot expose half a shim.
+pub fn command(home: &Path) -> Option<PathBuf> {
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).ok()?;
+    command_in(&bin)
+}
+
+/// Installs the server and relay without writing the command shims.
+///
+/// # Invariant
+///
+/// Startup writes the shims on its own thread while this runs, so the two paths
+/// never share a temporary shim name. The binaries are independent of the Python
+/// command and may be installed before the catalog exists.
+pub(crate) fn install_pair(home: &Path) -> Option<()> {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).ok()?;
     // The server first: a command refreshed without one beside it would be a command
@@ -89,11 +99,16 @@ pub fn ensure_pair(home: &Path) -> Option<PathBuf> {
     }
     // No relay in `bin` is no channel: a copy it could not replace is asked again.
     refresh_relay(home);
+    Some(())
+}
+
+/// The command shims under an existing `bin`.
+fn command_in(bin: &Path) -> Option<PathBuf> {
     // The command line is this home's Python: what a shell needs is a name for it.
-    let contract = contract(home);
-    let project = project(home);
-    let _ = write(&bin, CLI, &sh(&contract, &project));
-    let _ = write(&bin, "gongga-cli.cmd", &cmd(&contract, &project));
+    let contract = contract(bin.parent()?);
+    let project = project(bin.parent()?);
+    let _ = write(bin, CLI, &sh(&contract, &project));
+    let _ = write(bin, "gongga-cli.cmd", &cmd(&contract, &project));
     Some(bin.join(CLI))
 }
 

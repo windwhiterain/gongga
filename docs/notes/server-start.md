@@ -13,11 +13,17 @@ config        config.toml read; the roster file read. No script is joined here -
               unless the file cannot place the model, and then it is, on purpose:
               a home whose default model only a script names has no other answer.
 home lock     one server per home, before the db is opened.
+pair start    install the server/relay binaries while the remaining start work runs.
 migrate       the db is brought forward before anything opens it, using the content
               validation already made readable.
 prompts       templates from this config, over the pin.
 store         the db.
-...           shell command, scripts, tools, subscriptions, dispatch, repair, sweep.
+shell command command shims, written separately from the binary install.
+...           scripts, tools, subscriptions, dispatch, declared catalog.
+repair         only sessions with drafts or an open call in their newest step.
+...           prime, orphan-dream sweep.
+pair install  join the overlapped binary install before channel adoption or resume.
+...           resume, sweep.
 bind          the port answers. Everything above is what a client waits for.
 --- behind the port ---
 agents::start      the community clone's fetch + rebase, on its own thread.
@@ -26,6 +32,13 @@ ship::update       adopt/clone if needed, point origin, fetch, settle and tidy o
 (model scripts)    spawned by the roster read; their models merge in and bump a
                    generation, which is what republishes the roster.
 ```
+
+The home lock is claimed before the pair installer starts: validation and config are
+read-only, but installing binaries writes the home and must never race a live server.
+The server and relay install while migration, catalog construction and transcript
+repair run. The command shims are written separately because shell environments need
+their path, and a channel resolves the installed relay on first use. The install is
+joined before channel adoption or a resumed turn can need that relay.
 
 If `ship validate` fails, startup calls `ship::update` synchronously and validates again.
 That is the one wait a window can pay: a missing checkout, a checkout on the wrong
@@ -41,6 +54,20 @@ build that moved the content fetch behind the port:
 | process → `listening` | 10.3 s | 1.8 s |
 | content fetch finishes | in front of the port | +4.7 s, behind it |
 | community sync finishes | +3.1 s in front of the port | +4.3 s, behind it |
+
+## Measured after overlap and indexed repair
+
+On the 868 MB / 133k-message worktree-local snapshot, with the manifest cache warm:
+
+| start | process → listening | store | repair | pair install | sweep |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| revision-2 migration | 10,735.7 ms | 10,367 ms | 19 ms | 0 ms | 77 ms |
+| next warm start | 110.7 ms | 12 ms | 4 ms | 0 ms | 0 ms |
+
+The migration builds `messages_by_latest_step`, `events_by_kind_id` and
+`events_by_session_kind_id` once. The warm row is the steady-state cost; the first
+row is the one-time price of making it possible. Data:
+`.dev/verify/e725b885-dirty-startup-overlap.json`.
 
 ## The invariant
 

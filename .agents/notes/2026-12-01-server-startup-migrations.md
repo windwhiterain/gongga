@@ -36,13 +36,13 @@ They repair calls and drafts left by a killed harness and are not schema migrati
 
 ## Implementation
 
-- `STORE_SCHEMA_VERSION = 1` is stored in `PRAGMA user_version`.
+- `STORE_SCHEMA_VERSION = 2` is stored in `PRAGMA user_version`.
 - `Store::open` runs the schema batch and `store::migrate` only when that revision is
   behind, and records it only after success. A newer database is refused.
 - The migration open drops `context_no_update` before historical row repairs; the
   migration's final batch recreates the triggers, so an interrupted migration retries.
-- `commands::answer_open_calls` and `commands::settle_drafts` are unchanged and still run
-  before every serve.
+- `commands::answer_open_calls` and `commands::settle_drafts` still run before every
+  serve, but ask candidate-only store queries first.
 
 ## Verification
 
@@ -169,22 +169,61 @@ a failing `git` first on `PATH`:
 - `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
   in agreement and published, exit 0.
 
+## Final overlap, candidate repair and indexes
+
+The remaining synchronous binary install is split from command-shim preparation. After
+the home lock, `install_pair` runs on a blocking task while migration, catalog and
+transcript repair proceed. `Channels` keeps the home and resolves its relay on first
+use, so construction cannot race the installer. The task is joined before channel
+adoption or a resumed turn.
+
+`bindir` first asks the operating system whether source and installed are one file. The
+normal warm install is a hard link, so file identity skips both FNV hashes; different
+files keep the original byte-hash path. Windows uses `GetFileInformationByHandle`;
+Unix uses `dev`/`ino`.
+
+Startup repair asks candidate-only queries. Drafts come from the draft table; open
+calls use the same newest-step rule as `open_calls`. Store revision 2 adds three
+indexes: `messages_by_latest_step`, `events_by_kind_id`, and
+`events_by_session_kind_id`. `events_after` now names only the filters a caller stated,
+because `(? IS NULL OR column = ?)` prevents SQLite from using those indexes.
+
+Real-process verification on the 868 MB / 133k-message snapshot:
+
+| start | listening | store | repair | pair install | sweep |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| revision-2 migration | 10,735.7 ms | 10,367 ms | 19 ms | 0 ms | 77 ms |
+| next warm start | 110.7 ms | 12 ms | 4 ms | 0 ms | 0 ms |
+
+The first row is the one-time index-build cost. The warm row is the steady-state
+result, and the same run started and deleted a real channel successfully. Verdict:
+PASS. Data: `.dev/verify/e725b885-dirty-startup-overlap.json`.
+
 ## Current repository state
 
-- Feature worktree: `.worktrees/server-startup-migrations`, clean at `2455f6cd`.
-- Main has moved on to `ea7289ce` and is 13 commits ahead / 7 behind this feature;
-  it also has untracked `scripts/monitor_drive.py` from another session.
-- Content checkout is clean at `45214c2` on protocol 19.
-- The feature is not merged. Do not force it into the shared main without checking
-  the other session's work.
+- Feature worktree: `.worktrees/server-startup-migrations`; this commit records the final
+  state on top of `e725b885`.
+- Main is 21 commits ahead / 8 behind this feature. The feature is not merged; do not
+  force it into shared main without coordinating with the other session.
+- Content checkout is clean on `main`, matching `origin/main`, protocol 19.
 
-## Remaining acceleration
+## Final verification
 
-The latest no-`.git` warm start is 421.7 ms. The largest remaining synchronous phase
-is `shell command` at roughly 217–240 ms, which hashes and installs the server/relay
-pair. The next safe step is to run `ensure_pair` after validation in parallel with
-config/store/catalog work and join it before serving. After that, profile the real
-830 MB database again: `answer_open_calls` and `settle_drafts` previously cost about
-335 ms there and can use existence fast paths instead of visiting every session.
+- `mbx build`: pass; the existing 31 server dead-code warnings remain.
+- `mbx fmt --check`: pass. `git diff --check`: pass.
+- `mbx test -p gongga-bindir`: pass, no tests in the crate.
+- `mbx test -p gongga-server commands::tests::`: 1 passed.
+- Real process: PASS; revision-2 migration 10,735.7 ms, next warm start 110.7 ms,
+  real channel start/delete succeeded. Data:
+  `.dev/verify/e725b885-dirty-startup-overlap.json`.
+- `comments-check`: every changed Rust file reports zero violations. The full-tree
+  gate still reports baseline violations only in unchanged files.
+- `test-layout-check`: 0 violations. `skill_contract.sh`: PASS.
+- `ship.sh --check --local`: in agreement, exit 0. `ship.sh --check`: remote did not
+  answer, exit 3; protocol is 19 on both sides.
+
+## Remaining work
+
+Rebase or merge only after coordinating with the other session.
 
 No new test was written.

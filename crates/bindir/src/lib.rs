@@ -65,6 +65,13 @@ impl Outcome {
 pub fn install(dir: &Path, name: &str, source: Source<'_>) -> std::io::Result<Outcome> {
     std::fs::create_dir_all(dir)?;
     let installed = dir.join(file_name(name));
+    // A warm install is a hard link. File identity proves shared bytes,
+    // so skip both 30 MB hashes.
+    if let Source::File(from) = source {
+        if same_file(from, &installed) {
+            return Ok(Outcome::Already(installed));
+        }
+    }
     let want = identity(source).ok();
     if want.is_some() && identify(&installed) == want {
         return Ok(Outcome::Already(installed));
@@ -135,7 +142,13 @@ pub fn install_aside(dir: &Path, name: &str, source: Source<'_>) -> std::io::Res
 
 /// Whether `dir` already holds exactly these bytes under `name`.
 pub fn holds(dir: &Path, name: &str, source: Source<'_>) -> bool {
-    match (identity(source).ok(), identify(&dir.join(file_name(name)))) {
+    let installed = dir.join(file_name(name));
+    if let Source::File(from) = source {
+        if same_file(from, &installed) {
+            return true;
+        }
+    }
+    match (identity(source).ok(), identify(&installed)) {
         (Some(want), Some(there)) => want == there,
         _ => false,
     }
@@ -209,6 +222,56 @@ fn executable(path: &Path) -> std::io::Result<()> {
         let _ = path;
         Ok(())
     }
+}
+
+/// Whether two paths name one file, without reading its bytes.
+///
+/// # Invariant
+///
+/// A nonzero file identity is operating-system proof that two names share one
+/// file. Zero means the filesystem cannot answer, so the caller falls back to the
+/// byte hash rather than treating two unknown files as equal.
+#[cfg(windows)]
+fn same_file(left: &Path, right: &Path) -> bool {
+    use std::fs::File;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let identity = |file: &File| {
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) };
+        if ok == 0 {
+            return None;
+        }
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        Some((info.dwVolumeSerialNumber, index))
+    };
+    let (Ok(left), Ok(right)) = (File::open(left), File::open(right)) else {
+        return false;
+    };
+    match (identity(&left), identity(&right)) {
+        (Some((left_volume, left_index)), Some((right_volume, right_index))) => {
+            left_index != 0 && left_volume == right_volume && left_index == right_index
+        }
+        _ => false,
+    }
+}
+
+#[cfg(unix)]
+fn same_file(left: &Path, right: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(left), Ok(right)) = (std::fs::metadata(left), std::fs::metadata(right)) else {
+        return false;
+    };
+    left.ino() != 0 && left.dev() == right.dev() && left.ino() == right.ino()
+}
+
+#[cfg(not(any(windows, unix)))]
+fn same_file(_left: &Path, _right: &Path) -> bool {
+    false
 }
 
 /// The bytes a source names, hashed.

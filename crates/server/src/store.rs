@@ -306,6 +306,10 @@ CREATE TABLE IF NOT EXISTS events (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_by_session ON events(session_id, seq);
+-- Monitor sweeps ask either for one kind after a cursor or for one session's latest
+-- event of a kind. Both answers are index seeks, not scans of the event log.
+CREATE INDEX IF NOT EXISTS events_by_kind_id ON events(kind, id);
+CREATE INDEX IF NOT EXISTS events_by_session_kind_id ON events(session_id, kind, id);
 
 -- What a kind of monitor has already been handed. A table of its own because the
 -- two kinds count different things -- a transcript's row for one, the event log's
@@ -505,7 +509,7 @@ CREATE INDEX IF NOT EXISTS uploads_by_id ON uploads(file_id);
 /// A change to the schema or to a historical row repair bumps this number. An open at
 /// the same revision runs neither the schema batch nor the migration pass; the repair
 /// of calls and drafts left by a killed harness runs separately before every serve.
-const STORE_SCHEMA_VERSION: u32 = 1;
+const STORE_SCHEMA_VERSION: u32 = 2;
 
 /// The whole schema, with `channels` between the tables it has always stood between.
 fn schema() -> &'static str {
@@ -934,6 +938,11 @@ fn migrate(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS messages_by_step ON messages(session_id, turn, step)",
     )?;
+    // Repair probes each session's newest step by seq. This partial
+    // covering index keeps that probe off message payloads.
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS messages_by_latest_step\n           ON messages(session_id, seq, turn, step)\n          WHERE turn IS NOT NULL AND step IS NOT NULL",
+    )?;
     add_column_if_missing(
         conn,
         "channels",
@@ -1212,9 +1221,8 @@ fn repair_reasoning_items(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    // The append-only guard refuses every UPDATE of a row, which is what this is. Dropped
-    // for the rewrite and put back by the batch at the end of this same open, the way the
-    // python migrators do for their own rewrites.
+    // The append-only guard refuses this UPDATE. Drop it for the rewrite;
+    // the final batch restores it.
     conn.execute_batch("DROP TRIGGER IF EXISTS context_no_update")?;
     for (id, content) in rows {
         let Ok(mut item) = serde_json::from_str::<serde_json::Value>(&content) else {
@@ -2738,6 +2746,65 @@ impl Store {
         )?)
     }
 
+    /// The sessions a startup draft repair can change.
+    ///
+    /// # Invariant
+    ///
+    /// Asked from the draft table itself, not from a list of every session: a clean
+    /// home has no drafts, so startup does not materialize session rows or count their
+    /// transcripts just to discover that there is nothing to settle.
+    pub fn sessions_with_drafts(&self) -> anyhow::Result<Vec<(i64, String)>> {
+        self.session_names(
+            "SELECT DISTINCT s.id, s.name
+               FROM drafts d JOIN sessions s ON s.id = d.session_id
+              ORDER BY s.name",
+        )
+    }
+
+    /// The sessions whose newest step a startup call repair can change.
+    ///
+    /// # Invariant
+    ///
+    /// The candidate query is the same latest-step rule as `open_calls`, expressed
+    /// once for the whole home. Historical unmatched calls outside that step do not
+    /// make every start visit every session, and a clean transcript is one indexed
+    /// query rather than one query per session.
+    pub fn sessions_with_open_calls(&self) -> anyhow::Result<Vec<(i64, String)>> {
+        self.session_names(
+            "SELECT s.id, s.name
+               FROM sessions s
+              WHERE EXISTS (
+                    SELECT 1
+                      FROM messages c
+                     WHERE c.session_id = s.id
+                       AND c.kind = 'tool_call'
+                       AND c.call_id IS NOT NULL
+                       AND c.turn = (
+                           SELECT turn FROM messages
+                            WHERE session_id = s.id AND turn IS NOT NULL AND step IS NOT NULL
+                            ORDER BY seq DESC LIMIT 1)
+                       AND c.step = (
+                           SELECT step FROM messages
+                            WHERE session_id = s.id AND turn IS NOT NULL AND step IS NOT NULL
+                            ORDER BY seq DESC LIMIT 1)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM messages r
+                            WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
+                              AND r.call_id = c.call_id))
+              ORDER BY s.name",
+        )
+    }
+
+    /// Session ids and names a candidate query returned.
+    fn session_names(&self, query: &str) -> anyhow::Result<Vec<(i64, String)>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(query)?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Appends a row for every draft a stopped process left behind, and clears them.
     ///
     /// # Invariant
@@ -3536,16 +3603,25 @@ impl Store {
         limit: u32,
     ) -> anyhow::Result<Vec<EventRow>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare(
-            "SELECT id, seq, session_id, kind, payload, created_at FROM events
-             WHERE id > ?1
-               AND (?2 IS NULL OR kind = ?2)
-               AND (?3 IS NULL OR session_id = ?3)
-             ORDER BY id ASC
-             LIMIT ?4",
-        )?;
+        // Optional OR filters hide columns from SQLite's planner. Name only
+        // stated filters so monitor sweeps seek their kind.
+        let mut sql = String::from(
+            "SELECT id, seq, session_id, kind, payload, created_at FROM events WHERE id > ?",
+        );
+        let mut values = vec![rusqlite::types::Value::Integer(after)];
+        if let Some(kind) = kind {
+            sql.push_str(" AND kind = ?");
+            values.push(rusqlite::types::Value::Text(kind.to_string()));
+        }
+        if let Some(session) = session {
+            sql.push_str(" AND session_id = ?");
+            values.push(rusqlite::types::Value::Integer(session));
+        }
+        sql.push_str(" ORDER BY id ASC LIMIT ?");
+        values.push(rusqlite::types::Value::Integer(i64::from(limit)));
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(params![after, kind, session, limit], |r| {
+            .query_map(rusqlite::params_from_iter(values.iter()), |r| {
                 Ok(EventRow {
                     id: r.get(0)?,
                     seq: r.get(1)?,

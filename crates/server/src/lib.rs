@@ -274,6 +274,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let _instance = home_lock::HomeLock::acquire(&cfg.home, "server.lock", "gongga server")?;
     instance::record_dir(&cfg.home);
     clock.step("home lock");
+    // The lock makes the home ours; install the pair while the store,
+    // catalog and transcript repair are prepared.
+    let pair = {
+        let home = cfg.home.clone();
+        tokio::task::spawn_blocking(move || shell_command::install_pair(&home))
+    };
     let migrated = migrate::bring_forward(&cfg.home, &cfg.db_path)?;
     if !migrated.steps.is_empty() {
         tracing::info!(
@@ -323,9 +329,9 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     // A home with no usable model refuses here, not on a first turn; sessions
     // build their own client.
     drop(LlmClient::new(&cfg.model)?);
-    // A script drives this server by the name a shell types: `gongga`. The
-    // command has to be there before any shell exists.
-    let command = shell_command::ensure_pair(&cfg.home);
+    // Shells need shims before they start. The pair is already installing;
+    // channels resolve their relay on first use.
+    let command = shell_command::command(&cfg.home);
     clock.step("shell command");
     if command.is_none() {
         tracing::warn!(home = %cfg.home.display(), "no bin/ in this home: a shell cannot find gongga-cli");
@@ -533,6 +539,16 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let swept = commands::sweep_orphan_dreams(&dispatch).await;
     if swept > 0 {
         tracing::info!(swept, "orphan dreams discarded before serving");
+    }
+    clock.step("orphan dreams");
+    // Join the overlapped install before channel adoption or a resumed
+    // turn can resolve its relay.
+    let installed = pair
+        .await
+        .map_err(|error| anyhow::anyhow!("installing the server/relay pair failed: {error}"))?;
+    clock.step("pair install");
+    if installed.is_none() {
+        tracing::warn!(home = %cfg.home.display(), "the server/relay pair could not be installed in this home");
     }
     // SPEC: this start adopts the channels the last one kept; a remote adoption asks a
     // peer over ssh.

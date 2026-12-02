@@ -148,6 +148,9 @@ pub struct Channels {
     root: PathBuf,
     /// The program a relay is started as: this server, in another mode.
     server: PathBuf,
+    /// Home whose relay is resolved on first use. When set, it wins over
+    /// the constructor's placeholder `server`.
+    relay_home: Option<PathBuf>,
     /// What `[channel.<name>]` says each known name is.
     grammar: HashMap<String, spec::ChannelSpec>,
     /// Where a finished channel is announced.
@@ -192,19 +195,23 @@ pub struct Channels {
     attached: std::sync::Mutex<HashSet<i64>>,
 }
 
-/// The program a channel's relay is started as.
-///
-/// # Invariant
-///
-/// One resolver, not three. `shell_command` names both the source `ensure_pair`
-/// installs from and the installed copy a channel runs, so the two cannot be two
-/// opinions. A build tree is rebuilt under a running server: the channel holds the
-/// copy, not the source a later build is free to replace.
-fn relay_program(home: &Path) -> PathBuf {
-    crate::shell_command::relay_for_channel(home)
-}
-
 impl Channels {
+    /// The program a channel's relay is started as.
+    ///
+    /// # Invariant
+    ///
+    /// One resolver, not three. `shell_command` names the source
+    /// `install_pair` uses and the installed copy a channel runs, so they
+    /// cannot disagree. A channel holds the installed copy, not a source a
+    /// later build may replace. A home resolves on first use so startup can
+    /// install the pair while the catalog is built.
+    fn relay_program(&self) -> PathBuf {
+        match &self.relay_home {
+            Some(home) => crate::shell_command::relay_for_channel(home),
+            None => self.server.clone(),
+        }
+    }
+
     pub fn new(
         store: Store,
         root: PathBuf,
@@ -214,10 +221,34 @@ impl Channels {
         remotes: Arc<crate::remotes::Catalog>,
         stop_timeout: std::time::Duration,
     ) -> Self {
+        Self::with_relay(
+            store,
+            root,
+            server,
+            None,
+            grammar,
+            notify,
+            remotes,
+            stop_timeout,
+        )
+    }
+
+    /// The same constructor with a home whose relay is resolved on first use.
+    fn with_relay(
+        store: Store,
+        root: PathBuf,
+        server: PathBuf,
+        relay_home: Option<PathBuf>,
+        grammar: HashMap<String, spec::ChannelSpec>,
+        notify: Notifier,
+        remotes: Arc<crate::remotes::Catalog>,
+        stop_timeout: std::time::Duration,
+    ) -> Self {
         Self {
             store,
             root,
             server,
+            relay_home,
             grammar,
             notify,
             remotes,
@@ -237,11 +268,11 @@ impl Channels {
     /// The one way a `Channels` is built, so every process that may speak to a
     /// channel agrees on where they live and which names it knows.
     pub fn for_home(cfg: &crate::config::Config, store: Store, notify: Notifier) -> Self {
-        let server = relay_program(&cfg.home);
-        Self::new(
+        Self::with_relay(
             store,
             cfg.home.join("channels"),
-            server,
+            cfg.home.join("bin"),
+            Some(cfg.home.clone()),
             cfg.tools.channels.clone().into_iter().collect(),
             notify,
             crate::remotes::Catalog::load(cfg.endpoint.answer_timeout),
@@ -532,7 +563,10 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
     ) -> Result<(u32, RelayId), String> {
-        match self.launch_relay(&self.server, place, log, words).await {
+        match self
+            .launch_relay(&self.relay_program(), place, log, words)
+            .await
+        {
             Ok(pid) => Ok(pid),
             // A pair that cannot work is the one thing an install answers; anything else
             // is already the answer.

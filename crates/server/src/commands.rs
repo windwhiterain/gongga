@@ -5106,22 +5106,22 @@ pub fn nudge_inboxes(d: &Dispatch) -> usize {
 /// message rather than nothing at all. Run before anything serves, because the
 /// next request is built from these rows. See `docs/notes/server-store.md`.
 pub fn settle_drafts(d: &Dispatch) -> usize {
-    let Ok(sessions) = d.store.list_sessions() else {
+    let Ok(sessions) = d.store.sessions_with_drafts() else {
         return 0;
     };
     let mut settled = 0;
-    for row in sessions {
-        match d.store.settle_drafts(row.id) {
+    for (id, name) in sessions {
+        match d.store.settle_drafts(id) {
             Ok(0) => {}
             Ok(count) => {
                 tracing::info!(
-                    session = %row.name, count,
+                    session = %name, count,
                     "kept what a stream had said when the last run stopped"
                 );
                 settled += count;
             }
             Err(e) => tracing::warn!(
-                session = %row.name, error = %e,
+                session = %name, error = %e,
                 "could not keep the half-answers the last run left behind"
             ),
         }
@@ -5138,22 +5138,22 @@ pub fn settle_drafts(d: &Dispatch) -> usize {
 /// answer is appended, not invented while writing the body, so it is the same
 /// answer for every later request. See `docs/notes/server-store.md`.
 pub fn answer_open_calls(d: &Dispatch) -> usize {
-    let Ok(sessions) = d.store.list_sessions() else {
+    let Ok(sessions) = d.store.sessions_with_open_calls() else {
         return 0;
     };
     let mut answered = 0;
-    for row in sessions {
-        match d.store.answer_open_calls(row.id) {
+    for (id, name) in sessions {
+        match d.store.answer_open_calls(id) {
             Ok(0) => {}
             Ok(count) => {
                 tracing::info!(
-                    session = %row.name, count,
+                    session = %name, count,
                     "answered calls a run that died inside a tool left open"
                 );
                 answered += count;
             }
             Err(e) => tracing::warn!(
-                session = %row.name, error = %e,
+                session = %name, error = %e,
                 "could not answer the calls a dead run left open"
             ),
         }
