@@ -22,13 +22,18 @@ and an IDE stdio proxy use the same daemon and language server process.
 
 ## Current branch and publication state
 
-- Main head: `eb4a3477`.
-- `feature/lsp-daemon`: `eb4a3477`, clean.
+- Main and `feature/lsp-daemon`: `52c97bae`, clean.
+- The recorded harness run used build `8c1ee981`; current HEAD adds the provider price
+  commit `b7c6b7f7` and this note, so the final build still needs its gates.
 - `ship/main`: held at `d24d8ee` to prevent partial publication.
 - LSP wrapper content remains on `feature/lsp-daemon` at `f99a93a`.
 - Live home is protocol 19 and has no `lsp` skill; the user's restart did not install it.
-- Community package is uncommitted because the public pre-commit hook is blocked by
-  missing `scripts/check_prices.py` and 27 public roster price errors.
+- Community package is uncommitted. Its worktree is based on `origin/main`
+  `04d6edf`, which lacks `scripts/check_prices.py`; the shared hook therefore cannot
+  run there. The existing community `local` main `c416eee` has the checker and its
+  roster passes all 81 servings, while the feature roster fails 27 of 65. Publication
+  is waiting for the superior's choice between rebasing onto local main, porting the
+  price fixes, or holding.
 
 ## Harness integration test status
 
