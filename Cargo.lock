@@ -841,6 +841,7 @@ dependencies = [
 name = "gongga-client"
 version = "0.2.0"
 dependencies = [
+ "anstyle-parse",
  "anyhow",
  "base64 0.23.1",
  "clap",

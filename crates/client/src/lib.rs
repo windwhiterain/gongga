@@ -15,6 +15,7 @@ pub mod notice;
 pub mod render_wire;
 pub mod runtime;
 pub mod server;
+pub mod terminal_text;
 pub mod window_cache;
 pub mod window_command;
 pub mod window_index;

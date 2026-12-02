@@ -31,6 +31,8 @@ shell-words = "1"
 # A document is wrapped here, at the width the drawing states: its rows are what a
 # front-end draws, so the same answer wraps the same way in every one of them.
 unicode-width = "0.2"
+# Transcript text is data, never terminal control sequences.
+anstyle-parse = "1"
 jsonc-parser = "0.34"
 # The toast's script travels as `-EncodedCommand` wants it: UTF-16LE, base64.
 base64 = "0.23"

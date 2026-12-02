@@ -11,6 +11,7 @@ use gongga_client::render_wire::{
     CursorMessage, PastRow, RenderMessage, UiIntent, WireSink, decode_intent, encode_frame,
 };
 use gongga_client::runtime::{self, Frontend, FrontendEvent, Server};
+use gongga_client::terminal_text::{TerminalText, terminal_text};
 use gongga_client::window_journal::WindowJournal;
 use gongga_client::window_refill::WindowFacts;
 use gongga_client::window_roster::Roster;
@@ -76,6 +77,8 @@ struct PipeFrontend {
     /// Every answer on screen, by window and key: rows need the whole text, so it
     /// lives here, not in a replaceable front-end.
     answers: HashMap<String, HashMap<String, Answer>>,
+    /// One parser per streaming body: an escape may cross any number of deltas.
+    streams: HashMap<String, HashMap<String, TerminalText>>,
     /// The columns each window's body is fitted to, as the pane last said.
     widths: HashMap<String, usize>,
 }
@@ -111,6 +114,7 @@ impl PipeFrontend {
             layout: None,
             status: None,
             answers: HashMap::new(),
+            streams: HashMap::new(),
             widths: HashMap::new(),
         }
     }
@@ -168,6 +172,11 @@ impl PipeFrontend {
         let width = self.widths.get(window).copied().unwrap_or(DEFAULT_COLUMNS);
         rows.iter()
             .map(|row| match row {
+                PastRow::Line { seq, kind, text } => PastRow::Line {
+                    seq: *seq,
+                    kind: *kind,
+                    text: terminal_text(text),
+                },
                 PastRow::Block {
                     seq,
                     from,
@@ -175,30 +184,49 @@ impl PipeFrontend {
                     kind,
                     tag,
                     text,
-                    ..
-                } if *kind == LineKind::Assistant => {
-                    self.answers.entry(window.to_string()).or_default().insert(
-                        key.clone(),
-                        Answer {
-                            kind: *kind,
-                            tag: tag.clone(),
-                            text: text.clone(),
-                            done: true,
-                        },
-                    );
+                    rows: past_rows,
+                } => {
+                    let tag = terminal_text(tag);
+                    let text = terminal_text(text);
+                    if *kind == LineKind::Assistant {
+                        self.answers.entry(window.to_string()).or_default().insert(
+                            key.clone(),
+                            Answer {
+                                kind: *kind,
+                                tag: tag.clone(),
+                                text: text.clone(),
+                                done: true,
+                            },
+                        );
+                    }
                     PastRow::Block {
                         seq: *seq,
                         from: *from,
                         key: key.clone(),
                         kind: *kind,
-                        tag: tag.clone(),
-                        text: text.clone(),
-                        rows: gongga_client::document::rows(text, width),
+                        tag,
+                        rows: if *kind == LineKind::Assistant {
+                            gongga_client::document::rows(&text, width)
+                        } else {
+                            past_rows.to_vec()
+                        },
+                        text,
                     }
                 }
-                other => other.clone(),
             })
             .collect()
+    }
+
+    fn plain_stream(&mut self, window: &str, key: &str, text: &str, done: bool) -> String {
+        let streams = self.streams.entry(window.to_string()).or_default();
+        let plain = streams.entry(key.to_string()).or_default().push(text);
+        if done {
+            streams.remove(key);
+            if streams.is_empty() {
+                self.streams.remove(window);
+            }
+        }
+        plain
     }
 
     fn drop_answer(&mut self, window: &str, key: &str) {
@@ -209,6 +237,7 @@ impl PipeFrontend {
 
     fn drop_window(&mut self, window: &str) {
         self.answers.remove(window);
+        self.streams.remove(window);
     }
 
     /// The columns a pane can draw: a width that changed re-states every body in it.
@@ -478,6 +507,7 @@ impl Drop for PipeSink<'_> {
 
 impl Sink for PipeSink<'_> {
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
+        let text = terminal_text(text);
         // The client owns a line it printed itself: a command echo has no transcript
         // seq, so only its journal can restore it when the window opens again.
         if matches!(
@@ -488,9 +518,9 @@ impl Sink for PipeSink<'_> {
                 | LineKind::System
                 | LineKind::Error
         ) {
-            self.front.journal.cache().line(window, kind, text);
+            self.front.journal.cache().line(window, kind, &text);
         }
-        self.wire.line(window, kind, text);
+        self.wire.line(window, kind, &text);
     }
     fn stream(
         &mut self,
@@ -501,25 +531,36 @@ impl Sink for PipeSink<'_> {
         text: &str,
         done: bool,
     ) {
-        self.wire.stream(window, key, kind, prefix, text, done);
+        let text = self.front.plain_stream(window, key, text, done);
+        let prefix = terminal_text(prefix);
+        self.wire.stream(window, key, kind, &prefix, &text, done);
         // The same words twice: text drawn before, rows drawn now, queued after the
         // stream so a `Clear` still comes first.
-        if let Some(message) = self.front.answer(window, key, kind, prefix, text, done) {
+        if let Some(message) = self.front.answer(window, key, kind, &prefix, &text, done) {
             self.wire.push(message);
         }
     }
     fn status(&mut self, text: &str) {
-        self.wire.status(text);
+        let text = terminal_text(text);
+        self.wire.status(&text);
     }
     fn note(&mut self, kind: LineKind, text: &str) {
-        self.wire.note(kind, text);
+        let text = terminal_text(text);
+        self.wire.note(kind, &text);
     }
     fn layout(&mut self, layout: &Layout) {
         self.wire.layout(layout);
     }
     fn rewrite(&mut self, window: &str, key: &str, text: &str) {
-        self.wire.rewrite(window, key, text);
-        if let Some(message) = self.front.rewritten(window, key, text) {
+        let text = terminal_text(text);
+        if let Some(streams) = self.front.streams.get_mut(window) {
+            streams.remove(key);
+            if streams.is_empty() {
+                self.front.streams.remove(window);
+            }
+        }
+        self.wire.rewrite(window, key, &text);
+        if let Some(message) = self.front.rewritten(window, key, &text) {
             self.wire.push(message);
         }
     }
@@ -531,10 +572,19 @@ impl Sink for PipeSink<'_> {
         streamed: bool,
         started_at: i64,
     ) {
-        self.wire.tool_call(window, key, head, streamed, started_at);
+        let mut head = head.clone();
+        head.name = terminal_text(&head.name);
+        head.description = terminal_text(&head.description);
+        for field in &mut head.fields {
+            field.label = terminal_text(&field.label);
+            field.value = terminal_text(&field.value);
+        }
+        self.wire
+            .tool_call(window, key, &head, streamed, started_at);
     }
     fn relabel(&mut self, window: &str, key: &str, tag: &str, kind: LineKind) {
-        self.wire.relabel(window, key, tag, kind);
+        let tag = terminal_text(tag);
+        self.wire.relabel(window, key, &tag, kind);
     }
     fn forget(&mut self, window: &str) {
         self.wire.forget(window);

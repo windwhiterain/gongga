@@ -59,6 +59,15 @@ the pipe exists. See `client-window-journal.md`.
 - **`serde_json` escapes newlines inside strings**, so a `Submit` holding whole
   paragraphs and a `Note` echoing it back are each exactly one frame.
 
+## Terminal text is data
+
+`PipeSink` strips terminal control sequences before text reaches a renderer.
+Ratatui drops an ESC grapheme but would draw the rest of a raw ANSI sequence as
+literal cells, so an external copy carried fragments such as `[31m`. The stripper
+keeps printable text, newlines and tabs, and one parser lives for each streaming
+block because an escape may cross any number of deltas. Historical pages and tool
+heads take the same boundary; literal bracket text without an ESC is unchanged.
+
 ## What is still owed (the skeleton's edges)
 
 | gap | today | where it goes |
