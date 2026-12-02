@@ -555,9 +555,10 @@ as the script it is.
 ## Log::fold — an item is read from its beginning
 
 `Entry::inner` is the box's *first visible row*, counted from the block's own
-beginning, so the state an item opens in is the state that needs no writing: `0`. An
-item is read from its first row, a second press reads it from there again, and a block
-that comes back from the journal expanded reads the same way without a rule about it.
+beginning. Ordinary history opens at `0`. An active streaming block uses
+`usize::MAX` to mean follow-newest: every append clamps that sentinel to the new
+last visible row. A wheel press replaces it with the concrete row the operator
+chose, so later appends keep that reading position instead of pulling it away.
 
 It used to be rows scrolled *up* from the bottom, with the open state at the end of
 the travel, `rows - min(rows, cap)`. Two things followed from that and both were
@@ -640,22 +641,24 @@ properly (see `docs/notes/tui-panes.md`).
 
 ## Log::split — active streams are not history
 
-`Ledger.streaming` holds active block identities outside the sealed `blocks`
-vector and its row index. A block moves into history only when it seals; a finished
-line or page is history from the moment it is inserted. This keeps a late Newer
-page from landing behind a live block and keeps streaming growth out of the
-history's scroll arithmetic.
+`Ledger.streaming` holds the one active block identity outside the sealed
+`blocks` vector and its row index. Starting a new stream seals the previous block
+and closes its stream key. A finished line or page is history from the moment it
+is inserted. This keeps a late Newer page from landing behind the live block and
+keeps streaming growth out of history's scroll arithmetic.
 
-`Log::split` measures the active tail first and gives it the bottom rows of the
-pane. `history_height` is the remainder, and only that height is used for the
-history viewport, its scroll bound, trimming and anchoring. The tail always draws
-its newest rows, independently of the history offset. If active rows fill the
-pane, history has no rows until the tail shrinks.
+The active block uses a fixed fold shape: collapsed it occupies one summary row;
+expanded it occupies the whole pane. Content growth never changes that height.
+When history remains below it, a separator row is reserved between the two.
+`history_height` is the remainder, and only that height is used for the history
+viewport, its scroll bound, trimming and anchoring. An expanded stream therefore
+leaves history no rows until it is collapsed.
 
 A frame, copy and pointer hit all read the same split. A cell below
-`history_height` addresses the tail; a cell above it addresses history. The
+`history_height` addresses the tail, except the separator's first row. The
 back-to-bottom hint is likewise confined to history, so it cannot paint over an
-active answer. Opened boxes in either half keep their own wheel region.
+active answer. The active block can be folded and scrolled like an opened box even
+when its kind is an ordinary assistant answer.
 
 ## Log::window
 

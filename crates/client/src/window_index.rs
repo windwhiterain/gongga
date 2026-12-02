@@ -85,8 +85,8 @@ impl RowIndex {
 pub struct Ledger {
     /// Stable identities of this window's sealed blocks, in render order.
     pub blocks: Vec<u64>,
-    /// Active streaming blocks, rendered after the sealed history.
-    pub streaming: Vec<u64>,
+    /// The one active streaming block, rendered after the sealed history.
+    pub streaming: Option<u64>,
     pub index: RowIndex,
     /// Rows one block may fill in this window; 0 defers to the log's `block_size`.
     pub cap: usize,

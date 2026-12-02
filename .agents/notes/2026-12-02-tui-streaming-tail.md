@@ -38,3 +38,30 @@ separately, and remain visible at the newest position while history scrolls.
 The live harness's generated fake roster needed explicit zero pricing for this
 build. That temporary harness edit was reverted; no test or harness workaround is
 part of the change.
+
+## Follow-up: one fixed-fold streaming block
+
+The operator corrected the first shape: a window may have only one streaming
+block, and its height must not grow with content. `Ledger.streaming` is now an
+`Option<BlockId>`; starting a new stream seals the previous one. The active block
+is collapsed to one summary row or expanded to the whole pane, with a separator
+above it when history remains.
+
+The operator also exposed a blank collapsed summary for client-rendered markdown:
+the summary now reads the first styled document row rather than empty `text`.
+
+The expanded active block now uses `inner = usize::MAX` as follow-newest state.
+Appends clamp it to the new newest row; a wheel press stores the concrete row the
+operator chose and later appends preserve that position. Switching sticky sessions
+also pins the target to its newest rows.
+
+The toolchain was restored. `mbx fmt`, `mbx build`, 7 client tests and 10 TUI
+tests pass. A full-pane stream no longer trims or scrolls invisible history:
+history is pinned while its height is zero, so collapsing the stream returns to
+the newest rows instead of an old offset.
+
+Real-process verification `.dev/verify/streaming-scroll.script` passed: the
+expanded box scrolled its answer tail away and back (sentence occurrence count
+2 -> 1 -> 2), collapsing it did not poison history scrolling, clicking the
+session restored the newest marker, and the command row remained visible. See
+`.dev/verify/streaming-scroll-frames.txt`.
