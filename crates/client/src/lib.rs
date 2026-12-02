@@ -327,9 +327,12 @@ impl LineKind {
     /// *is*, and this crate says what that looks like.
     pub fn symbol(self) -> &'static str {
         match self {
-            // SPEC names no item for these: the harness's remarks, the prose the
-            // operator typed, and the answer carry no mark.
-            LineKind::System | LineKind::Assistant => "",
+            // SPEC names no item for these: the harness's remarks and the prose the
+            // operator typed carry no mark. The answer does: the streaming region is
+            // the only place a block is drawn without a box, so its first row is the
+            // only thing that says what is being written.
+            LineKind::System | LineKind::User => "",
+            LineKind::Assistant => "\u{25c6}",
             // SPEC: a user message carries a symbol too, and it is the pink.
             LineKind::User => "\u{276f}",
             LineKind::Inject => "\u{21b3}",
@@ -585,6 +588,9 @@ pub trait Sink {
     /// Only the tail. Everything up to the window's stamp was drawn from rows that
     /// still exist; keeping the half-written block would show it twice.
     fn rewind(&mut self, _window: &str) {}
+
+    /// The rows a window holds, as the copy decided them: `first..=last`.
+    fn trim(&mut self, _window: &str, _first: i64, _last: i64) {}
     /// The rows handed over from here on are older than the ones `window` holds.
     ///
     /// # Invariant
@@ -778,7 +784,10 @@ impl Sink for Page {
         started_at: i64,
     ) {
         let _ = started_at;
-        if self.at.contains_key(key) {
+        // `streamed` says the call id was seen before, so its block is already in
+        // the drawing whether or not its stream is still open. Opening another drew
+        // the same call twice: once as its fields, once as its summary.
+        if streamed || self.at.contains_key(key) {
             self.relabel(window, key, &head_label(head), kind_of(head.kind));
             self.rewrite(window, key, &head.detail());
             return;
@@ -972,12 +981,6 @@ struct Sync {
     /// What the front-end says its own journal holds.
     drawn: Drawn,
     /// The oldest row sent to the renderer, which may now have evicted it.
-    ///
-    /// # Invariant
-    ///
-    /// Separate from the journal's floor: renderer eviction must not make the client
-    /// forget where its next Older page starts. `None` until a fill is sent.
-    renderer_floor: Option<i64>,
     /// The refill in flight, when one is. See [`Fill`].
     fill: Option<Fill>,
     /// Every row of the transcript the copy holds, by number. See [`Held`].
@@ -1006,16 +1009,6 @@ struct Sync {
     /// Cleared by a greeting and nothing else: a refusal answers one range, not a moment.
     blocked: bool,
     snapshot_cursor: Option<u64>,
-    /// Whether a newer page stopped short of the server on purpose.
-    ///
-    /// # Invariant
-    ///
-    /// A window reading a newer page is not behind: the rows below it are the
-    /// operator's to page for. Asking for the tail again clears this.
-    short: bool,
-    /// A written interval below the end the copy does not hold yet, fetched as one
-    /// Older page; the end does not move.
-    owed_range: Option<(i64, i64)>,
 }
 
 /// What a fill is for: the window itself, or one page beside it.
@@ -1090,6 +1083,40 @@ impl Held {
         self.runs.get(at).is_some_and(|(lo, _)| *lo <= seq)
     }
 
+    /// Drops every row above `seq`.
+    ///
+    /// # Invariant
+    ///
+    /// A window states how far its rows reach, and the copy follows it: rows beyond
+    /// that end are not held by anyone, so they are owed again rather than skipped
+    /// as repeats. The same rule the oldest row already obeys, at the other end.
+    fn cut_above(&mut self, seq: i64) {
+        self.runs.retain_mut(|run| {
+            if run.0 > seq {
+                return false;
+            }
+            run.1 = run.1.min(seq);
+            true
+        });
+    }
+
+    /// The first gap below `upto`: rows the copy is owed inside the range it ends at.
+    ///
+    /// # Invariant
+    ///
+    /// Derived from the runs, never recorded beside them: a hole is exactly where two
+    /// runs of held rows fail to touch, so a second interval could only disagree with
+    /// the first.
+    fn hole(&self, upto: i64) -> Option<(i64, i64)> {
+        let at = self.runs.partition_point(|(_, end)| *end < upto);
+        let (lo, _) = *self.runs.get(at)?;
+        let previous = at.checked_sub(1).and_then(|i| self.runs.get(i))?;
+        if previous.1 + 1 >= lo {
+            return None;
+        }
+        Some((previous.1 + 1, lo - 1))
+    }
+
     /// The bottom of the run the window ends at -- what a page above is anchored on.
     ///
     /// # Invariant
@@ -1107,6 +1134,11 @@ impl Held {
 }
 
 impl Sync {
+    /// The oldest row the copy holds, when it holds any.
+    fn held_floor(&self) -> Option<i64> {
+        self.held.runs.first().map(|(lo, _)| *lo)
+    }
+
     /// The oldest row of the run this window ends at, when it has one.
     fn floor(&self) -> Option<i64> {
         let Drawn::At { seq, .. } = self.drawn else {
@@ -1273,20 +1305,14 @@ impl Client {
     ///
     /// A view the front-end owns: this layer keeps the names so the layout can
     /// answer with them, and never decides one itself.
+    ///
+    /// # Invariant
+    ///
+    /// What a frame draws is what the front-end holds: a window that left the
+    /// frame keeps its tree, so its rows reach it by being appended and are
+    /// never asked for again. A window starts over only when its transcript
+    /// moved, which is [`Self::declare_empty`]. See docs/notes/client-lib.md.
     pub fn set_shown(&mut self, names: Vec<String>) {
-        // Only what the frame draws: a change declares both sides empty, so the next
-        // frame re-sends them whole.
-        let before = std::mem::take(&mut self.shown);
-        for name in &before {
-            if !names.contains(name) {
-                self.forget_held(name);
-            }
-        }
-        for name in &names {
-            if !before.contains(name) {
-                self.forget_held(name);
-            }
-        }
         self.shown = names;
     }
 
@@ -2109,25 +2135,20 @@ impl Client {
                 seq: 0,
             },
             fill: None,
-            renderer_floor: None,
             held: Held::default(),
             deferred: Vec::new(),
             loaded: false,
             blocked: false,
             snapshot_cursor: None,
-            short: false,
-            owed_range: None,
         });
         if entry.created != row.created_at {
             entry.created = row.created_at;
             entry.drawn = Drawn::Unknown;
             entry.fill = None;
-            entry.renderer_floor = None;
             entry.held.clear();
             entry.deferred.clear();
             entry.loaded = false;
             entry.blocked = false;
-            entry.owed_range = None;
         }
         entry.server = row.transcript;
     }
@@ -2186,9 +2207,6 @@ impl Client {
         if let Some(from) = first {
             if let Some(sync) = self.sync.get_mut(session) {
                 sync.server = sync.server.max(seq);
-                if !sync.held.contains(from) {
-                    sync.owed_range = Some((from, seq));
-                }
             }
             if let Some(row) = self.sessions.iter_mut().find(|s| s.name == session) {
                 row.transcript = row.transcript.max(seq);
@@ -2218,7 +2236,13 @@ impl Client {
         }
     }
 
-    /// Whether `id` is a refill this layer asked for.
+    /// Whether `id` is a refill this layer asked for and is still waiting on.
+    ///
+    /// # Invariant
+    ///
+    /// A refill's answer has already left `sync.fill` when its rows replay, so the
+    /// history it restates is drawn: only a question still in flight is the one the
+    /// window must not print.
     fn is_fill(&self, id: u64) -> bool {
         self.sync
             .values()
@@ -2325,13 +2349,6 @@ impl Client {
                         seq: through,
                     };
                 }
-                sync.short = through < sync.server;
-            }
-            if !is_page || fill.kind == FillKind::Older {
-                sync.renderer_floor = Some(match sync.renderer_floor {
-                    Some(oldest) => oldest.min(first),
-                    None => first,
-                });
             }
             if !is_page {
                 sync.loaded = true;
@@ -2514,12 +2531,22 @@ impl Client {
     /// The front-end is the only one who knows this: it is the length of a
     /// journal this layer never reads. Saying it here is what lets the greeting
     /// compare two numbers instead of shipping the transcript.
-    pub fn declare_drawn(&mut self, name: &str, created: i64, drawn: i64, floor: Option<i64>) {
+    ///
+    /// # Invariant
+    ///
+    /// Where the window ends, never what it holds: the rows the copy holds are
+    /// written by the two places that know them -- `hand_over`, for a row just handed
+    /// over, and `note_landed`, for the range the drawing says it shows. A range
+    /// invented from a fill is one the drawing may not have, and every re-sent row
+    /// beyond it is then drawn a second time.
+    pub fn declare_drawn(&mut self, name: &str, created: i64, drawn: i64, _floor: Option<i64>) {
         let Some(sync) = self.sync.get_mut(name) else {
             return;
         };
-        sync.held.clear();
         if sync.created != created || drawn > sync.server {
+            // A different transcript under the same name: what was held belongs to
+            // the old one and goes with it.
+            sync.held.clear();
             sync.drawn = Drawn::At {
                 created: sync.created,
                 seq: 0,
@@ -2530,16 +2557,10 @@ impl Client {
         sync.loaded = true;
         // A journal's run wants the rows the server has after it: the window is
         // drawn from the copy, not stopped short of it.
-        sync.short = false;
         sync.drawn = Drawn::At {
             created,
             seq: drawn,
         };
-        // A journal holds one run: from the row it says is its oldest up to its
-        // stamp, and nothing between them is missing.
-        if let Some(floor) = floor {
-            sync.held.insert_run(floor, drawn);
-        }
     }
 
     /// The sessions whose window is behind the server, and the row a refill
@@ -2564,10 +2585,7 @@ impl Client {
         if sync.fill.is_some() || sync.blocked {
             return None;
         }
-        // A window that stops short of the server on purpose is not behind.
-        if sync.short {
-            return None;
-        }
+        // Behind is behind: the rows below the end are owed however it got there.
         match sync.drawn {
             // Nothing declared: nothing owed on the front-end's behalf.
             Drawn::Unknown => None,
@@ -2591,25 +2609,26 @@ impl Client {
     /// that ran before this window existed is exactly what the operator came to
     /// read. Declaring `0` says so without claiming to know where its record ends.
     /// The front-end holds nothing of this window, and a fill on its way stands.
+    /// Records what a window says it draws: the copy holds exactly that range.
     ///
     /// # Invariant
     ///
-    /// What a frame draws is what the front-end holds: a window that left the
-    /// frame has no tree, so its rows must be asked for again rather than
-    /// appended to. A fill already in flight is left alone -- its rows are the
-    /// page a fresh tree is made of. See docs/notes/client-lib.md.
-    pub(crate) fn forget_held(&mut self, name: &str) {
-        if let Some(sync) = self.sync.get_mut(name) {
-            sync.drawn = Drawn::At {
-                created: sync.created,
-                seq: 0,
-            };
-            sync.held.clear();
-            sync.renderer_floor = None;
-            sync.loaded = false;
-            sync.short = false;
-            sync.owed_range = None;
+    /// The drawing is the only witness to what it shows, so this replaces the copy's
+    /// range instead of merging with it: a window trimmed at either end owes the rows
+    /// beyond that end, and one that scrolled back holds them again. The oldest row a
+    /// window states is also the floor a page above it is anchored on.
+    pub(crate) fn note_landed(&mut self, name: &str, first: i64, last: i64) {
+        let Some(sync) = self.sync.get_mut(name) else {
+            return;
+        };
+        if first <= 0 || last < first {
+            return;
         }
+        let created = sync.created;
+        sync.held.clear();
+        sync.held.insert_run(first, last);
+        sync.drawn = Drawn::At { created, seq: last };
+        sync.loaded = true;
     }
 
     pub fn declare_empty(&mut self, name: &str) {
@@ -2617,12 +2636,9 @@ impl Client {
             let created = sync.created;
             sync.drawn = Drawn::At { created, seq: 0 };
             sync.held.clear();
-            sync.renderer_floor = None;
             sync.loaded = false;
             sync.fill = None;
             sync.blocked = false;
-            sync.short = false;
-            sync.owed_range = None;
         }
     }
 
@@ -2650,9 +2666,15 @@ impl Client {
         self.sync.get(name)?.floor()
     }
 
-    /// The oldest row already sent to the renderer, whether it still holds it or not.
+    /// The oldest row the copy holds: where the page above a window starts.
+    ///
+    /// # Invariant
+    ///
+    /// Derived from the rows the copy holds, never kept beside them: the drawing
+    /// states its range, the copy records exactly that, and a page above is anchored
+    /// on the oldest row of it. A second number could disagree with the first.
     pub(crate) fn renderer_floor(&self, name: &str) -> Option<i64> {
-        self.sync.get(name)?.renderer_floor
+        self.sync.get(name)?.held_floor()
     }
 
     pub(crate) fn extend_drawn(&mut self, name: &str, created: i64, first: i64, through: i64) {
@@ -2660,10 +2682,6 @@ impl Client {
             && sync.created == created
         {
             sync.held.insert_run(first, through);
-            sync.renderer_floor = Some(match sync.renderer_floor {
-                Some(oldest) => oldest.min(first),
-                None => first,
-            });
         }
     }
 
@@ -2723,7 +2741,7 @@ impl Client {
         let oldest = if before > 0 {
             before
         } else {
-            sync.renderer_floor.or_else(|| sync.floor())?
+            sync.held_floor().or_else(|| sync.floor())?
         };
         let above = oldest.saturating_sub(1);
         if above < 1 {
@@ -2740,18 +2758,15 @@ impl Client {
     ///
     /// The ask is kept until a fill carries it, so an in-flight page does not lose it.
     pub fn ask_owed_range(&mut self, name: &str) -> Option<ClientMessage> {
-        let (from, through) = self.sync.get(name)?.owed_range?;
         let sync = self.sync.get(name)?;
         if sync.fill.is_some() || sync.blocked || !sync.loaded {
             return None;
         }
-        let message = self.begin_fill(name, format!("{from}:{through}"), FillKind::Older);
-        if message.is_some()
-            && let Some(sync) = self.sync.get_mut(name)
-        {
-            sync.owed_range = None;
-        }
-        message
+        let Drawn::At { seq, .. } = sync.drawn else {
+            return None;
+        };
+        let (from, through) = sync.held.hole(seq)?;
+        self.begin_fill(name, format!("{from}:{through}"), FillKind::Older)
     }
 
     /// Asks the server for the page of rows just below the newest one a window
@@ -2769,10 +2784,21 @@ impl Client {
         if sync.fill.is_some() || sync.blocked || !sync.loaded {
             return None;
         }
+        let created = sync.created;
         let Drawn::At { seq, .. } = sync.drawn else {
             return None;
         };
+        // A window that reaches less than the copy believed lost rows to eviction.
+        if after > 0 && after < seq {
+            let sync = self.sync.get_mut(name)?;
+            sync.held.cut_above(after);
+            sync.drawn = Drawn::At {
+                created,
+                seq: after,
+            };
+        }
         let after = if after > 0 { after } else { seq };
+        let sync = self.sync.get(name)?;
         if after >= sync.server {
             return None;
         }

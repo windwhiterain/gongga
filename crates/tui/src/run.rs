@@ -165,8 +165,12 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
         RenderMessage::Render {
             block_size,
             box_edge,
-            keep_rows,
-        } => sink.0.set_render(block_size, box_edge, keep_rows),
+        } => sink.0.set_render(block_size, box_edge),
+        RenderMessage::Trim {
+            window,
+            first,
+            last,
+        } => sink.0.trim(&window, first, last),
         RenderMessage::Rewrite { window, key, text } => sink.rewrite(&window, &key, &text),
         RenderMessage::ToolCall {
             window,

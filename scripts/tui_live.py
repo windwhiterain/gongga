@@ -761,6 +761,11 @@ def fake_roster(port, model, run_dir):
             "  context = 100000\n"
             '  modalities = ["text"]\n'
             "\n"
+            "  [provider.model.price]\n"
+            "  input = 0.0\n"
+            "  cache_read = 0.0\n"
+            "  output = 0.0\n"
+            "\n"
             "  [[provider.quota_query]]\n"
             '  id = "plan"\n'
             '  unit = "percent-left"\n'

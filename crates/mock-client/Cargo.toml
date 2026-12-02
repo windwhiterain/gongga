@@ -1,0 +1,14 @@
+[package]
+name = "gongga-mock-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "A stand-in client: replays a scripted stream of frames to a window, so a UI is driven without a server, an endpoint or an operator"
+
+[[bin]]
+name = "gongga-mock-client"
+path = "src/main.rs"
+
+[dependencies]

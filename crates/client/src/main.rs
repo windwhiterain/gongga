@@ -69,7 +69,7 @@ struct PipeFrontend {
     /// The windows the last layout drew: a change on either side has to be asked for again.
     shown: Vec<String>,
     /// The cap and margin last put on the wire, so a repeat costs no frame.
-    render: Option<(usize, usize, usize)>,
+    render: Option<(usize, usize)>,
     draft: bool,
     layout: Option<Layout>,
     status: Option<String>,
@@ -332,6 +332,9 @@ impl WindowFacts for PipeFrontend {
     fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
         self.journal.events(window, before, count)
     }
+    fn local_lines(&self, window: &str) -> Vec<(LineKind, String)> {
+        self.journal.local_lines(window)
+    }
     // Only a real vocabulary change is a frame; the UI asks for candidates itself.
     fn refresh_completion(&mut self, version: u64) {
         self.send(RenderMessage::Vocabulary { version });
@@ -345,17 +348,14 @@ impl WindowView for PipeFrontend {
             self.sticky = name.clone();
             self.send(RenderMessage::StickySession { name });
         }
-        let render = (
-            state.block_size().0,
-            state.box_edge().0,
-            state.keep_rows().0,
-        );
+        // `keep_rows` stays here: how many rows a window holds is the copy's
+        // decision, sent as a range rather than as a number for the drawing to apply.
+        let render = (state.block_size().0, state.box_edge().0);
         if self.render != Some(render) {
             self.render = Some(render);
             self.send(RenderMessage::Render {
                 block_size: render.0,
                 box_edge: render.1,
-                keep_rows: render.2,
             });
         }
     }
@@ -478,6 +478,18 @@ impl Drop for PipeSink<'_> {
 
 impl Sink for PipeSink<'_> {
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
+        // The client owns a line it printed itself: a command echo has no transcript
+        // seq, so only its journal can restore it when the window opens again.
+        if matches!(
+            kind,
+            LineKind::Command
+                | LineKind::Result
+                | LineKind::User
+                | LineKind::System
+                | LineKind::Error
+        ) {
+            self.front.journal.cache().line(window, kind, text);
+        }
         self.wire.line(window, kind, text);
     }
     fn stream(
@@ -551,6 +563,9 @@ impl Sink for PipeSink<'_> {
     }
     fn rewind(&mut self, window: &str) {
         self.wire.rewind(window);
+    }
+    fn trim(&mut self, window: &str, first: i64, last: i64) {
+        self.wire.trim(window, first, last);
     }
     fn older(&mut self, window: &str) {
         self.wire.older(window);

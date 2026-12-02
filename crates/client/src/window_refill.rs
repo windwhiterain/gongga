@@ -2,6 +2,8 @@
 //!
 //! See `docs/notes/client-refill.md`.
 
+use crate::LineKind;
+
 /// The window's own facts, read by a refill without naming a terminal.
 ///
 /// # Invariant
@@ -42,6 +44,17 @@ pub trait WindowFacts {
     /// from here first, and from the server only when the journal has nothing above
     /// `before`. See `docs/notes/client-window-journal.md`.
     fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)>;
+
+    /// The lines this client drew itself, oldest first: no transcript row stands
+    /// behind them.
+    ///
+    /// # Invariant
+    ///
+    /// A command echo and its answer are the client's own, so only the journal can
+    /// give them back when the window opens again: the server never wrote them.
+    fn local_lines(&self, _window: &str) -> Vec<(LineKind, String)> {
+        Vec::new()
+    }
 }
 
 /// One input line, handed to the command layer or sent as a message.
@@ -142,8 +155,12 @@ pub async fn answer_transcripts(
                 // so the tail after it is still fetched.
                 let newest = held.last().map(|(seq, _)| *seq as i64).unwrap_or(floor);
                 {
+                    let local = ui.local_lines(&name);
                     let mut sink = ui.sink();
                     sink.clear(&name);
+                    for (kind, text) in &local {
+                        sink.line(&name, *kind, text);
+                    }
                     for (_, event) in held {
                         client.handle_event(event, &mut *sink);
                     }
@@ -188,6 +205,28 @@ pub async fn answer_newer(
         if client.waiting(&name) {
             owed.push((name, after));
             continue;
+        }
+        // The mirror answers first: a page below is a read of rows the copy already
+        // has, not a request. The server is asked only for what the mirror lacks --
+        // the same rule the page above obeys.
+        let room = ui.room_of(&name).max(1);
+        if let Some((created, _)) = ui.stamp_of(&name) {
+            let mut held = ui.events(&name, u64::MAX, room);
+            held.retain(|(seq, _)| *seq as i64 > after);
+            held.reverse();
+            let start = held.first().map(|(seq, _)| *seq as i64);
+            let through = held.last().map(|(seq, _)| *seq as i64);
+            if let (Some(start), Some(through)) = (start, through)
+                && start == after + 1
+            {
+                let mut page = crate::Page::default();
+                for (_, event) in held {
+                    client.handle_event(event, &mut page);
+                }
+                ui.sink().newer_page(&name, &page.rows);
+                client.extend_drawn(&name, created, start, through);
+                continue;
+            }
         }
         match client.ask_newer(&name, after, ui.room_of(&name)) {
             Some(message) => {
