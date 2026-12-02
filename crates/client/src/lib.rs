@@ -1769,7 +1769,10 @@ impl Client {
         // scrolls to it. That is what keeps the cache one interval with no hole in it.
         let mut applies = true;
         if let Some(sync) = self.sync.get_mut(session) {
-            let inside = sync.expected.0 <= seq && seq <= sync.expected.1;
+            // `(0, 0)` is an interval nobody has stated yet: until the view says what
+            // it wants, nothing is refused.
+            let wanted = sync.expected != (0, 0);
+            let inside = !wanted || (sync.expected.0 <= seq && seq <= sync.expected.1);
             let (lo, hi) = sync.held.bounds();
             let edge = hi == 0 || (lo <= seq && seq <= hi + 1) || seq == lo - 1;
             applies = inside && edge;
