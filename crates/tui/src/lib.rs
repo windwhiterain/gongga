@@ -430,9 +430,12 @@ impl Screen {
         };
         if hit.part == Part::Pane
             && let Some((at, body)) = self.box_at(width, height, column, row)
+            // A box takes the gesture only while it has somewhere to go. One already
+            // at its end -- a running stream's newest row above all -- lets the pane
+            // have it, or the wheel over the region would be a wheel that does
+            // nothing and history could never be scrolled back down.
+            && self.panes.scroll_block(at, rows, body)
         {
-            // The box and only the box: no handover, so one gesture has one result.
-            self.panes.scroll_block(at, rows, body);
             return true;
         }
 
