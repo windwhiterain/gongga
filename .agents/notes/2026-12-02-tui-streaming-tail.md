@@ -65,3 +65,15 @@ expanded box scrolled its answer tail away and back (sentence occurrence count
 2 -> 1 -> 2), collapsing it did not poison history scrolling, clicking the
 session restored the newest marker, and the command row remained visible. See
 `.dev/verify/streaming-scroll-frames.txt`.
+
+## Follow-up: empty terminal document and pending Older page
+
+The provider's terminal `Document` can use a fresh key with no rows. It now seals
+the active answer rather than leaving that answer stranded in streaming and adding
+an empty history block. A single-turn real run shows the complete answer once in
+history.
+
+Pinning a session cancels its pending Older/Newer requests. A late Older page also
+keeps the pane at bottom when it was pinned before the page landed. The combined
+click/user-event scenario passed: click restored the newest marker, the new user
+event block rendered, and the command row remained visible.

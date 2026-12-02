@@ -647,6 +647,10 @@ and closes its stream key. A finished line or page is history from the moment it
 is inserted. This keeps a late Newer page from landing behind the live block and
 keeps streaming growth out of history's scroll arithmetic.
 
+A terminal document may name a fresh key but carry no rows. That empty end
+marker seals the active block instead of creating an empty second block; the
+streamed answer therefore cannot remain stranded in the tail after its turn.
+
 The active block uses a fixed fold shape: collapsed it occupies one summary row;
 expanded it occupies the whole pane. Content growth never changes that height.
 When history remains below it, a separator row is reserved between the two.

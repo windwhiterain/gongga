@@ -1074,7 +1074,12 @@ impl Tui {
     /// the newest row. See `docs/notes/tui-log.md`.
     pub fn prepend_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
         let added = self.screen.panes.prepend(name, rows);
-        let preserve = !self.wished.remove(name);
+        let reading = self
+            .screen
+            .panes
+            .get(name)
+            .is_some_and(|pane| pane.scroll > 0);
+        let preserve = reading && !self.wished.remove(name);
         self.screen.panes.hold_place(name, added, preserve);
         self.dirty = true;
     }
