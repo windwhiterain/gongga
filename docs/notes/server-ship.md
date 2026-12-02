@@ -67,12 +67,11 @@ go is a refusal: it is the reader's, and discarding it is not the server's to do
 
 ## validate, update, inspect
 
-`validate` is the synchronous start step and never starts Git. It reads `.git/HEAD`,
-loose refs or `packed-refs`, chooses `local` else `main` else detached `HEAD`, reads the
-working tree's `ship.toml`, requires its protocol to match this build and `HEAD` to be the
-chosen commit, then checks the declared config/skills/python paths. A `.git` file,
-`commondir`, protocol mismatch or wrong `HEAD` is a validation failure for `update` to
-recover or refuse. Validation never clones, adopts, fetches, checks out or tidies anything.
+`validate` is the synchronous start step and never reads `.git` or starts Git. It reads
+only the working tree's `ship.toml`, requires its protocol to match this build, and checks
+the declared config/skills/python paths. Whether the checkout is old, ahead, behind or on
+the wrong ref is `update`'s concern. Validation leaves the commit identity empty and never
+clones, adopts, fetches, checks out or tidies anything.
 
 `update` is the only writing path. It adopts an old `ship.git`, clones a missing checkout,
 points `origin` at the URL the config names, fetches, fast-forwards `main`, rebases `local`,

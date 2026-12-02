@@ -287,14 +287,17 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     // Followed from here: an edit to that file is read at the next request.
     let config = crate::config::Current::load(Some(&cfg.config_path), args.home.as_deref())?;
     let cfg = config.anchor();
-    // Before any request is built: templates from this config, over the pin.
+    // Before any request is built: templates from this config, over the validated content.
     let missing = prompts::install(&cfg.config_path);
     if !missing.is_empty() {
+        let content_id = if content.commit.is_empty() {
+            "the validated working tree".to_string()
+        } else {
+            format!("commit {}", content.commit)
+        };
         anyhow::bail!(
-            "{} says nothing about {missing:?}, and the pinned ship content (pin {}) \
-             cannot answer either; the server would send an empty prompt",
+            "{} says nothing about {missing:?}, and the validated ship content ({content_id}) \\\n             cannot answer either; the server would send an empty prompt",
             cfg.config_path.display(),
-            content.commit,
         );
     }
     let overridden = prompts::shared().overridden();

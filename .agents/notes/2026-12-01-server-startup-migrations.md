@@ -131,10 +131,9 @@ in `ship update`, which runs in the background after the port binds. If validati
 and update may recover the home, startup awaits update and validates again; a second
 failure refuses the start.
 
-- `validate` never starts Git. It reads `.git/HEAD`, loose refs or `packed-refs`,
-  and the working-tree `ship.toml`; requires the current protocol and `HEAD` to match;
-  checks declared paths; and records the live answer. It performs no writes or network
-  work. All Git resolution belongs to `update`.
+- `validate` never reads `.git` and never starts Git. It reads only the working-tree
+  `ship.toml`, requires the current protocol, checks declared paths, and records the live
+  answer with an empty commit identity. Freshness, refs and history belong to `update`.
 - `update` owns adopt, clone, origin pointing, fetch, rebase, settle, tidy and live-answer
   replacement.
 - Normal startup no longer has a `ship follow` phase and migration never waits for the
@@ -157,6 +156,18 @@ After the user removed Git from validation entirely:
 - missing checkout: synchronous update took 1608 ms, disk-only revalidation took 7 ms,
   and the server listened normally.
 - verdict: PASS. Data: `.dev/verify/eb4f3ebd-dirty-disk-validate.json`.
+
+Final user verdict removed freshness from validation entirely. With `.git` moved away and
+a failing `git` first on `PATH`:
+
+- first start without a manifest cache: validation 4 ms, listening 885.9 ms;
+- second start: validation 4 ms, listening 421.7 ms, manifest cache hit;
+- both background updates failed afterwards and both servers stayed alive.
+- verdict: PASS. Data: `.dev/verify/077e5010-dirty-no-git-metadata.json`.
+- `mbx build` and `mbx fmt --check`: pass.
+- `comments-check` against HEAD: no new violations.
+- `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
+  in agreement and published, exit 0.
 - `mbx build` and `mbx fmt --check`: pass.
 - `comments-check` against HEAD: no new violations.
 - `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:

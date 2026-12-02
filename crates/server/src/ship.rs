@@ -224,16 +224,16 @@ fn machine_root() -> PathBuf {
 /// The live answer; `None` until the first resolve.
 static CONTENT: RwLock<Option<Result<Content, String>>> = RwLock::new(None);
 
-/// The one fetch a start makes, and its answer, shared by resolve and refresh.
+/// The one fetch `update` makes, and its answer.
 static FETCH: OnceLock<Mutex<Option<mpsc::Receiver<Result<Sync, String>>>>> = OnceLock::new();
 static FETCHED: OnceLock<Result<Sync, String>> = OnceLock::new();
 /// The content this process reads, re-resolved when the checkout moves.
 ///
 /// # Invariant
 ///
-/// Live tracked: a resolve reads the tip as it is, and a fetch that moved it resolves
-/// again. One call gets one `Content`, so no reader holds a reference into state another
-/// thread may replace.
+/// Live tracked: validation reads the working-tree declaration, and `update` replaces
+/// this answer after its fetch and settle. One call gets one `Content`, so no reader holds
+/// a reference into state another thread may replace.
 pub fn content(home: &Path) -> anyhow::Result<Content> {
     let held = CONTENT.read().unwrap_or_else(|e| e.into_inner());
     if let Some(cached) = held.as_ref() {
@@ -247,7 +247,7 @@ pub fn content(home: &Path) -> anyhow::Result<Content> {
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
-/// The commit this process reads, when it resolved one.
+/// The commit `update` resolved, when it has supplied one.
 pub fn resolved_commit() -> Option<String> {
     CONTENT
         .read()
@@ -255,6 +255,7 @@ pub fn resolved_commit() -> Option<String> {
         .as_ref()
         .and_then(|resolved| resolved.as_ref().ok())
         .map(|content| content.commit.clone())
+        .filter(|commit| !commit.is_empty())
 }
 
 /// Replaces the live answer after the checkout has been moved to it.
@@ -322,20 +323,6 @@ pub fn validate(home: &Path) -> anyhow::Result<Paths> {
     let _ = ROOTS.set(Roots::of(home));
     let fork = Fork::at(&checkout(home));
     let content = resolve(home)?;
-    let git_dir = fork.dir().join(".git");
-    let head = disk_head(&git_dir).ok_or_else(|| {
-        anyhow::anyhow!(
-            "{} has no readable HEAD; ship update can recover it",
-            fork.dir().display()
-        )
-    })?;
-    if head != content.commit {
-        anyhow::bail!(
-            "{} HEAD is {head}, not the content commit {}; ship update can settle it",
-            fork.dir().display(),
-            content.commit
-        );
-    }
     let paths = paths_of(&fork, &content)?;
     set_content(content);
     Ok(paths)
@@ -440,19 +427,9 @@ fn fetched() -> &'static Result<Sync, String> {
     })
 }
 
-/// Reads this home's current checkout without starting Git.
+/// Reads only the working tree's declaration; commit identity belongs to `update`.
 fn resolve(home: &Path) -> anyhow::Result<Content> {
     let fork = Fork::at(&checkout(home));
-    let git_dir = fork.dir().join(".git");
-    if !git_dir.is_dir() || git_dir.join("commondir").exists() {
-        anyhow::bail!(
-            "{} is not a plain checkout; ship update can recover or refuse it",
-            fork.dir().display()
-        );
-    }
-    let commit = disk_content_commit(&git_dir).ok_or_else(|| {
-        anyhow::anyhow!("{} holds no readable branch or HEAD", fork.dir().display())
-    })?;
     let declared = disk_declared(&fork)?;
     let protocol = link().protocol;
     if declared.protocol != protocol {
@@ -462,51 +439,10 @@ fn resolve(home: &Path) -> anyhow::Result<Content> {
             declared.protocol
         );
     }
-    Ok(Content { commit, declared })
-}
-
-/// The commit a ref names, read from a loose ref or `packed-refs` without Git.
-fn disk_ref(git_dir: &Path, reference: &str) -> Option<String> {
-    if let Ok(text) = std::fs::read_to_string(git_dir.join(reference)) {
-        return disk_sha(&text);
-    }
-    let packed = std::fs::read_to_string(git_dir.join("packed-refs")).ok()?;
-    for line in packed.lines() {
-        if line.starts_with('#') || line.starts_with('^') {
-            continue;
-        }
-        let mut fields = line.split_whitespace();
-        let Some(sha) = fields.next() else {
-            continue;
-        };
-        if fields.next() == Some(reference) {
-            return disk_sha(sha);
-        }
-    }
-    None
-}
-
-/// HEAD as a commit, following a symbolic ref when it has one.
-fn disk_head(git_dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
-    match text.trim().strip_prefix("ref:") {
-        Some(reference) => disk_ref(git_dir, reference.trim()),
-        None => disk_sha(&text),
-    }
-}
-
-/// The content tip: `local`, else `main`, else detached HEAD.
-fn disk_content_commit(git_dir: &Path) -> Option<String> {
-    disk_ref(git_dir, &format!("refs/heads/{}", crate::fork::PERSONAL))
-        .or_else(|| disk_ref(git_dir, &format!("refs/heads/{}", crate::fork::OFFICIAL)))
-        .or_else(|| disk_head(git_dir))
-}
-
-/// A full object id, without asking Git to normalize it.
-fn disk_sha(text: &str) -> Option<String> {
-    let text = text.trim();
-    let valid = matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit());
-    valid.then(|| text.to_string())
+    Ok(Content {
+        commit: String::new(),
+        declared,
+    })
 }
 
 /// The declaration the working tree actually presents to its readers.
