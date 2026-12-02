@@ -22,12 +22,13 @@ and an IDE stdio proxy use the same daemon and language server process.
 
 ## Current branch and publication state
 
-- Main and `feature/lsp-daemon` were aligned at `4f4db20c` before this note.
-- The recorded harness run used build `8c1ee981`; current HEAD adds the provider price
-  commit `b7c6b7f7` and later notes, so the final build still needs its gates.
-- `ship/main`: held at `d24d8ee` to prevent partial publication.
-- LSP wrapper content remains on `feature/lsp-daemon` at `f99a93a`.
-- Live home is protocol 19 and has no `lsp` skill; the user's restart did not install it.
+- Main and `feature/lsp-daemon` were aligned at `7c444868` before this note.
+- The final runtime harness build was `86ccd7d3`; `7c444868` only formats the test file
+  added by main and is the bundle used for the live handover.
+- `ship/main` is published at `1200616`; the live home's `main` and `origin/main` both
+  point there, with local config commit `099486c` on top.
+- The live server is pid `35672` after evolve stamp `20261202-102159`; `ls_skill lsp`
+  succeeds and the catalog offers only `create` and `close`.
 - Community package is published at `8cdb535`. The 31 public commits that had been
   sitting on `local` were moved to `main`, the LSP package was committed on top, and
   `pub:main` was pushed. `local`, `main` and `origin/main` now all point to `8cdb535`.
@@ -44,15 +45,14 @@ both occurrences. Skill `close` returned in 0.203s and `wait-closed` returned `s
 Both exact process identities were gone and the registry record was removed. The
 isolated server was cancelled and the scratch home was deleted.
 
-Measurements are in `.dev/verify/8c1ee981-lsp-harness.json`.
+The final repeat is recorded in `.dev/verify/86ccd7d3-lsp-final.json`, and the
+live handover in `.dev/verify/7c444868-lsp-live.json`. The only red gate is
+`comments-check`: 42 errors against the 38-error baseline, all outside the LSP files.
 
 ## Next actions
 
-1. Rebase the LSP wrapper onto current `ship/main` and publish the content.
-2. Build the current main repo, run every required gate, restart the live server, and
-   verify `ls_skill lsp` plus completion.
-3. Clean the feature branches and worktrees only after final publication and live
-   verification.
+No implementation actions remain. After final approval, remove the
+`feature/lsp-daemon` branch and the parent-owned `.worktrees/lsp` worktree.
 
 ## References
 
@@ -60,6 +60,8 @@ Measurements are in `.dev/verify/8c1ee981-lsp-harness.json`.
 - @file(.dev/verify/ea214f92-lsp-daemon.json)
 - @file(.dev/verify/8c1ee981-lsp-harness.json)
 - @file(.dev/verify/8cdb535-community-lsp.json)
+- @file(.dev/verify/86ccd7d3-lsp-final.json)
+- @file(.dev/verify/7c444868-lsp-live.json)
 - @file(C:/Users/17124/.agents/gongga-agents/.worktrees/lsp-daemon/.agents/notes/2026-12-02-lsp-daemon.md)
 - @file(ship/skills/lsp/SKILL.md)
 
