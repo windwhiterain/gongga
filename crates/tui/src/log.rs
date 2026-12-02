@@ -20,7 +20,7 @@ use client::protocol;
 /// Stable identity of one rendered block within this Log.
 pub(crate) type BlockId = u64;
 use client::render_wire::PastRow;
-use client::window_index::Ledger;
+use client::window_index::{Ledger, RowIndex};
 
 /// One block: a line that may still be growing, plus its rows.
 ///
@@ -31,15 +31,6 @@ use client::window_index::Ledger;
 /// line carried, and `at` is where the block sits inside that window's own rows.
 struct Entry {
     kind: LineKind,
-    /// The virtual row this block's first row is drawn at, in its own window.
-    ///
-    /// # Invariant
-    ///
-    /// Assigned once, when the block enters the history, and never derived: a block
-    /// that grew would otherwise move every block after it, which is what the
-    /// operator saw as the log drifting under a new message. A block that can still
-    /// grow is not in the history -- it is the reservation's.
-    top: u64,
     /// The window this block belongs to, as the line said.
     ///
     /// # Invariant
@@ -100,6 +91,8 @@ struct Entry {
     /// the summary instead, which is made in one place for both the label and the
     /// fold. Empty for everything that is not a call still running.
     live: String,
+    /// Where this block sits among the blocks of its own window.
+    at: usize,
     /// The first and newest transcript rows this block's rows came from.
     ///
     /// # Invariant
@@ -137,7 +130,7 @@ impl Entry {
             styled: Vec::new(),
             fold: Vec::new(),
             live: String::new(),
-            top: 0,
+            at: 0,
             seq: 0,
             from: 0,
         };
@@ -148,40 +141,53 @@ impl Entry {
         entry
     }
 
-    /// The rows this block occupies in its window's history.
-    ///
-    /// # Invariant
-    ///
-    /// Fixed once the block is placed: a sealed item of a folding kind is one row
-    /// (two for the reasoning shape SPEC gives an ending), and every other block is
-    /// its whole body. Nothing here reads `expanded` -- an item the operator opened
-    /// keeps its folded row in the list, because what was opened is drawn in the
-    /// reservation. See `docs/notes/tui-log.md`.
     fn rows(&self) -> usize {
-        match self.folded() {
+        if self.folded() {
             // Not measured yet: a summary still owes the frame its one placeholder row.
-            true => self.fold.len().max(1),
-            false => self.full_rows(),
+            return self.fold.len().max(1);
+        }
+        match self.source {
+            // Not measured yet: a block still owes the frame its one blank row.
+            Some(_) => self.styled.len().max(1),
+            None if self.document => self.styled.len().max(1),
+            None => self.starts.len(),
         }
     }
 
-    /// The rows this block's whole body takes, as the reservation draws it.
-    fn full_rows(&self) -> usize {
-        if self.document || self.source.is_some() {
-            return self.styled.len().max(1);
+    /// Every opened item uses the same frame, whether or not its body is capped.
+    fn boxed(&self) -> bool {
+        self.expanded && self.kind.folds()
+    }
+
+    /// The rows this block occupies at `cap`, which is its body plus its box.
+    fn visible(&self, cap: usize) -> usize {
+        let body = self.rows().min(cap);
+        match self.boxed() {
+            true => body + 2,
+            false => body,
         }
-        self.starts.len()
+    }
+
+    /// Rows this box holds above what its cap leaves it: how far it can scroll.
+    fn travel(&self, cap: usize) -> usize {
+        let body = self.rows().min(cap);
+        self.rows().saturating_sub(body)
+    }
+
+    /// The box's first visible row, clamped to what its travel allows.
+    fn inside(&self, cap: usize) -> usize {
+        self.inner.min(self.travel(cap))
     }
 
     /// Whether this block is drawn as SPEC's `summary`, in the rows `summary_rows` made.
     ///
     /// # Invariant
     ///
-    /// Only a sealed item of a folding kind. Whether the operator opened it is not
-    /// this question: the list always draws the folded row, and the reservation draws
-    /// the body of the same block. See `docs/notes/tui-log.md`.
+    /// Only a sealed item of a folding kind, and only until the operator opens it:
+    /// a block still streaming is what "currently stream" means, and an answer,
+    /// a command or an error is not a `summary` at all.
     fn folded(&self) -> bool {
-        self.sealed && self.kind.folds()
+        self.sealed && self.kind.folds() && !self.expanded
     }
 
     /// The first and last lines the model wrote that have anything in them.
@@ -235,10 +241,11 @@ impl Entry {
                 Some(beginning) => vec![cut(beginning, room)],
                 None => vec![String::new()],
             },
-            // SPEC's `toolcall{..}` and `tool_result{ok, time}` are one row each: a
-            // placed block's height may not depend on how long its label grew, or the
-            // clock of a running call would move every row under it once a second.
-            _ => vec![cut(&self.summary_text(), room)],
+            // No `(line)`: the summary is a block and reads as one.
+            _ => hanging_indent(&self.summary_text(), room)
+                .lines()
+                .map(str::to_string)
+                .collect(),
         }
     }
 
@@ -266,7 +273,7 @@ impl Entry {
                 Some(_) => self.call_label(),
                 None => match self.tag.trim_end() {
                     "" if self.document || self.source.is_some() => {
-                        self.shown(0, false, true).text().into_owned()
+                        self.shown(0, false).text().into_owned()
                     }
                     "" => self.row(0).to_string(),
                     label => label.to_string(),
@@ -394,9 +401,10 @@ impl Entry {
             return;
         }
         let width = width.max(1);
-        // The label stays: the list keeps drawing this block's folded row, and the
-        // reservation reads the same label above the body.
-        if self.call.is_some() {
+        // Expansion shows all information in the body and no summary label.
+        if self.expanded {
+            self.tag.clear();
+        } else if self.call.is_some() {
             let label = self.call_label();
             self.tag = cut(&label, width.saturating_sub(self.kind.mark().width()));
         }
@@ -503,7 +511,7 @@ impl Entry {
     /// A markdown block yields its rows exactly as the document styled them: nothing
     /// about the drawing is decided again here -- not the ink, not the wrap.
     /// See `docs/notes/tui-log.md`.
-    fn shown(&self, row: usize, labelled: bool, full: bool) -> Shown<'_> {
+    fn shown(&self, row: usize, labelled: bool) -> Shown<'_> {
         if self.document {
             return match self.styled.get(row) {
                 Some(line) => Shown::Styled(&line.spans),
@@ -515,7 +523,7 @@ impl Entry {
                 Some(line) => Shown::Styled(&line.spans),
                 None => Shown::Text(Cow::Borrowed("")),
             },
-            None => Shown::Text(self.view_row(row, labelled, full)),
+            None => Shown::Text(self.view_row(row, labelled)),
         }
     }
 
@@ -528,9 +536,9 @@ impl Entry {
     /// the row its window starts with and nowhere else. A document keeps every run
     /// of its own ink and takes the mark ahead of the first, so an answer drawn as
     /// markdown is labelled by the same rule a plain-text block is.
-    fn marked(&self, row: usize, labelled: bool, full: bool) -> Shown<'_> {
-        if !labelled || (!full && self.folded()) || !(self.document || self.source.is_some()) {
-            return self.shown(row, labelled, full);
+    fn marked(&self, row: usize, labelled: bool) -> Shown<'_> {
+        if !labelled || self.folded() || !(self.document || self.source.is_some()) {
+            return self.shown(row, labelled);
         }
         let mut spans = vec![Span::styled(
             self.kind.mark(),
@@ -549,8 +557,8 @@ impl Entry {
     ///
     /// Only the top row of a block carries its label, and a clipped tail loses
     /// nothing: those characters start the row below it.
-    fn view_row(&self, row: usize, labelled: bool, full: bool) -> Cow<'_, str> {
-        if !full && self.folded() {
+    fn view_row(&self, row: usize, labelled: bool) -> Cow<'_, str> {
+        if self.folded() {
             // Fitted by `summary_rows`: drawn as it is, beside the mark, so a second
             // row starts under the first one's text.
             let summary = self.fold.get(row).map(String::as_str).unwrap_or_default();
@@ -788,14 +796,15 @@ impl Default for Log {
             next_id: 0,
             views: HashMap::new(),
             open: HashMap::new(),
-            // SPEC's `RenderConfig.block_size`: the reservation's height. A window
-            // that never hears a configuration still reserves something.
-            block_size: 8,
+            block_size: 0,
             edge: protocol::DEFAULT_BOX_EDGE,
             stamps: HashMap::new(),
         }
     }
 }
+
+/// The rows of a block that fills every row it has.
+const NO_CAP: usize = usize::MAX;
 
 /// How many of a box's own columns on each side belong to the wheel of the window.
 ///
@@ -808,20 +817,35 @@ pub(crate) fn box_margin(width: usize, edge: usize) -> usize {
     edge.min(width.saturating_sub(1) / 2)
 }
 
+/// The rows a block of `kind` may fill: the window's `cap`, else the log's.
+fn room(kind: LineKind, cap: usize, block_size: usize) -> usize {
+    // SPEC caps streamed summaries, not commands, results, messages or errors.
+    if !kind.folds() {
+        return NO_CAP;
+    }
+    if cap > 0 {
+        return cap;
+    }
+    if block_size > 0 { block_size } else { NO_CAP }
+}
+
 impl Log {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// How many rows the fixed streaming reservation is drawn at.
+    /// How many rows a renderer keeps beyond what its pane draws.
     ///
     /// # Invariant
     ///
-    /// A height, never a cap on a block: the reservation is what grows, and the
-    /// history it sits under never moves. Nothing is laid out again, because no
-    /// placed block's height was ever this number. See `docs/notes/tui-log.md`.
+    /// This bounds only renderer memory. The client's journal remains the complete
+    /// transcript and supplies a page again when it is evicted. See `docs/notes/tui-log.md`.
     pub fn set_block_size(&mut self, lines: usize) {
+        if self.block_size == lines {
+            return;
+        }
         self.block_size = lines;
+        self.reindex();
     }
 
     /// How many of a box's own columns on each side scroll the window instead.
@@ -831,6 +855,19 @@ impl Log {
     /// Nothing to lay out: the box is drawn at the window's full width either way.
     pub fn set_box_edge(&mut self, columns: usize) {
         self.edge = columns;
+    }
+
+    /// Caps one window's blocks whatever the log-wide cap says: the command line's
+    /// blocks are single lines by definition.
+    pub fn set_cap(&mut self, window: &str, lines: usize) {
+        let Some(ledger) = self.views.get_mut(window) else {
+            return;
+        };
+        if ledger.cap == lines {
+            return;
+        }
+        ledger.cap = lines;
+        self.reindex_window(window);
     }
 
     /// Drops every block the window `window` holds: the session that wrote it is gone.
@@ -869,6 +906,8 @@ impl Log {
         let Some(ledger) = self.views.get(window) else {
             return (0, 0);
         };
+        let cap = ledger.cap;
+        let block_size = self.block_size;
         let mut above = 0;
         let mut below = 0;
         let mut dropping = Vec::new();
@@ -886,10 +925,10 @@ impl Log {
                 continue;
             }
             if hi < first {
-                above += entry.rows();
+                above += entry.visible(room(entry.kind, cap, block_size));
                 dropping.push(at);
             } else if lo > last {
-                below += entry.rows();
+                below += entry.visible(room(entry.kind, cap, block_size));
                 dropping.push(at);
             }
         }
@@ -934,7 +973,7 @@ impl Log {
         if dropping.is_empty() {
             return 0;
         }
-        let gone: usize = dropping.iter().map(|at| self.entries[at].rows()).sum();
+        let gone: usize = dropping.iter().map(|at| self.contributions(*at)).sum();
         let mut windows = std::collections::HashSet::new();
         for at in dropping {
             if let Some(entry) = self.entries.remove(&at) {
@@ -970,41 +1009,21 @@ impl Log {
         self.entries.is_empty()
     }
 
-    /// Assigns the virtual rows of one window's blocks, in the order they are drawn.
-    ///
-    /// # Invariant
-    ///
-    /// The one place a `top` is written. Called when a block enters, leaves or changes
-    /// height -- never by a frame, because a frame may not move anything.
-    fn place(&mut self, window: &str) {
-        let Some(ledger) = self.views.get(window) else {
-            return;
-        };
-        let blocks = ledger.blocks.clone();
-        let mut top = 0u64;
-        for at in blocks {
-            if let Some(entry) = self.entries.get_mut(&at) {
-                entry.top = top;
-                top += entry.rows() as u64;
-            }
-        }
+    /// The rows one block of `kind` may fill under `cap`: the answer keeps its own.
+    fn room(&self, kind: LineKind, cap: usize) -> usize {
+        room(kind, cap, self.block_size)
     }
 
-    /// Re-places a window only if the block `at` changed height.
-    ///
-    /// # Invariant
-    ///
-    /// The cheap arm of [`Log::place`]: a label that grew within its one row, or a
-    /// verdict that replaced it, costs nothing.
-    fn remeasure(&mut self, at: BlockId, before: usize) {
-        let Some(entry) = self.entries.get(&at) else {
-            return;
-        };
-        if entry.rows() == before {
-            return;
-        }
-        let window = entry.window.clone();
-        self.place(&window);
+    /// The rows block `at` occupies in its own window's ledger.
+    fn contributions(&self, at: BlockId) -> usize {
+        let entry = &self.entries[&at];
+        // The box is two rows the block occupies, so the index counts them.
+        entry.visible(self.room(entry.kind, self.cap_of(&entry.window)))
+    }
+
+    /// The cap a window puts on its own blocks, or 0 for the log's.
+    fn cap_of(&self, window: &str) -> usize {
+        self.views.get(window).map(|ledger| ledger.cap).unwrap_or(0)
     }
 
     /// The width this window's blocks are laid out at; 0 until a frame asks.
@@ -1013,6 +1032,18 @@ impl Log {
             .get(window)
             .map(|ledger| ledger.width)
             .unwrap_or(0)
+    }
+
+    /// Moves one window's row sum by what a change to one block did to it.
+    fn shift(&mut self, at: BlockId, before: usize, after: usize) {
+        if self.is_streaming(at) {
+            return;
+        }
+        let window = self.entries[&at].window.clone();
+        let pos = self.entries[&at].at;
+        if let Some(ledger) = self.views.get_mut(&window) {
+            ledger.index.shift(pos, after as isize - before as isize);
+        }
     }
 
     /// Allocates a stable identity without changing any window's order.
@@ -1024,13 +1055,13 @@ impl Log {
     }
 
     /// Puts a page of the past above what `window` holds, and answers its rows.
-    pub fn prepend(&mut self, name: &str, rows: &[PastRow]) -> (usize, u64) {
+    pub fn prepend(&mut self, name: &str, rows: &[PastRow]) -> usize {
         self.insert_page(name, 0, rows)
     }
 
     /// Puts a newer page at its transcript position, before live blocks that
     /// arrived while the request was in flight.
-    pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> (usize, u64) {
+    pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> usize {
         let newest = rows.last().map_or(0, |row| match row {
             PastRow::Line { seq, .. } | PastRow::Block { seq, .. } => *seq,
         });
@@ -1052,9 +1083,9 @@ impl Log {
     }
 
     /// Inserts finished blocks at a window-local position.
-    fn insert_page(&mut self, name: &str, at: usize, rows: &[PastRow]) -> (usize, u64) {
+    fn insert_page(&mut self, name: &str, at: usize, rows: &[PastRow]) -> usize {
         if rows.is_empty() {
-            return (0, 0);
+            return 0;
         }
         let width = self.width_of(name);
         let mut ids = Vec::with_capacity(rows.len());
@@ -1063,22 +1094,9 @@ impl Log {
         }
         let ledger = self.views.entry(Arc::from(name)).or_default();
         let at = at.min(ledger.blocks.len());
-        // Where the insertion starts, in the coordinates a pane's offset is in.
-        let top = ledger
-            .blocks
-            .get(at)
-            .map(|at| self.entries[at].top)
-            .or_else(|| {
-                ledger
-                    .blocks
-                    .last()
-                    .map(|at| self.entries[at].top + self.entries[at].rows() as u64)
-            })
-            .unwrap_or(0);
         ledger.blocks.splice(at..at, ids.iter().copied());
-        self.place(name);
-        let added = ids.iter().map(|at| self.entries[at].rows()).sum();
-        (added, top)
+        self.reindex_window(name);
+        ids.into_iter().map(|at| self.contributions(at)).sum()
     }
 
     /// One block of a page: finished, and stamped with the row it came from.
@@ -1129,13 +1147,14 @@ impl Log {
     pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
         let text = text.into();
         if let Some(at) = self.row_block(name, kind) {
-            let before = self.entries[&at].rows();
+            let before = self.contributions(at);
             let width = self.width_of(name);
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.text = text;
                 entry.reflow(width);
             }
-            self.remeasure(at, before);
+            let after = self.contributions(at);
+            self.shift(at, before, after);
             return;
         }
         let width = self.width_of(name);
@@ -1257,15 +1276,6 @@ impl Log {
         })
     }
 
-    /// Whether this block is the one the reservation is showing.
-    fn is_viewed(&self, at: BlockId) -> bool {
-        self.entries.get(&at).is_some_and(|entry| {
-            self.views
-                .get(&entry.window)
-                .is_some_and(|ledger| ledger.viewed == Some(at))
-        })
-    }
-
     /// Finds the open block for a key, else the newest block with that key.
     fn entry_by_key(&self, window: &str, key: &str) -> Option<BlockId> {
         if let Some(at) = self.open.get(window).and_then(|streams| streams.get(key)) {
@@ -1351,7 +1361,7 @@ impl Log {
         let Some(at) = self.entry_by_key(window, key) else {
             return;
         };
-        let before = self.entries[&at].rows();
+        let before = self.contributions(at);
         let width = self.width_of(&self.entries[&at].window);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
@@ -1376,7 +1386,8 @@ impl Log {
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.reflow(width);
         }
-        self.remeasure(at, before);
+        let after = self.contributions(at);
+        self.shift(at, before, after);
     }
 
     /// Whether a block under this key exists already.
@@ -1384,27 +1395,42 @@ impl Log {
         self.entry_by_key(window, key).is_some()
     }
 
-    /// Scrolls what the reservation is showing, positive into its past.
+    /// Scrolls the box of an opened item `at`, positive into its past.
     ///
     /// # Invariant
     ///
-    /// Answers whether it moved. The bound is the rows the reservation does not
-    /// show, and nothing else is consulted: the same gesture over a running stream
-    /// and over an item the operator opened.
+    /// Answers whether the box moved. A box with nothing left in the wheel's
+    /// direction -- at either end, or under a `block_size` of 0, which caps nothing
+    /// and so leaves nothing inside to scroll -- moves nothing. No other number is
+    /// consulted, so one cell behaves the same way whatever the cap is.
     pub fn scroll_block(&mut self, at: BlockId, rows: i64, body: usize) -> bool {
-        if !self.is_streaming(at) && !self.is_viewed(at) {
-            return false;
-        }
+        // The row offsets of the frame the pointer landed on: reflowing before
+        // the next draw would move the hit.
+        let streaming = self.is_streaming(at);
         let Some(entry) = self.entries.get(&at) else {
             return false;
         };
-        let bound = entry.full_rows().saturating_sub(body);
+        if !entry.boxed() && !streaming {
+            return false;
+        }
+        // The rows `box_at` measured: the only bound this gesture may move within.
+        // A streaming region is not a box -- it has no rules -- so its bound is
+        // simply the rows outside the visible window.
+        let bound = if streaming {
+            entry.rows().saturating_sub(body)
+        } else {
+            entry.travel(body)
+        };
         // The stored row is the first one shown, so a notch into the past lowers it.
         // `usize::MAX` is the follow-newest state of a running stream.
-        let current = if entry.inner == usize::MAX {
-            bound
+        let current = if streaming {
+            if entry.inner == usize::MAX {
+                bound
+            } else {
+                entry.inner.min(bound)
+            }
         } else {
-            entry.inner.min(bound)
+            entry.inside(body)
         };
         let next = (current as i64 - rows).clamp(0, bound as i64) as usize;
         if let Some(entry) = self.entries.get_mut(&at) {
@@ -1438,51 +1464,43 @@ impl Log {
         }
     }
 
-    /// Opens or closes the item at one block, in the reservation.
+    /// Flips the fold of block `at`, answering whether there was one to flip.
     ///
     /// # Invariant
     ///
     /// An item that opens is read from its first row, and one that closes forgets
     /// where it was, so opening it again is the same gesture however it was left.
-    /// Nothing in the history moves: the block keeps the folded row it was placed
-    /// with, and what it holds is drawn below the history, in the reservation.
+    /// The row count changes, so this is a reflow of one block and a shift of its
+    /// window's sum -- the arithmetic a seal does, for the same reason. A block that
+    /// does not fold is nothing to toggle.
     fn fold(&mut self, at: BlockId) -> bool {
-        if !self.entries.contains_key(&at) {
-            return false;
-        }
-        let window = self.entries[&at].window.clone();
         let streaming = self.is_streaming(at);
-        if !self.entries[&at].kind.folds() && !streaming {
+        if !self.entries.contains_key(&at) || (!self.entries[&at].kind.folds() && !streaming) {
             return false;
         }
         if streaming {
+            let window = self.entries[&at].window.clone();
             if !self.toggle_streaming(&window) {
                 return false;
             }
+            // Both fold states read at the newest row; a wheel replaces this
+            // sentinel with the concrete row it moved to.
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.inner = usize::MAX;
             }
             return true;
         }
-        let width = self.width_of(&window);
-        let previous = self.views.get(&window).and_then(|ledger| ledger.viewed);
-        let next = match self.is_viewed(at) {
-            true => None,
-            false => Some(at),
+        let before = self.contributions(at);
+        let width = self.width_of(&self.entries[&at].window);
+        let Some(entry) = self.entries.get_mut(&at) else {
+            return false;
         };
-        if let Some(ledger) = self.views.get_mut(&window) {
-            ledger.viewed = next;
-        }
-        for (id, open) in [(previous, false), (next, true)] {
-            let Some(id) = id else {
-                continue;
-            };
-            if let Some(entry) = self.entries.get_mut(&id) {
-                entry.expanded = open;
-                entry.inner = 0;
-                entry.reflow(width);
-            }
-        }
+        entry.expanded = !entry.expanded;
+        // Read after the flip: whether it is a box is what its own width depends on.
+        entry.reflow(width);
+        entry.inner = 0;
+        let after = self.contributions(at);
+        self.shift(at, before, after);
         true
     }
 
@@ -1543,10 +1561,7 @@ impl Log {
         let tail = self.streaming_height(window, height);
         let total = tail + usize::from(tail > 0 && tail < height);
         (row < total)
-            .then(|| {
-                self.ledger(window)
-                    .and_then(|ledger| ledger.streaming.or(ledger.viewed))
-            })
+            .then(|| self.ledger(window).and_then(|ledger| ledger.streaming))
             .flatten()
     }
 
@@ -1561,14 +1576,7 @@ impl Log {
     ) -> Option<(BlockId, usize)> {
         let hit = self.streaming_hit(window, width, height, row, column)?;
         let entry = self.entries.get(&hit.block)?;
-        // SPEC's `box_edge`: the columns at each side of an opened block belong to
-        // the pane's wheel, which is how the operator reaches the window while the
-        // reservation covers it.
-        let margin = box_margin(entry.width, self.edge);
-        if column < margin || column + margin >= entry.width {
-            return None;
-        }
-        (entry.full_rows() > hit.shown.max(1)).then_some((hit.block, hit.shown.max(1)))
+        (entry.rows() > hit.shown.max(1)).then_some((hit.block, hit.shown.max(1)))
     }
 
     fn box_hit(&self, hit: &Hit) -> Option<(BlockId, usize)> {
@@ -1577,7 +1585,7 @@ impl Log {
         }
         let entry = self.entries.get(&hit.block)?;
         let body = hit.shown.saturating_sub(2).max(1);
-        (entry.full_rows() > body).then_some((hit.block, body))
+        (entry.rows() > body).then_some((hit.block, body))
     }
 
     fn streaming_hit(
@@ -1591,10 +1599,7 @@ impl Log {
         self.lay_out(window, width);
         let tail_height = self.streaming_height(window, height);
         let separator = tail_height > 0 && tail_height < height;
-        let block = self
-            .ledger(window)?
-            .streaming
-            .or(self.ledger(window)?.viewed)?;
+        let block = self.ledger(window)?.streaming?;
         let expanded = self
             .views
             .get(window)
@@ -1630,52 +1635,43 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// The row is the one the frame drew: `offset` is the virtual row the pane starts
-    /// at, and a pane holding fewer rows than it is tall is padded above, so the
-    /// blank rows above the first block are no block at all.
+    /// `shown` is the rows the block occupies in this window, box included, so the
+    /// rows that carry the box's rules are its first and its last. A cell in a box's
+    /// margin is no block at all: that column is the pane's, which is how an operator
+    /// reaches the window while a box covers it. See `docs/notes/tui-log.md`.
     fn hit(
         &mut self,
         window: &str,
         width: usize,
         height: usize,
-        offset: usize,
+        scroll: usize,
         row: usize,
         column: usize,
     ) -> Option<Hit> {
         self.lay_out(window, width);
         let ledger = self.ledger(window)?;
-        let total = ledger
-            .blocks
-            .last()
-            .map(|at| self.entries[at].top as usize + self.entries[at].rows())
-            .unwrap_or(0);
-        let offset = offset.min(total.saturating_sub(height));
-        let drawn = total.saturating_sub(offset).min(height);
-        let pad = height - drawn;
-        if row < pad {
-            return None;
-        }
-        let want = offset + (row - pad);
-        if want >= total {
+        let total = ledger.index.total();
+        let scroll = scroll.min(total.saturating_sub(height));
+        let end = total - scroll;
+        let start = end.saturating_sub(height);
+        let want = start + row;
+        if row >= end - start || want >= end {
             return None;
         }
         let pos = ledger
-            .blocks
-            .partition_point(|at| self.entries[at].top as usize <= want)
-            .checked_sub(1)?;
+            .index
+            .line_at(want)
+            .min(ledger.blocks.len().checked_sub(1)?);
         let block = *ledger.blocks.get(pos)?;
         let entry = self.entries.get(&block)?;
-        let index = want.saturating_sub(entry.top as usize);
-        if index >= entry.rows() {
-            return None;
-        }
-        let _ = column;
-        Some(Hit {
+        hit_for(
             block,
-            index,
-            shown: entry.rows(),
-            boxed: false,
-        })
+            entry,
+            want - ledger.index.prefix(pos),
+            entry.visible(self.room(entry.kind, ledger.cap)),
+            column,
+            self.edge,
+        )
     }
 
     /// Replaces a call's provisional body with its structured name and fields.
@@ -1708,7 +1704,7 @@ impl Log {
                 at
             }
         };
-        let before = self.entries[&at].rows();
+        let before = self.contributions(at);
         let width = self.width_of(&self.entries[&at].window);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
@@ -1719,7 +1715,8 @@ impl Log {
         // A call's structure is complete independently of its result stream.
         entry.sealed = true;
         entry.reflow(width);
-        self.remeasure(at, before);
+        let after = self.contributions(at);
+        self.shift(at, before, after);
         self.close(name, key);
         // A described call is history: it must not hold the streaming region.
         if self.is_streaming(at) {
@@ -1744,7 +1741,7 @@ impl Log {
         if self.entries[&at].tag == tag && self.entries[&at].kind == kind {
             return;
         }
-        let before = self.entries[&at].rows();
+        let before = self.contributions(at);
         let width = self.width_of(&self.entries[&at].window);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
@@ -1752,7 +1749,8 @@ impl Log {
         entry.tag = tag.to_string();
         entry.kind = kind;
         entry.reflow(width);
-        self.remeasure(at, before);
+        let after = self.contributions(at);
+        self.shift(at, before, after);
     }
 
     /// Shows the clock a running call is spending, on the one row that call is read on.
@@ -1771,14 +1769,15 @@ impl Log {
         if self.entries[&at].live == elapsed {
             return;
         }
-        let before = self.entries[&at].rows();
+        let before = self.contributions(at);
         let width = self.width_of(&self.entries[&at].window);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
         entry.live = elapsed.to_string();
         entry.reflow(width);
-        self.remeasure(at, before);
+        let after = self.contributions(at);
+        self.shift(at, before, after);
     }
 
     /// Adds to the block `key` names, opening it with `tag` in window `name` on
@@ -1828,13 +1827,14 @@ impl Log {
                 return;
             }
             Some(at) => {
-                let before = self.entries[&at].rows();
+                let before = self.contributions(at);
                 let width = self.width_of(&self.entries[&at].window);
                 self.stamp_block(at);
                 if let Some(entry) = self.entries.get_mut(&at) {
                     entry.append(text, width);
                 }
-                self.remeasure(at, before);
+                let after = self.contributions(at);
+                self.shift(at, before, after);
                 at
             }
             None if text.trim().is_empty() && tag.is_empty() => {
@@ -1903,7 +1903,7 @@ impl Log {
             }
         };
         self.stamp_block(at);
-        let before = self.entries[&at].rows();
+        let before = self.contributions(at);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
@@ -1919,7 +1919,8 @@ impl Log {
         if entry.styled.is_empty() {
             entry.styled.push(Line::default());
         }
-        self.remeasure(at, before);
+        let after = self.contributions(at);
+        self.shift(at, before, after);
         if done {
             self.close(name, key);
             self.attach(at);
@@ -1960,11 +1961,12 @@ impl Log {
         }
         // Sealing can fold the block, and a fold is a row count: the indexes
         // hear about it, or the blocks behind this one shift.
-        let before = self.entries[&at].rows();
+        let before = self.contributions(at);
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.sealed = true;
         }
-        self.remeasure(at, before);
+        let after = self.contributions(at);
+        self.shift(at, before, after);
     }
 
     /// Drops the blank tail a finished block ends on.
@@ -1977,7 +1979,7 @@ impl Log {
     /// yet: `reflow` derives the rows from the trimmed text afterwards.
     fn trim_tail(&mut self, at: BlockId) {
         let width = self.width_of(&self.entries[&at].window);
-        let before = self.entries[&at].rows();
+        let before = self.contributions(at);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
@@ -1997,7 +1999,8 @@ impl Log {
             entry.starts = vec![0];
             entry.styled = vec![Line::default()];
         }
-        self.remeasure(at, before);
+        let after = self.contributions(at);
+        self.shift(at, before, after);
     }
 
     /// Appends to block `at`; a missing block is ignored rather than panicked on.
@@ -2006,7 +2009,7 @@ impl Log {
             return;
         }
         let width = self.width_of(&self.entries[&at].window);
-        let before = self.entries[&at].rows();
+        let before = self.contributions(at);
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.append(text, width);
             // A summary is one line while it is written, not only once it is sealed.
@@ -2014,7 +2017,8 @@ impl Log {
                 entry.refold();
             }
         }
-        self.remeasure(at, before);
+        let after = self.contributions(at);
+        self.shift(at, before, after);
     }
 
     /// The ledger a window reads, or `None` for a name nobody has written to yet.
@@ -2026,8 +2030,7 @@ impl Log {
     pub fn rows(&mut self, window: &str, width: usize) -> usize {
         self.lay_out(window, width);
         self.ledger(window)
-            .and_then(|ledger| ledger.blocks.last())
-            .map(|at| self.entries[at].top as usize + self.entries[at].rows())
+            .map(|ledger| ledger.index.total())
             .unwrap_or(0)
     }
 
@@ -2037,28 +2040,26 @@ impl Log {
         window: &str,
         width: usize,
         height: usize,
-        offset: usize,
+        scroll: usize,
     ) -> Viewport<'_> {
         self.lay_out(window, width);
-        self.history_window(window, height, offset)
+        self.history_window(window, height, scroll)
     }
 
-    /// The rows the reservation takes: its configured height, always.
-    ///
-    /// # Invariant
-    ///
-    /// Fixed, empty or not, and whether it shows a running stream or an item the
-    /// operator opened. That is what makes opening an item free: the reservation was
-    /// already that tall, so growing its content moves nothing above it.
+    /// Fixed rows reserved by the streaming region's own fold state.
     fn streaming_height(&self, window: &str, height: usize) -> usize {
-        let zoomed = self
+        let expanded = self
             .views
             .get(window)
             .is_some_and(|ledger| ledger.streaming_expanded);
-        if zoomed || self.block_size == 0 {
-            return height;
+        if !expanded {
+            return usize::from(height > 0);
         }
-        self.block_size.min(height)
+        if self.block_size == 0 {
+            height
+        } else {
+            self.block_size.min(height)
+        }
     }
 
     /// Toggles the streaming reservation, even when it holds no active block.
@@ -2078,12 +2079,12 @@ impl Log {
     }
 
     /// One pane as two frames: history scrolls below a fixed streaming reservation.
-    pub fn split(&mut self, window: &str, width: usize, height: usize, offset: usize) -> Split<'_> {
+    pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: usize) -> Split<'_> {
         self.lay_out(window, width);
         let tail_height = self.streaming_height(window, height);
         let separator = tail_height > 0 && tail_height < height;
         let history_height = height.saturating_sub(tail_height + usize::from(separator));
-        let history = self.history_window(window, history_height, offset);
+        let history = self.history_window(window, history_height, scroll);
         let tail = self.streaming_frame(window, width, tail_height, separator);
         Split {
             history,
@@ -2100,14 +2101,15 @@ impl Log {
         self.streaming_frame(window, width, tail_height, separator)
     }
 
-    /// The reservation's own rows, zoomed or not.
+    /// The reservation's own rows, folded or expanded alike.
     ///
     /// # Invariant
     ///
-    /// It draws whatever the window has for it -- the block being written, else the
-    /// one the operator opened -- and always its *whole* body, scrolled by the
-    /// region's own offset. The list above it draws the folded summary of the same
-    /// block, so opening an item changes this frame and no other.
+    /// Both states are the last `tail_height` rows of the active block, moved by
+    /// the region's own offset and drawn by the call the events list draws with, so
+    /// the label rides on the row the region starts with and the two states differ
+    /// in that number alone. An empty reservation pads to the same rows, so a block
+    /// arriving or leaving never moves the pane's edge.
     fn streaming_frame(
         &self,
         window: &str,
@@ -2123,25 +2125,29 @@ impl Log {
                 Rule::Separator,
             ));
         }
-        let block = self
-            .ledger(window)
-            .and_then(|ledger| ledger.streaming.or(ledger.viewed));
-        let Some(entry) = block.and_then(|block| self.entries.get(&block).map(|e| (block, e)))
-        else {
+        let Some(block) = self.ledger(window).and_then(|ledger| ledger.streaming) else {
             pad_rows(&mut rows, tail_height);
             return Viewport {
                 rows,
                 max_scroll: 0,
             };
         };
-        let (block, entry) = entry;
+        let Some(entry) = self.entries.get(&block) else {
+            pad_rows(&mut rows, tail_height);
+            return Viewport {
+                rows,
+                max_scroll: 0,
+            };
+        };
         if tail_height == 0 {
             return Viewport {
                 rows,
                 max_scroll: 0,
             };
         }
-        let total = entry.full_rows();
+        // One mechanism for both fold states: the last `tail_height` rows of the
+        // block, moved by the region's own offset.
+        let total = entry.rows();
         let travel = total.saturating_sub(tail_height);
         let start = if entry.inner == usize::MAX {
             travel
@@ -2157,7 +2163,6 @@ impl Log {
             shown: tail_height,
             boxed: false,
             labelled: true,
-            full: true,
         }];
         rows.extend(draw_blocks(&self.entries, &shown_blocks));
         let filled = rows.len() - usize::from(separator);
@@ -2168,56 +2173,65 @@ impl Log {
         }
     }
 
-    fn history_window(&self, window: &str, height: usize, offset: usize) -> Viewport<'_> {
-        let Log { entries, views, .. } = self;
+    fn history_window(&self, window: &str, height: usize, scroll: usize) -> Viewport<'_> {
+        let Log {
+            entries,
+            views,
+            block_size,
+            ..
+        } = self;
         let Some(ledger) = views.get(window) else {
             return Viewport {
                 rows: Vec::new(),
                 max_scroll: 0,
             };
         };
-        let total = ledger
-            .blocks
-            .last()
-            .map(|at| entries[at].top as usize + entries[at].rows())
-            .unwrap_or(0);
+        let total = ledger.index.total();
         let max_scroll = total.saturating_sub(height);
-        let offset = offset.min(max_scroll);
-        let end = total;
-        let start = offset;
+        let scroll = scroll.min(max_scroll);
+        let end = total - scroll;
+        let start = end.saturating_sub(height);
 
+        // Found first, drawn second: the rows borrow the same entries.
         let mut shown_blocks: Vec<ShownBlock> = Vec::new();
         if start < end && !ledger.blocks.is_empty() {
-            let mut pos = ledger
-                .blocks
-                .partition_point(|at| entries[at].top as usize <= start)
-                .saturating_sub(1);
+            // Jump to the block holding the first visible row: O(log blocks).
+            let mut pos = ledger.index.line_at(start).min(ledger.blocks.len() - 1);
+            let mut first = ledger.index.prefix(pos);
             while let Some(&block) = ledger.blocks.get(pos) {
                 let Some(entry) = entries.get(&block) else {
                     break;
                 };
-                let first = entry.top as usize;
-                let shown = entry.rows();
+                let cap = room(entry.kind, ledger.cap, *block_size);
+                let body = entry.rows().min(cap);
+                let boxed = entry.boxed();
+                // A box keeps the row the operator left it on; any other capped
+                // block keeps its newest rows.
+                let head = match boxed {
+                    true => entry.inside(cap),
+                    false => entry.rows().saturating_sub(body),
+                };
+                let shown = entry.visible(cap);
                 let next = first + shown;
                 let top = start.max(first);
                 let bottom = end.min(next);
-                let labelled = top == first;
-                if bottom > top {
-                    shown_blocks.push(ShownBlock {
-                        block,
-                        first,
-                        top,
-                        bottom,
-                        head: 0,
-                        shown,
-                        boxed: false,
-                        labelled,
-                        full: false,
-                    });
-                }
+                // The label rides on the block's own first row, or on the first row
+                // its cap left it -- never mid-paragraph.
+                let labelled = head > 0 || top == first;
+                shown_blocks.push(ShownBlock {
+                    block,
+                    first,
+                    top,
+                    bottom,
+                    head,
+                    shown,
+                    boxed,
+                    labelled,
+                });
                 if bottom >= end || pos + 1 >= ledger.blocks.len() {
                     break;
                 }
+                first = next;
                 pos += 1;
             }
         }
@@ -2232,8 +2246,17 @@ impl Log {
         self.views.keys().map(|name| name.to_string()).collect()
     }
 
-    /// Drops entries for blocks no window holds any more, and re-places what is left.
+    /// Re-derives every window's row index after a log-wide shape change.
+    fn reindex(&mut self) {
+        let windows = self.views.keys().cloned().collect::<Vec<_>>();
+        for window in windows {
+            self.reindex_window(&window);
+        }
+    }
+
+    /// Re-derives one window's row sums, laying no block out again.
     fn reindex_window(&mut self, window: &str) {
+        let block_size = self.block_size;
         let Some(ledger) = self.views.get_mut(window) else {
             return;
         };
@@ -2244,13 +2267,18 @@ impl Log {
         {
             ledger.streaming = None;
         }
-        if ledger
-            .viewed
-            .is_some_and(|at| !self.entries.contains_key(&at))
-        {
-            ledger.viewed = None;
+        for (pos, at) in ledger.blocks.iter().copied().enumerate() {
+            if let Some(entry) = self.entries.get_mut(&at) {
+                entry.at = pos;
+            }
         }
-        self.place(window);
+        let cap = ledger.cap;
+        let mut index = RowIndex::default();
+        for &at in &ledger.blocks {
+            let entry = &self.entries[&at];
+            index.push(entry.visible(room(entry.kind, cap, block_size)));
+        }
+        ledger.index = index;
     }
 
     /// Lays this window's blocks out at `width`, and no other window's.
@@ -2284,9 +2312,7 @@ impl Log {
                 entry.reflow(width);
             }
         }
-        // A width is a shape change: a re-wrapped block may hold more rows than it
-        // did, so where the ones after it are drawn has to be said again.
-        self.place(window);
+        self.reindex_window(window);
     }
 }
 
@@ -2326,10 +2352,34 @@ fn draw_blocks<'a>(
                 true => Rule::Inside,
                 false => Rule::Free,
             };
-            rows.push((entry.kind, entry.marked(body_row, print, spot.full), rule));
+            rows.push((entry.kind, entry.marked(body_row, print), rule));
         }
     }
     rows
+}
+
+/// Applies the box-margin rule to one row of one block.
+fn hit_for(
+    block: BlockId,
+    entry: &Entry,
+    index: usize,
+    shown: usize,
+    column: usize,
+    edge: usize,
+) -> Option<Hit> {
+    let boxed = entry.boxed();
+    if boxed {
+        let margin = box_margin(entry.width, edge);
+        if column < margin || column + margin >= entry.width {
+            return None;
+        }
+    }
+    Some(Hit {
+        block,
+        index,
+        shown,
+        boxed,
+    })
 }
 
 /// One block a window is about to draw, and which of its rows.
@@ -2344,8 +2394,6 @@ struct ShownBlock {
     shown: usize,
     boxed: bool,
     labelled: bool,
-    /// The whole body rather than the folded summary: what the reservation draws.
-    full: bool,
 }
 
 /// One run of a document, in the ink its class says.

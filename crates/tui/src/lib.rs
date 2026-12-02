@@ -242,7 +242,7 @@ impl Screen {
     /// Where a pane's rows come from and how far it is scrolled.
     fn pane_at(&self, name: &str) -> Option<(String, usize)> {
         let pane = self.panes.get(name)?;
-        Some((pane.name.clone(), pane.offset))
+        Some((pane.name.clone(), pane.scroll))
     }
 
     /// The pane covering this cell, which is where the wheel landed.
@@ -386,7 +386,7 @@ impl Screen {
         let scroll = self
             .panes
             .get(&slot.name)
-            .map(|pane| pane.offset)
+            .map(|pane| pane.scroll)
             .unwrap_or(0);
         let split = self.panes.split(&slot.name, width, height, scroll);
         let row = (row - body.y) as usize;
@@ -503,7 +503,7 @@ impl Screen {
         };
         let width = slot.body.width.saturating_sub(1).max(1) as usize;
         let height = slot.body.height as usize;
-        let scroll = self.panes.get(&name).map(|pane| pane.offset).unwrap_or(0);
+        let scroll = self.panes.get(&name).map(|pane| pane.scroll).unwrap_or(0);
         self.panes
             .split(&name, width, height, scroll)
             .history_height
@@ -1103,9 +1103,14 @@ impl Tui {
     /// viewport; an automatic page filling a short, bottom-pinned pane leaves it at
     /// the newest row. See `docs/notes/tui-log.md`.
     pub fn prepend_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
-        // The log moves the view's offset itself, by the rows it put above it.
-        self.screen.panes.prepend(name, rows);
-        self.wished.remove(name);
+        let added = self.screen.panes.prepend(name, rows);
+        let reading = self
+            .screen
+            .panes
+            .get(name)
+            .is_some_and(|pane| pane.scroll > 0);
+        let preserve = reading && !self.wished.remove(name);
+        self.screen.panes.hold_place(name, added, preserve);
         self.dirty = true;
     }
 
