@@ -511,15 +511,8 @@ impl Sink for PipeSink<'_> {
         self.wire.note(kind, text);
     }
     fn layout(&mut self, layout: &Layout) {
-        // The list is the only thing that says which server row a name is, so the
-        // copy is told here and nowhere else: a transcript filed under an invented
-        // key would be another session's state.
-        let sessions: Vec<(i64, String)> = layout
-            .listed
-            .iter()
-            .map(|row| (row.id, row.name.clone()))
-            .collect();
-        self.front.journal.note_sessions(&sessions);
+        // A name's server row is the client's to write, from the session list it is
+        // handed; this half only draws.
         self.wire.layout(layout);
     }
     fn rewrite(&mut self, window: &str, key: &str, text: &str) {

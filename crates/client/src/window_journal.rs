@@ -26,14 +26,6 @@ use crate::store::Store;
 /// from this one place.
 pub struct WindowJournal {
     /// The server's own id for each session a window names: the key its rows carry.
-    ///
-    /// # Invariant
-    ///
-    /// Told by the session list and nothing else. A window whose session has no id is
-    /// one whose rows cannot be filed at all, and it is not invented here.
-    ids: BTreeMap<String, i64>,
-    /// When each session was created, as the greeting or a stamp stated it.
-    created: BTreeMap<String, i64>,
     drawn: Vec<String>,
     room: BTreeMap<String, usize>,
     wants: BTreeSet<String>,
@@ -47,8 +39,6 @@ pub struct WindowJournal {
 impl Default for WindowJournal {
     fn default() -> Self {
         Self {
-            ids: BTreeMap::new(),
-            created: BTreeMap::new(),
             drawn: Vec::new(),
             room: BTreeMap::new(),
             wants: BTreeSet::new(),
@@ -87,8 +77,6 @@ impl WindowJournal {
     /// stated are dropped with it.
     pub fn repoint(&mut self, root: &Path, endpoint: &str) {
         self.root = root.to_path_buf();
-        self.ids.clear();
-        self.created.clear();
         self.store = Store::open(&crate::store::state_path(root, endpoint)).ok();
     }
 
@@ -98,16 +86,6 @@ impl WindowJournal {
     ///
     /// The session list is the only source: a name and the id its rows carry travel
     /// together, or the rows of one session would be filed under another's key.
-    pub fn note_sessions(&mut self, sessions: &[(i64, String)]) {
-        for (id, name) in sessions {
-            if *id > 0 {
-                self.ids.insert(name.clone(), *id);
-            } else {
-                self.ids.remove(name);
-            }
-        }
-    }
-
     /// Eats the cursor half of `Sink`: those answers belong to the client.
     ///
     /// # Invariant
@@ -118,18 +96,10 @@ impl WindowJournal {
     pub fn consume(&mut self, cursor: CursorMessage) {
         match cursor {
             CursorMessage::Settled { id, ok } => self.settled.push((id, ok)),
-            CursorMessage::Transcript {
-                session,
-                created,
-                seq: _,
-            } => {
-                self.created.insert(session, created);
-            }
-            CursorMessage::Landed {
-                window, created, ..
-            } => {
-                self.created.insert(window, created);
-            }
+            // A creation time is the session row's, and the row is in the copy:
+            // nothing about it is kept beside the rows.
+            CursorMessage::Transcript { .. } => {}
+            CursorMessage::Landed { .. } => {}
             CursorMessage::Rewind { window } => {
                 let _ = self.rewind(&window);
             }
@@ -211,8 +181,8 @@ impl WindowJournal {
     /// one the copy accounts for, so they are not the copy's.
     pub fn rewind(&mut self, window: &str) -> Option<u64> {
         let (_, seq) = self.stamp_of(window)?;
-        let id = self.ids.get(window).copied()?;
         let store = self.store.as_ref()?;
+        let (id, _) = store.session_by_name(window)?;
         let _ = store.trim_above(id, seq);
         Some(seq as u64)
     }
@@ -256,10 +226,9 @@ impl WindowJournal {
     /// The rows stay: a window that left the frame lost its drawing, not the copy of
     /// the server's state, and a page above them is still read from there.
     pub fn forget_held(&mut self, window: &str) {
-        let Some((created, _)) = self.stamp_of(window) else {
-            return;
-        };
-        self.created.insert(window.to_string(), created);
+        // Nothing is kept here: a window that left the frame lost its drawing, and
+        // where it stands is the `sync` row's to say.
+        let _ = window;
     }
 
     /// Records how many rows a pane could draw this frame.
@@ -289,13 +258,11 @@ impl WindowJournal {
     /// The rows go with it: the server no longer has the session, so a copy of its
     /// transcript is a copy of nothing.
     pub fn forget(&mut self, window: &str) {
-        if let Some(id) = self.ids.get(window).copied()
-            && let Some(store) = self.store.as_ref()
+        if let Some(store) = self.store.as_ref()
+            && let Some((id, _)) = store.session_by_name(window)
         {
             let _ = store.remove_session(id);
         }
-        self.ids.remove(window);
-        self.created.remove(window);
         self.wants.remove(window);
     }
 }
