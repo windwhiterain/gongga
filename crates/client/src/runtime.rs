@@ -232,6 +232,8 @@ pub async fn run(
     let mut endpoint = crate::endpoint_name(&conn);
 
     let mut client = crate::build_client(args);
+    // The copy this window reads and writes: its own endpoint's, under this home.
+    client.repoint(&client_home, &endpoint);
     let mut window = command::Window::new(client.completer());
     let mut ui: Box<dyn Frontend> = make(window.shared(), &client_home, &endpoint)?;
     // What this window drew last: a greeting may never come.
@@ -403,10 +405,6 @@ pub async fn run(
                     // to the window the operator happens to be looking at is how the
                     // rows they scrolled up for were thrown away.
                     ui.sink().trim(&name, first, last);
-                    // The bookkeeping is state too: it goes where the rows go.
-                    if let Some(row) = client.sync_row(&name) {
-                        ui.save_sync(&name, row);
-                    }
                 }
             }
             Step::Input(FrontendEvent::Intent(UiIntent::Quit)) => break Ok(()),
@@ -458,6 +456,7 @@ pub async fn run(
                     give_back(&mut *ui, unanswered);
                     ui.repoint(&client_home, &endpoint);
                     client = crate::build_client(args);
+                    client.repoint(&client_home, &endpoint);
                     window = command::Window::new(client.completer());
                     client.seed_listed(ui.known_list());
                     dialing = None;
@@ -575,14 +574,9 @@ pub async fn run(
                         // Applying the greeting is what the server says; what
                         // this window kept is the other half of the comparison.
                         greeting.apply(&mut client, ui.sink().as_mut());
-                        // What this window read last time is the other half of the
-                        // comparison: the greeting states the server's side, the copy
-                        // states the window's.
-                        for name in client.session_names() {
-                            if let Some(row) = ui.loaded_sync(&name) {
-                                client.restore_once(&name, row);
-                            }
-                        }
+                        // What the window read last time is in the copy already: the
+                        // ledger is the row, so the greeting only states the server's
+                        // side of it.
                         crate::window_refill::declare(&mut client, &mut *ui);
                         link = Some(open);
                     }
@@ -625,13 +619,6 @@ pub async fn run(
         // And what the operator asked to read below: the rows a trim took away.
         crate::window_refill::answer_newer(&mut client, link.as_ref(), &mut *ui, &mut owed_newer)
             .await;
-        // The bookkeeping is state, and state lives where the rows live: every step
-        // writes it back, so a restart reads what this one ended on.
-        for name in client.session_names() {
-            if let Some(row) = client.sync_row(&name) {
-                ui.save_sync(&name, row);
-            }
-        }
     };
 
     // SPEC's stop, for the server the bar drew as own, and nothing for one that is

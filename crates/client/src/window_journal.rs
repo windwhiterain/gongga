@@ -89,7 +89,7 @@ impl WindowJournal {
         self.root = root.to_path_buf();
         self.ids.clear();
         self.created.clear();
-        self.store = Store::open(&path_of(root, endpoint)).ok();
+        self.store = Store::open(&crate::store::state_path(root, endpoint)).ok();
     }
 
     /// Records which server row each named session is.
@@ -202,24 +202,6 @@ impl WindowJournal {
         (floor > 0).then_some(floor)
     }
 
-    /// One session's sync bookkeeping, read back from the copy.
-    ///
-    /// # Invariant
-    ///
-    /// The numbers a reconciliation needs are state, so they are rows beside the rows
-    /// they are about: a restart reads them instead of re-guessing, and no second copy
-    /// of them lives in memory. See `docs/notes/client-store.md`.
-    pub fn sync_row(&self, session: &str) -> Option<[i64; 9]> {
-        self.store.as_ref()?.sync_row(session).ok()?
-    }
-
-    /// Writes one session's sync bookkeeping back to the copy.
-    pub fn save_sync(&self, session: &str, row: [i64; 9]) {
-        if let Some(store) = self.store.as_ref() {
-            let _ = store.save_sync(session, row);
-        }
-    }
-
     /// Throws away what no stored row accounts for, and answers where to cut.
     ///
     /// # Invariant
@@ -315,11 +297,6 @@ impl WindowJournal {
         self.created.remove(window);
         self.wants.remove(window);
     }
-}
-
-/// One endpoint's copy under this client's root.
-fn path_of(root: &Path, endpoint: &str) -> PathBuf {
-    root.join(escaped(endpoint)).join("state.db")
 }
 
 /// The wall clock, in the server's own milliseconds.

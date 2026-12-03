@@ -31,6 +31,8 @@ pub use crate::complete::{Completer, Completion, Item, Offered, SharedCompleter,
 pub use crate::server::{ensure, spawn, starts_here, stop};
 pub use protocol;
 
+use crate::store::Store;
+
 use std::collections::{HashMap, HashSet};
 
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -976,54 +978,33 @@ pub struct Client {
     /// SPEC's `active_quota` rows, newest request first, at most
     /// [`QUOTA_PROVIDERS`] of them.
     quota: Vec<QuotaRow>,
-    /// Per session: where the server's transcript stands, and what this client
-    /// has drawn of it. See [`SyncState`].
-    sync: HashMap<String, SyncState>,
+    /// The copy of the server's state, where the ledger is read and written.
+    store: Option<Store>,
+    /// Per session: what this link holds that is not the ledger. See [`InFlight`].
+    in_flight: HashMap<String, InFlight>,
     /// The position of the last event applied on this link: a jump is a hole.
     cursor: Option<u64>,
 }
 
-/// What this client says it has drawn of one session.
+/// One session's ledger, as the row the copy holds.
 ///
 /// # Invariant
 ///
-/// The front-end's declaration and nothing else: this layer never reads a journal, so
-/// anything but its word here would be a guess about what a window holds.
+/// The numbers a reconciliation needs, and nothing else: the row the server has
+/// written to, the row the window says it draws, the interval the copy holds, the
+/// interval the window wants, and whether a refill was refused. The copy in
+/// `crates/client/src/store.rs` is where they live -- [`Client::sync`] reads one row
+/// and [`Client::write_sync`] writes it back -- so there is no second copy of them
+/// in memory that could disagree with the file. See `docs/notes/client-store.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Drawn {
-    /// Nothing declared yet: nothing may be fetched on its behalf.
-    Unknown,
-    /// The session, and the row its window ends at.
-    At { created: i64, seq: i64 },
-}
-
-/// One session's transcript, as the two sides state it.
-///
-/// # Invariant
-///
-/// What one session's sync keeps track of -- not the copy.
-///
-/// # Invariant
-///
-/// The copy is the store (`crates/client/src/store.rs`): the rows themselves, in the
-/// same shape the server keeps them. Nothing here is a row. These are the four numbers
-/// a reconciliation needs -- the row the server has written to, the interval the
-/// window says it draws, the interval it wants, and the row it has drawn -- plus the
-/// page in flight. `Client::sync(name)` is the function that answers with it, and
-/// every question about what is owed is asked of those numbers.
-#[derive(Debug)]
-pub struct SyncState {
+pub struct SyncRow {
     /// Its `created_at`: a name handed out again is a different transcript.
     created: i64,
-    /// Whether the stored bookkeeping has been read back for this session.
-    restored: bool,
     /// The last row the server says it has written.
     server: i64,
-    /// What the front-end says its own journal holds.
-    drawn: Drawn,
-    /// The oldest row sent to the renderer, which may now have evicted it.
-    /// The refill in flight, when one is. See [`Fill`].
-    fill: Option<Fill>,
+    /// The row the front-end says its own journal ends at, `None` until it declares
+    /// one: nothing may be fetched on its behalf before then.
+    drawn: Option<i64>,
     /// Every row of the transcript the copy holds, by number. See [`Actual`].
     ///
     /// # Invariant
@@ -1042,12 +1023,34 @@ pub struct SyncState {
     /// is not handed over, and the rows inside it that the drawing lacks are asked
     /// for. See `crates/client/src/runtime.rs`.
     expected: (i64, i64),
-    /// The oldest row the window says it is drawing, and zero until it says one.
+    /// Set when a refill was refused, so a drawing window cannot spin.
+    ///
+    /// # Invariant
+    ///
+    /// Cleared by a greeting and nothing else: a refusal answers one range, not a moment.
+    blocked: bool,
+}
+
+/// What a live link holds about one session: the half of the reconciliation that is
+/// not the ledger.
+///
+/// # Invariant
+///
+/// Everything here dies with the connection, which is why none of it is a column: a
+/// refill's answer arrives on the link that asked, the events it deferred were
+/// numbered on that link's stream, and `loaded`/`snapshot_cursor` describe the one
+/// picture that link was given. A greeting drops what a dead link left, and a restart
+/// reads none of it.
+#[derive(Debug, Default)]
+struct InFlight {
+    /// The refill in flight, when one is. See [`Fill`].
+    fill: Option<Fill>,
+    /// Live events held back until the fetched pages reach their snapshot's tail.
     ///
     /// # Invariant
     /// Live events wait until the fetched pages reach their snapshot's tail.
     deferred: Vec<(u64, Event)>,
-    /// Whether a page has been read for this window at all.
+    /// Whether a page has been read for this window on this link at all.
     ///
     /// # Invariant
     ///
@@ -1055,12 +1058,7 @@ pub struct SyncState {
     /// nothing, and the first thing it is owed is the *tail* -- the rows a pane can
     /// draw -- not the transcript. See `docs/notes` on lazy retrieval.
     loaded: bool,
-    /// Set when a refill was refused, so a drawing window cannot spin.
-    ///
-    /// # Invariant
-    ///
-    /// Cleared by a greeting and nothing else: a refusal answers one range, not a moment.
-    blocked: bool,
+    /// The stream position the page the window holds is a picture of.
     snapshot_cursor: Option<u64>,
 }
 
@@ -1097,7 +1095,7 @@ impl Fill {
 /// Two numbers and nothing else. A row outside it is not held, so it is owed again
 /// rather than believed present. A range that would leave a gap is not one this model
 /// has: the rows between come back when the view reaches them.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Actual {
     first: i64,
     last: i64,
@@ -1186,7 +1184,55 @@ impl Actual {
     }
 }
 
-impl SyncState {
+impl SyncRow {
+    /// A name seen for the first time: nothing drawn, nothing held, nothing wanted.
+    fn fresh(created: i64, server: i64) -> Self {
+        Self {
+            created,
+            server,
+            drawn: Some(0),
+            actual: Actual::default(),
+            expected: (0, 0),
+            blocked: false,
+        }
+    }
+
+    /// The row, read back. The column order is the table's, and this is the one place
+    /// that knows it.
+    fn from_values(v: [i64; 9]) -> Self {
+        Self {
+            created: v[0],
+            server: v[1],
+            drawn: (v[3] != 0).then_some(v[2]),
+            actual: Actual {
+                first: v[4],
+                last: v[5],
+            },
+            expected: (v[6], v[7]),
+            blocked: v[8] != 0,
+        }
+    }
+
+    /// The row, as the copy stores it.
+    fn into_values(self) -> [i64; 9] {
+        let (drawn, known) = match self.drawn {
+            Some(seq) => (seq, 1),
+            None => (0, 0),
+        };
+        let (lo, hi) = self.actual.bounds();
+        [
+            self.created,
+            self.server,
+            drawn,
+            known,
+            lo,
+            hi,
+            self.expected.0,
+            self.expected.1,
+            i64::from(self.blocked),
+        ]
+    }
+
     /// Whether rows below the copy are owed: the copy holds a middle of the
     /// session's `[1, server]`, and the server has rows under it.
     ///
@@ -1207,10 +1253,7 @@ impl SyncState {
 
     /// The oldest row of the run this window ends at, when it has one.
     fn floor(&self) -> Option<i64> {
-        let Drawn::At { seq, .. } = self.drawn else {
-            return None;
-        };
-        self.actual.floor(seq)
+        self.actual.floor(self.drawn?)
     }
 
     /// Whether the copy holds the row `seq` names: a repeat is not drawn again.
@@ -1539,10 +1582,23 @@ impl Client {
             build_note: None,
             home_note: None,
             quota: Vec::new(),
-            sync: HashMap::new(),
+            store: None,
+            in_flight: HashMap::new(),
             cursor: None,
             holed: false,
         }
+    }
+
+    /// Points at one endpoint's copy: the state this client reads and writes.
+    ///
+    /// # Invariant
+    ///
+    /// One endpoint is one state, so another address is another file and the link's
+    /// own half goes with it. A copy this process cannot open leaves the client with
+    /// none: nothing is guessed, and nothing is written anywhere else.
+    pub fn repoint(&mut self, root: &Path, endpoint: &str) {
+        self.store = Store::open(&crate::store::state_path(root, endpoint)).ok();
+        self.in_flight.clear();
     }
 
     /// The model the server reported, for a caller that only says what it reached.
@@ -1628,10 +1684,20 @@ impl Client {
                 // sessions, so a redial comes up like a fresh client.
                 self.connected = true;
                 // A greeting opens a stream: a fill left set would never settle.
-                for sync in self.sync.values_mut() {
-                    sync.fill = None;
-                    sync.blocked = false;
-                    sync.snapshot_cursor = None;
+                for state in self.in_flight.values_mut() {
+                    state.fill = None;
+                    state.snapshot_cursor = None;
+                }
+                // A refusal answers one range, not a moment: the ledger of every
+                // session this greeting stated is askable again.
+                let named: Vec<String> = self.session_names();
+                for name in named {
+                    if let Some(mut row) = self.sync(&name)
+                        && row.blocked
+                    {
+                        row.blocked = false;
+                        self.write_sync(&name, row);
+                    }
                 }
                 self.attempts = 0;
                 self.draining = server.draining;
@@ -1745,19 +1811,23 @@ impl Client {
             ));
             return;
         }
-        if let Some(sync) = event.session().and_then(|session| self.sync.get(session))
-            && sync.snapshot_cursor.is_some_and(|cursor| seq <= cursor)
+        if let Some(session) = event.session()
+            && self
+                .in_flight
+                .get(session)
+                .is_some_and(|state| state.snapshot_cursor.is_some_and(|cursor| seq <= cursor))
         {
             if restated(&event) {
                 return;
             }
+            let server = self.sync(session).map_or(0, |held| held.server);
             if let Event::Session { session } = &mut event {
-                session.transcript = session.transcript.max(sync.server);
+                session.transcript = session.transcript.max(server);
             }
         }
         if let Some(session) = event.session()
-            && let Some(sync) = self.sync.get_mut(session)
-            && let Some(fill) = sync.fill.as_mut()
+            && let Some(state) = self.in_flight.get_mut(session)
+            && let Some(fill) = state.fill.as_mut()
             && !fill.page()
             && row_of(&event)
         {
@@ -1766,16 +1836,15 @@ impl Client {
         }
         // One writer for a row: recorded, then drawn, so a fill cannot repeat it.
         // The number a row is recorded under is the transcript's own, never the
-        // stream's: `sync.expected` and the refills speak rows, and a published
-        // event's position is another counter entirely. See `handle_delta`.
+        // stream's: `expected` and the refills speak rows, and a published event's
+        // position is another counter entirely. See `handle_delta`.
         if let Some(row) = row_number(&event)
             && let Some(session) = event.session().map(str::to_owned)
             && !self.apply_row(sink, &session, row as u64, &event)
         {
             let (wanted, held) = self
-                .sync
-                .get(&session)
-                .map(|sync| (sync.expected, sync.actual.bounds()))
+                .sync(&session)
+                .map(|ledger| (ledger.expected, ledger.actual.bounds()))
                 .unwrap_or_default();
             trace_line(&format!(
                 "refused seq={seq} row={row} kind={} session={session} wanted={wanted:?} held={held:?}",
@@ -1806,10 +1875,10 @@ impl Client {
             self.handle_event(event, sink);
             return;
         };
-        let Some(sync) = self.sync.get_mut(&session) else {
+        let Some(state) = self.in_flight.get_mut(&session) else {
             return;
         };
-        if let Some(fill) = sync.fill.as_mut().filter(|fill| fill.id == id) {
+        if let Some(fill) = state.fill.as_mut().filter(|fill| fill.id == id) {
             match seq {
                 Some(seq) => {
                     fill.rows.insert(seq, event);
@@ -1825,7 +1894,7 @@ impl Client {
             self.handle_event(event, sink);
             return;
         };
-        if sync.holds(seq) {
+        if self.sync(&session).is_some_and(|held| held.holds(seq)) {
             return;
         }
         self.apply_row(sink, &session, seq, &event);
@@ -2193,13 +2262,19 @@ impl Client {
             .iter()
             .map(|row| (row.name.as_str(), row))
             .collect();
-        for old in &self.sessions {
-            if !current.get(old.name.as_str()).is_some_and(|row| {
-                row.created_at == old.created_at && row.transcript >= old.transcript
-            }) {
-                sink.forget(&old.name);
-                self.sync.remove(&old.name);
-            }
+        let gone: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|old| {
+                !current.get(old.name.as_str()).is_some_and(|row| {
+                    row.created_at == old.created_at && row.transcript >= old.transcript
+                })
+            })
+            .map(|old| old.name.clone())
+            .collect();
+        for name in gone {
+            sink.forget(&name);
+            self.forget_session(&name);
         }
         for old in &self.seeded {
             if !current.contains_key(old.name.as_str()) {
@@ -2226,32 +2301,40 @@ impl Client {
     /// dropped. That `created_at` check is why the stamp is a pair and not a
     /// number -- `seq` alone compares two unrelated transcripts happily.
     fn stamp_server(&mut self, row: &SessionInfo) {
-        let entry = self.sync.entry(row.name.clone()).or_insert(SyncState {
-            created: row.created_at,
-            server: row.transcript,
-            drawn: Drawn::At {
-                created: row.created_at,
-                seq: 0,
-            },
-            restored: false,
-            fill: None,
-            actual: Actual::default(),
-            expected: (0, 0),
-            deferred: Vec::new(),
-            loaded: false,
-            blocked: false,
-            snapshot_cursor: None,
-        });
-        if entry.created != row.created_at {
-            entry.created = row.created_at;
-            entry.drawn = Drawn::Unknown;
-            entry.fill = None;
-            entry.actual.clear();
-            entry.deferred.clear();
-            entry.loaded = false;
-            entry.blocked = false;
+        let Some(mut held) = self.sync(&row.name) else {
+            self.write_sync(&row.name, SyncRow::fresh(row.created_at, row.transcript));
+            return;
+        };
+        if held.created != row.created_at {
+            // A different transcript under a reused name: what the window drew, and
+            // what this link was told, belong to the old one.
+            held.created = row.created_at;
+            held.drawn = None;
+            held.actual.clear();
+            held.blocked = false;
+            if let Some(state) = self.in_flight.get_mut(&row.name) {
+                state.fill = None;
+                state.deferred.clear();
+                state.loaded = false;
+            }
         }
-        entry.server = row.transcript;
+        held.server = row.transcript;
+        self.write_sync(&row.name, held);
+    }
+
+    /// Forgets a session's ledger, and the half of it this link held.
+    ///
+    /// # Invariant
+    ///
+    /// A name leaving the server is a deletion, and a name handed out again is a
+    /// different transcript: the row goes rather than being stood on.
+    fn forget_session(&mut self, name: &str) {
+        self.in_flight.remove(name);
+        if let Some(store) = self.store.as_ref()
+            && let Err(e) = store.forget_sync(name)
+        {
+            trace_line(&format!("sync row for {name} was not forgotten: {e}"));
+        }
     }
 
     /// One session row arrived: created, or changed.
@@ -2261,18 +2344,17 @@ impl Client {
         // older word and stops standing in for it.
         self.seeded.retain(|held| held.name != row.name);
         if self
-            .sync
-            .get(&row.name)
-            .is_some_and(|sync| sync.created != row.created_at || row.transcript < sync.server)
+            .sync(&row.name)
+            .is_some_and(|held| held.created != row.created_at || row.transcript < held.server)
         {
             sink.forget(&row.name);
-            self.sync.remove(&row.name);
+            self.forget_session(&row.name);
         }
         self.stamp_server(&row);
         // A name never listed here has no journal either: the whole transcript is owed.
-        if added && let Some(sync) = self.sync.get_mut(&row.name) {
-            let created = sync.created;
-            sync.drawn = Drawn::At { created, seq: 0 };
+        if added && let Some(mut held) = self.sync(&row.name) {
+            held.drawn = Some(0);
+            self.write_sync(&row.name, held);
         }
         match self.sessions.iter_mut().find(|s| s.name == row.name) {
             Some(held) => *held = row,
@@ -2288,7 +2370,7 @@ impl Client {
     fn drop_session(&mut self, name: &str, sink: &mut dyn Sink) {
         self.sessions.retain(|s| s.name != name);
         self.seeded.retain(|held| held.name != name);
-        self.sync.remove(name);
+        self.forget_session(name);
         self.catalog.set_sessions(self.sessions.clone());
         sink.forget(name);
         self.refresh(sink);
@@ -2307,31 +2389,32 @@ impl Client {
         // truncation; held is only rows drawn. `first` says the write named a range and
         // its start is the page above, which `ask_owed_range` reads from `held`.
         if first.is_some() {
-            if let Some(sync) = self.sync.get_mut(session) {
-                sync.server = sync.server.max(seq);
+            if let Some(mut held) = self.sync(session) {
+                held.server = held.server.max(seq);
+                self.write_sync(session, held);
             }
             if let Some(row) = self.sessions.iter_mut().find(|s| s.name == session) {
                 row.transcript = row.transcript.max(seq);
             }
             return;
         }
-        if self.sync.get(session).is_some_and(|sync| seq < sync.server) {
+        if self.sync(session).is_some_and(|held| seq < held.server) {
             sink.forget(session);
             self.declare_empty(session);
         }
-        if let Some(sync) = self.sync.get_mut(session) {
+        if let Some(mut held) = self.sync(session) {
             // A current window stays current: the events that drew the row came first.
-            let current = matches!(
-                sync.drawn,
-                Drawn::At { created, seq } if created == sync.created && seq == sync.server
-            );
-            sync.server = seq;
-            if current && sync.fill.is_none() {
-                sync.drawn = Drawn::At {
-                    created: sync.created,
-                    seq,
-                };
+            let current = held.drawn == Some(held.server);
+            held.server = seq;
+            if current
+                && !self
+                    .in_flight
+                    .get(session)
+                    .is_some_and(|state| state.fill.is_some())
+            {
+                held.drawn = Some(seq);
             }
+            self.write_sync(session, held);
         }
         if let Some(row) = self.sessions.iter_mut().find(|s| s.name == session) {
             row.transcript = seq;
@@ -2346,9 +2429,9 @@ impl Client {
     /// history it restates is drawn: only a question still in flight is the one the
     /// window must not print.
     fn is_fill(&self, id: u64) -> bool {
-        self.sync
+        self.in_flight
             .values()
-            .any(|sync| sync.fill.as_ref().is_some_and(|fill| fill.id == id))
+            .any(|state| state.fill.as_ref().is_some_and(|fill| fill.id == id))
     }
 
     /// Closes a refill's answer, so what arrived meanwhile can be applied on top.
@@ -2368,17 +2451,21 @@ impl Client {
         sink: &mut dyn Sink,
     ) -> bool {
         let Some(name) = self
-            .sync
+            .in_flight
             .iter()
-            .find(|(_, sync)| sync.fill.as_ref().is_some_and(|f| f.id == id))
+            .find(|(_, state)| state.fill.as_ref().is_some_and(|f| f.id == id))
             .map(|(name, _)| name.clone())
         else {
             return false;
         };
-        let Some(sync) = self.sync.get_mut(&name) else {
+        let Some(fill) = self
+            .in_flight
+            .get_mut(&name)
+            .and_then(|state| state.fill.take())
+        else {
             return true;
         };
-        let Some(fill) = sync.fill.take() else {
+        let Some(held) = self.sync(&name) else {
             return true;
         };
         self.results.remove(&id);
@@ -2393,7 +2480,13 @@ impl Client {
             })
             .filter(|(first, through, last, _)| *first >= 1 && *through >= 0 && *through <= *last);
         let Some((first, through, last, as_of)) = bounds.filter(|_| ok) else {
-            sync.blocked = true;
+            self.write_sync(
+                &name,
+                SyncRow {
+                    blocked: true,
+                    ..held
+                },
+            );
             sink.note(
                 LineKind::Error,
                 &format!("{name}: its transcript could not be fetched: {message}"),
@@ -2403,28 +2496,22 @@ impl Client {
             }
             return true;
         };
-        let created = sync.created;
+        let created = held.created;
         // Read before the answer is taken apart: a page is one frame, and the rows
         // it holds are moved out of the fill below.
         let is_page = fill.page();
-        match fill.kind {
-            FillKind::Whole => {
-                sync.actual.clear();
-                sink.clear(&name);
-            }
-            // A tail fill is the rows the window lacks, added to the rows it holds.
-            // Nothing is cleared: clearing here threw away every block above the
-            // missing tail -- a tool call, an earlier answer -- and no fill ever sends
-            // those again, because it was only ever asked for what was missing.
-            FillKind::Tail => {}
-            FillKind::Older | FillKind::Newer => {}
+        // A whole fill is the window emptied and the answer all of it: the copy keeps
+        // nothing it believed it held, because the answer is everything it holds now.
+        let emptied = fill.kind == FillKind::Whole;
+        if emptied {
+            sink.clear(&name);
         }
         let mut page = Page::default();
         for (seq, event) in fill.rows {
             if seq < first as u64 || seq > through as u64 {
                 continue;
             }
-            if self.sync.get(&name).is_some_and(|sync| sync.holds(seq)) {
+            if !emptied && held.holds(seq) {
                 continue;
             }
             self.apply_row(sink, &name, seq, &event);
@@ -2441,35 +2528,34 @@ impl Client {
             FillKind::Newer => sink.newer_page(&name, &page.rows),
             FillKind::Whole | FillKind::Tail => {}
         }
-        if let Some(sync) = self.sync.get_mut(&name) {
+        // Read again: a row this answer drew may have announced a transcript, and
+        // that word is newer than the one this fill began with.
+        if let Some(mut ledger) = self.sync(&name) {
             trace_line(&format!(
                 "fill {name} through={through} last={last} first={first} kind={:?}",
                 fill.kind
             ));
-            sync.server = sync.server.max(last);
+            if emptied {
+                ledger.actual.clear();
+            }
+            ledger.server = ledger.server.max(last);
             // A newer page never moves the journal's watermark backwards.
             if fill.kind == FillKind::Newer {
-                let current = match sync.drawn {
-                    Drawn::At { seq, .. } => seq,
-                    Drawn::Unknown => 0,
-                };
+                let current = ledger.drawn.unwrap_or(0);
                 if through > current {
-                    sync.drawn = Drawn::At {
-                        created,
-                        seq: through,
-                    };
+                    ledger.drawn = Some(through);
                 }
             }
             if !is_page {
-                sync.loaded = true;
-                sync.drawn = Drawn::At {
-                    created,
-                    seq: through,
-                };
-                if through == last {
-                    sync.snapshot_cursor = Some(as_of);
+                if let Some(state) = self.in_flight.get_mut(&name) {
+                    state.loaded = true;
+                    if through == last {
+                        state.snapshot_cursor = Some(as_of);
+                    }
                 }
+                ledger.drawn = Some(through);
             }
+            self.write_sync(&name, ledger);
             sink.landed(&name, created, through, first);
         }
         if !is_page && through == last {
@@ -2478,8 +2564,8 @@ impl Client {
             }
         }
         if through < last && !is_page {
-            if let Some(sync) = self.sync.get_mut(&name) {
-                sync.deferred.extend(fill.buffered);
+            if let Some(state) = self.in_flight.get_mut(&name) {
+                state.deferred.extend(fill.buffered);
             }
         } else {
             for (seq, event) in fill.buffered {
@@ -2496,13 +2582,13 @@ impl Client {
             }
             if !is_page
                 && !self.holed
-                && let Some(sync) = self.sync.get_mut(&name)
+                && let Some(mut ledger) = self.sync(&name)
             {
-                sync.actual.insert_run(last.saturating_add(1), sync.server);
-                sync.drawn = Drawn::At {
-                    created,
-                    seq: sync.server,
-                };
+                ledger
+                    .actual
+                    .insert_run(last.saturating_add(1), ledger.server);
+                ledger.drawn = Some(ledger.server);
+                self.write_sync(&name, ledger);
             }
         }
         true
@@ -2546,11 +2632,11 @@ impl Client {
         // Nothing that was in flight will be answered: the stream it was read
         // from is gone, and the next dial starts a new one.
         self.cursor = None;
-        for sync in self.sync.values_mut() {
-            sync.fill = None;
+        for state in self.in_flight.values_mut() {
+            state.fill = None;
             // Nothing in flight will be answered, so its page does not land: the
             // rows are already in the copy.
-            sync.deferred.clear();
+            state.deferred.clear();
         }
         self.refresh(sink);
         let lines: Vec<String> = std::mem::take(&mut self.unconfirmed)
@@ -2657,32 +2743,32 @@ impl Client {
     /// invented from a fill is one the drawing may not have, and every re-sent row
     /// beyond it is then drawn a second time.
     pub fn declare_drawn(&mut self, name: &str, created: i64, drawn: i64, floor: Option<i64>) {
-        let Some(sync) = self.sync.get_mut(name) else {
+        let Some(mut held) = self.sync(name) else {
             return;
         };
-        if sync.created != created || drawn > sync.server {
+        if held.created != created || drawn > held.server {
             // A different transcript under the same name: what was held belongs to
             // the old one and goes with it.
-            sync.actual.clear();
-            sync.drawn = Drawn::At {
-                created: sync.created,
-                seq: 0,
-            };
-            sync.loaded = false;
+            held.actual.clear();
+            held.drawn = Some(0);
+            if let Some(state) = self.in_flight.get_mut(name) {
+                state.loaded = false;
+            }
+            self.write_sync(name, held);
             return;
         }
         // The journal just drew these rows: what a window draws, the copy has.
         if let Some(floor) = floor.filter(|floor| *floor >= 1 && *floor <= drawn) {
-            sync.actual.clear();
-            sync.actual.insert_run(floor, drawn);
+            held.actual.clear();
+            held.actual.insert_run(floor, drawn);
         }
-        sync.loaded = true;
+        if let Some(state) = self.in_flight.get_mut(name) {
+            state.loaded = true;
+        }
         // A journal's run wants the rows the server has after it: the window is
         // drawn from the copy, not stopped short of it.
-        sync.drawn = Drawn::At {
-            created,
-            seq: drawn,
-        };
+        held.drawn = Some(drawn);
+        self.write_sync(name, held);
     }
 
     /// The sessions whose window is behind the server, and the row a refill
@@ -2695,9 +2781,9 @@ impl Client {
     /// session nobody reads costs nothing, which is the whole point of a
     /// greeting that states stamps instead of content.
     pub fn behind(&self) -> Vec<(String, i64)> {
-        self.sync
-            .keys()
-            .filter_map(|name| self.behind_one(name).map(|from| (name.clone(), from)))
+        self.session_names()
+            .into_iter()
+            .filter_map(|name| self.behind_one(&name).map(|from| (name, from)))
             .collect()
     }
 
@@ -2705,32 +2791,37 @@ impl Client {
     pub fn behind_one(&self, name: &str) -> Option<i64> {
         let from = self.behind_here(name);
         if from.is_some() {
-            let sync = self.sync.get(name);
+            let sync = self.sync(name);
             trace_line(&format!(
                 "behind {name} -> {from:?} drawn={:?} server={} loaded={} expected={:?} held={:?}",
-                sync.map(|sync| sync.drawn),
-                sync.map(|sync| sync.server).unwrap_or(0),
-                sync.map(|sync| sync.loaded).unwrap_or(false),
-                sync.map(|sync| sync.expected),
-                sync.map(|sync| sync.actual.bounds()),
+                sync.map(|ledger| ledger.drawn),
+                sync.map(|ledger| ledger.server).unwrap_or(0),
+                self.in_flight.get(name).is_some_and(|state| state.loaded),
+                sync.map(|ledger| ledger.expected),
+                sync.map(|ledger| ledger.actual.bounds()),
             ));
         }
         from
     }
 
     fn behind_here(&self, name: &str) -> Option<i64> {
-        let sync = self.sync.get(name)?;
-        if sync.fill.is_some() || sync.blocked {
+        let held = self.sync(name)?;
+        if self
+            .in_flight
+            .get(name)
+            .is_some_and(|state| state.fill.is_some())
+            || held.blocked
+        {
             return None;
         }
         // The copy against the server's own interval `[1, server]`, not the row the
         // drawing happens to end on: the copy is the server's state, and what is
         // owed is what the two intervals do not share.
-        let (lo, hi) = sync.actual.bounds();
+        let (lo, hi) = held.actual.bounds();
         if hi == 0 {
             return Some(1);
         }
-        if hi < sync.server {
+        if hi < held.server {
             return Some(hi + 1);
         }
         // Below the copy is owed too, but a tail fill cannot say it: the front-end
@@ -2748,150 +2839,78 @@ impl Client {
     /// `apply_row` for a row handed over and by `trim_held` for the rows an interval
     /// took away. Rewriting it from a report drew one row twice and lost a fill's rows.
     pub(crate) fn note_landed(&mut self, name: &str, first: i64, last: i64) {
-        let Some(sync) = self.sync.get_mut(name) else {
+        let Some(mut held) = self.sync(name) else {
             return;
         };
         trace_line(&format!(
             "landed {name} first={first} last={last} server={}",
-            sync.server
+            held.server
         ));
-        let created = sync.created;
         if first <= 0 || last < first {
-            sync.actual.clear();
-            sync.drawn = Drawn::At { created, seq: 0 };
-            sync.loaded = false;
-            sync.blocked = false;
+            held.actual.clear();
+            held.drawn = Some(0);
+            held.blocked = false;
             // Nobody has stated an interval any more: a window that holds no row
             // wants whatever the server has, and the interval of the frame before it
             // emptied is not it. Left standing, that interval refuses every row of
             // the refill outside it -- a restart showed a few blocks of one turn and
             // dropped the calls, the reasoning and everything older.
-            sync.expected = (0, 0);
+            held.expected = (0, 0);
+            if let Some(state) = self.in_flight.get_mut(name) {
+                state.loaded = false;
+            }
+            self.write_sync(name, held);
             return;
         }
-        sync.drawn = Drawn::At { created, seq: last };
+        held.drawn = Some(last);
         // The interval the window draws is the window's own statement, and `actual`
         // is exactly that: the rows it is looking at. Nothing else writes it.
-        sync.actual.clear();
-        sync.actual.insert_run(first, last);
+        held.actual.clear();
+        held.actual.insert_run(first, last);
+        self.write_sync(name, held);
     }
 
-    /// The interval this window's view wants, `(0, 0)` until one is stated.
-    /// Whether the interval the view wants reaches below what the copy holds.
+    /// The client's ledger for one session: the row the copy holds, and nothing else.
     ///
     /// # Invariant
     ///
-    /// [`Client::behind_one`] is a *prefix* comparison -- it asks whether the window
-    /// has drawn up to the server's end -- and a window that holds rows 8..11 of a
-    /// 400-row transcript is current by that measure while missing everything below
-    /// it. This is the interval comparison the design states: `expected` against
-    /// `actual`. A scroll up is exactly this question.
-    /// The client's state for one session, and nothing else.
+    /// The copy is the state, so this is the only way to read it. A second copy in
+    /// memory could disagree with the file, and a restart would then read the stale
+    /// one; every question about what is owed is asked of this row. See [`SyncRow`].
+    pub fn sync(&self, name: &str) -> Option<SyncRow> {
+        let store = self.store.as_ref()?;
+        let row = store.sync_row(name).ok()??;
+        Some(SyncRow::from_values(row))
+    }
+
+    /// Writes one session's ledger back, as the row it is.
     ///
     /// # Invariant
     ///
-    /// There is one name for it: `sync`. The copy of the server's state, the rows
-    /// the window wants and the rows it holds are all fields of `SyncState`, and every
-    /// question about what is owed is asked of `SyncState` -- never of a helper named
-    /// after the question.
-    pub fn sync(&self, name: &str) -> Option<&SyncState> {
-        self.sync.get(name)
+    /// Read, change, write: the change is made to a row the caller has just read, so a
+    /// number another path wrote in between is the one written back with it, never a
+    /// stale value laid over it.
+    fn write_sync(&self, name: &str, row: SyncRow) {
+        if let Some(store) = self.store.as_ref()
+            && let Err(e) = store.save_sync(name, row.into_values())
+        {
+            trace_line(&format!("sync row for {name} was not written: {e}"));
+        }
     }
 
-    /// One session's sync bookkeeping, as the row it is written as.
-    ///
-    /// # Invariant
-    ///
-    /// The numbers are the state, so the row is their only durable copy: `created`,
-    /// `server`, the row drawn (and whether anything was declared), the interval the
-    /// window draws, the interval it wants, and whether a fill is blocked.
-    pub(crate) fn sync_row(&self, name: &str) -> Option<[i64; 9]> {
-        let sync = self.sync.get(name)?;
-        let (lo, hi) = sync.actual.bounds();
-        let (drawn, known) = match sync.drawn {
-            Drawn::At { seq, .. } => (seq, 1),
-            Drawn::Unknown => (0, 0),
-        };
-        Some([
-            sync.created,
-            sync.server,
-            drawn,
-            known,
-            lo,
-            hi,
-            sync.expected.0,
-            sync.expected.1,
-            i64::from(sync.blocked),
-        ])
-    }
-
-    /// Every name this client holds a state for.
+    /// Every name this client holds a ledger for.
     pub fn session_names(&self) -> Vec<String> {
-        self.sync.keys().cloned().collect()
-    }
-
-    /// Reads a stored bookkeeping row back once, and only once per session.
-    ///
-    /// # Invariant
-    ///
-    /// A restart reads where the window was instead of guessing -- and a second read
-    /// would undo everything the window has said since the first.
-    pub fn restore_once(&mut self, name: &str, row: [i64; 9]) {
-        let Some(sync) = self.sync.get(name) else {
-            return;
-        };
-        if sync.restored {
-            return;
-        }
-        self.restore_sync(name, row);
-        if let Some(sync) = self.sync.get_mut(name) {
-            sync.restored = true;
-        }
-    }
-
-    /// Puts a session's stored bookkeeping back into the state it was read from.
-    ///
-    /// # Invariant
-    ///
-    /// The row is the state and this is the only way back: a window that restarts
-    /// reads where it was instead of guessing, so the interval it reports and the
-    /// page it is owed are the ones it had.
-    pub(crate) fn restore_sync(&mut self, name: &str, row: [i64; 9]) {
-        let Some(sync) = self.sync.get_mut(name) else {
-            return;
-        };
-        if sync.created != row[0] {
-            // A name handed out again is a different transcript: nothing of the old
-            // one is restored under it.
-            return;
-        }
-        sync.server = sync.server.max(row[1]);
-        if row[3] != 0 {
-            sync.drawn = Drawn::At {
-                created: row[0],
-                seq: row[2],
-            };
-        }
-        sync.actual.clear();
-        if row[5] >= row[4] && row[5] > 0 {
-            sync.actual.insert_run(row[4], row[5]);
-        }
-        sync.expected = (row[6], row[7]);
-        sync.blocked = row[8] != 0;
+        self.sessions.iter().map(|row| row.name.clone()).collect()
     }
 
     pub(crate) fn expected_of(&self, name: &str) -> (i64, i64) {
-        self.sync
-            .get(name)
-            .map(|sync| sync.expected)
-            .unwrap_or((0, 0))
+        self.sync(name).map(|held| held.expected).unwrap_or((0, 0))
     }
 
     /// The interval the copy holds, `(0, 0)` when it holds nothing.
     pub(crate) fn held_of(&self, name: &str) -> (i64, i64) {
-        self.sync
-            .get(name)
-            .map(|sync| sync.actual.bounds())
+        self.sync(name)
+            .map(|held| held.actual.bounds())
             .unwrap_or((0, 0))
     }
 
@@ -2903,14 +2922,15 @@ impl Client {
     /// with the viewport, the step and the margin, so a new row inside the interval
     /// costs no trim and no fill. See `crates/client/src/runtime.rs`.
     pub(crate) fn note_expected(&mut self, name: &str, first: i64, last: i64) -> bool {
-        let Some(sync) = self.sync.get_mut(name) else {
+        let Some(mut held) = self.sync(name) else {
             return false;
         };
         let want = (first.max(1), last.max(first));
-        if want == sync.expected {
+        if want == held.expected {
             return false;
         }
-        sync.expected = want;
+        held.expected = want;
+        self.write_sync(name, held);
         true
     }
 
@@ -2922,8 +2942,13 @@ impl Client {
     /// drawing dropped is what the copy stops believing it holds, or the rows would be
     /// believed present and never asked for again.
     pub(crate) fn trim_held(&mut self, name: &str, first: i64, last: i64) {
-        if let Some(sync) = self.sync.get_mut(name) {
-            sync.actual.retain(first, last);
+        let Some(mut held) = self.sync(name) else {
+            return;
+        };
+        let before = held.actual;
+        held.actual.retain(first, last);
+        if held.actual != before {
+            self.write_sync(name, held);
         }
     }
 
@@ -2935,14 +2960,17 @@ impl Client {
     /// A window with no record is behind by everything, never "in sync": a session
     /// that ran before this window existed is exactly what the operator came to read.
     pub fn declare_empty(&mut self, name: &str) {
-        if let Some(sync) = self.sync.get_mut(name) {
-            let created = sync.created;
-            sync.drawn = Drawn::At { created, seq: 0 };
-            sync.actual.clear();
-            sync.loaded = false;
-            sync.fill = None;
-            sync.blocked = false;
+        let Some(mut held) = self.sync(name) else {
+            return;
+        };
+        held.drawn = Some(0);
+        held.actual.clear();
+        held.blocked = false;
+        if let Some(state) = self.in_flight.get_mut(name) {
+            state.loaded = false;
+            state.fill = None;
         }
+        self.write_sync(name, held);
     }
 
     /// Asks the server for one window's missing rows; `None` when nothing is
@@ -2953,40 +2981,53 @@ impl Client {
     /// Never echoes: it is the window's own question, not the operator's line. Its
     /// rows arrive as the events that drew them live, so a refill looks like a stream.
     pub(crate) fn needs_restore(&self, name: &str) -> bool {
-        self.sync
-            .get(name)
-            .is_some_and(|sync| !sync.loaded && sync.fill.is_none())
+        self.sync(name).is_some()
+            && !self
+                .in_flight
+                .get(name)
+                .is_some_and(|state| state.loaded || state.fill.is_some())
     }
 
     pub(crate) fn visible_floor(&self, name: &str, rows: usize) -> i64 {
-        self.sync
-            .get(name)
-            .map(|sync| sync.server.saturating_sub(rows.max(1) as i64 - 1).max(1))
+        self.sync(name)
+            .map(|held| held.server.saturating_sub(rows.max(1) as i64 - 1).max(1))
             .unwrap_or(1)
     }
 
     pub(crate) fn extend_drawn(&mut self, name: &str, created: i64, first: i64, through: i64) {
-        if let Some(sync) = self.sync.get_mut(name)
-            && sync.created == created
-        {
-            sync.actual.insert_run(first, through);
+        let Some(mut held) = self.sync(name) else {
+            return;
+        };
+        if held.created != created {
+            return;
+        }
+        let before = held.actual;
+        held.actual.insert_run(first, through);
+        if held.actual != before {
+            self.write_sync(name, held);
         }
     }
 
     pub fn ask_transcript(&mut self, name: &str, room: usize) -> Option<ClientMessage> {
-        let sync = self.sync.get(name)?;
-        if sync.fill.is_some() || sync.blocked {
+        let held = self.sync(name)?;
+        let loaded = self.in_flight.get(name).is_some_and(|state| state.loaded);
+        if self
+            .in_flight
+            .get(name)
+            .is_some_and(|state| state.fill.is_some())
+            || held.blocked
+        {
             return None;
         }
         // One page, never a transcript: the rows a pane can draw, or the tail after.
         let room = room.max(1) as i64;
-        let range = if sync.loaded {
+        let range = if loaded {
             let from = self.behind_one(name)?;
             format!("{from}:{}", from.saturating_add(room - 1))
         } else {
             format!("-{room}:")
         };
-        let kind = match sync.loaded {
+        let kind = match loaded {
             true => FillKind::Tail,
             false => FillKind::Whole,
         };
@@ -3000,7 +3041,9 @@ impl Client {
     /// Asked by a caller whose request was refused for that reason alone: a fill
     /// answers the page it was asked for, and the caller's own request waits for it.
     pub fn waiting(&self, name: &str) -> bool {
-        self.sync.get(name).is_some_and(|sync| sync.fill.is_some())
+        self.in_flight
+            .get(name)
+            .is_some_and(|state| state.fill.is_some())
     }
 
     /// Asks the server for the page of rows just above the oldest one the window
@@ -3022,14 +3065,19 @@ impl Client {
     /// twenty on the screen, and a folded block draws eight as one. See
     /// `docs/notes/client-lib.md`.
     pub fn ask_older(&mut self, name: &str, before: i64, history: usize) -> Option<ClientMessage> {
-        let sync = self.sync.get(name)?;
-        if sync.fill.is_some() || sync.blocked {
+        let held = self.sync(name)?;
+        if self
+            .in_flight
+            .get(name)
+            .is_some_and(|state| state.fill.is_some())
+            || held.blocked
+        {
             return None;
         }
         let oldest = if before > 0 {
             before
         } else {
-            sync.held_floor().or_else(|| sync.floor())?
+            held.held_floor().or_else(|| held.floor())?
         };
         let above = oldest.saturating_sub(1);
         if above < 1 {
@@ -3061,30 +3109,29 @@ impl Client {
     /// end. The page is anchored at the row after the window's newest one, which is
     /// the window's own fact. See `docs/notes/client-lib.md`.
     pub fn ask_newer(&mut self, name: &str, after: i64, room: usize) -> Option<ClientMessage> {
-        let sync = self.sync.get(name)?;
-        if sync.fill.is_some() || sync.blocked || !sync.loaded {
+        let mut held = self.sync(name)?;
+        if self
+            .in_flight
+            .get(name)
+            .is_some_and(|state| state.fill.is_some() || !state.loaded)
+            || held.blocked
+        {
             return None;
         }
-        let created = sync.created;
-        let Drawn::At { seq, .. } = sync.drawn else {
-            return None;
-        };
+        let seq = held.drawn?;
         // A window that reaches less than the copy believed lost rows to eviction.
         if after > 0 && after < seq {
-            let sync = self.sync.get_mut(name)?;
-            sync.actual.cut_above(after);
-            sync.drawn = Drawn::At {
-                created,
-                seq: after,
-            };
+            held.actual.cut_above(after);
+            held.drawn = Some(after);
+            self.write_sync(name, held);
         }
         let after = if after > 0 { after } else { seq };
-        let sync = self.sync.get(name)?;
-        if after >= sync.server {
+        let held = self.sync(name)?;
+        if after >= held.server {
             return None;
         }
         let from = after + 1;
-        let through = (after + room.max(1) as i64).min(sync.server);
+        let through = (after + room.max(1) as i64).min(held.server);
         self.begin_fill(name, format!("{from}:{through}"), FillKind::Newer)
     }
 
@@ -3099,10 +3146,10 @@ impl Client {
         args.insert("range".to_string(), range);
         args.insert("session".to_string(), name.to_string());
         args.insert("replay".to_string(), "true".to_string());
-        let sync = self.sync.get_mut(name)?;
-        sync.fill = Some(Fill {
+        let state = self.in_flight.entry(name.to_string()).or_default();
+        state.fill = Some(Fill {
             id,
-            buffered: std::mem::take(&mut sync.deferred),
+            buffered: std::mem::take(&mut state.deferred),
             rows: std::collections::BTreeMap::new(),
             open: Vec::new(),
             kind,
@@ -3343,9 +3390,9 @@ impl Client {
         if let ClientMessage::Command { id, .. } = msg {
             self.unconfirmed.retain(|(other, _)| other != id);
             // A refill never sent is not in flight: left set, it never settles.
-            for sync in self.sync.values_mut() {
-                if sync.fill.as_ref().is_some_and(|fill| fill.id == *id) {
-                    sync.fill = None;
+            for state in self.in_flight.values_mut() {
+                if state.fill.as_ref().is_some_and(|fill| fill.id == *id) {
+                    state.fill = None;
                 }
             }
         }

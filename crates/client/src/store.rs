@@ -16,10 +16,21 @@
 //! server's events arrive at. Nothing this process invents -- a command echo, a
 //! notice, a rendered block -- is a row.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
 use rusqlite::Connection;
+
+/// One endpoint's copy under this client's root.
+///
+/// # Invariant
+///
+/// One endpoint is one state: another server's rows are another file, never a
+/// second meaning for the same number. See `docs/notes/client-store.md`.
+pub fn state_path(root: &Path, endpoint: &str) -> PathBuf {
+    root.join(crate::window_journal::escaped(endpoint))
+        .join("state.db")
+}
 
 /// Every table the server has, byte for byte: one schema, two databases.
 const TABLES: &str = include_str!("../../server/src/schema_tables.sql");
@@ -202,6 +213,16 @@ impl Store {
             row.get(7)?,
             row.get(8)?,
         ]))
+    }
+
+    /// Forgets a session's sync bookkeeping: the server no longer has the
+    /// session, and a name handed out again is a different transcript.
+    pub fn forget_sync(&self, session: &str) -> rusqlite::Result<()> {
+        let mut statement = self
+            .conn
+            .prepare_cached("DELETE FROM sync WHERE session = ?1")?;
+        statement.execute(rusqlite::params![session])?;
+        Ok(())
     }
 
     /// Writes one session's sync bookkeeping back.
