@@ -2294,11 +2294,13 @@ impl Client {
             .map(|old| old.name.clone())
             .collect();
         for name in gone {
+            self.forget_copy(&name);
             sink.forget(&name);
             self.forget_session(&name);
         }
         for old in &self.seeded {
             if !current.contains_key(old.name.as_str()) {
+                self.forget_copy(&old.name);
                 sink.forget(&old.name);
             }
         }
@@ -2373,6 +2375,7 @@ impl Client {
             .sync(&row.name)
             .is_some_and(|held| held.created != row.created_at || row.transcript < held.server)
         {
+            self.forget_copy(&row.name);
             sink.forget(&row.name);
             self.forget_session(&row.name);
         }
@@ -2398,6 +2401,7 @@ impl Client {
         self.seeded.retain(|held| held.name != name);
         self.forget_session(name);
         self.catalog.set_sessions(self.sessions.clone());
+        self.forget_copy(name);
         sink.forget(name);
         self.refresh(sink);
     }
@@ -2425,6 +2429,7 @@ impl Client {
             return;
         }
         if self.sync(session).is_some_and(|held| seq < held.server) {
+            self.forget_copy(session);
             sink.forget(session);
             self.declare_empty(session);
         }
@@ -2887,6 +2892,36 @@ impl Client {
         let store = self.store.as_ref()?;
         let row = store.sync_row(name).ok()??;
         Some(SyncRow::from_values(row))
+    }
+
+    /// Removes a session's rows from the copy.
+    ///
+    /// # Invariant
+    ///
+    /// The copy is the client's, so the client writes it and the client removes from
+    /// it. The front-end is told the same news to drop its drawing; it does not own
+    /// the rows.
+    fn forget_copy(&self, name: &str) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        if let Some((id, _)) = store.session_by_name(name) {
+            let _ = store.remove_session(id);
+        }
+    }
+
+    /// Trims the copy to the row a window ends at.
+    ///
+    /// # Invariant
+    ///
+    /// The cut is the row the window ends at: rows above it were drawn after the last
+    /// one the copy accounts for, so they are not the copy's.
+    fn rewind_copy(&self, name: &str) -> Option<u64> {
+        let store = self.store.as_ref()?;
+        let (_, seq) = self.stamp_of(name)?;
+        let (id, _) = store.session_by_name(name)?;
+        let _ = store.trim_above(id, seq);
+        Some(seq as u64)
     }
 
     /// What a window has drawn, and of which session: the rows are the authority.

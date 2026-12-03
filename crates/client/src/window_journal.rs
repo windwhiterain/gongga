@@ -69,15 +69,16 @@ impl WindowJournal {
         journal
     }
 
-    /// Points at another endpoint's copy: `connect_server` moved the address.
+    /// Points at another endpoint: `connect_server` moved the address.
     ///
     /// # Invariant
     ///
-    /// Another endpoint is another state, so the ids and the creation times it never
-    /// stated are dropped with it.
+    /// A journal keeps nothing from another endpoint, and it opens no database: the
+    /// copy is the client's, one handle, and this file only remembers what one frame
+    /// is drawing.
     pub fn repoint(&mut self, root: &Path, endpoint: &str) {
         self.root = root.to_path_buf();
-        self.store = Store::open(&crate::store::state_path(root, endpoint)).ok();
+        let _ = endpoint;
     }
 
     /// Records which server row each named session is.
