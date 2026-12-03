@@ -1043,10 +1043,12 @@ impl Log {
                     crate::LineKind::ToolCall,
                     &head.name,
                     String::new(),
-                    width,
+                    0,
                 );
                 entry.key = key.clone();
                 entry.call = Some(head.clone());
+                // Build the fold only after the complete head is attached.
+                entry.reflow(width);
                 entry
             }
             PastRow::Line { kind, text, .. } => Entry::new(name, *kind, text.clone(), width),
