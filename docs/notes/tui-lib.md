@@ -298,6 +298,10 @@ The counterpart of Enter: a line that could not be sent is not swallowed by a lo
 entry. It goes back where it was typed, because the operator already knows how to
 press Enter again and does not want to retype it.
 
+The frame handler only lets a draft land in an empty prompt: a draft is a line the
+client could not send, and the operator's next line is never replaced by one. The
+lost line is still named by its command row and kept in the history.
+
 ## Tui::stream
 
 `key` identifies the stream (a response part, a tool's stdout) and `done` closes
