@@ -65,6 +65,8 @@ struct Entry {
     col: usize,
     /// No more text can arrive, so the block is scrollback.
     sealed: bool,
+    /// Whether this block already occupies its one slot in the window's history.
+    in_history: bool,
     /// Structured call fields, once the call's head arrives.
     call: Option<client::protocol::Head>,
     /// The expanded sections, cached at their measured width.
@@ -115,6 +117,7 @@ impl Entry {
             starts: vec![0],
             col: 0,
             sealed: false,
+            in_history: false,
             call: None,
             sections: String::new(),
             styled: Vec::new(),
@@ -1005,6 +1008,11 @@ impl Log {
                 cursor += width;
             }
         }
+        for at in &ids {
+            if let Some(entry) = self.entries.get_mut(at) {
+                entry.in_history = true;
+            }
+        }
         ledger.blocks.splice(at..at, ids.iter().copied());
         let added = ids.iter().map(|at| self.entries[at].rows()).sum();
         (added, top)
@@ -1075,6 +1083,14 @@ impl Log {
     fn attach(&mut self, at: BlockId) {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
+        if self.entries[&at].in_history {
+            if let Some(ledger) = self.views.get_mut(&window)
+                && ledger.streaming == Some(at)
+            {
+                ledger.streaming = None;
+            }
+            return;
+        }
         // Place a measured block once at the run's end. An unmeasured run is
         // positioned by its first layout.
         if self.width_of(&window) > 0 {
@@ -1082,6 +1098,9 @@ impl Log {
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;
             }
+        }
+        if let Some(entry) = self.entries.get_mut(&at) {
+            entry.in_history = true;
         }
         let ledger = self.views.entry(window).or_default();
         if ledger.streaming == Some(at) {
@@ -1131,6 +1150,7 @@ impl Log {
         ledger.streaming = Some(at);
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.inner = usize::MAX;
+            entry.in_history = false;
         }
         if was_sealed {
             let window = self.entries[&at].window.clone();
@@ -1776,13 +1796,14 @@ impl Log {
             }
         };
         let before = self.entries[&at].rows();
+        let was_sealed = self.entries[&at].sealed;
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
         entry.kind = kind;
         entry.tag = tag.to_string();
         entry.document = true;
-        entry.sealed = done;
+        entry.sealed = done || was_sealed;
         entry.text.clear();
         entry.styled = rows
             .iter()
@@ -1792,6 +1813,9 @@ impl Log {
             entry.styled.push(Line::default());
         }
         self.remeasure(at, before);
+        if was_sealed && !done {
+            return;
+        }
         if done {
             self.close(name, key);
             self.attach(at);
