@@ -2193,7 +2193,10 @@ impl Log {
             .unwrap_or(0);
         let max_scroll = total.saturating_sub(height);
         let offset = offset.min(max_scroll);
-        let end = total;
+        // The window is the pane's own height, never the rest of the log: a window
+        // that ran to the end would draw rows past the area it was given, and the
+        // paragraph would clip whatever follows them -- which is the streaming widget.
+        let end = offset.saturating_add(height).min(total);
         let start = offset;
 
         let mut shown_blocks: Vec<ShownBlock> = Vec::new();

@@ -1069,9 +1069,22 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     }
     // One column short: a full-width row would otherwise be wrapped again.
     let width = area.width.saturating_sub(1).max(1) as usize;
-    // Active rows are reserved first: only the remaining history scrolls or trims.
-    let tail_height = s.panes.streaming_rows(name, width, area.height as usize);
-    let history_height = area.height as usize - tail_height;
+    // Two widgets, two rectangles: the scrolling history, and the streaming widget
+    // beside it. Each is rendered into its own area, so nothing the history draws can
+    // reach the widget -- with one paragraph holding both, a history window one row
+    // too long pushed the widget off the bottom of the area and the paragraph clipped
+    // it away.
+    let tail_height = s.panes.streaming_rows(name, width, area.height as usize) as u16;
+    let history_area = Rect {
+        height: area.height - tail_height,
+        ..area
+    };
+    let widget_area = Rect {
+        y: area.y + history_area.height,
+        height: tail_height,
+        ..area
+    };
+    let history_height = history_area.height as usize;
     let rows = s.panes.rows(name, width);
     let Some(pane) = s.panes.get_mut(name) else {
         return;
@@ -1085,29 +1098,31 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     let scrolled = pane.from_bottom();
     let name = pane.name.clone();
     let split = s.panes.split(&name, width, area.height as usize, scroll);
-    let mut lines: Vec<Line> = split
+    let mut history_lines: Vec<Line> = split
         .history
         .rows
         .iter()
-        .chain(split.tail.rows.iter())
+        .map(|(kind, shown, rule)| shown_row(*kind, shown, *rule, width as u16))
+        .collect();
+    let tail_lines: Vec<Line> = split
+        .tail
+        .rows
+        .iter()
         .map(|(kind, shown, rule)| shown_row(*kind, shown, *rule, width as u16))
         .collect();
     drop(split);
-    if bottom && lines.len() < area.height as usize {
-        let mut padded = Vec::with_capacity(area.height as usize);
-        padded.resize(area.height as usize - lines.len(), Line::default());
-        padded.extend(lines);
-        lines = padded;
+    if bottom && history_lines.len() < history_height {
+        let mut padded = Vec::with_capacity(history_height);
+        padded.resize(history_height - history_lines.len(), Line::default());
+        padded.extend(history_lines);
+        history_lines = padded;
     }
-    f.render_widget(Paragraph::new(lines), area);
-    if scrolled > 0 && tail_height > 0 {
-        let history = Rect {
-            height: history_height as u16,
-            ..area
-        };
-        draw_bottom(f, history);
-    } else if scrolled > 0 {
-        draw_bottom(f, area);
+    f.render_widget(Paragraph::new(history_lines), history_area);
+    if widget_area.height > 0 {
+        f.render_widget(Paragraph::new(tail_lines), widget_area);
+    }
+    if scrolled > 0 {
+        draw_bottom(f, history_area);
     }
 }
 

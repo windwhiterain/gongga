@@ -289,6 +289,39 @@ def case_expand_does_not_move_history():
     return script, check, "filler30", "up6 clickat:filler20"
 
 
+def case_widget_survives_scroll():
+    """Scrolling the history keeps the streaming widget on screen.
+
+    It is a widget beside the history, not a row of it: the history's window is the
+    pane's height, so rows past that are clipped -- and what follows them is the
+    widget. A window that ran to the end of the log pushed it off the bottom.
+    """
+    script = (
+        GREETING
+        + [
+            stream("s1", "tool_output", "streaming tail text", False),
+            "#wait 300",
+        ]
+        + [line("main", "inject", "filler %02d" % i) for i in range(1, 41)]
+        + ["#wait 400"]
+    )
+
+    def check(fs):
+        # The streaming block is in the widget and nowhere else, so its text is the
+        # widget: a scrolled frame that still holds it is a frame whose widget is
+        # still drawn, and one where the newest row is off screen is scrolled.
+        scrolled = [
+            f for f in fs if not has(f, "filler 40") and has(f, "filler 01")
+        ]
+        kept = [f for f in scrolled if has(f, "streaming tail text")]
+        return bool(kept), "%d scrolled frame(s), %d of them still show the widget" % (
+            len(scrolled),
+            len(kept),
+        )
+
+    return script, check, "filler 40", "up10"
+
+
 BUILT = {
     "user_mark": case_user_mark,
     "answer_no_mark": case_answer_no_mark,
@@ -299,6 +332,7 @@ BUILT = {
     "blocks_survive_scroll": case_blocks_survive_scroll,
     "new_row_does_not_move_view": case_new_row_does_not_move_view,
     "expand_does_not_move_history": case_expand_does_not_move_history,
+    "widget_survives_scroll": case_widget_survives_scroll,
 }
 
 

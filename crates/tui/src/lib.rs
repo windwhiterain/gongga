@@ -428,6 +428,21 @@ impl Screen {
         let Some(hit) = self.session_at_row(width, height, column, row) else {
             return false;
         };
+        // The streaming widget is a widget of its own, at the same level as the
+        // scrolling history: a wheel over it is its gesture and nobody else's.
+        //
+        // # Invariant
+        //
+        // It never falls through to the history. A widget with nowhere to go -- one
+        // folded to a single row, or one whose body already fits -- swallows the
+        // gesture, because the alternative is that a wheel over one widget moves the
+        // other, which is what "they share a scroll" looked like.
+        if hit.part == Part::Pane && self.streaming_at(width, height, column, row).is_some() {
+            if let Some((at, body)) = self.box_at(width, height, column, row) {
+                self.panes.scroll_block(at, rows, body);
+            }
+            return true;
+        }
         if hit.part == Part::Pane
             && let Some((at, body)) = self.box_at(width, height, column, row)
             // A box takes the gesture only while it has somewhere to go. One already
