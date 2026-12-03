@@ -17,6 +17,11 @@ not a width change, and not a relayout.
 * `drop_ends` removes whole objects from the front or back. Every object that
   stays keeps its position, so the row under the reader does not move.
 
+A run assembled before the first frame has no pane width yet. Its blocks are
+wrapped and given their one positions by that first layout; a page inserted at
+the placeholder width is not allowed to keep positions computed from unwrapped
+one-row bodies.
+
 The active streaming block is outside history in the fixed reservation. Starting
 another stream seals the previous one; a finished answer moves into history once.
 The reservation's height is its own expanded or folded state, not a cap that
