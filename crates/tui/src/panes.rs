@@ -28,6 +28,14 @@ pub struct Pane {
     pub follow: bool,
     /// The scroll bound, written back by the renderer.
     pub max_scroll: i64,
+    /// The oldest row this view can be drawn from: its top bound.
+    ///
+    /// # Invariant
+    ///
+    /// Signed, because an older page sits below the first block. The view may be
+    /// scrolled to this number and no further, so "at the top" is this comparison
+    /// and never `offset == 0`.
+    first: i64,
     /// The height and the row count the last frame drew, so the next one can hold
     /// the rows that frame was reading.
     last_height: usize,
@@ -80,6 +88,7 @@ impl Pane {
             last_rows: 0,
             last_width: 0,
             asked_older: false,
+            first: 0,
         }
     }
 
@@ -143,6 +152,7 @@ impl Pane {
     pub fn bound(&mut self, first: i64, rows: usize, height: usize) {
         let max = first + (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
+        self.first = first;
         self.offset = match self.follow {
             true => max,
             false => self.offset.clamp(first, max),
@@ -659,7 +669,10 @@ impl Panes {
         let mut newer = false;
         if let Some(pane) = self.get_mut(name) {
             pane.scroll_by(rows);
-            older = rows > 0 && pane.kind == Kind::Shown && pane.offset <= 0 && !pane.asked_older;
+            older = rows > 0
+                && pane.kind == Kind::Shown
+                && pane.offset <= pane.first + pane.last_height as i64
+                && !pane.asked_older;
             // Anywhere but the top owes nothing: the request is for the top itself.
             if rows < 0 {
                 pane.asked_older = false;
@@ -727,8 +740,15 @@ impl Panes {
         self.panes
             .iter()
             .filter(|pane| pane.kind == Kind::Shown)
-            .filter(|pane| pane.follow)
-            .filter(|pane| pane.last_rows < pane.last_height)
+            // Two reasons to owe rows above: a following window that cannot fill,
+            // and a window within one page of the oldest row it holds -- which is the
+            // one the operator reaches by scrolling. The margin is a page: asking at
+            // the boundary itself means the screen is empty while the page is on its
+            // way, and the operator has to scroll again to hear about it.
+            .filter(|pane| {
+                pane.offset <= pane.first + pane.last_height as i64
+                    || (pane.follow && pane.last_rows < pane.last_height)
+            })
             .map(|pane| pane.name.clone())
             .collect()
     }
