@@ -15,6 +15,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::LineKind;
+use client::RESULT_KEY;
 use client::protocol;
 
 /// Stable identity of one rendered block within this Log.
@@ -1142,11 +1143,13 @@ impl Log {
         let Some(previous) = self.views.get(window).and_then(|ledger| ledger.streaming) else {
             return;
         };
-        self.seal_quiet(previous);
+        let kept = self.seal_quiet(previous);
         if let Some(streams) = self.open.get_mut(window) {
             streams.retain(|_, id| *id != previous);
         }
-        self.attach(previous);
+        if kept {
+            self.attach(previous);
+        }
     }
 
     fn share_window(&mut self, at: BlockId) {
@@ -1809,8 +1812,9 @@ impl Log {
     /// Ends a block: no later chunk may append to it.
     fn seal(&mut self, name: &str, key: &str, at: BlockId) {
         self.close(name, key);
-        self.seal_quiet(at);
-        self.attach(at);
+        if self.seal_quiet(at) {
+            self.attach(at);
+        }
     }
 
     fn close(&mut self, name: &str, key: &str) {
@@ -1820,7 +1824,15 @@ impl Log {
     }
 
     /// Seals a block's rows without touching a journal.
-    fn seal_quiet(&mut self, at: BlockId) {
+    fn seal_quiet(&mut self, at: BlockId) -> bool {
+        if self.entries.get(&at).is_some_and(|entry| {
+            entry.key.starts_with(RESULT_KEY)
+                && !matches!(entry.kind, LineKind::ToolOutput | LineKind::ToolError)
+        }) {
+            // A result without its verdict is still running state, never history.
+            self.drop_blocks(vec![at]);
+            return false;
+        }
         self.trim_tail(at);
         // Appends kept the body current and left the summary to this: what sealed is
         // the text, not a chunk of it.
@@ -1834,6 +1846,7 @@ impl Log {
             entry.sealed = true;
         }
         self.remeasure(at, before);
+        true
     }
 
     /// Drops the blank tail a finished block ends on.

@@ -41,8 +41,10 @@ from their source and refitted at the window's width. Folding kinds keep their
 whole body; the summary is a display derivative made at the measured width.
 
 A call and its result are separate objects, paired by call id. An opened call shows
-its structured fields; an opened result keeps the verdict above its output. The
-box has rules above and below and no side columns. Its edge margin and rules
+its structured fields; an opened result keeps the verdict above its output. A result
+that has not received a verdict is discarded if its stream is sealed, so raw tool
+output can never become a history row on its own.
+The box has rules above and below and no side columns. Its edge margin and rules
 belong to the pane's wheel; a body with hidden rows belongs to the box.
 
 ## Viewport geometry
