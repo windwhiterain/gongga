@@ -2531,10 +2531,17 @@ impl Client {
             return None;
         }
         let server = self.transcript_of(name)?;
-        let target = match held.is_empty() {
-            true => Interval::span((server - room.max(1) as i64 + 1).max(1), server),
-            false => target_of(view, held, server, room.max(1) as i64, keep_rows as i64),
+        let room = room.max(1) as i64;
+        let mut target = match held.is_empty() {
+            true => Interval::span((server - room + 1).max(1), server),
+            false => target_of(view, held, server, room, keep_rows as i64),
         };
+        // At the run's top no older ordinal can report the next page.
+        // Extend the target before the next wheel is clamped.
+        if !held.is_empty() && view.first == 0 && held.lo > 1 {
+            let above = target.lo.saturating_sub(room).max(1);
+            target = Interval::span(above.min(target.lo), target.hi);
+        }
         if target.is_empty() {
             return None;
         }

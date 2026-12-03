@@ -15,9 +15,10 @@ landing below, a block growing or a width changing only changes the numbers arou
 the row being read.
 
 `scroll_by` clamps within the pane's signed interval. Its lower bound is `first`,
-not zero, because an older page can place objects at negative positions. A
-relayout carries `first`, `max_scroll`, offset, follow state and measured width
-together; copying only some of them mixes two coordinate systems.
+not zero, because an older page can place objects at negative positions. Every
+layout stores the ledger's signed `first` together with `max_scroll`, offset,
+follow state and measured width; copying only some of them mixes two coordinate
+systems.
 
 ## Viewport reports
 

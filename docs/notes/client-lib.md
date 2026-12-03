@@ -55,6 +55,9 @@ change:
 * `Drop` removes whole objects from either end.
 
 The target contains the viewport and a margin of two pane heights at each end.
+When the viewport reaches the run's first object, the target extends one pane
+height further into the past: there is no older ordinal left to report, so waiting
+for another viewport change would leave the next wheel clamped at the top.
 `client.toml`'s `keep_rows` bounds its length; a viewport larger than that bound is
 kept whole. The client never trims the database to the viewport.
 

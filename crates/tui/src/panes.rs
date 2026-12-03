@@ -93,6 +93,7 @@ impl Pane {
         // The bound is a position in the interval's own space, so the newest row is
         // reachable even when a page of the past put the first one below zero.
         let max = first + (rows as i64 - height as i64).max(0);
+        self.first = first;
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
