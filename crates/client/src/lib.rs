@@ -1840,25 +1840,16 @@ impl Client {
     /// or one that would open a hole, is not drawn and comes back later.
     fn apply_row(&mut self, sink: &mut dyn Sink, session: &str, seq: u64, event: &Event) -> bool {
         let seq = seq as i64;
-        // A row outside the interval is not this window's to hold: it is dropped, the
-        // interval does not move, and the row returns when the view scrolls to it.
-        let mut applies = true;
+        // A row is drawn, always: it is a row of the session's own table, and the
+        // table has one order. The interval a view wants decides what it *asks for*,
+        // never what it may show, and a guess about a hole below the copy refused
+        // rows a refill had just carried -- which is how a window ended up showing a
+        // few blocks of text and nothing else.
         if let Some(sync) = self.sync.get_mut(session) {
-            // `(0, 0)` is an interval nobody has stated yet: until the view says what
-            // it wants, nothing is refused.
-            let wanted = sync.expected != (0, 0);
-            let inside = !wanted || (sync.expected.0 <= seq && seq <= sync.expected.1);
-            let (lo, hi) = sync.actual.bounds();
-            let edge = hi == 0 || (lo <= seq && seq <= hi + 1) || seq == lo - 1;
-            applies = inside && edge;
-            if applies {
-                sync.actual.insert(seq);
-            }
+            sync.actual.insert(seq);
         }
-        if applies {
-            sink.row(session, seq as u64, event);
-        }
-        applies
+        sink.row(session, seq as u64, event);
+        true
     }
 
     /// One event from the server, given to the front-end whatever window it names.
