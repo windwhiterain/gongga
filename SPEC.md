@@ -102,6 +102,20 @@ fn gongga_cli(
 - waited: what this call itself spent, from the moment it spoke to the channel: the wait it
   was given, or less when the marker matched or the program ended.
 
+## Exec Account
+a channel's program is the one process a session can make, so the home may say which account it
+runs as.
+- `[exec] user` names a local account and `[exec] password_file` the file holding its password;
+  a home that names neither runs programs as this server, which is what every home did before.
+- the relay logs that account on and starts the program under it with the streams, environment
+  and directory it was given; what that program starts inherits the account.
+- a logon that fails fails the channel, with the logon's own words. It never runs the program as
+  this server instead: a channel with more rights than the home stated is the one outcome this
+  cannot have.
+- which files that account may read, write and delete is its own ACLs and nothing here: the
+  reason a directory is writable and not deletable is written on the directory, so `icacls` can
+  state it and `icacls` can change it.
+
 ## Server Cmd
 each cmd has internal timeout that timeout will abort with a harness bug result.
 

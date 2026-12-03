@@ -86,11 +86,30 @@ icacls 'C:\Users\17124\AppData\Local\mbx' /remove:g gongga-agent
 Remove-LocalUser gongga-agent
 ```
 
-## 还差的一步
+## harness 接上了（同日）
 
-harness 本身（OpenCode / CodeBuddy / gongga-server）现在仍跑在 `17124` 下，它的 shell 工具
-还是用户权限 —— 上面这些限制只对 `as-agent.ps1` 起的进程生效。要让保护真正生效，必须让那个
-进程以 `gongga-agent` 启动。
+原来只对 `as-agent.ps1` 起的进程生效。现在接在 harness 自己的那条出口上：
+`gongga-relay` 启动 channel 程序时用 `CreateProcessWithLogonW` 以 `gongga-agent` 登录并启动，
+`~/.gongga/ship/config/config.toml` 的 `[exec]` 说这件事（在 home 的 `local` 分支上，
+提交 `f63dc0b`）。账户与密码由 `launch_relay` 放进 relay 自己的环境
+（`GONGGA_EXEC_USER` / `GONGGA_EXEC_PASSWORD_FILE`），不进 `cmd` 文件，也不进子进程环境。
+
+- 密码：`~/.gongga/exec/password`，DACL 是 `/inheritance:r` + `17124/SYSTEM/Administrators`，
+  agent 读不到。
+- home 本身从 `M` 改为 `RX`（`icacls <home> /inheritance:r …`）：channel 不能改
+  `config.toml` —— 那是这条限制自己的开关。
+- 真服务端实测（临时 home，真 `exec`）：输出 `yanyangtheselec\gongga-agent`，
+  `write=ok`，`delete=denied`。relay 单测里退出码 7 也原样带回。
+- 子进程必须带 `CREATE_NO_WINDOW`：`CreateProcessWithLogonW` 起的控制台程序会在没有控制台的
+  父进程下**新开一个可见控制台**，表现就是每次 `exec` 弹一个 shell 窗口。带上之后
+  `GetConsoleWindow()` 返回 0，`bash` / `cmd /c <批处理>` 照常工作。
+- 设计记录在 `docs/notes/server-exec.md`，包括为什么不用受限令牌：
+  `CreateRestrictedToken` + `WRITE_RESTRICTED` 确实"能写不能删"，但 `whoami`/`powershell`
+  在 `main` 之前就 `0xC0000142` 挂掉，`cmd /c <批处理>` 静默退出 1 —— 限制 SID 会参与
+  `\KnownDlls`、`\BaseNamedObjects`、窗口站这些对象的访问检查，而它们只授给用户/登录 SID。
+
+**要生效需要重启服务端**：跑着的那个进程仍是旧二进制、旧环境，它起的 relay 不会带这两个变量。
+
 
 ## 附带
 
