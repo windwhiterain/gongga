@@ -79,8 +79,11 @@ impl Sink for TuiSink<'_> {
 /// exactly once. Control frames are not drawings: they land on view state.
 pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiIntent> {
     match frame {
+        // Only an empty prompt takes a draft: the operator's next line is not replaced.
         RenderMessage::Draft { text } => {
-            tui.restore_input(&text);
+            if tui.input_is_empty() {
+                tui.restore_input(&text);
+            }
             None
         }
         RenderMessage::Server { label, .. } => {

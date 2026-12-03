@@ -1165,6 +1165,11 @@ impl Tui {
         self.screen.take_wants()
     }
 
+    /// Whether the operator has typed anything since the last send.
+    pub fn input_is_empty(&self) -> bool {
+        self.screen.input.is_empty()
+    }
+
     /// Puts a line back into the prompt, cursor at the end. The counterpart of Enter.
     pub fn restore_input(&mut self, text: &str) {
         self.screen.completion = None;
