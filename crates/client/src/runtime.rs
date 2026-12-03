@@ -398,10 +398,11 @@ pub async fn run(
                     if client.wants_older(&name) {
                         owed.push((name.clone(), 0));
                     }
-                    // Both halves drop what the interval excludes, or a row outside it
-                    // would be believed held and never asked for again.
+                    // Only the drawing drops what the interval excludes. The copy is
+                    // the server's state and keeps every row it was given: trimming it
+                    // to the window the operator happens to be looking at is how the
+                    // rows they scrolled up for were thrown away.
                     ui.sink().trim(&name, first, last);
-                    client.trim_held(&name, first, last);
                 }
             }
             Step::Input(FrontendEvent::Intent(UiIntent::Quit)) => break Ok(()),
