@@ -508,15 +508,15 @@ impl Panes {
 
     /// Puts a page of the past above what `window` holds, and answers its rows.
     pub fn prepend(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        let (added, top) = self.log.prepend(window, rows);
-        self.hold_place(window, top, added);
+        // Positions never move, so a page landing below the first block changes no
+        // row the reader is on: there is nothing to compensate for.
+        let (added, _top) = self.log.prepend(window, rows);
         added
     }
 
     /// Puts a page of what comes after below what its window holds.
     pub fn append(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        let (added, top) = self.log.append_page(window, rows);
-        self.hold_place(window, top, added);
+        let (added, _top) = self.log.append_page(window, rows);
         added
     }
 

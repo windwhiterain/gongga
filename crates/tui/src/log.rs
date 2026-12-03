@@ -39,7 +39,7 @@ struct Entry {
     /// that grew would otherwise move every block after it, which is what the
     /// operator saw as the log drifting under a new message. A block that can still
     /// grow is not in the history -- it is the reservation's.
-    top: u64,
+    top: i64,
     /// The window this block belongs to, as the line said.
     ///
     /// # Invariant
@@ -970,22 +970,38 @@ impl Log {
         self.entries.is_empty()
     }
 
-    /// Assigns the virtual rows of one window's blocks, in the order they are drawn.
+    /// The position a block takes when it joins the end of a window's history.
     ///
     /// # Invariant
     ///
-    /// The one place a `top` is written. Called when a block enters, leaves or changes
-    /// height -- never by a frame, because a frame may not move anything.
-    fn place(&mut self, window: &str) {
+    /// A position is assigned once, when the block is placed, and nothing rewrites
+    /// it: a screen row is `top - offset`, so a scroll is the only thing that may
+    /// move a block on screen.
+    fn end_top(&self, window: &str) -> i64 {
+        self.views
+            .get(window)
+            .and_then(|ledger| ledger.blocks.last())
+            .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
+            .unwrap_or(0)
+    }
+
+    /// Every position a window's blocks occupy, rewritten in drawing order.
+    ///
+    /// # Invariant
+    ///
+    /// Only a resize calls this: a block re-wrapped at another width holds another
+    /// number of rows, so the whole column is measured again. Nothing else may --
+    /// not an insertion, not a seal, not a frame.
+    fn remeasure_all(&mut self, window: &str) {
         let Some(ledger) = self.views.get(window) else {
             return;
         };
         let blocks = ledger.blocks.clone();
-        let mut top = 0u64;
+        let mut top = 0i64;
         for at in blocks {
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;
-                top += entry.rows() as u64;
+                top += entry.rows() as i64;
             }
         }
     }
@@ -1004,7 +1020,7 @@ impl Log {
             return;
         }
         let window = entry.window.clone();
-        self.place(&window);
+        self.remeasure_all(&window);
     }
 
     /// The width this window's blocks are laid out at; 0 until a frame asks.
@@ -1024,13 +1040,13 @@ impl Log {
     }
 
     /// Puts a page of the past above what `window` holds, and answers its rows.
-    pub fn prepend(&mut self, name: &str, rows: &[PastRow]) -> (usize, u64) {
+    pub fn prepend(&mut self, name: &str, rows: &[PastRow]) -> (usize, i64) {
         self.insert_page(name, 0, rows)
     }
 
     /// Puts a newer page at its transcript position, before live blocks that
     /// arrived while the request was in flight.
-    pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> (usize, u64) {
+    pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> (usize, i64) {
         let newest = rows.last().map_or(0, |row| match row {
             PastRow::Line { seq, .. } | PastRow::Block { seq, .. } => *seq,
         });
@@ -1052,7 +1068,7 @@ impl Log {
     }
 
     /// Inserts finished blocks at a window-local position.
-    fn insert_page(&mut self, name: &str, at: usize, rows: &[PastRow]) -> (usize, u64) {
+    fn insert_page(&mut self, name: &str, at: usize, rows: &[PastRow]) -> (usize, i64) {
         if rows.is_empty() {
             return (0, 0);
         }
@@ -1072,11 +1088,34 @@ impl Log {
                 ledger
                     .blocks
                     .last()
-                    .map(|at| self.entries[at].top + self.entries[at].rows() as u64)
+                    .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
             })
             .unwrap_or(0);
+        // A page lands where it belongs and every block already drawn keeps its own
+        // position: the past goes below the first block, the rest above the insertion.
+        let widths: Vec<i64> = ids
+            .iter()
+            .map(|at| self.entries[at].rows() as i64)
+            .collect();
+        let total: i64 = widths.iter().sum();
+        let mut cursor = match at {
+            0 => {
+                ledger
+                    .blocks
+                    .first()
+                    .map(|at| self.entries[at].top)
+                    .unwrap_or(0)
+                    - total
+            }
+            _ => top,
+        };
+        for (id, width) in ids.iter().zip(widths) {
+            if let Some(entry) = self.entries.get_mut(id) {
+                entry.top = cursor;
+            }
+            cursor += width;
+        }
         ledger.blocks.splice(at..at, ids.iter().copied());
-        self.place(name);
         let added = ids.iter().map(|at| self.entries[at].rows()).sum();
         (added, top)
     }
@@ -1176,6 +1215,13 @@ impl Log {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
         let seq = self.entries[&at].seq;
+        // The position is taken once, at the end of what the window holds: the blocks
+        // already drawn keep theirs, which is what makes a screen row `top - offset`
+        // and nothing else.
+        let top = self.end_top(&window);
+        if let Some(entry) = self.entries.get_mut(&at) {
+            entry.top = top;
+        }
         let ledger = self.views.entry(window).or_default();
         if ledger.streaming == Some(at) {
             ledger.streaming = None;
@@ -1189,8 +1235,7 @@ impl Log {
         if !held {
             ledger.blocks.insert(pos, at);
         }
-        let window = self.entries[&at].window.clone();
-        self.reindex_window(&window);
+        self.reindex_window(&self.entries[&at].window.clone());
     }
 
     /// Shares the window's name and records its one active block outside history.
@@ -2263,7 +2308,6 @@ impl Log {
         {
             ledger.viewed = None;
         }
-        self.place(window);
     }
 
     /// Lays this window's blocks out at `width`, and no other window's.
@@ -2298,8 +2342,8 @@ impl Log {
             }
         }
         // A width is a shape change: a re-wrapped block may hold more rows than it
-        // did, so where the ones after it are drawn has to be said again.
-        self.place(window);
+        // did, so the whole column is measured again -- and only here.
+        self.remeasure_all(window);
     }
 }
 
