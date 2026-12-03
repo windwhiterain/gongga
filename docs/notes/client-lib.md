@@ -24,6 +24,12 @@ interval's next row. A row already inside the interval is a second copy and is
 not drawn. This is the deduplication gate for live events, command answers and
 refills alike.
 
+The server's transcript watermark can move backwards when a failed step or a
+checkpoint cuts rows. A whole-write `Transcript` announcement lowers the stored
+end and forgets that session's window; a range write below the end leaves the
+end alone. A refill answer supplies the end only at its own stream position, so
+an older answer cannot raise a watermark that a later cut lowered.
+
 ## Live rows and their numbers
 
 The stream and the transcript do not always carry a row's number together:

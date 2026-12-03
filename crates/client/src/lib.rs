@@ -2125,14 +2125,8 @@ impl Client {
     }
 
     /// One session row arrived: created, or changed.
-    fn apply_session(&mut self, mut row: SessionInfo, sink: &mut dyn Sink) {
+    fn apply_session(&mut self, row: SessionInfo, sink: &mut dyn Sink) {
         let previous = self.sessions.iter().find(|s| s.name == row.name).cloned();
-        // A session row is a delta and may have been written before a newer
-        // transcript announcement reached this client. Only a different creation
-        // time is a different transcript; a cut is announced by `Transcript`.
-        if let Some(old) = &previous {
-            row.transcript = row.transcript.max(old.transcript);
-        }
         let replaced = previous
             .as_ref()
             .is_some_and(|old| old.created_at != row.created_at);
@@ -2165,9 +2159,10 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// The end only grows. A write below the end is a transcript that was cut, and
-    /// what the window drew is beyond it: the window goes with it, and the window's
-    /// next report of its viewport asks for what there is now.
+    /// A whole-write watermark can move backwards when a failed step or a checkpoint
+    /// cuts rows. The window goes with it, and its next viewport report asks for what
+    /// there is now. A range write below the end only re-stamps that range and leaves
+    /// the end where it was.
     fn announce_transcript(
         &mut self,
         session: &str,
@@ -2176,7 +2171,8 @@ impl Client {
         sink: &mut dyn Sink,
     ) {
         let known = self.transcript_of(session).unwrap_or(0);
-        let pending = if first.is_none() {
+        let cut = first.is_none() && index < known;
+        let pending = if first.is_none() && !cut {
             self.windows
                 .get_mut(session)
                 .map(|window| std::mem::take(&mut window.pending))
@@ -2203,13 +2199,16 @@ impl Client {
             window.held.hi = open;
             window.joining = None;
         }
-        if first.is_none() && index < known {
+        if cut {
             sink.forget(session);
             self.forget_session(session);
             self.windows.entry(session.to_string()).or_default();
         }
         if let Some(row) = self.sessions.iter_mut().find(|s| s.name == session) {
-            row.transcript = row.transcript.max(index);
+            row.transcript = match first {
+                None => index,
+                Some(_) => row.transcript.max(index),
+            };
         }
     }
 
@@ -2287,8 +2286,12 @@ impl Client {
             buffered,
             ..
         } = fill;
-        if let Some(row) = self.sessions.iter_mut().find(|s| s.name == name) {
-            row.transcript = row.transcript.max(last);
+        if let Some(row) = self.sessions.iter_mut().find(|s| s.name == name)
+            && self.cursor.is_none_or(|at| at <= as_of)
+        {
+            // The answer is authoritative at its stream position. Once the stream
+            // has passed it, a later watermark -- including a cut -- owns the end.
+            row.transcript = last;
         }
         let held = self
             .windows
