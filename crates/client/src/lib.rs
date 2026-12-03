@@ -1036,11 +1036,6 @@ pub struct Sync {
     /// The oldest row the window says it is drawing, and zero until it says one.
     ///
     /// # Invariant
-    ///
-    /// The window's own fact, reported with every `Landed`: what it holds is what a
-    /// page of the past is asked below. The interval it *wants* cannot serve -- at its
-    /// top it wants row 1, which is below nothing.
-    ui_first: i64,
     /// Live events wait until the fetched pages reach their snapshot's tail.
     deferred: Vec<(u64, Event)>,
     /// Whether a page has been read for this window at all.
@@ -1841,13 +1836,10 @@ impl Client {
     fn apply_row(&mut self, sink: &mut dyn Sink, session: &str, seq: u64, event: &Event) -> bool {
         let seq = seq as i64;
         // A row is drawn, always: it is a row of the session's own table, and the
-        // table has one order. The interval a view wants decides what it *asks for*,
-        // never what it may show, and a guess about a hole below the copy refused
-        // rows a refill had just carried -- which is how a window ended up showing a
-        // few blocks of text and nothing else.
-        if let Some(sync) = self.sync.get_mut(session) {
-            sync.actual.insert(seq);
-        }
+        // table has one order. What the window holds is `actual`, and only the window
+        // states it -- a copy that added a row here would be describing a view it is
+        // not looking at.
+        let _ = session;
         sink.row(session, seq as u64, event);
         true
     }
@@ -2235,7 +2227,6 @@ impl Client {
             fill: None,
             actual: Actual::default(),
             expected: (0, 0),
-            ui_first: 0,
             deferred: Vec::new(),
             loaded: false,
             blocked: false,
@@ -2755,13 +2746,10 @@ impl Client {
             sync.server
         ));
         let created = sync.created;
-        sync.ui_first = first.max(0);
-        // A window that holds no row: it cleared itself and is owed the tail again.
         if first <= 0 || last < first {
             sync.actual.clear();
             sync.drawn = Drawn::At { created, seq: 0 };
             sync.loaded = false;
-            sync.fill = None;
             sync.blocked = false;
             // Nobody has stated an interval any more: a window that holds no row
             // wants whatever the server has, and the interval of the frame before it
@@ -2772,6 +2760,10 @@ impl Client {
             return;
         }
         sync.drawn = Drawn::At { created, seq: last };
+        // The interval the window draws is the window's own statement, and `actual`
+        // is exactly that: the rows it is looking at. Nothing else writes it.
+        sync.actual.clear();
+        sync.actual.insert_run(first, last);
     }
 
     /// The interval this window's view wants, `(0, 0)` until one is stated.
@@ -2893,15 +2885,9 @@ impl Client {
     /// states its range, the copy records exactly that, and a page above is anchored
     /// on the oldest row of it. A second number could disagree with the first.
     pub(crate) fn renderer_floor(&self, name: &str) -> Option<i64> {
-        let sync = self.sync.get(name)?;
-        // The row the window draws at its top, not the oldest row the copy ever held:
-        // the copy keeps every row it was handed, so its floor stops moving as soon as
-        // a row has passed through, and a page asked below it is a page of rows the
-        // window already shows.
-        if sync.ui_first > 1 {
-            return Some(sync.ui_first);
-        }
-        sync.held_floor()
+        // The oldest row the window draws: `actual` is the interval the window states,
+        // so its lower bound is the row a page of the past starts below.
+        self.sync.get(name)?.held_floor()
     }
 
     pub(crate) fn extend_drawn(&mut self, name: &str, created: i64, first: i64, through: i64) {
@@ -2968,14 +2954,7 @@ impl Client {
         let oldest = if before > 0 {
             before
         } else {
-            // What the window is actually drawing: the page of the past is asked below
-            // that row, and `expected` cannot answer it -- at its top a window wants
-            // row 1, which is below nothing.
-            if sync.ui_first > 1 {
-                sync.ui_first
-            } else {
-                sync.held_floor().or_else(|| sync.floor())?
-            }
+            sync.held_floor().or_else(|| sync.floor())?
         };
         let above = oldest.saturating_sub(1);
         if above < 1 {
