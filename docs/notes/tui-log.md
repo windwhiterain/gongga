@@ -818,3 +818,31 @@ clock -- and a width change mid-call is exactly when nobody is watching for it.
 `relabel` does, because a duration is columns: `1.2s` to `10.0s` can wrap a summary
 that sat on one row onto two, and every block below must move with it. Called only
 with the running calls -- a handful -- and only when the spelled duration changed.
+
+## One integer per block, assigned once (2026-12-03)
+
+The operator's rule, and it is a rule about the whole window, not an implementation
+choice:
+
+1. **A block has one integer position.** It is assigned when the block enters the log
+   -- `Log::attach` for a block that joins the end, `Log::insert_page` for the blocks
+   of a page -- and **no other code writes it**. `remeasure_all` used to re-lay the
+   column out from the oldest block on every height change, which moved every row a
+   reader was on the moment an older page landed or an answer grew a line.
+2. **A frame draws `position - offset`.** Scrolling changes `offset` and nothing else.
+   There is no origin, no re-anchoring and no second coordinate.
+3. **The DB row index is the only numbering.** A block, the event that draws it and
+   the page that rebuilds it all name a row by its index in the session's table
+   (`row:<index>`, `c:<call_id>`). The position a published event carries is the
+   stream's own counter -- what a client missed -- and is never a row.
+
+Two consequences, each of which was a bug:
+
+* The window reports where it draws **once per band, never once per pixel**
+  (`same_band`, `tui/src/lib.rs`): the rows it holds are compared exactly, its scroll
+  in whole pages. A scroll inside the band it is already in says nothing, because a
+  message per wheel notch is a client write per wheel notch.
+* **The window never waits for the pipe.** Writing an intent to the client's stdin was
+  the one await in the loop; a client reading slowly stopped the keyboard, the clock
+  and the drawing with it. A writer task owns the pipe and the loop only queues
+  (`tui/src/pipe.rs`).
