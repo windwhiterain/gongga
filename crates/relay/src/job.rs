@@ -89,6 +89,17 @@ impl ProcessJob {
         }
     }
 
+    /// Puts the process a held handle names in this job.
+    ///
+    /// # Invariant
+    ///
+    /// The handle is borrowed, not taken. A spawn's own handle carries the join
+    /// right where a pid does not: `OpenProcess` on an account's child is
+    /// denied, measured, and a pid alone never proved it named this child.
+    pub fn assign_handle(&self, process: HANDLE) -> bool {
+        unsafe { AssignProcessToJobObject(self.handle, process) != 0 }
+    }
+
     /// Creates a job and puts `pid` in it; `None` means the caller kills the pid.
     pub fn adopt(pid: u32) -> Option<Self> {
         let job = Self::own()?;

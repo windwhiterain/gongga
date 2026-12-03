@@ -188,6 +188,17 @@ impl Program {
             Wait::Account(child) => child.kill(),
         }
     }
+
+    /// The handle the spawner handed back, which is what a job is armed with.
+    #[cfg(windows)]
+    fn handle(&self) -> std::os::windows::io::RawHandle {
+        use std::os::windows::io::AsRawHandle as _;
+        match &self.wait {
+            Wait::Plain(child) => child.as_raw_handle(),
+            #[cfg(windows)]
+            Wait::Account(child) => child.as_raw_handle(),
+        }
+    }
 }
 
 /// Starts one channel's program, as the account the home names when it names one.
@@ -268,7 +279,7 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
     let mut chair = {
         let chair = crate::job::ProcessJob::own();
         if let Some(chair) = &chair {
-            chair.assign(pid);
+            chair.assign_handle(child.handle());
         }
         chair
     };
@@ -369,7 +380,10 @@ fn drain(path: &Path, offset: u64, child: &mut Program) -> anyhow::Result<u64> {
                         libc::kill(-(child.id() as i32), libc::SIGKILL);
                     }
                 }
-                child.kill()?;
+                // Said, not fatal: the relay is what the channel still has.
+                if let Err(e) = child.kill() {
+                    eprintln!("gongga-relay: could not end pid {}: {e}", child.id());
+                }
             }
             other => {
                 let Some(encoded) = other.strip_prefix("input ") else {
