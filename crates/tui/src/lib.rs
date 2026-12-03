@@ -19,7 +19,7 @@ pub mod run;
 mod tree;
 mod vt_input;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{self, Stdout, Write, stdout};
 use std::path::Path;
 
@@ -214,11 +214,6 @@ impl Screen {
             return;
         };
         self.panes.scroll_by(&target, rows);
-    }
-
-    /// The windows whose operator asked to read above what they had.
-    pub fn take_wants(&mut self) -> Vec<String> {
-        self.panes.take_wants()
     }
 
     /// Ctrl+Down: back to the newest line, which is where a window starts.
@@ -598,7 +593,7 @@ pub struct Tui {
     /// The command window's own name, off the layout, so a note and the row it
     /// explains share one journal: the server decides that name (a session may take
     /// `cmd`), so the link's answer is the only one that can be right.
-    /// See `docs/notes/tui-cache.md`.
+    /// See `docs/notes/client-store.md`.
     note_window: String,
     /// Whether the words this window completes with live in another process.
     ///
@@ -608,14 +603,6 @@ pub struct Tui {
     /// asks its client for items and never answers itself. A window that
     /// answers itself — a test — leaves it false and keeps the local completer.
     asks_client: bool,
-    /// The panes that have already asked for the row above them.
-    ///
-    /// # Invariant
-    ///
-    /// A pin asks once. A page that lands clears its window, so a frame that is
-    /// still short asks again; a page that never comes leaves the name here, so a
-    /// pin cannot spin. See `docs/notes/tui-lib.md`.
-    wished: HashSet<String>,
     /// The line the client was last asked about, so one question is one intent.
     asked: (String, usize),
     /// A Tab pressed before the items arrived, waiting for the answer.
@@ -633,8 +620,8 @@ pub struct Tui {
     /// these rows, and a height that has not moved is a page already sized.
     rooms: Vec<(String, usize)>,
     columns: Vec<(String, usize)>,
-    /// What each window drew last: the fact the client's copy follows at both ends.
-    landed: Vec<(String, i64, i64, i64)>,
+    /// What each window's viewport last showed, in objects counted in its run.
+    viewed: Vec<(String, usize, usize, bool)>,
     /// The calls still running, by the key their own block was opened under.
     ///
     /// # Invariant
@@ -905,12 +892,11 @@ impl Tui {
             dragging: None,
             note_window: client::COMMAND_WINDOW.to_string(),
             asks_client: false,
-            wished: HashSet::new(),
             asked: (String::new(), 0),
             tab_asked: false,
             rooms: Vec::new(),
             columns: Vec::new(),
-            landed: Vec::new(),
+            viewed: Vec::new(),
             running: HashMap::new(),
             input: vt_input::Input::open(),
             restored: false,
@@ -1039,15 +1025,9 @@ impl Tui {
         self.dirty = true;
     }
 
-    /// Applies the row range the client says this window holds.
-    ///
-    /// # Invariant
-    ///
-    /// A fact from the client, never a decision of the drawing: the copy is the
-    /// authority on which rows a window has, and the pane drops what the range
-    /// excludes at either end.
-    pub fn trim(&mut self, window: &str, first: i64, last: i64) {
-        self.screen.panes.trim_range(window, first, last);
+    /// Whole objects leave the run: the client changed its interval.
+    pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) {
+        self.screen.panes.drop_ends(window, first, last);
         self.dirty = true;
     }
 
@@ -1096,16 +1076,6 @@ impl Tui {
         self.dirty = true;
     }
 
-    /// Says which stored row the frames after it draw: a window's own coordinate.
-    ///
-    /// # Invariant
-    ///
-    /// A position, never a drawing: nothing is added to the window, and a block
-    /// made later is stamped with it. See `docs/notes/tui-lib.md`.
-    pub fn mark(&mut self, name: &str, seq: i64) {
-        self.screen.panes.mark(name, seq);
-    }
-
     /// Adds a finished line to the window `name` names.
     pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
         self.screen.panes.line(name, kind, text);
@@ -1123,7 +1093,6 @@ impl Tui {
     pub fn prepend_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
         // The log moves the view's offset itself, by the rows it put above it.
         self.screen.panes.prepend(name, rows);
-        self.wished.remove(name);
         self.dirty = true;
     }
 
@@ -1135,8 +1104,25 @@ impl Tui {
     /// had, so a pane sitting at its newest row is still there -- the rows it asked
     /// for are the newest ones it has now. See `docs/notes/tui-log.md`.
     pub fn append_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
+        self.finish_page_clocks(rows);
         if self.screen.panes.append(name, rows) > 0 {
             self.dirty = true;
+        }
+    }
+
+    /// Replaces the window's whole run with finished objects, in order.
+    pub fn replace_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
+        self.finish_page_clocks(rows);
+        self.screen.panes.replace(name, rows);
+        self.dirty = true;
+    }
+
+    /// A finished page result is also a verdict.
+    fn finish_page_clocks(&mut self, rows: &[client::render_wire::PastRow]) {
+        for row in rows {
+            if let client::render_wire::PastRow::Block { key, .. } = row {
+                self.stop_clock(key);
+            }
         }
     }
 
@@ -1153,16 +1139,6 @@ impl Tui {
         self.running.retain(|_, clock| clock.window != name);
         self.screen.panes.forget(name);
         self.dirty = true;
-    }
-
-    /// The windows whose operator asked to read above what they had.
-    ///
-    /// # Invariant
-    ///
-    /// Taken, not read: each request is one page, so the one who answers it holds
-    /// it from here on and the window does not keep asking on its behalf.
-    pub fn take_wants(&mut self) -> Vec<String> {
-        self.screen.take_wants()
     }
 
     /// Whether the operator has typed anything since the last send.
@@ -1224,11 +1200,6 @@ impl Tui {
     /// Drops what one window holds: SPEC's command row shows only the last one.
     pub fn clear(&mut self, name: &str) {
         self.screen.panes.clear(name);
-        self.dirty = true;
-    }
-
-    pub fn rewind(&mut self, name: &str) {
-        self.screen.panes.rewind(name);
         self.dirty = true;
     }
 
@@ -1317,6 +1288,8 @@ impl Tui {
 
     /// The label of a block that learned its outcome after it opened.
     pub fn relabel(&mut self, name: &str, key: &str, tag: &str, kind: LineKind) {
+        // A verdict ends the call, however it arrived; stopping twice is idempotent.
+        self.stop_clock(key);
         self.screen.panes.relabel(name, key, tag, kind);
         self.dirty = true;
     }
@@ -1383,11 +1356,6 @@ impl Tui {
             if self.draw().is_err() {
                 return None;
             }
-            // Taken, not read: a request is answered once, never on every frame.
-            let owed = self.screen.take_wants();
-            if !owed.is_empty() {
-                return Some(UiEvent::Intent(UiIntent::Older { windows: owed }));
-            }
             // The line, and each pane's height: asked here, where every key and
             // every frame comes back through.
             if self.asks_client {
@@ -1413,37 +1381,13 @@ impl Tui {
                     self.columns = columns.clone();
                     return Some(UiEvent::Intent(UiIntent::Columns { windows: columns }));
                 }
-                // What each window draws now: the copy follows the drawing at both
-                // ends, so a window trimmed below owes the rows above its newest.
-                //
-                // # Invariant
-                //
-                // Once per band, never once per pixel: a scroll that stays inside the
-                // page it started on says nothing, because nothing it says would change
-                // the interval the copy holds.
-                let landed = self.screen.panes.landed();
-                if !same_band(&self.landed, &landed, &self.rooms) {
-                    self.landed = landed.clone();
-                    return Some(UiEvent::Intent(UiIntent::Landed { windows: landed }));
+                // What each window's viewport can see: the client owns the interval
+                // and maps this geometry onto it. A report is a change, never a frame.
+                let viewed = self.screen.panes.views();
+                if !same_view(&self.viewed, &viewed, &self.rooms) {
+                    self.viewed = viewed.clone();
+                    return Some(UiEvent::Intent(UiIntent::Viewport { windows: viewed }));
                 }
-                // A push against a window's newest row: the page below it.
-                let newer = self.screen.panes.take_newer();
-                if !newer.is_empty() {
-                    return Some(UiEvent::Intent(UiIntent::Newer { windows: newer }));
-                }
-            }
-            // A frame that could not fill its pane is the one asking, for the row above
-            // the one the window holds.
-            let pinned = self.screen.panes.pinned();
-            self.wished.retain(|name| pinned.contains(name));
-            let owed: Vec<String> = pinned
-                .into_iter()
-                .filter(|name| !self.wished.contains(name))
-                .filter(|name| self.screen.panes.held(name).is_some())
-                .collect();
-            if !owed.is_empty() {
-                self.wished.extend(owed.iter().cloned());
-                return Some(UiEvent::Intent(UiIntent::Older { windows: owed }));
             }
             let next = self.next_term().await?;
             if let (Some(log), Ok(event)) = (self.key_log.as_mut(), &next) {
@@ -2354,9 +2298,16 @@ fn next_completion(input: &InputLine, completer: &SharedCompleter) -> Option<Com
 /// The rows a window holds are compared exactly; its scroll is compared in whole
 /// pages, because half a page inside one band asks the copy for the same nothing --
 /// and a message per wheel notch is a client write per wheel notch.
-fn same_band(
-    before: &[(String, i64, i64, i64)],
-    now: &[(String, i64, i64, i64)],
+/// Whether two viewport reports are the same band.
+///
+/// # Invariant
+///
+/// Objects are compared a page at a time, while `follows` is exact: turning away
+/// from the newest object is news at once, and half a page inside one band asks the
+/// client for the same nothing.
+fn same_view(
+    before: &[(String, usize, usize, bool)],
+    now: &[(String, usize, usize, bool)],
     rooms: &[(String, usize)],
 ) -> bool {
     if before.len() != now.len() {
@@ -2365,13 +2316,13 @@ fn same_band(
     before
         .iter()
         .zip(now)
-        .all(|((name, first, last, scroll), (_, f, l, s))| {
+        .all(|((name, first, last, follows), (_, f, l, s))| {
             let room = rooms
                 .iter()
                 .find(|(window, _)| window == name)
                 .map(|(_, height)| (*height).max(1))
-                .unwrap_or(1) as i64;
-            first == f && last == l && scroll / room == s / room
+                .unwrap_or(1);
+            follows == s && first / room == f / room && last / room == l / room
         })
 }
 

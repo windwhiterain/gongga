@@ -94,9 +94,16 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             tui.drop_windows();
             None
         }
-        // Where the rows after this one came from: a position, not a drawing.
-        RenderMessage::Row { window, seq } => {
-            tui.mark(&window, seq);
+        RenderMessage::Replace { window, rows } => {
+            tui.replace_rows(&window, &rows);
+            None
+        }
+        RenderMessage::Drop {
+            window,
+            first,
+            last,
+        } => {
+            tui.drop_ends(&window, first, last);
             None
         }
         // The words changed: ask again for the line the operator is on.
@@ -169,11 +176,6 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
             block_size,
             box_edge,
         } => sink.0.set_render(block_size, box_edge),
-        RenderMessage::Trim {
-            window,
-            first,
-            last,
-        } => sink.0.trim(&window, first, last),
         RenderMessage::Rewrite { window, key, text } => sink.rewrite(&window, &key, &text),
         RenderMessage::ToolCall {
             window,
@@ -190,7 +192,6 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
         } => sink.relabel(&window, &key, &tag, kind),
         RenderMessage::Forget { window } => sink.forget(&window),
         RenderMessage::Clear { window } => sink.clear(&window),
-        RenderMessage::Rewind { window } => sink.0.rewind(&window),
         RenderMessage::Stopped { session, failed } => sink.stopped(&session, failed),
         // SPEC's `output` as finished rows: the client parsed and wrapped it once.
         RenderMessage::Document {
@@ -203,13 +204,14 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
         } => sink.0.document(&window, &key, kind, &tag, &rows, done),
         // The control frames were answered by `apply_frame`.
         RenderMessage::Draft { .. }
-        | RenderMessage::Row { .. }
         | RenderMessage::Server { .. }
         | RenderMessage::Repoint { .. }
         | RenderMessage::Vocabulary { .. }
         | RenderMessage::Completion { .. }
         | RenderMessage::Older { .. }
         | RenderMessage::Newer { .. }
+        | RenderMessage::Replace { .. }
+        | RenderMessage::Drop { .. }
         | RenderMessage::StickySession { .. } => {}
     }
 }

@@ -48,7 +48,7 @@ would hide that the entry is still in the file, and a later model may well take 
 
 What the window says about a line it filled -- a refusal, or an entry it left off --
 is a `Note` record in the journal as well as a line on the status row: see
-`docs/notes/tui-cache.md`.
+`docs/notes/client-store.md`.
 
 Which session the line acts on is read off the line *after* the entries are in it --
 `Client::session_named`, the same answer `follow` keeps -- and an entry is filled into

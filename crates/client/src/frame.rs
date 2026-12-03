@@ -10,15 +10,10 @@
 //! this process invents is a row -- a command echo, a notice, a rendered block are the
 //! window's, and a window is not a state.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
-use crate::protocol;
 use crate::render_wire::CursorMessage;
-use crate::store::Store;
-
-/// One frame's bookkeeping: which windows it drew, how tall each pane is, which
-/// windows are owed a page above, and which commands were answered.
+use std::collections::BTreeMap;
+/// One frame's bookkeeping: which windows it drew, how tall each pane is, and which
+/// commands were answered.
 ///
 /// # Invariant
 ///
@@ -29,7 +24,6 @@ use crate::store::Store;
 pub struct Frame {
     drawn: Vec<String>,
     room: BTreeMap<String, usize>,
-    wants: BTreeSet<String>,
     settled: Vec<(u64, bool)>,
 }
 
@@ -38,7 +32,6 @@ impl Default for Frame {
         Self {
             drawn: Vec::new(),
             room: BTreeMap::new(),
-            wants: BTreeSet::new(),
             settled: Vec::new(),
         }
     }
@@ -66,19 +59,12 @@ impl Frame {
     ///
     /// # Invariant
     ///
-    /// What a window *holds* is its rows, so a transcript's end is read from them and
-    /// never kept beside them; what is remembered here is the creation time, which is
-    /// the one fact about a session the rows do not carry.
+    /// Only an accepted command writes its sticky values back. Everything else
+    /// the cursor half once carried belonged to the window's interval, which is
+    /// the client's now, and is not a frame's to remember.
     pub fn consume(&mut self, cursor: CursorMessage) {
         match cursor {
             CursorMessage::Settled { id, ok } => self.settled.push((id, ok)),
-            // A creation time is the session row's, and the row is in the copy:
-            // nothing about it is kept beside the rows.
-            CursorMessage::Transcript { .. } => {}
-            CursorMessage::Landed { .. } => {}
-            // The copy is trimmed by the client, which owns it: a frame only draws.
-            CursorMessage::Rewind { .. } => {}
-            CursorMessage::Older { .. } => {}
         }
     }
 
@@ -92,7 +78,7 @@ impl Frame {
     /// # Invariant
     ///
     /// A page is what a pane can show, never a constant, and a pane that has not
-    /// reported yet still asks for one row. See `docs/notes/tui-cache.md`.
+    /// reported yet still asks for one row. See `docs/notes/client-store.md`.
     pub fn room_of(&self, window: &str) -> usize {
         self.room.get(window).copied().unwrap_or(1)
     }
@@ -131,40 +117,16 @@ impl Frame {
         self.room.insert(window.to_string(), rows.max(1));
     }
 
-    /// Records that the operator scrolled past the oldest row this window holds.
-    ///
-    /// # Invariant
-    ///
-    /// A keystroke, never a frame: the page above is owed because someone asked
-    /// to read it, so a window sitting at its oldest row is not refilled again.
-    pub fn want(&mut self, window: &str) {
-        self.wants.insert(window.to_string());
-    }
-
-    /// Takes the windows owed a page above what they hold.
-    pub fn take_wants(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.wants).into_iter().collect()
-    }
-
     /// Forgets a window whose session was deleted.
     ///
     /// # Invariant
     ///
-    /// The frame drops the request it was keeping. The rows are the copy's, and the
-    /// client removes them: a frame owns no database.
+    /// The frame drops nothing for the window: the client owns its interval and its
+    /// rows, and a frame owns no database.
     pub fn forget(&mut self, window: &str) {
-        self.wants.remove(window);
         self.room.remove(window);
         self.drawn.retain(|held| held != window);
     }
-}
-
-/// The wall clock, in the server's own milliseconds.
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// One path component from a name: every byte that is not plainly a word is escaped.

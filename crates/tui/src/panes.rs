@@ -8,7 +8,6 @@
 
 use crate::log::{BlockId, Log, Split, Viewport};
 use crate::tree::{self, Row};
-use std::collections::BTreeSet;
 
 use crate::{Layout, LineKind};
 
@@ -42,14 +41,6 @@ pub struct Pane {
     last_rows: usize,
     /// The width the last frame laid this pane's rows out at; zero until one did.
     last_width: usize,
-    /// A page of the past was asked for and has not landed yet.
-    ///
-    /// # Invariant
-    ///
-    /// One request per reach of the oldest held row: asking again on every frame
-    /// while the view sits at its top is a request per repaint, and a server with
-    /// nothing more to give answers each one.
-    asked_older: bool,
 }
 
 /// Which part of the window a pane is.
@@ -87,7 +78,6 @@ impl Pane {
             last_height: 0,
             last_rows: 0,
             last_width: 0,
-            asked_older: false,
             first: 0,
         }
     }
@@ -126,7 +116,10 @@ impl Pane {
         // window that has paged. Clamping to zero let the operator scroll into the
         // empty space above the oldest row the window holds -- where there was
         // nothing left to ask for.
-        let next = (self.offset - rows).clamp(self.first, self.max_scroll);
+        let next = (self.offset - rows).clamp(
+            self.first.min(self.max_scroll),
+            self.first.max(self.max_scroll),
+        );
         self.offset = next;
         // Pushing into the past leaves the tail, whatever the clamp did: a view with
         // nowhere to scroll is at its top *and* its bottom, and reading the clamp
@@ -204,10 +197,6 @@ pub struct Panes {
     /// SPEC's `active_quota` rows, as the command layer spelled them: newest
     /// request first.
     quota: Vec<crate::QuotaRow>,
-    /// Windows the operator asked to read above what they hold.
-    wants: BTreeSet<String>,
-    /// Windows the operator asked to read below what they hold.
-    wants_newer: BTreeSet<String>,
 }
 
 impl Panes {
@@ -221,30 +210,7 @@ impl Panes {
             expanded_headers: std::collections::BTreeSet::new(),
             unseen: std::collections::BTreeSet::new(),
             quota: Vec::new(),
-            wants: BTreeSet::new(),
-            wants_newer: BTreeSet::new(),
         }
-    }
-
-    /// The windows whose operator asked for a page above what they had.
-    ///
-    /// # Invariant
-    ///
-    /// A name, never a row: which rows a window holds is the copy's record, and the
-    /// drawing answers only for what it drew. See `UiIntent::Older`.
-    pub fn take_wants(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.wants).into_iter().collect()
-    }
-
-    /// The windows whose operator asked for a page below what they had.
-    ///
-    /// # Invariant
-    ///
-    /// A keystroke, never a frame: a page below is owed because someone pushed
-    /// against the newest row this window holds, so a window sitting at it is not
-    /// asked about again. See `docs/notes/tui-panes.md`.
-    pub fn take_newer(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.wants_newer).into_iter().collect()
     }
 
     /// Every window this view holds blocks for.
@@ -378,7 +344,7 @@ impl Panes {
         let shown: std::collections::BTreeSet<&str> =
             layout.shown.iter().map(|name| name.as_str()).collect();
         // Hiding changes only the split. Local command echoes have no transcript
-        // seq, so the renderer must keep them for the window's next showing.
+        // index, so the renderer must keep them for the window's next showing.
         self.unseen.retain(|name| !shown.contains(name.as_str()));
         self.rebuild_rows();
         self.quota = layout.quota.clone();
@@ -398,6 +364,8 @@ impl Panes {
                 pane.offset = old.offset;
                 pane.follow = old.follow;
                 pane.max_scroll = old.max_scroll;
+                pane.first = old.first;
+                pane.last_width = old.last_width;
                 // A split that gained a session resizes every pane: the next frame
                 // must see a resize, not a new pane.
                 pane.last_height = old.last_height;
@@ -417,8 +385,6 @@ impl Panes {
     pub fn forget(&mut self, name: &str) {
         self.log.forget(name);
         self.panes.retain(|pane| pane.name != name);
-        self.wants.remove(name);
-        self.wants_newer.remove(name);
     }
 
     /// The panes of one kind, in order.
@@ -443,10 +409,6 @@ impl Panes {
     /// Drops what one window holds, keeping the window.
     pub fn clear(&mut self, window: &str) {
         self.log.clear(window);
-    }
-
-    pub fn rewind(&mut self, window: &str) {
-        self.log.rewind(window);
     }
 
     /// Replaces the whole text of one block: an answer re-rendered as markdown.
@@ -513,6 +475,17 @@ impl Panes {
             .block_at(window, width, height, scroll, row, column)
     }
 
+    /// Replaces a window's whole run, in the order the client handed it over.
+    pub fn replace(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
+        let added = self.log.replace(window, rows);
+        added
+    }
+
+    /// Whole objects leave either end; every other object keeps its position.
+    pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) -> usize {
+        self.log.drop_ends(window, first, last)
+    }
+
     /// Replaces a call's provisional body with its structured head.
     pub fn describe(&mut self, name: &str, key: &str, head: &client::protocol::Head) {
         self.log.describe(name, key, head);
@@ -530,16 +503,7 @@ impl Panes {
 
     /// Puts a page of the past above what `window` holds, and answers its rows.
     pub fn prepend(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        // Positions never move, so a page landing below the first block changes no
-        // row the reader is on: there is nothing to compensate for. A page that
-        // carried rows may owe one more, so the request flag is cleared for it.
-        let (added, _top) = self.log.prepend(window, rows);
-        if added > 0
-            && let Some(pane) = self.get_mut(window)
-        {
-            pane.asked_older = false;
-        }
-        added
+        self.log.prepend(window, rows).0
     }
 
     /// Puts a page of what comes after below what its window holds.
@@ -548,33 +512,19 @@ impl Panes {
         added
     }
 
-    /// The stored row a window's sink moved to: what the rows after it belong to.
-    pub fn mark(&mut self, window: &str, seq: i64) {
-        self.log.mark(window, seq);
-    }
-
-    /// The transcript rows the renderer currently holds, oldest and newest.
-    pub fn held(&self, window: &str) -> Option<(i64, i64)> {
-        self.log.held(window)
-    }
-
-    /// What each shown window draws: its oldest row, its newest row and its offset.
+    /// What each shown window's viewport can see, in objects counted in its run.
     ///
     /// # Invariant
     ///
-    /// Facts, not decisions: a window states which of the rows it was given it now
-    /// shows, so the copy in the client follows it at both ends. A window with no
-    /// transcript row behind what it draws states nothing.
-    pub fn landed(&self) -> Vec<(String, i64, i64, i64)> {
+    /// The drawing's geometry and no index: the client owns the interval and maps
+    /// these ordinals to rows. A pane that has not been drawn yet says nothing.
+    pub fn views(&self) -> Vec<(String, usize, usize, bool)> {
         self.panes
             .iter()
-            .filter(|pane| pane.kind == Kind::Shown)
-            // A window that holds no row says so: `(0, 0)`. Clearing is the drawing's
-            // own business, but the copy has to hear about it, or a window the operator
-            // emptied would be believed complete and never asked for again.
+            .filter(|pane| pane.kind == Kind::Shown && pane.last_height > 0)
             .map(|pane| {
-                let (first, last) = self.log.held(&pane.name).unwrap_or((0, 0));
-                (pane.name.clone(), first, last, pane.from_bottom() as i64)
+                let (first, last) = self.log.visible(&pane.name, pane.last_height, pane.offset);
+                (pane.name.clone(), first, last, pane.follow)
             })
             .collect()
     }
@@ -582,29 +532,6 @@ impl Panes {
     /// Caps every view's blocks, and the ones opened later too.
     pub fn set_block_size(&mut self, lines: usize) {
         self.log.set_block_size(lines);
-    }
-
-    /// Drops the rows of one window the client no longer includes.
-    ///
-    /// # Invariant
-    ///
-    /// The range is the client's; this only keeps the drawing consistent with it, by
-    /// moving the offset by the rows that left below the viewport -- the ones the
-    /// offset was counting.
-    pub fn trim_range(&mut self, _window: &str, _first: i64, _last: i64) {
-        // Nothing is dropped. The interval a window states says which rows it *draws*,
-        // never which rows it keeps: a block that is dropped is a row the operator can
-        // scroll back to and find gone -- and dropping is what made the screen empty
-        // the moment the view was at the edge of the interval.
-    }
-
-    /// How far a window is scrolled up from its newest row.
-    fn scroll_of(&self, window: &str) -> usize {
-        self.panes
-            .iter()
-            .find(|pane| pane.name == window)
-            .map(|pane| pane.from_bottom())
-            .unwrap_or(0)
     }
 
     pub fn set_box_edge(&mut self, columns: usize) {
@@ -670,33 +597,12 @@ impl Panes {
     ///
     /// # Invariant
     ///
-    /// A view that is already showing its oldest row and is scrolled further into
-    /// the past is asking for the page above it: that request is recorded here and
-    /// sent by the loop, because only a frame knows how much a page is.
+    /// Only the operator's gesture moves the offset. The next viewport report is
+    /// what asks the client for the interval change; the drawing never asks for a
+    /// page or latches a request of its own.
     pub fn scroll_by(&mut self, name: &str, rows: i64) {
-        let mut older = false;
-        let mut newer = false;
         if let Some(pane) = self.get_mut(name) {
             pane.scroll_by(rows);
-            older = rows > 0
-                && pane.kind == Kind::Shown
-                && pane.offset <= pane.first + pane.last_height as i64
-                && !pane.asked_older;
-            // Anywhere but the top owes nothing: the request is for the top itself.
-            if rows < 0 {
-                pane.asked_older = false;
-            }
-            // A push against the newest row asks for the rows dropped below it.
-            newer = rows < 0 && pane.kind == Kind::Shown && pane.follow;
-        }
-        if older {
-            if let Some(pane) = self.get_mut(name) {
-                pane.asked_older = true;
-            }
-            self.wants.insert(name.to_string());
-        }
-        if newer {
-            self.wants_newer.insert(name.to_string());
         }
     }
 
@@ -709,8 +615,6 @@ impl Panes {
 
     /// Pins one pane to its newest line: what "back to the bottom" means.
     pub fn pin(&mut self, name: &str) {
-        self.wants.remove(name);
-        self.wants_newer.remove(name);
         if let Some(pane) = self.get_mut(name) {
             pane.to_bottom();
         }
@@ -737,31 +641,6 @@ impl Panes {
     ///
     /// Read after a frame, never during one: only the frame knows how tall a pane
     /// is, and a pane nothing has drawn yet is not a page anyone can ask for.
-    /// The panes whose oldest row is the top of their frame.
-    ///
-    /// # Invariant
-    ///
-    /// Pinned is what the render knows: a scroll it cannot fill is clamped to
-    /// `max_scroll`, so `scroll >= max_scroll` is all a pane can say about rows it
-    /// does not hold. A pane with nothing to scroll is pinned too -- its frame is
-    /// short of rows, not at the end of them.
-    pub fn pinned(&self) -> Vec<String> {
-        self.panes
-            .iter()
-            .filter(|pane| pane.kind == Kind::Shown)
-            // Two reasons to owe rows above: a following window that cannot fill,
-            // and a window within one page of the oldest row it holds -- which is the
-            // one the operator reaches by scrolling. The margin is a page: asking at
-            // the boundary itself means the screen is empty while the page is on its
-            // way, and the operator has to scroll again to hear about it.
-            .filter(|pane| {
-                pane.offset <= pane.first + pane.last_height as i64
-                    || (pane.follow && pane.last_rows < pane.last_height)
-            })
-            .map(|pane| pane.name.clone())
-            .collect()
-    }
-
     pub fn rooms(&self) -> Vec<(String, usize)> {
         self.panes
             .iter()

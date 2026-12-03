@@ -141,13 +141,9 @@ row's own `Stream`.
 Measured on the live harness: a session hidden and shown again went from "five rows,
 no answer" to `total = 17, blocks = 6` -- every row of the turn, in row order.
 
-## A row's number crosses too (2026-11-18)
+## Rows stay on the client side
 
-`PipeSink::row` wrote the client's own copy of the row and never put the number on
-the pipe, so no pipe front-end could place later blocks against the transcript.
-`RenderMessage::Row` was dead on this transport. The front-end now gets the frame as
-`client-render-wire.md` says it does -- the copy is still the client's, and the number is
-the renderer's coordinate for new rows, not a declaration of what the journal retains.
-The page that found it is `webui-web.md`; the terminal reads the same frame through
-`run.rs::apply_frame`.
-
+The front-end receives finished render objects, never transcript numbers. Interval
+changes cross as `Replace`, `Older`, `Newer` and `Drop`; the front-end answers with
+viewport ordinals in its own run. `RenderMessage::Row` and the cursor ledger are
+gone. See `client-render-wire.md`.

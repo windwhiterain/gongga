@@ -410,20 +410,7 @@ CREATE TABLE IF NOT EXISTS uploads (
 );
 CREATE INDEX IF NOT EXISTS uploads_by_id ON uploads(file_id);
 
--- What one session's sync keeps track of: the row the server has written to, the
--- interval the window says it draws, the interval it wants, the row it has drawn, and
--- the page in flight. It is state, so it lives where the state lives -- the same table
--- on both sides, written by the client only. See `docs/notes/client-store.md`.
-CREATE TABLE IF NOT EXISTS sync (
-    session     TEXT PRIMARY KEY,
-    created     INTEGER NOT NULL DEFAULT 0,
-    server      INTEGER NOT NULL DEFAULT 0,
-    drawn       INTEGER NOT NULL DEFAULT 0,
-    drawn_known INTEGER NOT NULL DEFAULT 0,
-    actual_lo   INTEGER NOT NULL DEFAULT 0,
-    actual_hi   INTEGER NOT NULL DEFAULT 0,
-    expected_lo INTEGER NOT NULL DEFAULT 0,
-    expected_hi INTEGER NOT NULL DEFAULT 0,
-    fill_id     INTEGER,
-    blocked     INTEGER NOT NULL DEFAULT 0
-);
+-- The window's interval is runtime, not state: a window is a thing the client
+-- draws, and a restart begins with none. Older copies kept a sync ledger here;
+-- nothing reads it now, so it goes with the build that stopped using it.
+DROP TABLE IF EXISTS sync;

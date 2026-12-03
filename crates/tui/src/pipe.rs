@@ -50,7 +50,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     // slowly -- a scroll asks it for a page per frame -- would otherwise stop the
     // keyboard, the clock and the drawing with it.
     let (out, mut intents) = mpsc::unbounded_channel::<UiIntent>();
-    let mut writer = tokio::spawn(async move {
+    let writer = tokio::spawn(async move {
         while let Some(intent) = intents.recv().await {
             if send(&mut input, &intent).await.is_err() {
                 break;

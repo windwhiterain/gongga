@@ -52,7 +52,7 @@ impl Row {
 ///
 /// One file per endpoint, named by the address this client would dial: the same
 /// key the journals use, so two servers are two lists and the answer is known
-/// before any server speaks. See `docs/notes/tui-cache.md`.
+/// before any server speaks. See `docs/notes/client-store.md`.
 pub struct Roster {
     root: PathBuf,
     endpoint: String,

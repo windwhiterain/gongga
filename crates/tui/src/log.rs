@@ -100,15 +100,6 @@ struct Entry {
     /// the summary instead, which is made in one place for both the label and the
     /// fold. Empty for everything that is not a call still running.
     live: String,
-    /// The first and newest transcript rows this block's rows came from.
-    ///
-    /// # Invariant
-    ///
-    /// `0` is "no number": a row this build could not place, or one drawn before
-    /// any `RenderMessage::Row` said which row it was. These locate the renderer's
-    /// cache for paging; they never narrow the client's journal.
-    seq: i64,
-    from: i64,
 }
 
 impl Entry {
@@ -138,8 +129,6 @@ impl Entry {
             fold: Vec::new(),
             live: String::new(),
             top: 0,
-            seq: 0,
-            from: 0,
         };
         // Width 0 means "not measured yet": the first draw reflows at its own width.
         if width > 0 {
@@ -776,9 +765,6 @@ pub struct Log {
     /// Columns of a window a box leaves to the pane on each side. See
     /// [`Log::set_box_edge`].
     edge: usize,
-    /// The transcript row each window's sink is on: what a block made now is
-    /// stamped with. See [`Log::mark`].
-    stamps: HashMap<String, i64>,
 }
 
 impl Default for Log {
@@ -792,7 +778,6 @@ impl Default for Log {
             // that never hears a configuration still reserves something.
             block_size: 8,
             edge: protocol::DEFAULT_BOX_EDGE,
-            stamps: HashMap::new(),
         }
     }
 }
@@ -844,96 +829,31 @@ impl Log {
         self.drop_window(window);
     }
 
-    /// The stored row this window's sink is on: what a block made now belongs to.
+    /// Replaces the window's whole run with finished objects, in order.
     ///
     /// # Invariant
     ///
-    /// A frame's position, never a frame's content: the client says which transcript
-    /// row the calls after it draw, and every block made from here on is stamped
-    /// with it. That is what lets a window state the range it holds without reading
-    /// its own rows back. See `docs/notes/tui-log.md`.
-    pub fn mark(&mut self, window: &str, seq: i64) {
-        self.stamps.insert(window.to_string(), seq);
+    /// The client changed the interval as a whole, so every old object and every
+    /// open stream goes. The new objects start at zero; a pane is runtime and keeps
+    /// its own scroll, which the frame settles against the new bounds.
+    pub fn replace(&mut self, window: &str, rows: &[PastRow]) -> usize {
+        self.drop_window(window);
+        self.insert_page(window, 0, rows).0
     }
 
-    /// Drops the blocks of one window that lie entirely outside `first..=last`.
-    ///
-    /// # Invariant
-    ///
-    /// Which rows a window holds is the client's decision, stated as a range: the
-    /// drawing drops what that range excludes and nothing else. A block that
-    /// straddles an end stays whole, because half a block is not a row.
-    ///
-    /// Answers the rows taken from each end, so the pane can move its offset.
-    pub fn trim_range(&mut self, window: &str, first: i64, last: i64) -> (usize, usize) {
+    /// Drops whole objects from either end, leaving every other position alone.
+    pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) -> usize {
         let Some(ledger) = self.views.get(window) else {
-            return (0, 0);
+            return 0;
         };
-        let mut above = 0;
-        let mut below = 0;
-        let mut dropping = Vec::new();
-        for &at in &ledger.blocks {
-            let entry = &self.entries[&at];
-            // A `summary` item carries a stamp, not a position: a tool call is handed
-            // to the drawing where the window happens to be, so several of them share
-            // one number and a range that excludes it would take the whole group at
-            // once. One line each is cheap; they are never what a trim is for.
-            if entry.kind.folds() {
-                continue;
-            }
-            let (lo, hi) = (entry.from, entry.seq);
-            if lo <= 0 || hi <= 0 {
-                continue;
-            }
-            if hi < first {
-                above += entry.rows();
-                dropping.push(at);
-            } else if lo > last {
-                below += entry.rows();
-                dropping.push(at);
-            }
-        }
-        self.drop_blocks(dropping);
-        (above, below)
-    }
-
-    /// The transcript rows the renderer currently holds, oldest and newest.
-    pub fn held(&self, window: &str) -> Option<(i64, i64)> {
-        let ledger = self.views.get(window)?;
-        // The first block to state a row, and the last to: one block without a number
-        // is one the sink had no stamp for, and taking it as the window's oldest made
-        // a window full of rows report `(0, 0)` -- which the copy reads as "empty" and
-        // answers with a `Clear`, over and over.
-        let oldest = ledger
-            .blocks
+        let first = first.min(ledger.blocks.len());
+        let last = last.min(ledger.blocks.len() - first);
+        let dropping: Vec<BlockId> = ledger.blocks[..first]
             .iter()
-            .chain(ledger.streaming.iter())
-            .map(|at| self.entries[at].from)
-            .find(|from| *from > 0)?;
-        let newest = ledger
-            .blocks
-            .iter()
-            .chain(ledger.streaming.iter())
-            .rev()
-            .map(|at| self.entries[at].seq)
-            .find(|seq| *seq > 0)
-            .or_else(|| self.stamps.get(window).copied().filter(|seq| *seq > 0))?;
-        (newest >= oldest).then_some((oldest, newest))
-    }
-
-    /// Stamps block `at` with the row its window's sink is on.
-    fn stamp_block(&mut self, at: BlockId) {
-        let window = self.entries[&at].window.clone();
-        let seq = self.stamps.get(window.as_ref()).copied().unwrap_or(0);
-        if seq == 0 {
-            return;
-        }
-        if let Some(entry) = self.entries.get_mut(&at) {
-            if entry.from == 0 {
-                entry.from = seq;
-            }
-            entry.seq = seq;
-        }
+            .chain(ledger.blocks[ledger.blocks.len() - last..].iter())
+            .copied()
+            .collect();
+        self.drop_blocks(dropping)
     }
 
     /// Removes blocks by stable identity and rebuilds only their windows.
@@ -966,7 +886,6 @@ impl Log {
             self.entries.remove(&at);
         }
         self.open.remove(window);
-        self.stamps.remove(window);
     }
 
     pub fn len(&self) -> usize {
@@ -1048,25 +967,8 @@ impl Log {
     /// Puts a newer page at its transcript position, before live blocks that
     /// arrived while the request was in flight.
     pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> (usize, i64) {
-        let newest = rows.last().map_or(0, |row| match row {
-            PastRow::Call { index, .. } => *index,
-            PastRow::Line { seq, .. } | PastRow::Block { seq, .. } => *seq,
-        });
-        let at = self.views.get(name).map_or(0, |ledger| {
-            ledger
-                .blocks
-                .partition_point(|at| self.entries[at].seq <= newest)
-        });
-        let added = self.insert_page(name, at, rows);
-        let stamp = self
-            .views
-            .get(name)
-            .and_then(|ledger| ledger.blocks.last())
-            .map(|at| self.entries[&at].seq);
-        if let Some(seq) = stamp.filter(|seq| *seq > 0) {
-            self.stamps.insert(name.to_string(), seq);
-        }
-        added
+        let at = self.views.get(name).map_or(0, |ledger| ledger.blocks.len());
+        self.insert_page(name, at, rows)
     }
 
     /// Inserts finished blocks at a window-local position.
@@ -1162,76 +1064,29 @@ impl Log {
                 entry
             }
         };
-        // A page says where each of its rows came from.
-        let (seq, from) = match row {
-            PastRow::Call { index, .. } => (*index, *index),
-            PastRow::Line { seq, .. } => (*seq, *seq),
-            PastRow::Block { seq, from, .. } => (*seq, *from),
-        };
-        entry.seq = seq;
-        entry.from = from;
         // A page is what already happened: nothing of it streams in later.
         entry.sealed = true;
         entry
     }
 
-    /// Adds a finished line to the window `name` names. Costs what the line is worth.
+    /// Adds a finished line to the window `name` names.
     ///
     /// # Invariant
     ///
-    /// One row, one block: a line whose transcript row this window already draws
-    /// replaces that block instead of adding a second one. Applying a row twice is then
-    /// harmless, which is what lets the copy hold a range instead of a set of rows.
+    /// One object, at the end of the run: the client hands each row over once, so
+    /// a repeated line is never searched for or replaced by position in a table.
     pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
-        let text = text.into();
-        if let Some(at) = self.row_block(name, kind) {
-            let before = self.entries[&at].rows();
-            let width = self.width_of(name);
-            if let Some(entry) = self.entries.get_mut(&at) {
-                entry.text = text;
-                entry.reflow(width);
-            }
-            self.remeasure(at, before);
-            return;
-        }
         let width = self.width_of(name);
-        let mut entry = Entry::new(name, kind, text, width);
+        let mut entry = Entry::new(name, kind, text.into(), width);
         entry.sealed = true;
         let at = self.allocate(entry);
-        self.stamp_block(at);
         self.attach(at);
-    }
-
-    /// The block `kind` already holds for the row this window's sink is on.
-    ///
-    /// # Invariant
-    ///
-    /// Both numbers and the kind: `from` is the row the block was made at, so a line
-    /// drawn again for that row is the same block, and two identical consecutive lines
-    /// of one transcript are two rows and so two blocks.
-    fn row_block(&self, name: &str, kind: LineKind) -> Option<BlockId> {
-        let seq = *self.stamps.get(name)?;
-        if seq <= 0 {
-            return None;
-        }
-        let ledger = self.views.get(name)?;
-        let pos = ledger
-            .blocks
-            .partition_point(|at| self.entries[at].seq < seq);
-        ledger.blocks[pos..]
-            .iter()
-            .find(|at| {
-                let entry = &self.entries[at];
-                entry.from == seq && entry.kind == kind
-            })
-            .copied()
     }
 
     /// Shares the window's name and records a sealed block in history.
     fn attach(&mut self, at: BlockId) {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
-        let seq = self.entries[&at].seq;
         // The position is taken once, at the end of what the window holds: the blocks
         // already drawn keep theirs, which is what makes a screen row `top - offset`
         // and nothing else.
@@ -1243,15 +1098,7 @@ impl Log {
         if ledger.streaming == Some(at) {
             ledger.streaming = None;
         }
-        let pos = ledger
-            .blocks
-            .partition_point(|id| self.entries[id].seq <= seq);
-        // Already in the list: a re-sent part must not make a second copy of a row.
-        let held = ledger.blocks.get(pos) == Some(&at)
-            || pos.checked_sub(1).and_then(|i| ledger.blocks.get(i)) == Some(&at);
-        if !held {
-            ledger.blocks.insert(pos, at);
-        }
+        ledger.blocks.push(at);
         self.reindex_window(&self.entries[&at].window.clone());
     }
 
@@ -1350,60 +1197,7 @@ impl Log {
     /// The view alone: SPEC's command row shows the last `cmd` or `cmd_result`, so
     /// the previous one leaves the screen.
     pub fn clear(&mut self, window: &str) {
-        let rows = self
-            .views
-            .get(window)
-            .map(|ledger| ledger.blocks.len())
-            .unwrap_or(0);
-        self.forget_blocks(window);
-    }
-
-    /// Drops every block this window holds, in memory only.
-    ///
-    /// # Invariant
-    ///
-    /// The indexes the removal invalidates are repaired here: an `open` entry whose
-    /// block left with the window leaves too.
-    fn forget_blocks(&mut self, window: &str) {
-        self.remove_blocks(window, false);
-    }
-
-    pub fn rewind(&mut self, window: &str) {
-        self.remove_blocks(window, true);
-    }
-
-    fn remove_blocks(&mut self, window: &str, unfinished: bool) {
-        let Some(ledger) = self.views.get(window) else {
-            return;
-        };
-        let open = self
-            .open
-            .get(window)
-            .map(|streams| {
-                streams
-                    .values()
-                    .copied()
-                    .collect::<std::collections::HashSet<_>>()
-            })
-            .unwrap_or_default();
-        let dropping = ledger
-            .blocks
-            .iter()
-            .chain(ledger.streaming.as_ref())
-            .copied()
-            .filter(|at| {
-                let entry = &self.entries[&at];
-                // A `summary` item cannot be restored by a fill: its label comes from
-                // the event that opened it, and a fill sends rows. One line each, and
-                // it stays.
-                !entry.kind.folds() && (!unfinished || entry.sealed || !open.contains(at))
-            })
-            .collect::<Vec<_>>();
-        self.drop_blocks(dropping);
-        if let Some(streams) = self.open.get_mut(window) {
-            streams.retain(|_, at| self.entries.contains_key(at));
-        }
-        self.reindex_window(window);
+        self.drop_window(window);
     }
 
     /// Replaces the whole text of the block `key` names and re-wraps it.
@@ -1777,7 +1571,6 @@ impl Log {
                 entry.key = key.to_string();
                 entry.sealed = true;
                 let at = self.allocate(entry);
-                self.stamp_block(at);
                 self.attach(at);
                 at
             }
@@ -1904,7 +1697,6 @@ impl Log {
             Some(at) => {
                 let before = self.entries[&at].rows();
                 let width = self.width_of(&self.entries[&at].window);
-                self.stamp_block(at);
                 if let Some(entry) = self.entries.get_mut(&at) {
                     entry.append(text, width);
                 }
@@ -1922,7 +1714,6 @@ impl Log {
                 let mut entry = Entry::with_tag(name, kind, tag, text.to_string(), width);
                 entry.key = key.to_string();
                 let at = self.allocate(entry);
-                self.stamp_block(at);
                 self.attach_stream(at);
                 self.open
                     .entry(Arc::from(name))
@@ -1971,12 +1762,10 @@ impl Log {
                 entry.key = key.to_string();
                 entry.document = true;
                 let at = self.allocate(entry);
-                self.stamp_block(at);
                 self.attach_stream(at);
                 at
             }
         };
-        self.stamp_block(at);
         let before = self.entries[&at].rows();
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
@@ -2333,6 +2122,36 @@ impl Log {
             rows: draw_blocks(entries, &shown_blocks),
             max_scroll: max_scroll.max(0) as usize,
         }
+    }
+
+    /// The first and last objects a history viewport shows, counted in the run.
+    ///
+    /// # Invariant
+    ///
+    /// The same signed coordinates and the same split a frame draws: an object's
+    /// ordinal is its place in this window's order, never a transcript row.
+    pub fn visible(&self, window: &str, height: usize, offset: i64) -> (usize, usize) {
+        let Some(ledger) = self.views.get(window) else {
+            return (0, 0);
+        };
+        if ledger.blocks.is_empty() {
+            return (0, 0);
+        }
+        let height = height.saturating_sub(self.streaming_height(window, height));
+        let first = self.entries[&ledger.blocks[0]].top;
+        let total = ledger.blocks.last().map_or(first, |at| {
+            self.entries[at].top + self.entries[at].rows() as i64
+        });
+        let max = first + (total - first - height as i64).max(0);
+        let offset = offset.clamp(first, max);
+        let end = (offset + height as i64).min(total).max(offset + 1);
+        let at = |row| {
+            ledger
+                .blocks
+                .partition_point(|at| self.entries[at].top <= row)
+                .saturating_sub(1)
+        };
+        (at(offset), at(end - 1))
     }
 
     /// Every window this log holds blocks for.

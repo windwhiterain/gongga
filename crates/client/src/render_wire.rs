@@ -106,18 +106,16 @@ pub enum RenderMessage {
         block_size: usize,
         box_edge: usize,
     },
-    /// The rows this window holds: `first..=last` of the transcript.
-    ///
-    /// # Invariant
-    ///
-    /// A decision of the copy, not of the drawing: the client owns which rows a
-    /// window has, and the pane drops what the range excludes at either end. Sent
-    /// only when the range the pane reports has drifted past the margin, so a frame
-    /// that changes nothing sends nothing.
-    Trim {
+    /// The run is replaced whole, by the objects of one interval in table order.
+    Replace {
         window: String,
-        first: i64,
-        last: i64,
+        rows: Vec<PastRow>,
+    },
+    /// Whole objects leave the run: `first` from its front and `last` from its back.
+    Drop {
+        window: String,
+        first: usize,
+        last: usize,
     },
     /// A body as finished rows: SPEC's `output`, already parsed and already fitted to
     /// the width the front-end stated.
@@ -161,22 +159,6 @@ pub enum RenderMessage {
     },
     Clear {
         window: String,
-    },
-    Rewind {
-        window: String,
-    },
-    /// The stored row `seq` is the one the frames after it draw.
-    ///
-    /// # Invariant
-    ///
-    /// A row and its number together, in the order the window's own sink got them:
-    /// a front-end stamps every block it makes after this frame with this number,
-    /// so a window can say which transcript rows it holds. Only the side that
-    /// receives a `(seq, event)` pair can send it. See
-    /// `docs/notes/client-render-wire.md`.
-    Row {
-        window: String,
-        seq: i64,
     },
     StickySession {
         name: Option<String>,
@@ -244,27 +226,22 @@ pub enum RenderMessage {
     },
 }
 
-/// One finished row of a page of the past: a line, or a block that already ended.
+/// One finished object of an interval change: a call, a line, or an ended block.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "row", rename_all = "snake_case")]
 pub enum PastRow {
-    /// A call, as the item it is: a tool call is a transcript row like any other,
-    /// so a page of rows rebuilds it instead of flattening it into text.
+    /// A call stays structured instead of flattening into streamed text.
     ///
     /// # Invariant
     ///
-    /// `index` is the row's own number in the session's table -- the one a live
-    /// `ToolCallEvent` carries -- so a cleared window is rebuilt in the table's
-    /// order and nothing has to be re-invented on the way.
+    /// Its key pairs it with the result; the client's interval supplies its order.
+    /// The front-end never needs the transcript number to rebuild the run.
     Call {
-        index: i64,
         key: String,
         head: protocol::Head,
         streamed: bool,
     },
     Line {
-        /// The transcript row this line came from: the window's own coordinate.
-        seq: i64,
         kind: LineKind,
         text: String,
     },
@@ -278,10 +255,6 @@ pub enum PastRow {
     /// is one that arrived before this build parsed for it. See
     /// `docs/notes/client-render-wire.md`.
     Block {
-        /// The newest transcript row drawn into this block.
-        seq: i64,
-        /// The first one: a block spans rows, and a window states both ends.
-        from: i64,
         key: String,
         kind: LineKind,
         tag: String,
@@ -291,47 +264,25 @@ pub enum PastRow {
     },
 }
 
-/// The cursor half of `Sink`: what a client and its window journal say to each other.
+/// The cursor half of `Sink`: the answers the daemon consumes itself.
 ///
 /// # Invariant
 ///
-/// These are not a front-end's picture but the answers behind `declare_drawn` and
-/// `ask_transcripts`. The daemon consumes them itself and never puts them on the
-/// wire, so a front-end in any language stays stateless. See `docs/notes/client-render-wire.md`.
+/// A command's outcome is the one fact the front-end does not own. Everything the
+/// cursor half once carried belonged to the window's interval, which is the
+/// client's now, and never crosses the pipe. See `docs/notes/client-render-wire.md`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CursorMessage {
-    Settled {
-        id: u64,
-        ok: bool,
-    },
-    Transcript {
-        session: String,
-        created: i64,
-        seq: i64,
-    },
-    Rewind {
-        window: String,
-    },
-    Older {
-        window: String,
-    },
-    Landed {
-        window: String,
-        created: i64,
-        drawn: i64,
-        floor: i64,
-    },
+    Settled { id: u64, ok: bool },
 }
 
 /// What a front-end asks the daemon to do, in the same words a keyboard would.
 ///
 /// # Invariant
 ///
-/// A gesture names what it means instead of spelling a command line, so command
-/// syntax stays out of the front-end. `Older` names the windows a key asked for
-/// and never searches: the request is fixed when it was pressed, so the loop
-/// holds the pages owed and a later frame cannot add to them behind its back.
+/// A gesture names what it means instead of spelling a command line. The viewport
+/// is geometry inside a run; the client owns the index interval and the request.
 /// See `docs/notes/tui-lib.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "intent", rename_all = "snake_case")]
@@ -340,33 +291,17 @@ pub enum UiIntent {
     Submit { line: String },
     /// A gesture of the window's own, never a command line.
     Operate { operation: protocol::Operation },
-    /// The operator asked to read above these renderer ranges.
+    /// What each window's viewport can see, as positions inside its run:
+    /// `(window, first object, last object, follows)`.
     ///
     /// # Invariant
     ///
-    /// Each pair is `(window, oldest row)`. It anchors the page in the client's
-    /// complete journal without narrowing that journal. Zero falls back to the
-    /// journal's own floor for a front-end that cannot state a row.
-    Older { windows: Vec<String> },
-    /// The operator asked to read below these renderer ranges.
-    ///
-    /// # Invariant
-    ///
-    /// The mirror of `Older`: each pair is `(window, newest row)`, and the page
-    /// starts at the following row. Zero falls back to the journal's stamp.
-    Newer { windows: Vec<String> },
-    /// What each window draws now: `(window, oldest row, newest row, offset)`.
-    ///
-    /// # Invariant
-    ///
-    /// A fact about the drawing, never a request: the client keeps the copy of the
-    /// server's rows and decides which of them a window is given, so this is the one
-    /// statement of which of those rows it shows. It replaces the copy's range at
-    /// both ends, because a window trimmed below owes the rows above its newest just
-    /// as one trimmed above owes the rows below its oldest. Sent when a number
-    /// changes, never per frame. See `UiIntent::Room`.
-    Landed {
-        windows: Vec<(String, i64, i64, i64)>,
+    /// Geometry and not row numbers: the client owns the index interval and maps
+    /// an object's place in the run to a row itself. A report names the first and
+    /// last objects the viewport shows, and whether its bottom is the run's end.
+    /// It moves by a page, never per frame; `follows` turning is news at once.
+    Viewport {
+        windows: Vec<(String, usize, usize, bool)>,
     },
     /// How many rows each pane could draw: what one page of the past is sized by.
     ///
@@ -436,6 +371,22 @@ impl WireSink {
         self.render.push(RenderMessage::Newer {
             window: window.to_string(),
             rows: rows.to_vec(),
+        });
+    }
+
+    pub fn replace(&mut self, window: &str, rows: &[PastRow]) {
+        self.render.push(RenderMessage::Replace {
+            window: window.to_string(),
+            rows: rows.to_vec(),
+        });
+    }
+
+    /// The objects taken from either end of a run.
+    pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) {
+        self.render.push(RenderMessage::Drop {
+            window: window.to_string(),
+            first,
+            last,
         });
     }
 
@@ -560,50 +511,6 @@ impl Sink for WireSink {
 
     fn settled(&mut self, id: u64, ok: bool) {
         self.cursor.push(CursorMessage::Settled { id, ok });
-    }
-
-    fn transcript(&mut self, session: &str, created: i64, seq: i64) {
-        self.cursor.push(CursorMessage::Transcript {
-            session: session.to_string(),
-            created,
-            seq,
-        });
-    }
-
-    fn trim(&mut self, window: &str, first: i64, last: i64) {
-        self.render.push(RenderMessage::Trim {
-            window: window.to_string(),
-            first,
-            last,
-        });
-    }
-
-    fn rewind(&mut self, window: &str) {
-        self.render.push(RenderMessage::Rewind {
-            window: window.to_string(),
-        });
-    }
-
-    fn older(&mut self, window: &str) {
-        self.cursor.push(CursorMessage::Older {
-            window: window.to_string(),
-        });
-    }
-
-    fn row(&mut self, window: &str, seq: u64, _event: &protocol::Event) {
-        self.render.push(RenderMessage::Row {
-            window: window.to_string(),
-            seq: seq as i64,
-        });
-    }
-
-    fn landed(&mut self, window: &str, created: i64, drawn: i64, floor: i64) {
-        self.cursor.push(CursorMessage::Landed {
-            window: window.to_string(),
-            created,
-            drawn,
-            floor,
-        });
     }
 }
 

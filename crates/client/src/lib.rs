@@ -270,7 +270,7 @@ pub fn home_of(args: &Args) -> std::path::PathBuf {
 ///
 /// Never the server's home and never derived from the greeting: a window's events
 /// are this process's own record, so the place they live is this process's choice.
-/// See `docs/notes/tui-cache.md`.
+/// See `docs/notes/client-store.md`.
 pub fn client_home_of(args: &Args) -> std::path::PathBuf {
     args.conn
         .client_home
@@ -390,7 +390,7 @@ impl LineKind {
 ///
 /// A closed set, so it may be written down: a window's own cache stores the kind a
 /// block was drawn as, and a build that meets a kind it cannot name refuses the
-/// record rather than guessing a colour. See `docs/notes/tui-cache.md`.
+/// record rather than guessing a colour. See `docs/notes/client-store.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineKind {
@@ -582,43 +582,6 @@ pub trait Sink {
     /// and that entry is the front-end's to keep.
     fn settled(&mut self, _id: u64, _ok: bool) {}
 
-    /// Every row of `session` up to `seq` has been handed over.
-    ///
-    /// # Invariant
-    ///
-    /// Told after the events that drew the row, so a front-end stamping its journal
-    /// here states a fact about its own window -- which is what
-    /// `SessionInfo::transcript` is later compared against.
-    fn transcript(&mut self, _session: &str, _created: i64, _seq: i64) {}
-    /// The stored row `seq` of `session` is being drawn by the calls that follow.
-    ///
-    /// # Invariant
-    ///
-    /// A row and its number together: what a window drew is written down with the
-    /// transcript's own number, so the same rows can be handed over again from disk
-    /// rather than asked for again. Only the side that receives a `(seq, event)`
-    /// pair can do this -- a front-end sees text and has no number to key it with.
-    /// See `docs/notes/client-lib.md`.
-    fn row(&mut self, _window: &str, _seq: u64, _event: &Event) {}
-
-    /// `window` is about to be refilled: drop what no stored row accounts for.
-    ///
-    /// # Invariant
-    ///
-    /// Only the tail. Everything up to the window's stamp was drawn from rows that
-    /// still exist; keeping the half-written block would show it twice.
-    fn rewind(&mut self, _window: &str) {}
-
-    /// The rows a window holds, as the copy decided them: `first..=last`.
-    fn trim(&mut self, _window: &str, _first: i64, _last: i64) {}
-    /// The rows handed over from here on are older than the ones `window` holds.
-    ///
-    /// # Invariant
-    ///
-    /// A page of the past is drawn where the transcript puts it -- above what the
-    /// window already holds -- and nothing is dropped: the page is the rows the
-    /// transcript has just before the window's oldest one.
-    fn older(&mut self, _window: &str) {}
     /// A page of the past, whole: the rows go above what `window` holds.
     ///
     /// # Invariant
@@ -685,14 +648,26 @@ pub trait Sink {
         }
     }
 
-    /// A page of older rows landed, so `window` holds every row from `floor` up.
+    /// The window's run, replaced whole: the rows of one interval, oldest first.
     ///
     /// # Invariant
     ///
-    /// Nothing is restamped: a page of the past does not move the row the window
-    /// ends at, so `drawn` is the number it already had. `floor` is the oldest row
-    /// the window holds, and the next page above is counted from it.
-    fn landed(&mut self, _window: &str, _created: i64, _drawn: i64, _floor: i64) {}
+    /// Everything the window held goes, whatever it was. The run is the interval and
+    /// nothing beside it, so a line the client drew itself is not kept across this.
+    fn replace(&mut self, window: &str, rows: &[PastRow]) {
+        self.clear(window);
+        self.older_page(window, rows);
+    }
+
+    /// Objects leave the run: `first` of them from its front, `last` from its back.
+    ///
+    /// # Invariant
+    ///
+    /// Whole objects, counted from the ends, and every object that stays keeps the
+    /// place it had: the row the operator is reading does not move. The object still
+    /// being written is not in the run's history yet and is never one of them.
+    fn drop_ends(&mut self, _window: &str, _first: usize, _last: usize) {}
+
     /// A session stopped: its turn ended, and it waits for the operator.
     ///
     /// # Invariant
@@ -705,22 +680,18 @@ pub trait Sink {
     fn stopped(&mut self, _session: &str, _failed: bool) {}
 }
 
-/// One page of the past, collected before it is drawn.
+/// One interval change, collected before it is drawn.
 ///
 /// # Invariant
 ///
-/// A page is what has already happened, so its rows are finished when it is
-/// handed over: a call and the label its result gave it are one row, and a block
-/// is never left open. News that is not a row -- a note, the layout, the sticky
-/// session -- is not the page's: this sink records rows and drops the rest.
-/// See `docs/notes/client-lib.md`.
+/// Its objects are finished when handed over: a call and its verdict are one
+/// object, and a block is never left open. News that is not an object -- a note,
+/// the layout, the sticky session -- is dropped. See `docs/notes/client-lib.md`.
 #[derive(Default)]
 pub(crate) struct Page {
     pub(crate) rows: Vec<PastRow>,
-    /// Where the block under a key is, while the page is still being collected.
+    /// Where the block under a key is, while the change is still being collected.
     at: HashMap<String, usize>,
-    /// The transcript row the sink is on: what each row it makes is stamped with.
-    seq: i64,
 }
 
 impl Page {
@@ -731,14 +702,8 @@ impl Page {
 }
 
 impl Sink for Page {
-    /// A page is read back by number: every row keeps the one it came from.
-    fn row(&mut self, _window: &str, seq: u64, _event: &Event) {
-        self.seq = seq as i64;
-    }
-
     fn line(&mut self, _window: &str, kind: LineKind, text: &str) {
         self.rows.push(PastRow::Line {
-            seq: self.seq,
             kind,
             text: text.to_string(),
         });
@@ -753,16 +718,13 @@ impl Sink for Page {
         text: &str,
         done: bool,
     ) {
-        // The newest row drawn into the block is where the block ends.
-        let row_seq = self.seq;
+        // The newest object drawn into the block is where the block ends.
         if let Some(PastRow::Block {
             tag: label,
             text: body,
-            seq: at_seq,
             ..
         }) = self.block(key)
         {
-            *at_seq = row_seq;
             if !tag.is_empty() {
                 label.clear();
                 label.push_str(tag);
@@ -773,8 +735,6 @@ impl Sink for Page {
             body.push_str(text);
         } else {
             self.rows.push(PastRow::Block {
-                seq: self.seq,
-                from: self.seq,
                 key: key.to_string(),
                 kind,
                 tag: tag.to_string(),
@@ -809,7 +769,6 @@ impl Sink for Page {
         _started_at: i64,
     ) {
         self.rows.push(PastRow::Call {
-            index: self.seq,
             key: key.to_string(),
             head: head.clone(),
             streamed,
@@ -912,22 +871,8 @@ pub struct Client {
     client_sessions: Vec<String>,
     /// Calls that streamed their arguments, by id: their structure fills that block.
     calls: HashSet<String>,
-    /// The next block name this client will mint, per window.
-    ///
-    /// # Invariant
-    ///
-    /// A block's name is this client's, never the meaning that carried it. See
-    /// [`Client::block_of`] and `docs/notes/client-lib.md`.
-    blocks: HashMap<String, u64>,
-    /// The block a part is still being written into, by window and part identity.
-    ///
-    /// # Invariant
-    ///
-    /// Only a part that has not ended is here: `done` closes a block and forgets
-    /// it, so the next row opens a block of its own whatever it is called.
-    nodes: HashMap<(String, String), String>,
-    /// Which window each accepted command's result belongs to, from its echo.
-    results: HashMap<u64, String>,
+    /// Commands whose answers are still on their way.
+    outstanding: HashSet<u64>,
     /// Command lines sent and not answered yet, oldest first, by command id.
     ///
     /// # Invariant
@@ -978,312 +923,153 @@ pub struct Client {
     /// SPEC's `active_quota` rows, newest request first, at most
     /// [`QUOTA_PROVIDERS`] of them.
     quota: Vec<QuotaRow>,
-    /// The copy of the server's state, where the ledger is read and written.
+    /// The copy of the server's state, where its rows are written.
     store: Option<Store>,
-    /// Per session: what this link holds that is not the ledger. See [`InFlight`].
-    in_flight: HashMap<String, InFlight>,
+    /// Per session: the interval its window's run holds, and what is on its way.
+    /// See [`Window`].
+    windows: HashMap<String, Window>,
     /// The position of the last event applied on this link: a jump is a hole.
     cursor: Option<u64>,
 }
 
-/// One session's ledger, as the row the copy holds.
+/// A closed interval of transcript rows, `[lo, hi]`.
 ///
 /// # Invariant
 ///
-/// The numbers a reconciliation needs, and nothing else: the row the server has
-/// written to, the row the window says it draws, the interval the copy holds, the
-/// interval the window wants, and whether a refill was refused. The copy in
-/// `crates/client/src/store.rs` is where they live -- [`Client::sync`] reads one row
-/// and [`Client::write_sync`] writes it back -- so there is no second copy of them
-/// in memory that could disagree with the file. See `docs/notes/client-store.md`.
+/// Two numbers and nothing else, and `lo == 0` is the empty one. It is the whole
+/// statement of what a window's run holds: a row is in the run exactly when it is in
+/// here, so a row can enter it once -- above, below, or with a run that replaces the
+/// last -- and there is no second place that says what the window has. See
+/// `docs/notes/client-lib.md`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Interval {
+    lo: i64,
+    hi: i64,
+}
+
+impl Interval {
+    /// The interval `lo..=hi`, or the empty one when there is no such run of rows.
+    fn span(lo: i64, hi: i64) -> Self {
+        match lo >= 1 && hi >= lo {
+            true => Self { lo, hi },
+            false => Self::default(),
+        }
+    }
+
+    fn is_empty(self) -> bool {
+        self.lo == 0
+    }
+
+    fn contains(self, row: i64) -> bool {
+        !self.is_empty() && self.lo <= row && row <= self.hi
+    }
+}
+
+/// Where the operator is looking, as the window last said.
+///
+/// # Invariant
+///
+/// The window's own geometry and not one row number: objects are counted from the
+/// run's first, and the client names a row by adding the interval's first. `last`
+/// may be the object still being written, which is the run's next row and not in the
+/// interval yet. A window reports when this moves by a page or when `follows` turns,
+/// never per frame. See `UiIntent::Viewport`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SyncRow {
-    /// Its `created_at`: a name handed out again is a different transcript.
-    created: i64,
-    /// The last row the server says it has written.
-    server: i64,
-    /// The row the front-end says its own journal ends at, `None` until it declares
-    /// one: nothing may be fetched on its behalf before then.
-    drawn: Option<i64>,
-    /// Every row of the transcript the copy holds, by number. See [`Actual`].
+struct View {
+    /// The object at the top of the window's viewport, counted from the run's first.
+    first: usize,
+    /// The object at the bottom of it.
+    last: usize,
+    /// The viewport ends at the newest object there is.
+    follows: bool,
+}
+
+/// What one answer of `get_trajectory` already carries, and where it was read.
+///
+/// # Invariant
+///
+/// An answer is a snapshot taken at a stream position: an event published at or
+/// before that position is inside it and is not news, whichever datagram arrives
+/// first. It leaves when the stream has passed its position, every event from
+/// before it having been read by then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Snapshot {
+    as_of: u64,
+    rows: Interval,
+}
+
+/// What a request does to the interval when its answer lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FillKind {
+    /// The run is the answer and nothing else.
+    Replace,
+    /// The answer goes above the interval, which then starts where the answer does.
+    Above,
+    /// The answer goes below the interval, which then ends where the answer does.
+    Below,
+}
+
+/// A request in flight: what was asked for, and what the stream said meanwhile.
+///
+/// # Invariant
+///
+/// A row the stream publishes while the answer is on its way may be one the answer
+/// carries, so row events wait in `buffered` and are judged once it lands: inside
+/// the answer, or beyond it. An event that is no row is never held.
+#[derive(Debug)]
+struct Fill {
+    /// The command's id, so its answer closes this fill.
+    id: u64,
+    kind: FillKind,
+    /// The rows asked for, so the answer is read against exactly that.
+    asked: Interval,
+    /// The answer's rows by number, as they arrived.
+    answer: std::collections::BTreeMap<u64, Event>,
+    /// The parts still being written, for an answer that reached the transcript's end.
+    open: Vec<Event>,
+    buffered: Vec<(u64, Event)>,
+}
+
+/// One session's window: the interval its run holds, and what is on its way.
+///
+/// # Invariant
+///
+/// Runtime, never a row. A restart begins with every window empty; its first
+/// viewport report asks for the tail. The server's own facts live in
+/// `Client::sessions`, not here a second time. See `docs/notes/client-lib.md`.
+#[derive(Debug, Default)]
+struct Window {
+    /// The rows the window's run holds: the client's single statement of them.
+    held: Interval,
+    /// The last viewport the window reported; nothing is asked for before one.
+    view: Option<View>,
+    /// The request in flight, when one is. See [`Fill`].
+    fill: Option<Fill>,
+    /// The answers whose stream position the stream has not passed yet.
+    snapshots: Vec<Snapshot>,
+    /// Live rows the server published before it announced their number.
     ///
     /// # Invariant
     ///
-    /// Written where a row is handed to the copy and nowhere else, so it answers
-    /// "is this row already mine" exactly -- by number, never by range. A window
-    /// whose rows are not one run is a window that read a range of its own, and a
-    /// guess about the rows between would either draw one twice or lose it.
-    actual: Actual,
-    /// The interval the view wants to hold: `(first, last)`, `(0, 0)` for none.
+    /// The operator's lines and a tool's verdict are published whole, followed by
+    /// the transcript's new end. They wait here for that end, which gives the
+    /// first of them its number; drawing them first would put an unnumbered
+    /// object in the run and then draw the same row again from a refill.
+    pending: Vec<(u64, Event)>,
+    /// The row still being written at the interval's end, when one is.
     ///
     /// # Invariant
     ///
-    /// The window's viewport plus a margin, moved only when the viewport comes within
-    /// one step of its edge. It decides two things and nothing else: a row outside it
-    /// is not handed over, and the rows inside it that the drawing lacks are asked
-    /// for. See `crates/client/src/runtime.rs`.
-    expected: (i64, i64),
-    /// Set when a refill was refused, so a drawing window cannot spin.
+    /// Only `held.hi + 1`. A row joins the interval when it is complete; until then
+    /// it is the run's last object and not a row in it. No row below one still being
+    /// written can exist, so nothing below is asked for while one is here.
+    joining: Option<i64>,
+    /// Set when the server refused a range, so a window cannot spin.
     ///
     /// # Invariant
     ///
     /// Cleared by a greeting and nothing else: a refusal answers one range, not a moment.
     blocked: bool,
-}
-
-/// What a live link holds about one session: the half of the reconciliation that is
-/// not the ledger.
-///
-/// # Invariant
-///
-/// Everything here dies with the connection, which is why none of it is a column: a
-/// refill's answer arrives on the link that asked, the events it deferred were
-/// numbered on that link's stream, and `loaded`/`snapshot_cursor` describe the one
-/// picture that link was given. A greeting drops what a dead link left, and a restart
-/// reads none of it.
-#[derive(Debug, Default)]
-struct InFlight {
-    /// The refill in flight, when one is. See [`Fill`].
-    fill: Option<Fill>,
-    /// Live events held back until the fetched pages reach their snapshot's tail.
-    ///
-    /// # Invariant
-    /// Live events wait until the fetched pages reach their snapshot's tail.
-    deferred: Vec<(u64, Event)>,
-    /// Whether a page has been read for this window on this link at all.
-    ///
-    /// # Invariant
-    ///
-    /// Not the same as "in sync": a window that was never given a page holds
-    /// nothing, and the first thing it is owed is the *tail* -- the rows a pane can
-    /// draw -- not the transcript. See `docs/notes` on lazy retrieval.
-    loaded: bool,
-    /// The stream position the page the window holds is a picture of.
-    snapshot_cursor: Option<u64>,
-}
-
-/// What a fill is for: the window itself, or one page beside it.
-///
-/// # Invariant
-///
-/// `Whole` and `Tail` both fill the window -- the first after emptying it -- and a
-/// page never rewinds and never restamps the end it is not anchored on. See
-/// [`Client::ask_transcript`], [`Client::ask_older`], [`Client::ask_newer`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FillKind {
-    /// The window is emptied and the answer is all of it.
-    Whole,
-    /// The rows after the window's stamp: the window keeps what it had.
-    Tail,
-    /// The rows above what the window holds.
-    Older,
-    /// The rows below what the window holds.
-    Newer,
-}
-
-impl Fill {
-    /// Whether this fill reads a page beside the window rather than filling it.
-    fn page(&self) -> bool {
-        matches!(self.kind, FillKind::Older | FillKind::Newer)
-    }
-}
-
-/// The range a copy holds: one interval, no hole.
-///
-/// # Invariant
-///
-/// Two numbers and nothing else. A row outside it is not held, so it is owed again
-/// rather than believed present. A range that would leave a gap is not one this model
-/// has: the rows between come back when the view reaches them.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct Actual {
-    first: i64,
-    last: i64,
-}
-
-impl Actual {
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    /// Whether nothing is held; `seq` counts from 1, so `first == 0` says so.
-    fn is_empty(self) -> bool {
-        self.first == 0
-    }
-
-    /// The interval, `(0, 0)` when nothing is held.
-    fn bounds(self) -> (i64, i64) {
-        (self.first, self.last)
-    }
-
-    fn contains(&self, seq: i64) -> bool {
-        !self.is_empty() && self.first <= seq && seq <= self.last
-    }
-
-    /// Takes one row at an edge, and answers whether it belonged to this interval.
-    fn insert(&mut self, seq: i64) -> bool {
-        if self.is_empty() {
-            self.first = seq;
-            self.last = seq;
-            return true;
-        }
-        if seq < self.first.saturating_sub(1) || seq > self.last.saturating_add(1) {
-            return false;
-        }
-        self.first = self.first.min(seq);
-        self.last = self.last.max(seq);
-        true
-    }
-
-    fn insert_run(&mut self, lo: i64, hi: i64) {
-        if lo > hi {
-            return;
-        }
-        if self.is_empty() {
-            self.first = lo;
-            self.last = hi;
-            return;
-        }
-        if lo <= self.last.saturating_add(1) && hi.saturating_add(1) >= self.first {
-            self.first = self.first.min(lo);
-            self.last = self.last.max(hi);
-        }
-    }
-
-    fn cut_above(&mut self, seq: i64) {
-        if self.is_empty() || seq >= self.last {
-            return;
-        }
-        if seq < self.first {
-            self.clear();
-        } else {
-            self.last = seq;
-        }
-    }
-
-    fn retain(&mut self, first: i64, last: i64) {
-        if self.is_empty() {
-            return;
-        }
-        let lo = self.first.max(first);
-        let hi = self.last.min(last);
-        if hi < lo {
-            self.clear();
-        } else {
-            self.first = lo;
-            self.last = hi;
-        }
-    }
-
-    fn floor(&self, top: i64) -> Option<i64> {
-        self.contains(top).then_some(self.first)
-    }
-
-    fn held_floor(&self) -> Option<i64> {
-        (!self.is_empty()).then_some(self.first)
-    }
-}
-
-impl SyncRow {
-    /// A name seen for the first time: nothing drawn, nothing held, nothing wanted.
-    fn fresh(created: i64, server: i64) -> Self {
-        Self {
-            created,
-            server,
-            drawn: Some(0),
-            actual: Actual::default(),
-            expected: (0, 0),
-            blocked: false,
-        }
-    }
-
-    /// The row, read back. The column order is the table's, and this is the one place
-    /// that knows it.
-    fn from_values(v: [i64; 9]) -> Self {
-        Self {
-            created: v[0],
-            server: v[1],
-            drawn: (v[3] != 0).then_some(v[2]),
-            actual: Actual {
-                first: v[4],
-                last: v[5],
-            },
-            expected: (v[6], v[7]),
-            blocked: v[8] != 0,
-        }
-    }
-
-    /// The row, as the copy stores it.
-    fn into_values(self) -> [i64; 9] {
-        let (drawn, known) = match self.drawn {
-            Some(seq) => (seq, 1),
-            None => (0, 0),
-        };
-        let (lo, hi) = self.actual.bounds();
-        [
-            self.created,
-            self.server,
-            drawn,
-            known,
-            lo,
-            hi,
-            self.expected.0,
-            self.expected.1,
-            i64::from(self.blocked),
-        ]
-    }
-
-    /// Whether rows below the copy are owed: the copy holds a middle of the
-    /// session's `[1, server]`, and the server has rows under it.
-    ///
-    /// # Invariant
-    ///
-    /// The interval comparison the design states -- the server's state against the
-    /// copy of it -- and the one `behind_one` could not express: that answers the
-    /// row above, this answers whether there is anything below.
-    pub fn owes_below(&self) -> bool {
-        let (lo, _) = self.actual.bounds();
-        lo > 1 && self.server > 0
-    }
-
-    /// The oldest row the copy holds, when it holds any.
-    fn held_floor(&self) -> Option<i64> {
-        self.actual.held_floor()
-    }
-
-    /// The oldest row of the run this window ends at, when it has one.
-    fn floor(&self) -> Option<i64> {
-        self.actual.floor(self.drawn?)
-    }
-
-    /// Whether the copy holds the row `seq` names: a repeat is not drawn again.
-    ///
-    /// # Invariant
-    ///
-    /// Exact, by number: `get_trajectory` asks for rows that exist and a replay asks
-    /// for the same ones, so only the rows already handed over may be dropped.
-    fn holds(&self, seq: u64) -> bool {
-        self.actual.contains(seq as i64)
-    }
-}
-
-/// A refill in flight: what the window is owed, and what arrived meanwhile.
-///
-/// # Invariant
-///
-/// The reply is a snapshot as of `as_of`, so a buffered event is either inside it
-/// (`seq <= as_of`, dropped) or news (`seq > as_of`, applied after). That is the join:
-/// no gap for want of a resend, no line twice for want of a number.
-#[derive(Debug)]
-struct Fill {
-    /// The command's id, so its answer closes this fill.
-    id: u64,
-    /// What the bus sent while the answer was on its way.
-    buffered: Vec<(u64, Event)>,
-    rows: std::collections::BTreeMap<u64, Event>,
-    open: Vec<Event>,
-    /// What the answer is for: the window itself, or a page beside it.
-    kind: FillKind,
 }
 
 /// What the operator typed, for the purpose of echoing it back into the log.
@@ -1297,16 +1083,16 @@ enum Echo<'a> {
 }
 
 impl Client {
-    /// Echoes what the operator typed into the window its command named.
-    /// Echoes the line where its answer will be read.
+    /// Echoes what the operator typed on the command row, where its answer is read.
     ///
     /// # Invariant
     ///
-    /// A command that acts on this window answers on the command line, so its echo
-    /// goes there too: an answer without its question reads as a line of somebody
-    /// else's transcript that landed in the wrong place.
-    fn show(&self, sink: &mut dyn Sink, echo: &Echo<'_>, text: &str, session: Option<&str>) {
-        let window = self.command_line(session);
+    /// An answer without its question reads as a line of somebody else's transcript.
+    /// The command row is the one place a line of the client's own is written: a
+    /// session's window holds its transcript and nothing else. See
+    /// `docs/notes/client-lib.md`.
+    fn show(&self, sink: &mut dyn Sink, echo: &Echo<'_>, text: &str) {
+        let window = self.command_window();
         match echo {
             Echo::Command => sink.line(&window, LineKind::Command, text),
             Echo::Message(prose) => sink.line(&window, LineKind::User, prose),
@@ -1319,8 +1105,7 @@ impl Client {
     ///
     /// SPEC's row is `last cmd | cmd_result`: it shows the last thing the operator
     /// asked or was told, not a log. So every client-side answer replaces the one
-    /// before it -- a `set_render` twice is one row, not two. A line that belongs
-    /// to a session is written to that session's window and keeps its history.
+    /// before it -- a `set_render` twice is one row, not two.
     fn row(&self, sink: &mut dyn Sink, kind: LineKind, text: &str) {
         let window = self.command_window();
         sink.clear(&window);
@@ -1341,21 +1126,16 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// The same window `run_client_command` would have used: a command that names
-    /// a session is echoed where that session's lines are read.
-    pub fn echo(&self, tokens: &[String], session: Option<&str>, sink: &mut dyn Sink) {
-        self.show(
-            sink,
-            &Echo::Command,
-            &format!("/{}", tokens.join(" ")),
-            session,
-        );
+    /// The same window `run_client_command` would have used: the command row, where
+    /// the answer to it is read.
+    pub fn echo(&self, tokens: &[String], sink: &mut dyn Sink) {
+        self.show(sink, &Echo::Command, &format!("/{}", tokens.join(" ")));
     }
 
     /// Echoes a command line already spelled out -- the JSON form -- as typed,
     /// where its answer is read.
-    pub fn echo_command(&self, text: &str, session: Option<&str>, sink: &mut dyn Sink) {
-        self.show(sink, &Echo::Command, text, session);
+    pub fn echo_command(&self, text: &str, sink: &mut dyn Sink) {
+        self.show(sink, &Echo::Command, text);
     }
 
     /// Every session the server knows, in its order.
@@ -1475,29 +1255,6 @@ impl Client {
         name
     }
 
-    /// Where a command's echo and its result are read: a command that named a
-    /// session belongs with that session's own lines.
-    fn command_line(&self, session: Option<&str>) -> String {
-        match session {
-            Some(name) => name.to_string(),
-            None => self.command_window(),
-        }
-    }
-
-    /// Where an answer may still be read: its own window while the client draws it,
-    /// and the command line otherwise.
-    ///
-    /// # Invariant
-    ///
-    /// A command that deletes its session is answered after the session left the
-    /// list, so writing there would leave a line under a name the server hands out
-    /// again -- and nobody would see it, because no pane draws that name any more.
-    /// See `docs/notes/client-lib.md`.
-    fn answer_window(&self, window: String) -> String {
-        let live = window == self.command_window() || self.taken(&window);
-        if live { window } else { self.command_window() }
-    }
-
     /// What a block opens with: the label says which part of the answer it is.
     ///
     /// # Invariant
@@ -1564,11 +1321,9 @@ impl Client {
             home,
             shown: Vec::new(),
             client_sessions: Vec::new(),
-            results: HashMap::new(),
+            outstanding: HashSet::new(),
             unconfirmed: Vec::new(),
             calls: HashSet::new(),
-            blocks: HashMap::new(),
-            nodes: HashMap::new(),
             sessions: Vec::new(),
             seeded: Vec::new(),
             model: "-".to_string(),
@@ -1583,7 +1338,7 @@ impl Client {
             home_note: None,
             quota: Vec::new(),
             store: None,
-            in_flight: HashMap::new(),
+            windows: HashMap::new(),
             cursor: None,
             holed: false,
         }
@@ -1598,7 +1353,8 @@ impl Client {
     /// none: nothing is guessed, and nothing is written anywhere else.
     pub fn repoint(&mut self, root: &Path, endpoint: &str) {
         self.store = Store::open(&crate::store::state_path(root, endpoint)).ok();
-        self.in_flight.clear();
+        // Another endpoint is another server: no window of that one is a window of this.
+        self.windows.clear();
     }
 
     /// The model the server reported, for a caller that only says what it reached.
@@ -1683,20 +1439,15 @@ impl Client {
                 // A greeting *is* the recovery: it carries the catalog and
                 // sessions, so a redial comes up like a fresh client.
                 self.connected = true;
-                // A greeting opens a stream: a fill left set would never settle.
-                for state in self.in_flight.values_mut() {
-                    state.fill = None;
-                    state.snapshot_cursor = None;
-                }
-                // A refusal answers one range, not a moment: the ledger of every
-                // session this greeting stated is askable again.
-                let named: Vec<String> = self.session_names();
-                for name in named {
-                    if let Some(mut row) = self.sync(&name)
-                        && row.blocked
-                    {
-                        row.blocked = false;
-                        self.write_sync(&name, row);
+                // A new stream invalidates requests, snapshot positions and refusals.
+                for window in self.windows.values_mut() {
+                    window.fill = None;
+                    window.snapshots.clear();
+                    window.blocked = false;
+                    // An unfinished row needs a fresh run and a fresh answer.
+                    if window.joining.take().is_some() || !window.pending.is_empty() {
+                        window.held = Interval::default();
+                        window.pending.clear();
                     }
                 }
                 self.attempts = 0;
@@ -1790,134 +1541,207 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// A number that is not the one after the last is a hole, and nothing here
-    /// invents what it held: the whole stream is marked holed, because what was
-    /// missed is not one session's rows -- a deletion is one name and it may be the
-    /// name that was lost. [`Client::take_hole`] is how a front-end hears it.
-    ///
-    /// While a refill is in flight its events wait here. See [`Fill`].
-    fn handle_delta(&mut self, seq: Option<u64>, mut event: Event, sink: &mut dyn Sink) {
-        let Some(seq) = seq else {
-            // A command's own answer: no position in the stream, but a refill's
-            // events do arrive this way.
-            self.handle_event(event, sink);
+    /// A gap marks the whole stream holed: the missing event may be a session's
+    /// deletion, not only a row. [`Client::take_hole`] tells the front-end to redial.
+    /// A row is recorded, then judged against its window's interval by
+    /// [`Client::show_row`]; anything else is drawn.
+    fn handle_delta(&mut self, index: Option<u64>, mut event: Event, sink: &mut dyn Sink) {
+        let Some(index) = index else {
+            // A command answer is not the stream's copy of an unnumbered row.
+            if !pending_row(&event) {
+                self.handle_event(event, sink);
+            }
             return;
         };
-        if !self.advance_cursor(seq) {
+        if !self.advance_cursor(index) {
             return;
         }
-        if let Some(session) = event.session()
-            && self
-                .in_flight
-                .get(session)
-                .is_some_and(|state| state.snapshot_cursor.is_some_and(|cursor| seq <= cursor))
+        let session = event.session().map(str::to_owned);
+        let window = session.as_deref().and_then(|name| self.windows.get(name));
+        // An answer carries what the stream had published at its position.
+        if let Some(window) = window
+            && window.snapshots.iter().any(|shot| index <= shot.as_of)
         {
-            if restated(&event) {
-                return;
+            match &mut event {
+                Event::Transcript { seq, .. } => {
+                    if window.snapshots.iter().any(|shot| shot.rows.contains(*seq)) {
+                        return;
+                    }
+                }
+                Event::Session { session } => {
+                    let known = self.transcript_of(&session.name).unwrap_or(0);
+                    session.transcript = session.transcript.max(known);
+                }
+                _ => {}
             }
-            let server = self.sync(session).map_or(0, |held| held.server);
-            if let Event::Session { session } = &mut event {
-                session.transcript = session.transcript.max(server);
+        }
+        // A part with no row of its own belongs to the row it will become, and only
+        // a window whose run reaches the transcript's end will hold that row.
+        let at_end = session.as_deref().is_some_and(|name| self.at_end(name));
+        match row_number(&event) {
+            Some(row) => self.live_row(index, row, event, sink),
+            None if pending_row(&event) => {
+                if let Some(window) = self.windows.get_mut(session.as_deref().unwrap_or_default()) {
+                    window.pending.push((index, event));
+                }
             }
+            None if row_of(&event) && !at_end => {}
+            None => self.handle_event(event, sink),
         }
-        if let Some(session) = event.session()
-            && let Some(state) = self.in_flight.get_mut(session)
-            && let Some(fill) = state.fill.as_mut()
-            && !fill.page()
-            && row_of(&event)
-        {
-            fill.buffered.push((seq, event));
-            return;
-        }
-        // One writer for a row: recorded, then drawn, so a fill cannot repeat it.
-        // The number a row is recorded under is the transcript's own, never the
-        // stream's: `expected` and the refills speak rows, and a published event's
-        // position is another counter entirely. See `handle_delta`.
-        if let Some(row) = row_number(&event)
-            && let Some(session) = event.session().map(str::to_owned)
-            && !self.apply_row(sink, &session, row as u64, &event)
-        {
-            return;
-        }
-        self.handle_event(event, sink);
     }
 
-    fn advance_cursor(&mut self, seq: u64) -> bool {
-        if self.cursor.is_some_and(|last| seq <= last) {
+    fn advance_cursor(&mut self, index: u64) -> bool {
+        if self.cursor.is_some_and(|last| index <= last) {
             return false;
         }
         if self
             .cursor
-            .is_some_and(|last| last.checked_add(1) != Some(seq))
+            .is_some_and(|last| last.checked_add(1) != Some(index))
         {
             self.holed = true;
         }
-        self.cursor = Some(seq);
+        self.cursor = Some(index);
         !self.holed
     }
 
-    fn handle_row(&mut self, id: u64, seq: Option<u64>, event: Event, sink: &mut dyn Sink) {
+    /// A row the server sent as a command's answer, outside the stream.
+    fn handle_row(&mut self, id: u64, index: Option<u64>, event: Event, sink: &mut dyn Sink) {
         let Some(session) = event.session().map(str::to_owned) else {
             self.handle_event(event, sink);
             return;
         };
-        let Some(state) = self.in_flight.get_mut(&session) else {
-            return;
-        };
-        if let Some(fill) = state.fill.as_mut().filter(|fill| fill.id == id) {
-            match seq {
-                Some(seq) => {
-                    fill.rows.insert(seq, event);
+        if let Some(fill) = self
+            .windows
+            .get_mut(&session)
+            .and_then(|window| window.fill.as_mut())
+            && fill.id == id
+        {
+            match index {
+                Some(index) => {
+                    fill.answer.insert(index, event);
                 }
                 None => fill.open.push(event),
             }
             return;
         }
-        if !self.results.contains_key(&id) {
+        // Another command's answer carries rows too, when the operator asked for
+        // them by hand: rows like any other, at no stream position.
+        if !self.outstanding.contains(&id) {
             return;
         }
-        let Some(seq) = seq else {
-            self.handle_event(event, sink);
-            return;
-        };
-        if self.sync(&session).is_some_and(|held| held.holds(seq)) {
-            return;
+        match index {
+            Some(row) => self.show_row(u64::MAX, row as i64, event, sink),
+            None if pending_row(&event) => {}
+            None => self.handle_event(event, sink),
         }
-        self.apply_row(sink, &session, seq, &event);
-        self.handle_event(event, sink);
     }
 
-    /// One row handed to the copy, and to the window's record of what it holds.
+    /// One row the stream published, at stream position `pos`.
     ///
     /// # Invariant
     ///
-    /// The number and the row are one fact, written here and by nothing else. Every
-    /// path a row takes -- live, buffered, replayed -- comes through here, or one drawn
-    /// live is unknown to `Actual` and a later fill draws it again.
+    /// While a request is in flight its rows wait for the answer, which may carry
+    /// them: the interval is judged once, against what the answer made it.
+    fn live_row(&mut self, pos: u64, row: i64, event: Event, sink: &mut dyn Sink) {
+        let name = event.session().map(str::to_owned).unwrap_or_default();
+        let waiting = self
+            .windows
+            .get_mut(&name)
+            .and_then(|window| window.fill.as_mut())
+            .is_some();
+        if !waiting {
+            self.show_row(pos, row, event, sink);
+            return;
+        }
+        self.store_row(&name, row, &event);
+        if let Some(fill) = self
+            .windows
+            .get_mut(&name)
+            .and_then(|window| window.fill.as_mut())
+        {
+            fill.buffered.push((pos, event));
+        }
+    }
+
+    /// Whether the window's run reaches the transcript's end: its next object is the
+    /// transcript's next row.
+    fn at_end(&self, name: &str) -> bool {
+        let Some(window) = self.windows.get(name) else {
+            return false;
+        };
+        !window.held.is_empty()
+            && self
+                .transcript_of(name)
+                .is_some_and(|server| window.held.hi >= server)
+    }
+
+    /// The transcript's end, as the server last stated it for `name`.
+    fn transcript_of(&self, name: &str) -> Option<i64> {
+        self.sessions
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.transcript)
+    }
+
+    /// Records one row, and draws it where it keeps the window's run its interval.
     ///
-    /// Answers whether the row was the copy's: one outside the interval the view wants,
-    /// or one that would open a hole, is not drawn and comes back later.
-    fn apply_row(&mut self, sink: &mut dyn Sink, session: &str, seq: u64, event: &Event) -> bool {
-        let seq = seq as i64;
-        // A row is drawn, always: it is a row of the session's own table, and the
-        // table has one order. What the window holds is `actual`, and only the window
-        // states it -- a copy that added a row here would be describing a view it is
-        // not looking at.
-        // The row is also written where the rows live. The copy is the client's, so
-        // the client writes it: a front-end has no store and no business having one.
-        self.store_row(session, seq, event);
-        sink.row(session, seq as u64, event);
-        true
+    /// # Invariant
+    ///
+    /// Recorded always; drawn only as the interval's next row. A row already in
+    /// the interval is a second copy. A row joins when complete, so nothing
+    /// half-written is a row of the run. See `docs/notes/client-lib.md`.
+    fn show_row(&mut self, pos: u64, row: i64, event: Event, sink: &mut dyn Sink) {
+        let name = event.session().map(str::to_owned).unwrap_or_default();
+        self.store_row(&name, row, &event);
+        let Some(window) = self.windows.get(&name) else {
+            return;
+        };
+        if window
+            .snapshots
+            .iter()
+            .any(|shot| pos <= shot.as_of && shot.rows.contains(row))
+        {
+            return;
+        }
+        // A row already in the interval has already been handed over whole. Its
+        // number is reserved before its first chunk and it joins on its last, so a
+        // later event for the same number is the stream's or a command answer's
+        // second copy, not another object to append.
+        if window.held.contains(row) {
+            return;
+        }
+        let joining = row == window.held.hi + 1;
+        if !joining {
+            return;
+        }
+        let done = row_done(&event);
+        self.handle_event(event, sink);
+        let Some(window) = self.windows.get_mut(&name) else {
+            return;
+        };
+        if joining {
+            match done {
+                true => {
+                    // The first row of all opens the interval as well as ending it.
+                    if window.held.is_empty() {
+                        window.held.lo = row;
+                    }
+                    window.held.hi = row;
+                    window.joining = None;
+                }
+                false => window.joining = Some(row),
+            }
+        }
     }
 
     /// Writes one row of a transcript into the copy.
     ///
     /// # Invariant
     ///
-    /// The row is the server's, under the key the server gave it: `(session_id, seq)`
+    /// The row is the server's, under the key the server gave it: `(session_id, index)`
     /// is an upsert, so a row delivered twice is stored once, and a row the copy has no
     /// session for is not stored at all -- the id is the server's to state.
-    fn store_row(&self, session: &str, seq: i64, event: &Event) {
+    fn store_row(&self, session: &str, index: i64, event: &Event) {
         let Some(store) = self.store.as_ref() else {
             return;
         };
@@ -1939,7 +1763,7 @@ impl Client {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         let _ = store.upsert_row(
-            id, seq, &kind, None, &display, call_id, None, None, created_at,
+            id, index, &kind, None, &display, call_id, None, None, created_at,
         );
     }
 
@@ -1960,23 +1784,20 @@ impl Client {
                 if self.quiet.contains_key(&id) || self.is_fill(id) {
                     return;
                 }
-                // The session is the argument's kind, never its spelling: see
-                // `docs/notes/client-lib.md`, `Client::command_line`.
-                let session = self.session_named(&name, &args);
-                let window = self.command_line(session);
-                // The result carries only the id, so say now where its answer goes.
-                self.results.insert(id, window.clone());
+                // Every command is the operator's line and every answer is read on
+                // the row it was typed on: a session's window holds its transcript
+                // and nothing of the client's own.
+                let window = self.command_window();
+                // The result carries only the id.
+                self.outstanding.insert(id);
                 // No `$`: SPEC's `cmd` item carries a symbol, and the mark
                 // that says "this is a command" is the front-end's to draw.
                 let line = format!(
                     "{name}{}",
                     render_args(&args, self.catalog.command(&name).as_ref())
                 );
-                // SPEC's row is `last cmd | cmd_result`: a command of no
-                // session replaces the one before.
-                if session.is_none() {
-                    sink.clear(&window);
-                }
+                // SPEC's row is `last cmd | cmd_result`: it replaces the one before.
+                sink.clear(&window);
                 sink.line(&window, LineKind::Command, &line);
             }
             Event::CmdResult {
@@ -1987,7 +1808,7 @@ impl Client {
                 ..
             } => {
                 self.unconfirmed.retain(|(other, _)| *other != id);
-                // A refill's answer says how far its transcript reaches, nothing else.
+                // A request's answer says which rows it carries, nothing else.
                 if self.settle_fill(id, ok, &message, data.as_ref(), sink) {
                     return;
                 }
@@ -2009,29 +1830,18 @@ impl Client {
                     }
                     return;
                 }
+                self.outstanding.remove(&id);
                 // The rows a read answered with arrived as events before this;
-                // what is left to say is the sentence about them.
-                let window = self.results.remove(&id).unwrap_or_else(|| {
-                    self.command_line(
-                        data.as_ref()
-                            .and_then(|d| d.get("session"))
-                            .and_then(|s| s.as_str()),
-                    )
-                });
-                // The session this answer was addressed to may be the one the
-                // command just deleted, so its window is already gone.
-                let window = self.answer_window(window);
+                // what is left to say is the sentence about them, on the row that
+                // asked -- the last of the two, not both stacked.
+                let window = self.command_window();
                 if !message.is_empty() {
                     let kind = if ok {
                         LineKind::Result
                     } else {
                         LineKind::Error
                     };
-                    // The answer replaces the `cmd` line above it: one row is
-                    // the last of the two, not both stacked.
-                    if window == self.command_window() {
-                        sink.clear(&window);
-                    }
+                    sink.clear(&window);
                     sink.line(&window, kind, &message);
                 }
             }
@@ -2071,16 +1881,17 @@ impl Client {
                     SessionStatus::Running => "running",
                     SessionStatus::Error => "error",
                 };
-                let suffix = detail.map(|d| format!(" ({d})")).unwrap_or_default();
-                let window = session.clone();
-                let prefix = self.tag(&session, "");
-                sink.line(
-                    &window,
-                    LineKind::System,
-                    &format!("{prefix}{label}{suffix}"),
-                );
+                // What a session is doing is its header's word. Why it stopped,
+                // when the server said, is news rather than a row of the transcript.
                 // Not a stop to announce: a cancelled turn, another client's session, a continued goal.
                 let failed = status == SessionStatus::Error;
+                if let Some(detail) = detail {
+                    let kind = match failed {
+                        true => LineKind::Error,
+                        false => LineKind::System,
+                    };
+                    sink.note(kind, &format!("{session}: {label} ({detail})"));
+                }
                 let continues = !failed
                     && self.sessions.iter().any(|s| {
                         s.name == session && s.goal.as_deref() == Some(protocol::GOAL_RUNNING)
@@ -2140,10 +1951,10 @@ impl Client {
                     self.refresh(sink);
                 }
             }
-            // A log row is data, not conversation: the window draws what was said,
-            // and `events` is how a reader asks for the rest.
+            // A log row is data, not conversation: the window is told what was said
+            // and names the session it was said of, and `events` is how a reader asks
+            // for the rest.
             Event::Record { .. } => {}
-            // A session's line is drawn in that session's window; a server-wide one stays.
             Event::Log {
                 level,
                 message,
@@ -2154,37 +1965,11 @@ impl Client {
                     LogLevel::Warn | LogLevel::Error => LineKind::Error,
                 };
                 match session {
-                    Some(session) => sink.line(&session, kind, &message),
+                    Some(session) => sink.note(kind, &format!("{session}: {message}")),
                     None => sink.note(kind, &message),
                 }
             }
         }
-    }
-
-    /// The block a part writes into, minting one when this is a new row.
-    ///
-    /// # Invariant
-    ///
-    /// A block's name is the client's, never the meaning that carried it: a transcript
-    /// repeats its turns and steps under `REPLAY_TURN`, so a name built from
-    /// `(turn, step, part)` names several rows at once. The number is monotonic per
-    /// window, so a retired name is not handed out again.
-    fn block_of(&mut self, window: &str, part: String, done: bool) -> String {
-        let slot = (window.to_string(), part);
-        if let Some(name) = self.nodes.get(&slot) {
-            let name = name.clone();
-            if done {
-                self.nodes.remove(&slot);
-            }
-            return name;
-        }
-        let next = self.blocks.entry(window.to_string()).or_insert(0);
-        let name = format!("{window}#{next}");
-        *next += 1;
-        if !done {
-            self.nodes.insert(slot, name.clone());
-        }
-        name
     }
 
     fn handle_response(&mut self, e: ResponseEvent, sink: &mut dyn Sink) {
@@ -2294,7 +2079,6 @@ impl Client {
             .map(|old| old.name.clone())
             .collect();
         for name in gone {
-            self.forget_copy(&name);
             sink.forget(&name);
             self.forget_session(&name);
         }
@@ -2304,175 +2088,152 @@ impl Client {
                 sink.forget(&old.name);
             }
         }
-        // As published: a value completed for a session belongs to that
-        // session's directory and machine.
         self.catalog.set_sessions(sessions.clone());
+        let names: std::collections::HashSet<String> =
+            current.keys().map(|name| (*name).to_string()).collect();
+        drop(current);
         for row in &sessions {
             self.stamp_server(row);
         }
         self.sessions = sessions;
-        // The greeting is the validation: a name it leaves out is not drawn.
         self.seeded.clear();
+        self.windows.retain(|name, _| names.contains(name));
     }
 
-    /// Records what the server says about one session's transcript.
+    /// Records what the server says about one session.
     ///
     /// # Invariant
     ///
-    /// A session whose `created_at` moved is a different session under a reused
-    /// name, and what the window drew belongs to the old one: the declaration is
-    /// dropped. That `created_at` check is why the stamp is a pair and not a
-    /// number -- `seq` alone compares two unrelated transcripts happily.
+    /// The session row is the copy's, and a window exists for every session the
+    /// server has: one with nothing in it asks for nothing.
     fn stamp_server(&mut self, row: &SessionInfo) {
-        // The copy holds the server's table: a session row is written where its rows
-        // are, so a window's transcript is found by name in the database.
         if let Some(store) = self.store.as_ref() {
             let _ = store.upsert_session(row);
         }
-        let Some(mut held) = self.sync(&row.name) else {
-            self.write_sync(&row.name, SyncRow::fresh(row.created_at, row.transcript));
-            return;
-        };
-        if held.created != row.created_at {
-            // A different transcript under a reused name: what the window drew, and
-            // what this link was told, belong to the old one.
-            held.created = row.created_at;
-            held.drawn = None;
-            held.actual.clear();
-            held.blocked = false;
-            if let Some(state) = self.in_flight.get_mut(&row.name) {
-                state.fill = None;
-                state.deferred.clear();
-                state.loaded = false;
-            }
-        }
-        held.server = row.transcript;
-        self.write_sync(&row.name, held);
+        self.windows.entry(row.name.clone()).or_default();
     }
 
-    /// Forgets a session's ledger, and the half of it this link held.
+    /// Forgets a session's window and its rows in the copy.
     ///
     /// # Invariant
     ///
     /// A name leaving the server is a deletion, and a name handed out again is a
-    /// different transcript: the row goes rather than being stood on.
+    /// different transcript: the window goes rather than being stood on.
     fn forget_session(&mut self, name: &str) {
-        self.in_flight.remove(name);
-        if let Some(store) = self.store.as_ref()
-            && let Err(e) = store.forget_sync(name)
-        {
-            eprintln!("client could not forget a sync row for {name}: {e}");
-        }
+        self.windows.remove(name);
+        self.forget_copy(name);
     }
 
     /// One session row arrived: created, or changed.
-    fn apply_session(&mut self, row: SessionInfo, sink: &mut dyn Sink) {
-        let added = !self.sessions.iter().any(|s| s.name == row.name);
-        // The server has just spoken about this name: the window's own row is the
-        // older word and stops standing in for it.
+    fn apply_session(&mut self, mut row: SessionInfo, sink: &mut dyn Sink) {
+        let previous = self.sessions.iter().find(|s| s.name == row.name).cloned();
+        // A session row is a delta and may have been written before a newer
+        // transcript announcement reached this client. Only a different creation
+        // time is a different transcript; a cut is announced by `Transcript`.
+        if let Some(old) = &previous {
+            row.transcript = row.transcript.max(old.transcript);
+        }
+        let replaced = previous
+            .as_ref()
+            .is_some_and(|old| old.created_at != row.created_at);
         self.seeded.retain(|held| held.name != row.name);
-        if self
-            .sync(&row.name)
-            .is_some_and(|held| held.created != row.created_at || row.transcript < held.server)
-        {
-            self.forget_copy(&row.name);
+        if replaced {
             sink.forget(&row.name);
             self.forget_session(&row.name);
         }
         self.stamp_server(&row);
-        // A name never listed here has no journal either: the whole transcript is owed.
-        if added && let Some(mut held) = self.sync(&row.name) {
-            held.drawn = Some(0);
-            self.write_sync(&row.name, held);
-        }
         match self.sessions.iter_mut().find(|s| s.name == row.name) {
             Some(held) => *held = row,
             None => self.sessions.push(row),
         }
-        // A turn that ended moves its session: put the row back where `ended_at` says.
         self.sessions.sort_by(newest_turn_first);
         self.catalog.set_sessions(self.sessions.clone());
         self.refresh(sink);
     }
 
-    /// One session left: its window is emptied and its window's stamp goes.
+    /// One session left: its window is emptied.
     fn drop_session(&mut self, name: &str, sink: &mut dyn Sink) {
         self.sessions.retain(|s| s.name != name);
         self.seeded.retain(|held| held.name != name);
         self.forget_session(name);
         self.catalog.set_sessions(self.sessions.clone());
-        self.forget_copy(name);
         sink.forget(name);
         self.refresh(sink);
     }
 
-    /// One transcript grew: the server's side of the comparison, and the
-    /// front-end's chance to stamp what it just drew.
+    /// Where a session's transcript ends, as the server last wrote it.
+    ///
+    /// # Invariant
+    ///
+    /// The end only grows. A write below the end is a transcript that was cut, and
+    /// what the window drew is beyond it: the window goes with it, and the window's
+    /// next report of its viewport asks for what there is now.
     fn announce_transcript(
         &mut self,
         session: &str,
-        seq: i64,
+        index: i64,
         first: Option<i64>,
         sink: &mut dyn Sink,
     ) {
-        // A range write below the end (a re-stamped head): owed the interval, not a
-        // truncation; held is only rows drawn. `first` says the write named a range and
-        // its start is the page above, which `ask_owed_range` reads from `held`.
-        if first.is_some() {
-            if let Some(mut held) = self.sync(session) {
-                held.server = held.server.max(seq);
-                self.write_sync(session, held);
+        let known = self.transcript_of(session).unwrap_or(0);
+        let pending = if first.is_none() {
+            self.windows
+                .get_mut(session)
+                .map(|window| std::mem::take(&mut window.pending))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !pending.is_empty() {
+            let first_row = index - pending.len() as i64 + 1;
+            for (offset, (pos, mut event)) in pending.into_iter().enumerate() {
+                set_row(&mut event, first_row + offset as i64);
+                self.show_row(pos, first_row + offset as i64, event, sink);
             }
-            if let Some(row) = self.sessions.iter_mut().find(|s| s.name == session) {
-                row.transcript = row.transcript.max(seq);
-            }
-            return;
         }
-        if self.sync(session).is_some_and(|held| seq < held.server) {
-            self.forget_copy(session);
+        // The server writes a row when its item is complete. A streamed item's
+        // chunks do not all carry `done`, so this is the boundary that lets the
+        // next row join the interval after the one still being written.
+        if let Some(window) = self.windows.get_mut(session)
+            && let Some(open) = window.joining.filter(|open| *open <= index)
+        {
+            if window.held.is_empty() {
+                window.held.lo = open;
+            }
+            window.held.hi = open;
+            window.joining = None;
+        }
+        if first.is_none() && index < known {
             sink.forget(session);
-            self.declare_empty(session);
-        }
-        if let Some(mut held) = self.sync(session) {
-            // A current window stays current: the events that drew the row came first.
-            let current = held.drawn == Some(held.server);
-            held.server = seq;
-            if current
-                && !self
-                    .in_flight
-                    .get(session)
-                    .is_some_and(|state| state.fill.is_some())
-            {
-                held.drawn = Some(seq);
-            }
-            self.write_sync(session, held);
+            self.forget_session(session);
+            self.windows.entry(session.to_string()).or_default();
         }
         if let Some(row) = self.sessions.iter_mut().find(|s| s.name == session) {
-            row.transcript = seq;
+            row.transcript = row.transcript.max(index);
         }
     }
 
-    /// Whether `id` is a refill this layer asked for and is still waiting on.
+    /// Whether `id` is a request this layer asked for and is still waiting on.
     ///
     /// # Invariant
     ///
-    /// A refill's answer has already left `sync.fill` when its rows replay, so the
-    /// history it restates is drawn: only a question still in flight is the one the
-    /// window must not print.
+    /// A request's answer has already left its window when its rows replay, so
+    /// the history it restates is drawn: only a question still in flight is the one
+    /// the window must not print as the operator's line.
     fn is_fill(&self, id: u64) -> bool {
-        self.in_flight
+        self.windows
             .values()
-            .any(|state| state.fill.as_ref().is_some_and(|fill| fill.id == id))
+            .any(|window| window.fill.as_ref().is_some_and(|fill| fill.id == id))
     }
 
-    /// Closes a refill's answer, so what arrived meanwhile can be applied on top.
+    /// Closes a request's answer: the rows that join the run go to the window, the
+    /// interval says so from here on, and what the stream said meanwhile is judged.
     ///
     /// # Invariant
     ///
-    /// An event is inside the reply when the answer replays it -- [`restated`] --
-    /// or when it is numbered at or below the `as_of` the answer is a picture of;
-    /// everything else is news and is applied in order. A refusal leaves the window
-    /// behind, never "current", and restates nothing.
+    /// The answer joins only the rows adjacent to the interval, so a row enters
+    /// once. Events published at or before its position are already inside it. A
+    /// refusal asks nothing more until a greeting. See `docs/notes/client-lib.md`.
     fn settle_fill(
         &mut self,
         id: u64,
@@ -2482,24 +2243,21 @@ impl Client {
         sink: &mut dyn Sink,
     ) -> bool {
         let Some(name) = self
-            .in_flight
+            .windows
             .iter()
-            .find(|(_, state)| state.fill.as_ref().is_some_and(|f| f.id == id))
+            .find(|(_, window)| window.fill.as_ref().is_some_and(|fill| fill.id == id))
             .map(|(name, _)| name.clone())
         else {
             return false;
         };
         let Some(fill) = self
-            .in_flight
+            .windows
             .get_mut(&name)
-            .and_then(|state| state.fill.take())
+            .and_then(|window| window.fill.take())
         else {
             return true;
         };
-        let Some(held) = self.sync(&name) else {
-            return true;
-        };
-        self.results.remove(&id);
+        self.outstanding.remove(&id);
         let bounds = data
             .and_then(|data| {
                 Some((
@@ -2511,117 +2269,112 @@ impl Client {
             })
             .filter(|(first, through, last, _)| *first >= 1 && *through >= 0 && *through <= *last);
         let Some((first, through, last, as_of)) = bounds.filter(|_| ok) else {
-            self.write_sync(
-                &name,
-                SyncRow {
-                    blocked: true,
-                    ..held
-                },
-            );
+            if let Some(window) = self.windows.get_mut(&name) {
+                window.blocked = true;
+            }
             sink.note(
                 LineKind::Error,
-                &format!("{name}: its transcript could not be fetched: {message}"),
+                &format!("{name}: its transcript could not be read: {message}"),
             );
-            for (_, event) in fill.buffered {
-                self.handle_event(event, sink);
-            }
+            self.judge(fill.buffered, sink);
             return true;
         };
-        let created = held.created;
-        // Read before the answer is taken apart: a page is one frame, and the rows
-        // it holds are moved out of the fill below.
-        let is_page = fill.page();
-        // A whole fill is the window emptied and the answer all of it: the copy keeps
-        // nothing it believed it held, because the answer is everything it holds now.
-        let emptied = fill.kind == FillKind::Whole;
-        if emptied {
-            sink.clear(&name);
+        let Fill {
+            kind,
+            asked,
+            answer,
+            open,
+            buffered,
+            ..
+        } = fill;
+        if let Some(row) = self.sessions.iter_mut().find(|s| s.name == name) {
+            row.transcript = row.transcript.max(last);
         }
+        let held = self
+            .windows
+            .get(&name)
+            .map_or(Interval::default(), |window| window.held);
+        let take = match kind {
+            FillKind::Replace => asked,
+            FillKind::Above => Interval::span(asked.lo, held.lo - 1),
+            FillKind::Below => Interval::span(held.hi + 1, asked.hi),
+        };
         let mut page = Page::default();
-        for (seq, event) in fill.rows {
-            if seq < first as u64 || seq > through as u64 {
+        let mut joined = Interval::default();
+        for (index, event) in answer {
+            let row = index as i64;
+            if !take.contains(row) {
                 continue;
             }
-            if !emptied && held.holds(seq) {
-                continue;
-            }
-            self.apply_row(sink, &name, seq, &event);
-            if is_page {
-                // The page's own sink is stamped first: a row it makes carries its row.
-                page.row(&name, seq, &event);
-                self.handle_event(event, &mut page);
-            } else {
-                self.handle_event(event, sink);
-            }
+            self.store_row(&name, row, &event);
+            joined = match joined.is_empty() {
+                true => Interval::span(row, row),
+                false => Interval::span(joined.lo, row),
+            };
+            self.handle_event(event, &mut page);
         }
-        match fill.kind {
-            FillKind::Older => sink.older_page(&name, &page.rows),
-            FillKind::Newer => sink.newer_page(&name, &page.rows),
-            FillKind::Whole | FillKind::Tail => {}
-        }
-        // Read again: a row this answer drew may have announced a transcript, and
-        // that word is newer than the one this fill began with.
-        if let Some(mut ledger) = self.sync(&name) {
-            if emptied {
-                ledger.actual.clear();
-            }
-            ledger.server = ledger.server.max(last);
-            // A newer page never moves the journal's watermark backwards.
-            if fill.kind == FillKind::Newer {
-                let current = ledger.drawn.unwrap_or(0);
-                if through > current {
-                    ledger.drawn = Some(through);
+        let whole = through == last;
+        {
+            let Some(window) = self.windows.get_mut(&name) else {
+                return true;
+            };
+            match kind {
+                FillKind::Replace => {
+                    sink.replace(&name, &page.rows);
+                    window.held = joined;
+                    window.joining = None;
                 }
-            }
-            if !is_page {
-                if let Some(state) = self.in_flight.get_mut(&name) {
-                    state.loaded = true;
-                    if through == last {
-                        state.snapshot_cursor = Some(as_of);
+                FillKind::Above => {
+                    if !joined.is_empty() {
+                        sink.older_page(&name, &page.rows);
+                        window.held.lo = joined.lo;
                     }
                 }
-                ledger.drawn = Some(through);
-            }
-            self.write_sync(&name, ledger);
-            sink.landed(&name, created, through, first);
-        }
-        if !is_page && through == last {
-            for event in fill.open {
-                self.handle_event(event, sink);
-            }
-        }
-        if through < last && !is_page {
-            if let Some(state) = self.in_flight.get_mut(&name) {
-                state.deferred.extend(fill.buffered);
-            }
-        } else {
-            for (seq, event) in fill.buffered {
-                if seq > as_of {
-                    // Buffered too: recorded first, then drawn, like every row.
-                    if row_of(&event)
-                        && let Some(session) = event.session().map(str::to_owned)
-                        && !self.apply_row(sink, &session, seq, &event)
-                    {
-                        continue;
+                FillKind::Below => {
+                    if !joined.is_empty() {
+                        sink.newer_page(&name, &page.rows);
+                        window.held.hi = joined.hi;
                     }
+                }
+            }
+            window
+                .snapshots
+                .retain(|shot| matches!(self.cursor, Some(at) if at < shot.as_of));
+            window.snapshots.push(Snapshot {
+                as_of,
+                rows: Interval::span(first, through),
+            });
+            if whole {
+                window.joining = open.iter().filter_map(open_row).max();
+            }
+        }
+        if whole {
+            for event in open {
+                // Only unfinished parts are open. A whole row is already in the
+                // transcript and comes through the numbered path, never as a second
+                // unnumbered drawing beside it.
+                if !pending_row(&event) {
                     self.handle_event(event, sink);
                 }
             }
-            if !is_page
-                && !self.holed
-                && let Some(mut ledger) = self.sync(&name)
-            {
-                ledger
-                    .actual
-                    .insert_run(last.saturating_add(1), ledger.server);
-                ledger.drawn = Some(ledger.server);
-                self.write_sync(&name, ledger);
-            }
         }
+        self.judge(buffered, sink);
         true
     }
 
+    /// The rows the stream published while a request was out, judged one by one.
+    fn judge(&mut self, buffered: Vec<(u64, Event)>, sink: &mut dyn Sink) {
+        for (pos, event) in buffered {
+            match row_number(&event) {
+                Some(row) => self.show_row(pos, row, event, sink),
+                None if pending_row(&event) => {}
+                None => self.handle_event(event, sink),
+            }
+        }
+    }
+
     /// The status line: server facts only, never a "current session".
+    ///
     /// See `docs/notes/client-lib.md`.
     pub fn refresh(&self, sink: &mut dyn Sink) {
         sink.layout(&self.layout());
@@ -2654,16 +2407,14 @@ impl Client {
     /// looking. See `docs/notes/client-lib.md`.
     pub fn set_offline(&mut self, attempts: u32, sink: &mut dyn Sink) -> Vec<String> {
         self.connected = false;
-        self.results.clear();
+        self.outstanding.clear();
         self.attempts = attempts;
         // Nothing that was in flight will be answered: the stream it was read
         // from is gone, and the next dial starts a new one.
         self.cursor = None;
-        for state in self.in_flight.values_mut() {
-            state.fill = None;
-            // Nothing in flight will be answered, so its page does not land: the
-            // rows are already in the copy.
-            state.deferred.clear();
+        for window in self.windows.values_mut() {
+            window.fill = None;
+            window.snapshots.clear();
         }
         self.refresh(sink);
         let lines: Vec<String> = std::mem::take(&mut self.unconfirmed)
@@ -2753,154 +2504,101 @@ impl Client {
         })
     }
 
-    /// What the front-end's own journal holds for one session, told once per
-    /// declaration.
+    /// Brings one window's run to its viewport, as one interval change at a time.
     ///
     /// # Invariant
     ///
-    /// The front-end is the only one who knows this: it is the length of a
-    /// journal this layer never reads. Saying it here is what lets the greeting
-    /// compare two numbers instead of shipping the transcript.
-    ///
-    /// # Invariant
-    ///
-    /// Where the window ends, never what it holds: the rows the copy holds are
-    /// written by the two places that know them -- `apply_row`, for a row just handed
-    /// over, and `note_landed`, for the range the drawing says it shows. A range
-    /// invented from a fill is one the drawing may not have, and every re-sent row
-    /// beyond it is then drawn a second time.
-    pub fn declare_drawn(&mut self, name: &str, created: i64, drawn: i64, floor: Option<i64>) {
-        let Some(mut held) = self.sync(name) else {
-            return;
+    /// The interval changes only by the delta handed to the window. `keep_rows`
+    /// bounds it without cutting the viewport. One missing range is asked at a
+    /// time, and a row already held is never asked for. See `docs/notes/client-lib.md`.
+    pub fn update(
+        &mut self,
+        name: &str,
+        room: usize,
+        keep_rows: usize,
+        sink: &mut dyn Sink,
+    ) -> Option<ClientMessage> {
+        let (view, held, joining) = {
+            let window = self.windows.get(name)?;
+            (window.view?, window.held, window.joining)
         };
-        if held.created != created || drawn > held.server {
-            // A different transcript under the same name: what was held belongs to
-            // the old one and goes with it.
-            held.actual.clear();
-            held.drawn = Some(0);
-            if let Some(state) = self.in_flight.get_mut(name) {
-                state.loaded = false;
-            }
-            self.write_sync(name, held);
-            return;
+        if self.waiting(name) {
+            return None;
         }
-        // The journal just drew these rows: what a window draws, the copy has.
-        if let Some(floor) = floor.filter(|floor| *floor >= 1 && *floor <= drawn) {
-            held.actual.clear();
-            held.actual.insert_run(floor, drawn);
-        }
-        if let Some(state) = self.in_flight.get_mut(name) {
-            state.loaded = true;
-        }
-        // A journal's run wants the rows the server has after it: the window is
-        // drawn from the copy, not stopped short of it.
-        held.drawn = Some(drawn);
-        self.write_sync(name, held);
-    }
-
-    /// The sessions whose window is behind the server, and the row a refill
-    /// would start at.
-    ///
-    /// # Invariant
-    ///
-    /// Names, never sends: what is behind is decided here, but *when* it is
-    /// fetched belongs to the front-end that is about to draw the window. A
-    /// session nobody reads costs nothing, which is the whole point of a
-    /// greeting that states stamps instead of content.
-    pub fn behind(&self) -> Vec<(String, i64)> {
-        self.session_names()
-            .into_iter()
-            .filter_map(|name| self.behind_one(&name).map(|from| (name, from)))
-            .collect()
-    }
-
-    /// Where a refill of one window would start, or `None` when it is current.
-    pub fn behind_one(&self, name: &str) -> Option<i64> {
-        self.behind_here(name)
-    }
-
-    fn behind_here(&self, name: &str) -> Option<i64> {
-        let held = self.sync(name)?;
-        if self
-            .in_flight
-            .get(name)
-            .is_some_and(|state| state.fill.is_some())
-            || held.blocked
+        if let Some(window) = self.windows.get(name)
+            && window.blocked
         {
             return None;
         }
-        // The copy against the server's own interval `[1, server]`, not the row the
-        // drawing happens to end on: the copy is the server's state, and what is
-        // owed is what the two intervals do not share.
-        let (lo, hi) = held.actual.bounds();
-        if hi == 0 {
-            return Some(1);
+        let server = self.transcript_of(name)?;
+        let target = match held.is_empty() {
+            true => Interval::span((server - room.max(1) as i64 + 1).max(1), server),
+            false => target_of(view, held, server, room.max(1) as i64, keep_rows as i64),
+        };
+        if target.is_empty() {
+            return None;
         }
-        if hi < held.server {
-            return Some(hi + 1);
+        let window = self.windows.get_mut(name)?;
+        if !held.is_empty() {
+            let above = target.lo.saturating_sub(held.lo).max(0) as usize;
+            // A row still being written is not in the interval, so it cannot be
+            // counted among the objects taken from its end.
+            let below = if joining.is_some() {
+                0
+            } else {
+                held.hi.saturating_sub(target.hi).max(0) as usize
+            };
+            if above > 0 || below > 0 {
+                sink.drop_ends(name, above, below);
+                window.held = Interval::span(held.lo + above as i64, held.hi - below as i64);
+            }
         }
-        // Below the copy is owed too, but a tail fill cannot say it: the front-end
-        // asks for that page (`wants_older`), and this answers the row above only.
-        let _ = lo;
+        let held = window.held;
+        if held.is_empty() {
+            return self.begin_fill(name, target, FillKind::Replace);
+        }
+        if target.lo < held.lo {
+            return self.begin_fill(
+                name,
+                Interval::span(target.lo, held.lo - 1),
+                FillKind::Above,
+            );
+        }
+        if joining.is_none() && target.hi > held.hi {
+            return self.begin_fill(
+                name,
+                Interval::span(held.hi + 1, target.hi),
+                FillKind::Below,
+            );
+        }
         None
     }
 
-    /// Where a window's rows end, and nothing else.
+    /// Whether a request for this window is already on its way.
+    pub fn waiting(&self, name: &str) -> bool {
+        self.windows
+            .get(name)
+            .is_some_and(|window| window.fill.is_some())
+    }
+
+    /// Records what the operator can see, counted inside the run rather than by row.
     ///
     /// # Invariant
     ///
-    /// Never what the copy *holds*: the report was drawn a frame before it is read, so
-    /// a fill that landed in between would be forgotten here. `held` is written by
-    /// `apply_row` for a row handed over and by `trim_held` for the rows an interval
-    /// took away. Rewriting it from a report drew one row twice and lost a fill's rows.
-    pub(crate) fn note_landed(&mut self, name: &str, first: i64, last: i64) {
-        let Some(mut held) = self.sync(name) else {
-            return;
-        };
-        if first <= 0 || last < first {
-            held.actual.clear();
-            held.drawn = Some(0);
-            held.blocked = false;
-            // Nobody has stated an interval any more: a window that holds no row
-            // wants whatever the server has, and the interval of the frame before it
-            // emptied is not it. Left standing, that interval refuses every row of
-            // the refill outside it -- a restart showed a few blocks of one turn and
-            // dropped the calls, the reasoning and everything older.
-            held.expected = (0, 0);
-            if let Some(state) = self.in_flight.get_mut(name) {
-                state.loaded = false;
-            }
-            self.write_sync(name, held);
-            return;
+    /// A fact about the drawing, not a second interval: `first` and `last` name the
+    /// run's first and last visible objects, and only `update` turns that into an
+    /// index interval. The run never tells the client which rows it holds.
+    pub fn note_view(&mut self, name: &str, first: usize, last: usize, follows: bool) {
+        if let Some(window) = self.windows.get_mut(name) {
+            window.view = Some(View {
+                first,
+                last,
+                follows,
+            });
         }
-        held.drawn = Some(last);
-        // The interval the window draws is the window's own statement, and `actual`
-        // is exactly that: the rows it is looking at. Nothing else writes it.
-        held.actual.clear();
-        held.actual.insert_run(first, last);
-        self.write_sync(name, held);
     }
 
-    /// The client's ledger for one session: the row the copy holds, and nothing else.
-    ///
-    /// # Invariant
-    ///
-    /// The copy is the state, so this is the only way to read it. A second copy in
-    /// memory could disagree with the file, and a restart would then read the stale
-    /// one; every question about what is owed is asked of this row. See [`SyncRow`].
-    pub fn sync(&self, name: &str) -> Option<SyncRow> {
-        let store = self.store.as_ref()?;
-        let row = store.sync_row(name).ok()??;
-        Some(SyncRow::from_values(row))
-    }
-
-    /// Removes a session's rows from the copy.
-    ///
-    /// # Invariant
-    ///
-    /// The copy is the client's, so the client writes it and the client removes from
-    /// it. The front-end is told the same news to drop its drawing; it does not own
-    /// the rows.
+    /// Forgets a session's rows in the copy, and its window with them.
     fn forget_copy(&self, name: &str) {
         let Some(store) = self.store.as_ref() else {
             return;
@@ -2910,331 +2608,24 @@ impl Client {
         }
     }
 
-    /// Trims the copy to the row a window ends at.
-    ///
-    /// # Invariant
-    ///
-    /// The cut is the row the window ends at: rows above it were drawn after the last
-    /// one the copy accounts for, so they are not the copy's.
-    fn rewind_copy(&self, name: &str) -> Option<u64> {
-        let store = self.store.as_ref()?;
-        let (_, seq) = self.stamp_of(name)?;
-        let (id, _) = store.session_by_name(name)?;
-        let _ = store.trim_above(id, seq);
-        Some(seq as u64)
-    }
-
-    /// What a window has drawn, and of which session: the rows are the authority.
-    ///
-    /// # Invariant
-    ///
-    /// Read from the copy, never kept beside it: `sessions` says which row a name is
-    /// and `messages` says where its transcript ends.
-    pub fn stamp_of(&self, window: &str) -> Option<(i64, i64)> {
-        let store = self.store.as_ref()?;
-        let (id, created) = store.session_by_name(window)?;
-        let newest = store.newest(id).ok()?;
-        Some((created, newest))
-    }
-
-    /// The oldest transcript row a window holds.
-    pub fn floor_of(&self, window: &str) -> Option<i64> {
-        let store = self.store.as_ref()?;
-        let (id, _) = store.session_by_name(window)?;
-        let floor = store.oldest(id).ok()?;
-        (floor > 0).then_some(floor)
-    }
-
-    /// The rows a window holds above `before`, newest first, at most `count`.
-    pub fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, Event)> {
-        let Some(store) = self.store.as_ref() else {
-            return Vec::new();
-        };
-        let Some((id, _)) = store.session_by_name(window) else {
-            return Vec::new();
-        };
-        store
-            .rows_before(id, before as i64, count)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(seq, display)| {
-                serde_json::from_str::<Event>(&display)
-                    .ok()
-                    .map(|event| (seq as u64, event))
-            })
-            .collect()
-    }
-
-    /// Writes one session's ledger back, as the row it is.
-    ///
-    /// # Invariant
-    ///
-    /// Read, change, write: the change is made to a row the caller has just read, so a
-    /// number another path wrote in between is the one written back with it, never a
-    /// stale value laid over it.
-    fn write_sync(&self, name: &str, row: SyncRow) {
-        if let Some(store) = self.store.as_ref()
-            && let Err(e) = store.save_sync(name, row.into_values())
-        {
-            eprintln!("client could not write a sync row for {name}: {e}");
-        }
-    }
-
-    /// Every name this client holds a ledger for.
-    pub fn session_names(&self) -> Vec<String> {
-        self.sessions.iter().map(|row| row.name.clone()).collect()
-    }
-
-    pub(crate) fn expected_of(&self, name: &str) -> (i64, i64) {
-        self.sync(name).map(|held| held.expected).unwrap_or((0, 0))
-    }
-
-    /// The interval the copy holds, `(0, 0)` when it holds nothing.
-    pub(crate) fn held_of(&self, name: &str) -> (i64, i64) {
-        self.sync(name)
-            .map(|held| held.actual.bounds())
-            .unwrap_or((0, 0))
-    }
-
-    /// States the interval the view wants, and answers whether it moved.
-    ///
-    /// # Invariant
-    ///
-    /// Moved by the view's own rule and never by a row arriving: the caller decides
-    /// with the viewport, the step and the margin, so a new row inside the interval
-    /// costs no trim and no fill. See `crates/client/src/runtime.rs`.
-    pub(crate) fn note_expected(&mut self, name: &str, first: i64, last: i64) -> bool {
-        let Some(mut held) = self.sync(name) else {
-            return false;
-        };
-        let want = (first.max(1), last.max(first));
-        if want == held.expected {
-            return false;
-        }
-        held.expected = want;
-        self.write_sync(name, held);
-        true
-    }
-
-    /// Drops the rows the interval no longer covers, on both sides.
-    ///
-    /// # Invariant
-    ///
-    /// The same interval the window was told to trim to, applied to the copy: what the
-    /// drawing dropped is what the copy stops believing it holds, or the rows would be
-    /// believed present and never asked for again.
-    pub(crate) fn trim_held(&mut self, name: &str, first: i64, last: i64) {
-        let Some(mut held) = self.sync(name) else {
-            return;
-        };
-        let before = held.actual;
-        held.actual.retain(first, last);
-        if held.actual != before {
-            self.write_sync(name, held);
-        }
-    }
-
-    /// Declares that this front-end holds nothing of the session: an empty journal,
-    /// so the whole transcript is owed.
-    ///
-    /// # Invariant
-    ///
-    /// A window with no record is behind by everything, never "in sync": a session
-    /// that ran before this window existed is exactly what the operator came to read.
-    pub fn declare_empty(&mut self, name: &str) {
-        let Some(mut held) = self.sync(name) else {
-            return;
-        };
-        held.drawn = Some(0);
-        held.actual.clear();
-        held.blocked = false;
-        if let Some(state) = self.in_flight.get_mut(name) {
-            state.loaded = false;
-            state.fill = None;
-        }
-        self.write_sync(name, held);
-    }
-
-    /// Asks the server for one window's missing rows; `None` when nothing is
-    /// owed or there is no link.
-    ///
-    /// # Invariant
-    ///
-    /// Never echoes: it is the window's own question, not the operator's line. Its
-    /// rows arrive as the events that drew them live, so a refill looks like a stream.
-    pub(crate) fn needs_restore(&self, name: &str) -> bool {
-        self.sync(name).is_some()
-            && !self
-                .in_flight
-                .get(name)
-                .is_some_and(|state| state.loaded || state.fill.is_some())
-    }
-
-    pub(crate) fn visible_floor(&self, name: &str, rows: usize) -> i64 {
-        self.sync(name)
-            .map(|held| held.server.saturating_sub(rows.max(1) as i64 - 1).max(1))
-            .unwrap_or(1)
-    }
-
-    pub(crate) fn extend_drawn(&mut self, name: &str, created: i64, first: i64, through: i64) {
-        let Some(mut held) = self.sync(name) else {
-            return;
-        };
-        if held.created != created {
-            return;
-        }
-        let before = held.actual;
-        held.actual.insert_run(first, through);
-        if held.actual != before {
-            self.write_sync(name, held);
-        }
-    }
-
-    pub fn ask_transcript(&mut self, name: &str, room: usize) -> Option<ClientMessage> {
-        let held = self.sync(name)?;
-        let loaded = self.in_flight.get(name).is_some_and(|state| state.loaded);
-        if self
-            .in_flight
-            .get(name)
-            .is_some_and(|state| state.fill.is_some())
-            || held.blocked
-        {
-            return None;
-        }
-        // One page, never a transcript: the rows a pane can draw, or the tail after.
-        let room = room.max(1) as i64;
-        let range = if loaded {
-            let from = self.behind_one(name)?;
-            format!("{from}:{}", from.saturating_add(room - 1))
-        } else {
-            format!("-{room}:")
-        };
-        let kind = match loaded {
-            true => FillKind::Tail,
-            false => FillKind::Whole,
-        };
-        self.begin_fill(name, range, kind)
-    }
-
-    /// Whether a refill of this window is already on its way.
-    ///
-    /// # Invariant
-    ///
-    /// Asked by a caller whose request was refused for that reason alone: a fill
-    /// answers the page it was asked for, and the caller's own request waits for it.
-    pub fn waiting(&self, name: &str) -> bool {
-        self.in_flight
-            .get(name)
-            .is_some_and(|state| state.fill.is_some())
-    }
-
-    /// Asks the server for the page of rows just above the oldest one the window
-    /// holds, sized by what a pane can draw.
-    ///
-    /// # Invariant
-    ///
-    /// One page, and only when there is something above the floor: a window whose
-    /// floor is the transcript's first row is owed nothing, and asking again would
-    /// be a request the answer could not change.
-    /// A page of the past, anchored at the row the window is short of.
-    ///
-    /// # Invariant
-    ///
-    /// The page *ends* at `floor - 1`, the one row above the oldest the window
-    /// holds: that row is the window's own fact, and it is what the request is
-    /// anchored on. `history` is how much further back this page reaches -- a
-    /// prefetch, never a count of rows the pane still needs: one row can draw
-    /// twenty on the screen, and a folded block draws eight as one. See
-    /// `docs/notes/client-lib.md`.
-    pub fn ask_older(&mut self, name: &str, before: i64, history: usize) -> Option<ClientMessage> {
-        let held = self.sync(name)?;
-        if self
-            .in_flight
-            .get(name)
-            .is_some_and(|state| state.fill.is_some())
-            || held.blocked
-        {
-            return None;
-        }
-        let oldest = if before > 0 {
-            before
-        } else {
-            held.held_floor().or_else(|| held.floor())?
-        };
-        let above = oldest.saturating_sub(1);
-        if above < 1 {
-            return None;
-        }
-        let reach = above.saturating_sub(history.max(1) as i64 - 1).max(1);
-        self.begin_fill(name, format!("{reach}:{above}"), FillKind::Older)
-    }
-
-    /// Fetches the rows a range-write `Transcript` announced and the copy lacks.
-    ///
-    /// # Invariant
-    ///
-    /// One interval has no hole, so a re-stamped head leaves nothing to fetch here:
-    /// the rows below the copy come back through the interval it states. Kept as the
-    /// caller's question, with one answer.
-    pub fn ask_owed_range(&mut self, _name: &str) -> Option<ClientMessage> {
-        None
-    }
-
-    /// Asks the server for the page of rows just below the newest one a window
-    /// holds, sized by what a pane can draw.
-    ///
-    /// # Invariant
-    ///
-    /// One page, and only for a window that has one already: a window nobody has
-    /// filled holds nothing, and the *tail* -- not the transcript's first rows -- is
-    /// what it is owed. Nothing is asked once the window reaches the server's own
-    /// end. The page is anchored at the row after the window's newest one, which is
-    /// the window's own fact. See `docs/notes/client-lib.md`.
-    pub fn ask_newer(&mut self, name: &str, after: i64, room: usize) -> Option<ClientMessage> {
-        let mut held = self.sync(name)?;
-        if self
-            .in_flight
-            .get(name)
-            .is_some_and(|state| state.fill.is_some() || !state.loaded)
-            || held.blocked
-        {
-            return None;
-        }
-        let seq = held.drawn?;
-        // A window that reaches less than the copy believed lost rows to eviction.
-        if after > 0 && after < seq {
-            held.actual.cut_above(after);
-            held.drawn = Some(after);
-            self.write_sync(name, held);
-        }
-        let after = if after > 0 { after } else { seq };
-        let held = self.sync(name)?;
-        if after >= held.server {
-            return None;
-        }
-        let from = after + 1;
-        let through = (after + room.max(1) as i64).min(held.server);
-        self.begin_fill(name, format!("{from}:{through}"), FillKind::Newer)
-    }
-
-    /// Sends one `get_trajectory` refill and remembers what the window is owed.
-    fn begin_fill(&mut self, name: &str, range: String, kind: FillKind) -> Option<ClientMessage> {
+    /// Sends one `get_trajectory` request and remembers the interval it will change.
+    fn begin_fill(&mut self, name: &str, rows: Interval, kind: FillKind) -> Option<ClientMessage> {
         if !self.connected || self.catalog.command("get_trajectory").is_none() {
             return None;
         }
         let id = self.next_id();
         let mut args = protocol::Args::new();
-        // The rows a window draws, and where the transcript stood: a refill, not a read.
-        args.insert("range".to_string(), range);
+        args.insert("range".to_string(), format!("{}:{}", rows.lo, rows.hi));
         args.insert("session".to_string(), name.to_string());
         args.insert("replay".to_string(), "true".to_string());
-        let state = self.in_flight.entry(name.to_string()).or_default();
-        state.fill = Some(Fill {
+        let window = self.windows.entry(name.to_string()).or_default();
+        window.fill = Some(Fill {
             id,
-            buffered: std::mem::take(&mut state.deferred),
-            rows: std::collections::BTreeMap::new(),
-            open: Vec::new(),
             kind,
+            asked: rows,
+            answer: std::collections::BTreeMap::new(),
+            open: Vec::new(),
+            buffered: Vec::new(),
         });
         Some(ClientMessage::Command {
             id,
@@ -3245,6 +2636,10 @@ impl Client {
     }
 
     /// Sends one line of prose: SPEC's UI expands it to `send_message`.
+    ///
+    /// # Invariant
+    ///
+    /// The session arrives from the front-end, which is where the sticky
     ///
     /// # Invariant
     ///
@@ -3386,12 +2781,12 @@ impl Client {
             .collect();
         if !missing.is_empty() {
             // The window the error belongs to is the session the command names.
-            let session = spec
+            let _session = spec
                 .args
                 .iter()
                 .find(|a| a.kind.as_deref() == Some("session"))
                 .and_then(|a| args.word(&a.name));
-            self.show(sink, &echo, &typed, session);
+            self.show(sink, &echo, &typed);
             self.row(
                 sink,
                 LineKind::Error,
@@ -3471,10 +2866,10 @@ impl Client {
     pub fn never_sent(&mut self, msg: &ClientMessage) {
         if let ClientMessage::Command { id, .. } = msg {
             self.unconfirmed.retain(|(other, _)| other != id);
-            // A refill never sent is not in flight: left set, it never settles.
-            for state in self.in_flight.values_mut() {
-                if state.fill.as_ref().is_some_and(|fill| fill.id == *id) {
-                    state.fill = None;
+            // A request never sent is not in flight: left set, it never settles.
+            for window in self.windows.values_mut() {
+                if window.fill.as_ref().is_some_and(|fill| fill.id == *id) {
+                    window.fill = None;
                 }
             }
         }
@@ -3552,7 +2947,7 @@ fn drawn_by_a_field(key: &str) -> bool {
             | "tps"
             | "ttft_ms"
             | "context_generation"
-            | "monitor_seq"
+            | "monitor_index"
             | "target"
             | "cache_keepalive"
             | "cache_tier"
@@ -3671,7 +3066,7 @@ fn title_note(session: &protocol::SessionInfo) -> String {
         parts.push(format!("{key} {said}"));
     }
     parts.push(format!("{} messages", session.messages));
-    parts.push(format!("seq {}", session.transcript));
+    parts.push(format!("index {}", session.transcript));
     parts.join(" · ")
 }
 
@@ -3708,13 +3103,72 @@ fn row_of(event: &Event) -> bool {
     )
 }
 
-fn restated(event: &Event) -> bool {
+/// The interval the viewport asks for: a page of margin at each end, with the
+/// viewport itself never cut.
+///
+/// # Invariant
+///
+/// `keep_rows` bounds the interval, not the drawing: when the viewport is larger
+/// than the bound, the viewport is the whole interval. Otherwise the room the
+/// bound leaves is split between the ends.
+fn target_of(view: View, held: Interval, server: i64, room: i64, keep_rows: i64) -> Interval {
+    let top = (held.lo + view.first as i64).clamp(held.lo, held.hi);
+    let bottom = (held.lo + view.last as i64).clamp(held.lo, held.hi);
+    let margin = room.saturating_mul(2);
+    let desired_above = top.saturating_sub(margin).max(1);
+    let desired_below = match view.follows {
+        true => server.max(bottom),
+        false => bottom.saturating_add(margin).min(server.max(bottom)),
+    };
+    if desired_below - desired_above + 1 <= keep_rows {
+        return Interval::span(desired_above, desired_below);
+    }
+    let viewport = bottom - top + 1;
+    if keep_rows <= viewport {
+        return Interval::span(top, bottom);
+    }
+    let spare = keep_rows - viewport;
+    let above = (top - desired_above).min(spare / 2);
+    let mut below = (desired_below - bottom).min(spare - above);
+    let above = above + (spare - above - below).min(top - desired_above - above);
+    below += (spare - above - below).min(desired_below - bottom - below);
+    Interval::span(top - above, bottom + below)
+}
+
+/// Whether a live event is a whole row whose number the following transcript
+/// announcement will state.
+fn pending_row(event: &Event) -> bool {
     match event {
-        Event::Response(_)
-        | Event::ToolCall(_)
-        | Event::ToolAnswer(_)
-        | Event::Transcript { .. } => true,
+        Event::Response(e) => matches!(e.part, ResponsePart::Input | ResponsePart::Inject),
+        Event::ToolAnswer(e) => e.done,
         _ => false,
+    }
+}
+
+/// Gives one such row the number its announcement states.
+fn set_row(event: &mut Event, row: i64) {
+    match event {
+        Event::Response(e) => e.index = row,
+        Event::ToolAnswer(e) => e.index = row,
+        _ => {}
+    }
+}
+
+/// The last chunk of a row: the row is complete and joins the interval here.
+fn row_done(event: &Event) -> bool {
+    match event {
+        Event::Response(e) => e.done,
+        Event::ToolCall(_) => true,
+        Event::ToolAnswer(e) => e.done || e.head.is_some(),
+        _ => true,
+    }
+}
+
+/// The row an unfinished part says it will become.
+fn open_row(event: &Event) -> Option<i64> {
+    match event {
+        Event::Response(e) if e.index > 0 => Some(e.index),
+        _ => None,
     }
 }
 

@@ -16,7 +16,7 @@ what it holds. The surface list is part of that state, so it belongs to the wind
 Without it, a start that never reaches a server draws nothing: the list decides
 which windows exist (`Panes::layout` builds one pane per `Layout::shown`), so no
 list means no pane, and a journal full of rows nothing reads. See
-`docs/notes/tui-cache.md` for the other half of the same argument -- the rows were
+`docs/notes/client-store.md` for the other half of the same argument -- the rows were
 already the client's; this is the index that says which rows there are.
 
 ## One file per endpoint, named like the journals

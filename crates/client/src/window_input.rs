@@ -54,7 +54,7 @@ pub fn submission(
         Some(Ok(tokens)) => {
             let head = tokens.first().cloned().unwrap_or_default();
             if let Some(spec) = command::spec(&head) {
-                client.echo(&tokens, None, sink);
+                client.echo(&tokens, sink);
                 return match crate::commands::parse_args(&tokens[1..], Some(&spec)) {
                     Ok(args) => {
                         // The window's own commands take the sticky entries too: a
@@ -219,7 +219,7 @@ fn submit_json(
     };
     let raw = format!("/{name}{tail}");
     if command::spec(name).is_some() {
-        client.echo_command(&raw, None, sink);
+        client.echo_command(&raw, sink);
         let args = crate::json_command::args_of(&map);
         if let Done::Moved(addr) = command::run(client, state, name, &args, sink) {
             *moved = Some(addr);

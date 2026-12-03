@@ -52,13 +52,11 @@ closes the popup instead of rebuilding it locally: with no words of its own, a
 local rebuild would throw away the answer the client just sent.
 The client records the session list itself, in `PipeFrontend::send(Layout)`.
 
-A pipe window keeps every body in memory because there is no journal on this
-side to read one back from. After A-4 the eviction path is gone altogether:
-`keep_bodies`, `begin_frame`, `end_frame`, `mark_drawn`, `note_room`, `seed` and
-`evict` were deleted from `Panes` / `render.rs`, and `Log` no longer owns a
-`Frame`. The local window facts left are `Panes.wants`, a
-`BTreeSet<String>` that a wheel past the top fills and `take_wants` empties into
-`UiIntent::Older`, and each pane's drawn height, read by `Panes::rooms`.
+A pipe window keeps its render objects in memory. The client owns the transcript
+copy and the index interval; the front-end owns only object order, integer drawing
+positions and pane geometry. `Panes::views` reports viewport ordinals and
+`Panes::rooms` reports pane height. There is no local row ledger or page-request
+latch.
 
 `Screen::server_text` is the header's only source of the own / not own words; the
 client spells them, so the TUI needs no local `Server` value. The same-process

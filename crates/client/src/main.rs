@@ -169,8 +169,6 @@ impl PipeFrontend {
         rows.iter()
             .map(|row| match row {
                 PastRow::Block {
-                    seq,
-                    from,
                     key,
                     kind,
                     tag,
@@ -187,8 +185,6 @@ impl PipeFrontend {
                         },
                     );
                     PastRow::Block {
-                        seq: *seq,
-                        from: *from,
                         key: key.clone(),
                         kind: *kind,
                         tag: tag.clone(),
@@ -465,7 +461,7 @@ impl Drop for PipeSink<'_> {
 
 impl Sink for PipeSink<'_> {
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
-        // A line the client printed itself has no transcript seq: only its journal
+        // A line the client printed itself has no transcript index: only its journal
         // can restore it.
         //
         // # Invariant
@@ -541,35 +537,25 @@ impl Sink for PipeSink<'_> {
     fn settled(&mut self, id: u64, ok: bool) {
         self.wire.settled(id, ok);
     }
-    fn transcript(&mut self, session: &str, created: i64, seq: i64) {
-        self.wire.transcript(session, created, seq);
-    }
-    fn row(&mut self, window: &str, seq: u64, event: &gongga_client::protocol::Event) {
-        // The copy is the client's, and it wrote the row when it drew it; this half
-        // only puts the number on the wire.
-        self.wire.row(window, seq, event);
-    }
-    fn rewind(&mut self, window: &str) {
-        self.wire.rewind(window);
-    }
-    fn trim(&mut self, window: &str, first: i64, last: i64) {
-        self.wire.trim(window, first, last);
-    }
-    fn older(&mut self, window: &str) {
-        self.wire.older(window);
-    }
     fn older_page(&mut self, window: &str, rows: &[PastRow]) {
         // What only the pipe can say: the rows go above what the window holds. See
         // `docs/notes/client-render-wire.md`.
         let rows = self.front.page_rows(window, rows);
         self.wire.prepend(window, &rows);
     }
+
     fn newer_page(&mut self, window: &str, rows: &[PastRow]) {
         // The mirror of `older_page`: the rows go below what the window holds.
         let rows = self.front.page_rows(window, rows);
         self.wire.append_page(window, &rows);
     }
-    fn landed(&mut self, window: &str, created: i64, drawn: i64, floor: i64) {
-        self.wire.landed(window, created, drawn, floor);
+
+    fn replace(&mut self, window: &str, rows: &[PastRow]) {
+        let rows = self.front.page_rows(window, rows);
+        self.wire.replace(window, &rows);
+    }
+
+    fn drop_ends(&mut self, window: &str, first: usize, last: usize) {
+        self.wire.drop_ends(window, first, last);
     }
 }

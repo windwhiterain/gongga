@@ -285,9 +285,6 @@ pub async fn run(
     let mut drawn_listings: u64 = 0;
     // What the window keeps for commands the server has not answered yet.
     let mut pending: Vec<(u64, crate::window_state::Follow)> = Vec::new();
-    // The pages of the past windows asked to read and the loop has not sent yet.
-    let mut owed: Vec<(String, i64)> = Vec::new();
-    let mut owed_newer: Vec<(String, i64)> = Vec::new();
     let result = loop {
         // Every arm keeps the keyboard branch, so no state stops it answering keys.
         let step = if let Some(open) = link.as_mut() {
@@ -351,14 +348,6 @@ pub async fn run(
                     selected: 0,
                 });
             }
-            // A scroll past the oldest row a window holds: a page above it.
-            Step::Input(FrontendEvent::Intent(UiIntent::Older { windows })) => {
-                owed.extend(windows.into_iter().map(|name| (name, 0)));
-            }
-            // And past the newest one: the page below it. See `ask_newer`.
-            Step::Input(FrontendEvent::Intent(UiIntent::Newer { windows })) => {
-                owed_newer.extend(windows.into_iter().map(|name| (name, 0)));
-            }
             // How tall each pane is drawn: what one page of the past is sized by.
             Step::Input(FrontendEvent::Intent(UiIntent::Room { windows })) => {
                 for (name, rows) in windows {
@@ -372,39 +361,11 @@ pub async fn run(
                     WindowFacts::note_columns(&mut *ui, &name, columns);
                 }
             }
-            // What each window draws now: the copy holds one interval, and this is
-            // where the view says which one.
-            Step::Input(FrontendEvent::Intent(UiIntent::Landed { windows })) => {
-                for (name, first, last, scroll) in windows {
-                    // Where the window ends; what the copy holds is `hand_over`'s.
-                    client.note_landed(&name, first, last);
-                    let room = WindowFacts::room_of(&mut *ui, &name) as i64;
-                    let bottom = (last - scroll).max(first);
-                    let top = (bottom - room + 1).max(first);
-                    // One step is one screen; the margin is two, so a whole step costs
-                    // no fill.
-                    let step = room.max(1);
-                    let margin = step * 2;
-                    let (want_first, want_last) = client.expected_of(&name);
-                    // Moved only from outside the band one step clear of each edge.
-                    let settled =
-                        want_first > 0 && top >= want_first + step && bottom <= want_last - step;
-                    if settled {
-                        continue;
-                    }
-                    let first = (top - margin).max(1);
-                    let last = bottom + margin;
-                    client.note_expected(&name, first, last);
-                    // A scroll up wants rows the copy does not hold, and `behind`
-                    // cannot see them: it compares prefixes. Ask for the page above.
-                    if client.sync(&name).is_some_and(|sync| sync.owes_below()) {
-                        owed.push((name.clone(), 0));
-                    }
-                    // Only the drawing drops what the interval excludes. The copy is
-                    // the server's state and keeps every row it was given: trimming it
-                    // to the window the operator happens to be looking at is how the
-                    // rows they scrolled up for were thrown away.
-                    ui.sink().trim(&name, first, last);
+            // What each window's viewport can see: the client maps this geometry
+            // onto the interval it owns and asks for the one change it needs.
+            Step::Input(FrontendEvent::Intent(UiIntent::Viewport { windows })) => {
+                for (name, first, last, follows) in windows {
+                    client.note_view(&name, first, last, follows);
                 }
             }
             Step::Input(FrontendEvent::Intent(UiIntent::Quit)) => break Ok(()),
@@ -461,7 +422,6 @@ pub async fn run(
                     client.seed_listed(ui.known_list());
                     dialing = None;
                     pending.clear();
-                    owed.clear();
                     link = None;
                     ui.set_server(None);
                     attempts = 0;
@@ -577,7 +537,6 @@ pub async fn run(
                         // What the window read last time is in the copy already: the
                         // ledger is the row, so the greeting only states the server's
                         // side of it.
-                        crate::window_refill::declare(&mut client, &mut *ui);
                         link = Some(open);
                     }
                     Err(failure) if failure.is_fatal() => break Err(failure.into_error()),
@@ -613,12 +572,13 @@ pub async fn run(
         )
         .await;
         // Same place, same reason: what a frame drew decides what is fetched.
-        crate::window_refill::answer_transcripts(&mut client, link.as_ref(), &mut *ui).await;
-        // And what the operator asked to read above: a page of the past.
-        crate::window_refill::answer_older(&mut client, link.as_ref(), &mut *ui, &mut owed).await;
-        // And what the operator asked to read below: the rows a trim took away.
-        crate::window_refill::answer_newer(&mut client, link.as_ref(), &mut *ui, &mut owed_newer)
-            .await;
+        crate::window_refill::update_windows(
+            &mut client,
+            link.as_ref(),
+            &mut *ui,
+            state.keep_rows().0,
+        )
+        .await;
     };
 
     // SPEC's stop, for the server the bar drew as own, and nothing for one that is

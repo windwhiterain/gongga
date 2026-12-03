@@ -203,7 +203,6 @@ library holds the loop it runs.
 | [`client-window-sync.md`](client-window-sync.md) | `crates/client/src/window_sync.rs` |
 | [`client-render-wire.md`](client-render-wire.md) | `crates/client/src/render_wire.rs` |
 | [`tui-state.md`](tui-state.md) | `crates/client/src/window_state.rs` |
-| [`tui-cache.md`](tui-cache.md) | `crates/client/src/window_cache.rs` |
 | [`tui-command.md`](tui-command.md) | `crates/client/src/window_command.rs` |
 
 ### server
