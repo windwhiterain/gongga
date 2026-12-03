@@ -720,11 +720,14 @@ impl Sink for Page {
     ) {
         // The newest object drawn into the block is where the block ends.
         if let Some(PastRow::Block {
+            kind: row_kind,
             tag: label,
             text: body,
             ..
         }) = self.block(key)
         {
+            // A verdict changes the placeholder's kind too, or a refill draws its raw body.
+            *row_kind = kind;
             if !tag.is_empty() {
                 label.clear();
                 label.push_str(tag);

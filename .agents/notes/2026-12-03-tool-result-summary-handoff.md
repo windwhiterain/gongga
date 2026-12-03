@@ -109,6 +109,51 @@ Relevant server path:
 5. Apply the smallest fix that prevents any result summary from using raw body text. Prefer fixing the event/refill path that lost the verdict over adding another rendering special case.
 6. Re-run the focused mock, TUI tests and gate; record evidence under `.dev/verify/`.
 
+## Resolution (2026-12-03)
+
+The raw-summary cause is the client's refill page accumulator, not the server
+payload. `Client::handle_tool_call` opens a `System` result placeholder in the
+page; `Page::stream` then replaced its tag and body on the final verdict but left
+its kind unchanged. Because `System` is not a folding kind, the TUI drew the
+verdict as a label followed by the whole raw result body in history.
+
+A real client-pipe refill of `scroll` reproduced this for all three calls:
+
+- before: `t:chatcmpl-tool-ba5bdd5dfe837369` -> `system`, tag `201ms`;
+- before: `t:chatcmpl-tool-b50ee88ec6aedf1c` -> `system`, tag `200ms`;
+- before: `t:chatcmpl-tool-9407ff1b838cafa6` -> `system`, tag `195ms`.
+
+The fix makes `Page::stream` update the existing block's kind along with its tag
+and body. The same probe after the fix reports `tool_output`, `tool_error` and
+`tool_output` respectively. Feeding those real page rows to the TUI produces only
+`✓ 201ms`, `✕ 200ms` and `✓ 195ms`; no raw body appears.
+
+Evidence:
+
+- `.dev/verify/page-result-before/frames.jsonl`;
+- `.dev/verify/page-result-final/frames.jsonl`;
+- `.dev/verify/page-result-after.script`;
+- `.dev/mock/20261203-235837-48632/frames.txt`.
+
+Verification after the fix:
+
+- `mbx build -j 1 -p gongga-client`: exit 0;
+- `mbx build -j 1 -p gongga-tui -p gongga-mock-client`: exit 0;
+- `mbx test -j 1 -p gongga-client --lib`: 5 passed;
+- `mbx test -j 1 -p gongga-tui --lib`: 10 passed;
+- `python scripts/tui_gate.py`: 10 cases, 0 failures;
+- `mbx fmt --check`: exit 0;
+- `test-layout-check --config test-layout.toml`: exit 0;
+- `bash scripts/skill_contract.sh`: exit 0;
+- `comments-check --config comments-check.toml`: baseline red; the touched client
+  file remains at its baseline 16 violations, with no new violation;
+- `bash scripts/ship.sh --check`: exit 3 because origin did not answer; protocol
+  and local content checks passed.
+
+The required unrestricted `mbx build` was attempted and failed at the TUI link
+step with `permission denied` while the user's live TUI (PID 53364) and its client
+(PID 30444) were running. No process was killed.
+
 ## References
 
 - @file(AGENTS.md)
