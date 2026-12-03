@@ -202,6 +202,24 @@ impl WindowJournal {
         (floor > 0).then_some(floor)
     }
 
+    /// One session's sync bookkeeping, read back from the copy.
+    ///
+    /// # Invariant
+    ///
+    /// The numbers a reconciliation needs are state, so they are rows beside the rows
+    /// they are about: a restart reads them instead of re-guessing, and no second copy
+    /// of them lives in memory. See `docs/notes/client-store.md`.
+    pub fn sync_row(&self, session: &str) -> Option<[i64; 9]> {
+        self.store.as_ref()?.sync_row(session).ok()?
+    }
+
+    /// Writes one session's sync bookkeeping back to the copy.
+    pub fn save_sync(&self, session: &str, row: [i64; 9]) {
+        if let Some(store) = self.store.as_ref() {
+            let _ = store.save_sync(session, row);
+        }
+    }
+
     /// Throws away what no stored row accounts for, and answers where to cut.
     ///
     /// # Invariant
