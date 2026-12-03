@@ -34,6 +34,14 @@ pub struct Pane {
     last_rows: usize,
     /// The width the last frame laid this pane's rows out at; zero until one did.
     last_width: usize,
+    /// A page of the past was asked for and has not landed yet.
+    ///
+    /// # Invariant
+    ///
+    /// One request per reach of the oldest held row: asking again on every frame
+    /// while the view sits at its top is a request per repaint, and a server with
+    /// nothing more to give answers each one.
+    asked_older: bool,
 }
 
 /// Which part of the window a pane is.
@@ -71,6 +79,7 @@ impl Pane {
             last_height: 0,
             last_rows: 0,
             last_width: 0,
+            asked_older: false,
         }
     }
 
@@ -504,8 +513,14 @@ impl Panes {
     /// Puts a page of the past above what `window` holds, and answers its rows.
     pub fn prepend(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
         // Positions never move, so a page landing below the first block changes no
-        // row the reader is on: there is nothing to compensate for.
+        // row the reader is on: there is nothing to compensate for. A page that
+        // carried rows may owe one more, so the request flag is cleared for it.
         let (added, _top) = self.log.prepend(window, rows);
+        if added > 0
+            && let Some(pane) = self.get_mut(window)
+        {
+            pane.asked_older = false;
+        }
         added
     }
 
@@ -644,11 +659,18 @@ impl Panes {
         let mut newer = false;
         if let Some(pane) = self.get_mut(name) {
             pane.scroll_by(rows);
-            older = rows > 0 && pane.kind == Kind::Shown && pane.offset == 0;
+            older = rows > 0 && pane.kind == Kind::Shown && pane.offset <= 0 && !pane.asked_older;
+            // Anywhere but the top owes nothing: the request is for the top itself.
+            if rows < 0 {
+                pane.asked_older = false;
+            }
             // A push against the newest row asks for the rows dropped below it.
             newer = rows < 0 && pane.kind == Kind::Shown && pane.follow;
         }
         if older {
+            if let Some(pane) = self.get_mut(name) {
+                pane.asked_older = true;
+            }
             self.wants.insert(name.to_string());
         }
         if newer {

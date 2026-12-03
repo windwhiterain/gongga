@@ -22,8 +22,8 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW, GetExitCodeProcess, PROCESS_INFORMATION,
-    STARTF_USESTDHANDLES, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW, GetExitCodeProcess,
+    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 
 /// The variable that names the account, put on the relay by the server that starts it.
@@ -149,8 +149,8 @@ pub fn spawn(
     let (child_in, our_in) = pipe()?;
     let (our_out, child_out) = pipe()?;
     let (our_err, child_err) = pipe()?;
-    // This process's ends are not a child's to inherit: a program that held the writing
-    // end of its own stdin would never see it close.
+    // Our ends are not the child's: a program holding the writing end of its stdin never
+    // sees the pipe close.
     for handle in [our_in, our_out, our_err] {
         if let Err(error) = keep(handle) {
             unsafe {
@@ -177,12 +177,11 @@ pub fn spawn(
             user.as_ptr(),
             std::ptr::null(),
             password.as_ptr(),
-            // No profile: the account is a right the program runs under, and a roaming
-            // hive loaded for every channel would be a second home to keep in step.
+            // No profile: the account is a right the program runs under, not a second home.
             0,
             std::ptr::null(),
             line.as_mut_ptr(),
-            CREATE_UNICODE_ENVIRONMENT,
+            CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
             block.as_ptr() as *const core::ffi::c_void,
             directory.as_ptr(),
             &si,

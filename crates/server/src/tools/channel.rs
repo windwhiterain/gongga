@@ -296,8 +296,7 @@ impl Channels {
     /// The same peers as the server's own: a subscription's action calls `exec` like
     /// any other caller, and a name it cannot resolve would be a name nobody can.
     pub fn without_words(cfg: &crate::config::Config, store: Store, root: PathBuf) -> Self {
-        // The same channels, from a home: the account is the home's, and a subscription's
-        // action starts programs like any other caller.
+        // The same channels, from a home: a subscription's action starts programs too.
         let mut channels = Self::new(
             store,
             root,
@@ -611,9 +610,7 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
     ) -> Result<(u32, RelayId), Refused> {
-        // Which account the program runs as is the relay's own business, and this is the
-        // one place that tells it: `Words` describes the program, and the `cmd` file it is
-        // written to is readable by anyone who can list the directory.
+        // The account is the relay's own: `Words` describes a program, and `cmd` is readable.
         let mut env = words.env.clone();
         if let Some(exec) = &self.exec {
             env.push((::relay::exec::USER_ENV.to_string(), exec.user.clone()));

@@ -1018,7 +1018,14 @@ impl Log {
             return;
         };
         let blocks = ledger.blocks.clone();
-        let mut top = 0i64;
+        let Some(first) = blocks.first().copied() else {
+            return;
+        };
+        // The oldest block keeps the position it was given: a position is assigned
+        // once, at insertion, and every later block is the one before it plus its
+        // rows. Re-anchoring the column at 0 moved every row a reader was on the
+        // moment an older page landed above it.
+        let mut top = self.entries[&first].top;
         for at in blocks {
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;

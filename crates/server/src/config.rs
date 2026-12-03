@@ -982,8 +982,7 @@ impl Config {
                 .unwrap_or(DEFAULT_QUOTA_INTERVAL_SECS),
         );
 
-        // A name without a password is a home that cannot start its channels: said here,
-        // where the file is named, rather than one channel at a time.
+        // A name with no password cannot start a channel: say it here, naming the file.
         let exec = exec_account(file.exec.as_ref(), &home)?;
 
         Ok(Self {

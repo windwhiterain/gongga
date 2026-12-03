@@ -77,8 +77,7 @@ fn program_of(name: &str) -> std::path::PathBuf {
     .unwrap_or_else(|| std::path::PathBuf::from(name))
 }
 
-/// The account a home names for its channels; `None` on a platform that starts them as
-/// this process, which is what a home without `[exec]` says on every platform.
+/// The account a home names for its channels; `None` is this process's own.
 #[cfg(windows)]
 type Account = crate::exec::Account;
 
