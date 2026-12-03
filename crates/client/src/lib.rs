@@ -2287,6 +2287,11 @@ impl Client {
     /// dropped. That `created_at` check is why the stamp is a pair and not a
     /// number -- `seq` alone compares two unrelated transcripts happily.
     fn stamp_server(&mut self, row: &SessionInfo) {
+        // The copy holds the server's table: a session row is written where its rows
+        // are, so a window's transcript is found by name in the database.
+        if let Some(store) = self.store.as_ref() {
+            let _ = store.upsert_session(row);
+        }
         let Some(mut held) = self.sync(&row.name) else {
             self.write_sync(&row.name, SyncRow::fresh(row.created_at, row.transcript));
             return;

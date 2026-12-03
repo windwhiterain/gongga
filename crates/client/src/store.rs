@@ -169,6 +169,34 @@ impl Store {
         Ok(())
     }
 
+    /// Writes one session row the server stated: the copy keeps the same table the
+    /// server does, so "which session does this window draw" is a query, not a map
+    /// beside the rows. See `docs/notes/client-store.md`.
+    ///
+    /// # Invariant
+    ///
+    /// Only the columns the server publishes are written. `session_key` is the server's
+    /// own affinity key and is not on the wire, so the copy leaves it empty rather than
+    /// inventing one: a column this copy cannot state is a column nobody reads here.
+    pub fn upsert_session(&self, row: &crate::protocol::SessionInfo) -> rusqlite::Result<()> {
+        let mut statement = self.conn.prepare_cached(
+            "INSERT INTO sessions (id, session_key, name, status, model, cwd, created_at, updated_at) \
+             VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT(id) DO UPDATE SET name = ?2, status = ?3, model = ?4, cwd = ?5, \
+             updated_at = ?7",
+        )?;
+        statement.execute(rusqlite::params![
+            row.id,
+            row.name,
+            format!("{:?}", row.status).to_lowercase(),
+            row.model.clone().unwrap_or_default(),
+            row.cwd,
+            row.created_at,
+            row.updated_at,
+        ])?;
+        Ok(())
+    }
+
     /// The newest row number this copy holds for `session`, or 0 for none.
     ///
     /// # Invariant
