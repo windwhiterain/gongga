@@ -1033,6 +1033,14 @@ pub struct Sync {
     /// is not handed over, and the rows inside it that the drawing lacks are asked
     /// for. See `crates/client/src/runtime.rs`.
     expected: (i64, i64),
+    /// The oldest row the window says it is drawing, and zero until it says one.
+    ///
+    /// # Invariant
+    ///
+    /// The window's own fact, reported with every `Landed`: what it holds is what a
+    /// page of the past is asked below. The interval it *wants* cannot serve -- at its
+    /// top it wants row 1, which is below nothing.
+    ui_first: i64,
     /// Live events wait until the fetched pages reach their snapshot's tail.
     deferred: Vec<(u64, Event)>,
     /// Whether a page has been read for this window at all.
@@ -2236,6 +2244,7 @@ impl Client {
             fill: None,
             actual: Actual::default(),
             expected: (0, 0),
+            ui_first: 0,
             deferred: Vec::new(),
             loaded: false,
             blocked: false,
@@ -2755,6 +2764,7 @@ impl Client {
             sync.server
         ));
         let created = sync.created;
+        sync.ui_first = first.max(0);
         // A window that holds no row: it cleared itself and is owed the tail again.
         if first <= 0 || last < first {
             sync.actual.clear();
@@ -2959,12 +2969,11 @@ impl Client {
         let oldest = if before > 0 {
             before
         } else {
-            // What the window *wants*, not what the copy holds: the copy keeps every
-            // row it was ever handed, so its floor stops moving once a row has been
-            // handed over -- and asking below it asks below nothing.
-            let (want_first, _) = sync.expected;
-            if want_first > 1 {
-                want_first
+            // What the window is actually drawing: the page of the past is asked below
+            // that row, and `expected` cannot answer it -- at its top a window wants
+            // row 1, which is below nothing.
+            if sync.ui_first > 1 {
+                sync.ui_first
             } else {
                 sync.held_floor().or_else(|| sync.floor())?
             }
