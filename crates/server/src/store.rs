@@ -321,9 +321,8 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let now = now_millis();
-        // A clone copies the schema's own column list; a column whose value is the
-        // copy's rather than the source's is named here with what it holds instead,
-        // so a later column rides along. See `docs/notes/server-store.md`.
+        // Every column is copied unless REPLACED names it; a later column rides along.
+        // See `docs/notes/server-store.md`.
         const REPLACED: &[(&str, &str)] = &[
             // The copy's own identity and times.
             ("id", "NULL"),
