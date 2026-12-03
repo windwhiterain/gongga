@@ -2893,7 +2893,15 @@ impl Client {
     /// states its range, the copy records exactly that, and a page above is anchored
     /// on the oldest row of it. A second number could disagree with the first.
     pub(crate) fn renderer_floor(&self, name: &str) -> Option<i64> {
-        self.sync.get(name)?.held_floor()
+        let sync = self.sync.get(name)?;
+        // The row the window draws at its top, not the oldest row the copy ever held:
+        // the copy keeps every row it was handed, so its floor stops moving as soon as
+        // a row has passed through, and a page asked below it is a page of rows the
+        // window already shows.
+        if sync.ui_first > 1 {
+            return Some(sync.ui_first);
+        }
+        sync.held_floor()
     }
 
     pub(crate) fn extend_drawn(&mut self, name: &str, created: i64, first: i64, through: i64) {
