@@ -2959,7 +2959,15 @@ impl Client {
         let oldest = if before > 0 {
             before
         } else {
-            sync.held_floor().or_else(|| sync.floor())?
+            // What the window *wants*, not what the copy holds: the copy keeps every
+            // row it was ever handed, so its floor stops moving once a row has been
+            // handed over -- and asking below it asks below nothing.
+            let (want_first, _) = sync.expected;
+            if want_first > 1 {
+                want_first
+            } else {
+                sync.held_floor().or_else(|| sync.floor())?
+            }
         };
         let above = oldest.saturating_sub(1);
         if above < 1 {
