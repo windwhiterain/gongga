@@ -152,13 +152,16 @@ impl DetachedJob {
             const NEW_GROUP: u32 = 0x0000_0200;
             const BREAKAWAY: u32 = 0x0100_0000;
             const SUSPENDED: u32 = 0x0000_0004;
+            // No console window: this process writes to a log file, and a window that
+            // flashes for every channel is not something a background start may do.
+            const NO_WINDOW: u32 = 0x0800_0000;
             // Out of this server's job, and suspended: armed before the first fork.
-            command.creation_flags(NEW_GROUP | BREAKAWAY | SUSPENDED);
+            command.creation_flags(NEW_GROUP | BREAKAWAY | SUSPENDED | NO_WINDOW);
             match command.spawn() {
                 Ok(child) => child,
                 // A job that does not allow breakaway has nothing to break out of.
                 Err(e) if e.raw_os_error() == Some(5) => {
-                    command.creation_flags(NEW_GROUP | SUSPENDED);
+                    command.creation_flags(NEW_GROUP | SUSPENDED | NO_WINDOW);
                     command
                         .spawn()
                         .map_err(|e| anyhow::anyhow!("spawning detached command: {e}"))?

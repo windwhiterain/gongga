@@ -22,8 +22,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW, GetExitCodeProcess,
-    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+    CREATE_NEW_CONSOLE, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW, GetExitCodeProcess,
+    PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
+    TerminateProcess, WaitForSingleObject,
 };
 
 /// The variable that names the account, put on the relay by the server that starts it.
@@ -162,7 +163,10 @@ pub fn spawn(
 
     let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
     si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-    si.dwFlags = STARTF_USESTDHANDLES;
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    // Hidden from creation: a channel has a console (so a program like Git's bash does
+    // not allocate one of its own) and never shows a window.
+    si.wShowWindow = 0;
     si.hStdInput = child_in;
     si.hStdOutput = child_out;
     si.hStdError = child_err;
@@ -181,7 +185,7 @@ pub fn spawn(
             0,
             std::ptr::null(),
             line.as_mut_ptr(),
-            CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+            CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_CONSOLE,
             block.as_ptr() as *const core::ffi::c_void,
             directory.as_ptr(),
             &si,
