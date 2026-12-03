@@ -3,7 +3,7 @@
 ## Goal
 SPEC `## Cmd` now spells positional syntax (`set_session <session> <model> […]`,
 `send_message <session> <message>`, `subscribe <subscription> <pattern> [--bash] [--python]`,
-`trigger_event <event>`, `del_subscribe <subscription>`, `get_messages <session> [range]`,
+`trigger_event <event>`, `del_subscribe <subscription>`, `get_trajectory <session> [range]`,
 client `set_sticky <type> <value>`, `set_render_session <session> true|false`, `serve <port>`)
 while the crate line requires: "cmd fully documented and diagnosed, transparent server cmd
 wrapper, do not know server cmd". Completion must stay powerful.
