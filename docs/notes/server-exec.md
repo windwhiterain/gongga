@@ -93,6 +93,14 @@ deletable, with no deny ACE anywhere: a later exception adds an Allow. The home'
 directory is `RX` for the account instead of inheriting `~`'s `W`, because the config
 that names the account lives in it.
 
+One directory is deliberately outside that grant: `~/.ssh` keeps a protected DACL of its
+own (`/inheritance:r`, then `17124`/`SYSTEM`/`Administrators`). OpenSSH refuses a `config`
+or a private key that another account can read — `Bad owner or permissions` — and that
+refusal is not the agent's alone: it stops this server's own runner connections to every
+peer. Measured 2026-12-03: after the `~` grant propagated into `.ssh`, `ssh whiting-remote`
+failed for `17124`; protecting `.ssh` restored it. Because `.ssh` has inheritance disabled,
+a later re-grant on `~` does not reach it again.
+
 ## The road not taken: a restricted token
 
 `CreateRestrictedToken` + `WRITE_RESTRICTED` + a restricting SID looks like the tidier

@@ -103,6 +103,13 @@ Remove-LocalUser gongga-agent
 - 子进程必须带 `CREATE_NO_WINDOW`：`CreateProcessWithLogonW` 起的控制台程序会在没有控制台的
   父进程下**新开一个可见控制台**，表现就是每次 `exec` 弹一个 shell 窗口。带上之后
   `GetConsoleWindow()` 返回 0，`bash` / `cmd /c <批处理>` 照常工作。
+- `~\.ssh` **不能**带这条 ACE：`icacls ~ /grant:r` 继承进去之后 OpenSSH 报
+  `Bad owner or permissions on C:\Users\17124/.ssh/config`，于是**本机所有 ssh**（包括服务端连
+  远端 runner 的那条）都断 —— pcg 看到的"远端访问断了"就是它。修法是给 `.ssh` 自己的保护
+  DACL：`icacls '~\.ssh' /inheritance:r /grant:r '17124:(OI)(CI)F' 'SYSTEM:(OI)(CI)F'
+  'Administrators:(OI)(CI)F'`，之后对 `~` 重新授权也不会再渗进去（`.ssh` 关了继承）。
+  实测：`ssh whiting-remote 'echo ok'` → `ok`；`remote://whiting_main//home/whting` 上起
+  channel，`hostname` = `whiting-main`，exit 0。
 - 设计记录在 `docs/notes/server-exec.md`，包括为什么不用受限令牌：
   `CreateRestrictedToken` + `WRITE_RESTRICTED` 确实"能写不能删"，但 `whoami`/`powershell`
   在 `main` 之前就 `0xC0000142` 挂掉，`cmd /c <批处理>` 静默退出 1 —— 限制 SID 会参与
