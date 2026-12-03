@@ -35,6 +35,7 @@ pub const MEMORY_MASK_API: &str = "openai-responses-memory-mask";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Face {
     Responses,
+    ChatCompletions,
     Anthropic,
 }
 
@@ -42,6 +43,7 @@ impl Face {
     /// The face an endpoint's `api` label names; anything else is the Responses API.
     pub fn of(api: &str) -> Self {
         match api {
+            "openai-completions" => Face::ChatCompletions,
             "anthropic-messages" => Face::Anthropic,
             _ => Face::Responses,
         }
@@ -51,6 +53,7 @@ impl Face {
     fn path(self) -> &'static str {
         match self {
             Face::Responses => "/responses",
+            Face::ChatCompletions => crate::chat::PATH,
             Face::Anthropic => crate::anthropic::PATH,
         }
     }
@@ -763,13 +766,16 @@ impl LlmClient {
         Value::Array(
             definitions
                 .iter()
-                .map(|t| {
-                    json!({
+                .map(|t| match self.face {
+                    Face::ChatCompletions => {
+                        crate::chat::tool(&t.name, &t.description, &t.parameters)
+                    }
+                    Face::Responses | Face::Anthropic => json!({
                         "type": "function",
                         "name": t.name,
                         "description": t.description,
                         "parameters": t.parameters,
-                    })
+                    }),
                 })
                 .collect(),
         )
@@ -790,8 +796,8 @@ impl LlmClient {
             .map(|array| {
                 array
                     .iter()
-                    .filter(|entry| entry.get("name").is_some())
-                    .cloned()
+                    .filter(|entry| entry.get("name").is_some() || entry.get("function").is_some())
+                    .map(|entry| self.offered_tool(entry))
                     .collect()
             })
             .unwrap_or_default();
@@ -805,6 +811,37 @@ impl LlmClient {
             );
         }
         offered
+    }
+
+    /// The stored tool in the current face's spelling.
+    fn offered_tool(&self, stored: &Value) -> Value {
+        match self.face {
+            Face::ChatCompletions => crate::chat::tool_from_stored(stored),
+            Face::Anthropic => {
+                let function = stored.get("function").unwrap_or(stored);
+                let parameters = function
+                    .get("parameters")
+                    .or_else(|| function.get("input_schema"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                crate::anthropic::tool(
+                    function["name"].as_str().unwrap_or_default(),
+                    function["description"].as_str().unwrap_or_default(),
+                    &parameters,
+                )
+            }
+            Face::Responses => {
+                let Some(function) = stored.get("function") else {
+                    return stored.clone();
+                };
+                json!({
+                    "type": "function",
+                    "name": function["name"].as_str().unwrap_or_default(),
+                    "description": function["description"].as_str().unwrap_or_default(),
+                    "parameters": function.get("parameters").cloned().unwrap_or(Value::Null),
+                })
+            }
+        }
     }
 
     /// One request's opening bytes, joined to the transcript by the body.
@@ -830,6 +867,26 @@ impl LlmClient {
         // The plan travels as a message, never in the system text.
         // See `docs/reference/prefix-cache.md`.
         let plan = plan.filter(|plan| !plan.is_empty());
+        // Invariant: only a roster-declared tier may be sent; per-request wins.
+        let directive = cache_tier
+            .or(self.cache_tier.as_deref())
+            .filter(|tier| self.cache_tiers.iter().any(|name| name.as_str() == *tier));
+        if self.face == Face::ChatCompletions {
+            let offered = self.offered(tools);
+            return crate::chat::head(
+                &self.model_name,
+                answer,
+                instructions,
+                &offered,
+                effort,
+                self.temperature,
+                self.cache_affinity.then_some(session_key),
+                directive,
+                (plan_framing(), plan),
+                (parameters, parameters_before_card),
+                card,
+            );
+        }
         if self.face == Face::Anthropic {
             // The stored row's bytes, plus this model's tool types; a request
             // assembles no other part of its head.
@@ -851,10 +908,6 @@ impl LlmClient {
             "stream": true,
             "store": self.store,
         });
-        // Invariant: only a roster-declared tier may be sent; per-request wins.
-        let directive = cache_tier
-            .or(self.cache_tier.as_deref())
-            .filter(|tier| self.cache_tiers.iter().any(|name| name.as_str() == *tier));
         if let Some(tier) = directive {
             body["prompt_cache_options"] = json!({"mode": "implicit", "ttl": tier});
         }
@@ -997,10 +1050,10 @@ impl LlmClient {
 /// Chunks stay far below the endpoint's ceiling and the bytes keep their order: only
 /// message boundaries move. The cut follows the plan bytes alone, so every model,
 /// provider and tool set is cut alike.
-const PLAN_CHUNK_CHARS: usize = 12_000;
+pub(crate) const PLAN_CHUNK_CHARS: usize = 12_000;
 
 /// One turn of a split plan, written into the request body verbatim.
-enum PlanTurn<'a> {
+pub(crate) enum PlanTurn<'a> {
     User(&'a str),
     Assistant(&'a str),
 }
@@ -1014,7 +1067,7 @@ enum PlanTurn<'a> {
 /// A short plan stays one `user` turn with no bridge. The last turn is always a
 /// `user`, which the endpoint requires; an `assistant` last turn is refused before
 /// the length check is ever reached.
-fn split_plan<'a>(plan: &'a str, bridge: &'a str, limit: usize) -> Vec<PlanTurn<'a>> {
+pub(crate) fn split_plan<'a>(plan: &'a str, bridge: &'a str, limit: usize) -> Vec<PlanTurn<'a>> {
     let mut turns = Vec::new();
     let mut start = 0;
     let mut count = 0;
@@ -1465,7 +1518,7 @@ const REFUSED_KINDS: &[&str] = &[
 /// and one extra try costs less than giving up on one this code has not heard of.
 ///
 /// See `docs/notes/server-llm.md`.
-fn error_retryable(d: &Value) -> bool {
+pub(crate) fn error_retryable(d: &Value) -> bool {
     let error = event_error(d);
     let kind = error["type"]
         .as_str()
@@ -1772,6 +1825,7 @@ async fn read_stream_inner(
     let mut items: HashMap<String, ItemMeta> = HashMap::new();
     // The other face keeps its own running state; only one of the two is ever read.
     let mut face_state = crate::anthropic::Stream::default();
+    let mut chat_state = crate::chat::Stream::default();
     let mut out = Outbox::new(tx, started, bytes.clone());
     // Silence of content is failure: not "time since the request started", which would
     // cut a long answer mid-sentence.
@@ -1809,6 +1863,9 @@ async fn read_stream_inner(
                                 }
                                 let result = match face {
                                     Face::Responses => handle(event, &mut items, &mut out).await,
+                                    Face::ChatCompletions => {
+                                        chat_state.handle(event, &mut out).await
+                                    }
                                     Face::Anthropic => face_state.handle(event, &mut out).await,
                                 };
                                 probe.process(process_started.elapsed());
@@ -1847,6 +1904,7 @@ async fn read_stream_inner(
             }
             let result = match face {
                 Face::Responses => handle(event, &mut items, &mut out).await,
+                Face::ChatCompletions => chat_state.handle(event, &mut out).await,
                 Face::Anthropic => face_state.handle(event, &mut out).await,
             };
             probe.process(process_started.elapsed());
@@ -1854,6 +1912,12 @@ async fn read_stream_inner(
         } else {
             probe.process(process_started.elapsed());
         }
+    }
+    if face == Face::ChatCompletions
+        && let Err(e) = chat_state.finish(&mut out).await
+    {
+        tracing::debug!(error = %e, "llm stream closed early");
+        return;
     }
     tracing::info!(elapsed = ?started.elapsed(), "model request: stream ended");
 }
@@ -2048,6 +2112,7 @@ fn completes(face: Face, name: &str) -> bool {
         // Incomplete is the provider's last word: the budget ran out, so a retry
         // is cut the same way.
         Face::Responses => name == "response.completed" || name == "response.incomplete",
+        Face::ChatCompletions => crate::chat::completes(name),
         Face::Anthropic => crate::anthropic::completes(name),
     }
 }

@@ -50,3 +50,10 @@ when that step is over. Nothing is dropped or rewritten: every stored row still
 comes back exactly once, only later. The refusal it prevents used to be answered
 by a `thinking_mark` -- a fabricated user row saying a step was written without
 thinking, which was never true: the step thought, and the harness reordered it.
+
+## Chat Completions groups the calls of one step
+
+The walk's `call, call, output, output` order is the Responses face's order. Chat
+Completions requires those adjacent calls to share one assistant message, so
+`body.rs` merges their `tool_calls` arrays before emitting the tool outputs. This
+changes no row and no seq: it is the message grouping that the face requires.

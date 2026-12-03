@@ -104,6 +104,34 @@ impl Files {
         }
     }
 
+    /// The content part for one picture on the Chat Completions face.
+    pub fn chat_part(&self, image: &ImageRef) -> Value {
+        let bytes = image
+            .copy
+            .and_then(crate::image::pictures::read)
+            .or_else(|| crate::image::pictures::read_missing(image));
+        match bytes {
+            Some(bytes) => json!({
+                "type": "image_url",
+                "image_url": {
+                    "url": format!(
+                        "data:{};base64,{}",
+                        image.media_type,
+                        crate::base64::encode(&bytes)
+                    ),
+                },
+            }),
+            None => json!({
+                "type": "text",
+                "text": format!(
+                    "[the image at {} is no longer readable and this home holds no copy, so \
+                     whatever it showed cannot be recovered]",
+                    image.path
+                ),
+            }),
+        }
+    }
+
     /// Records what this request decided about one copy.
     fn note(&self, copy: i64, answer: Option<String>) {
         self.resolved

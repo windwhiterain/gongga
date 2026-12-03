@@ -12,7 +12,8 @@ serialized as JSON on an ordinary face; every item after it is the bytes the
 database already holds, and the array is closed with a tail. The memory-mask
 Responses face is the one exception: it parses each item to add `gongga_seq`,
 then emits the same item with that annotation. Ordinary Responses and Anthropic
-bodies never carry the private field.
+bodies never carry the private field. Chat Completions converts each stored row to
+its message shape and never carries the private field either.
 
 ## the card is the head's first message
 
@@ -76,12 +77,24 @@ Recovery therefore happens where the row is written, not where the request is bu
 - **A call nobody answered** -- the turn was cancelled -- is answered by
   `agent::answer_interrupted` at the moment the answer is known to be missing. The row
   says the outcome is unknown, and it is a row like any other.
-- **A step is stored in the order the provider takes it**, because a tool call is
-  written when it arrives and its result when it returns, and a result is only ever
-  appended after its own call. Nothing has to be reordered to make that true.
+- **A step is stored as its calls run** -- `call, output, call, output`.
+  `Transcript` moves that step's outputs behind its calls, and the Chat
+  Completions body joins those adjacent calls into one assistant message with one
+  `tool_calls` array. Separate assistant messages would put the second call before
+  the first call's tool output, which the provider refuses.
 - **A result whose call is missing** cannot arise from this server any more; if one
   does, it is a row it did not write, and it is sent as stored. Leaving a row out of a
   request is a silent rewrite of every item behind it.
+
+## Chat Completions keeps one assistant turn per step
+
+The walk can yield `call, call, output, output` for a step whose calls ran as
+`call, output, call, output`. Chat Completions cannot carry that as two assistant
+messages: the first assistant `tool_calls` message must be followed by its tool
+messages before another assistant turn. `RequestBody` therefore holds adjacent
+`function_call` rows and emits them as one assistant message whose `tool_calls`
+array contains every call, then emits the held tool outputs. The stored rows are
+unchanged; only this face's message grouping is decided while the body is written.
 
 ## the sent shape is decided once
 
