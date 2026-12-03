@@ -625,6 +625,13 @@ pub async fn run(
         // And what the operator asked to read below: the rows a trim took away.
         crate::window_refill::answer_newer(&mut client, link.as_ref(), &mut *ui, &mut owed_newer)
             .await;
+        // The bookkeeping is state, and state lives where the rows live: every step
+        // writes it back, so a restart reads what this one ended on.
+        for name in client.session_names() {
+            if let Some(row) = client.sync_row(&name) {
+                ui.save_sync(&name, row);
+            }
+        }
     };
 
     // SPEC's stop, for the server the bar drew as own, and nothing for one that is
