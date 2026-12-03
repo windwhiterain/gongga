@@ -146,8 +146,8 @@ struct PaneCell {
     width: usize,
     /// The rows the window shows.
     height: usize,
-    /// How far the window is scrolled up from its newest row.
-    scroll: usize,
+    /// The virtual row the window starts at: a screen row is `top - offset`.
+    scroll: i64,
     /// The cell's row inside the scrollable history.
     row: usize,
     /// The cell's row inside the streaming tail, when it is below history.
@@ -240,9 +240,9 @@ impl Screen {
     }
 
     /// Where a pane's rows come from and how far it is scrolled.
-    fn pane_at(&self, name: &str) -> Option<(String, usize)> {
+    fn pane_at(&self, name: &str) -> Option<(String, i64)> {
         let pane = self.panes.get(name)?;
-        Some((pane.name.clone(), pane.scroll))
+        Some((pane.name.clone(), pane.offset))
     }
 
     /// The pane covering this cell, which is where the wheel landed.
@@ -386,7 +386,7 @@ impl Screen {
         let scroll = self
             .panes
             .get(&slot.name)
-            .map(|pane| pane.scroll)
+            .map(|pane| pane.offset)
             .unwrap_or(0);
         let split = self.panes.split(&slot.name, width, height, scroll);
         let row = (row - body.y) as usize;
@@ -428,6 +428,21 @@ impl Screen {
         let Some(hit) = self.session_at_row(width, height, column, row) else {
             return false;
         };
+        // The streaming widget is a widget of its own, at the same level as the
+        // scrolling history: a wheel over it is its gesture and nobody else's.
+        //
+        // # Invariant
+        //
+        // It never falls through to the history. A widget with nowhere to go -- one
+        // folded to a single row, or one whose body already fits -- swallows the
+        // gesture, because the alternative is that a wheel over one widget moves the
+        // other, which is what "they share a scroll" looked like.
+        if hit.part == Part::Pane && self.streaming_at(width, height, column, row).is_some() {
+            if let Some((at, body)) = self.box_at(width, height, column, row) {
+                self.panes.scroll_block(at, rows, body);
+            }
+            return true;
+        }
         if hit.part == Part::Pane
             && let Some((at, body)) = self.box_at(width, height, column, row)
             // A box takes the gesture only while it has somewhere to go. One already
@@ -503,7 +518,7 @@ impl Screen {
         };
         let width = slot.body.width.saturating_sub(1).max(1) as usize;
         let height = slot.body.height as usize;
-        let scroll = self.panes.get(&name).map(|pane| pane.scroll).unwrap_or(0);
+        let scroll = self.panes.get(&name).map(|pane| pane.offset).unwrap_or(0);
         self.panes
             .split(&name, width, height, scroll)
             .history_height
@@ -825,13 +840,13 @@ impl QuickEdit {
 
 impl Tui {
     /// A window that only draws: the client keeps the records and the words.
-    pub fn for_pipe() -> anyhow::Result<Self> {
-        let mut window = Self::assemble()?;
+    pub fn for_pipe(cover: bool) -> anyhow::Result<Self> {
+        let mut window = Self::assemble(cover)?;
         window.asks_client = true;
         Ok(window)
     }
 
-    fn assemble() -> anyhow::Result<Self> {
+    fn assemble(cover: bool) -> anyhow::Result<Self> {
         enable_raw_mode().context("enabling raw mode")?;
         // Before the window draws a prompt the console could paste into.
         let quick_edit = QuickEdit::off();
@@ -854,7 +869,10 @@ impl Tui {
             // A blank cell is never written to, so a dead process's last frame stays.
             terminal.clear().context("clearing the alternate screen")?;
             // Asked once, before the event stream takes the stdin the answer arrives on.
-            let cover = cover::Cover::new(picker()).context("decoding the embedded cover")?;
+            let cover = match cover {
+                true => Some(cover::Cover::new(picker()).context("decoding the embedded cover")?),
+                false => None,
+            };
             anyhow::Ok((terminal, cover))
         })();
         let (terminal, cover) = match initialized {
@@ -868,7 +886,7 @@ impl Tui {
             terminal,
             cursor_hidden: false,
             screen: Screen {
-                cover: Some(cover),
+                cover,
                 panes: Panes::new(),
                 completion: None,
                 input: InputLine::default(),
@@ -1103,14 +1121,9 @@ impl Tui {
     /// viewport; an automatic page filling a short, bottom-pinned pane leaves it at
     /// the newest row. See `docs/notes/tui-log.md`.
     pub fn prepend_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
-        let added = self.screen.panes.prepend(name, rows);
-        let reading = self
-            .screen
-            .panes
-            .get(name)
-            .is_some_and(|pane| pane.scroll > 0);
-        let preserve = reading && !self.wished.remove(name);
-        self.screen.panes.hold_place(name, added, preserve);
+        // The log moves the view's offset itself, by the rows it put above it.
+        self.screen.panes.prepend(name, rows);
+        self.wished.remove(name);
         self.dirty = true;
     }
 

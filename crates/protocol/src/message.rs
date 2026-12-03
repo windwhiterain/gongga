@@ -1004,6 +1004,15 @@ pub enum TurnOutcome {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
+    /// The server's own row id for this session.
+    ///
+    /// # Invariant
+    ///
+    /// The key its stored rows carry, so a client that keeps the server's tables can
+    /// file a transcript under the same `session_id` the server did -- one state,
+    /// two databases. `0` is a build that did not state one.
+    #[serde(default)]
+    pub id: i64,
     pub name: String,
     pub status: SessionStatus,
     pub created_at: i64,
