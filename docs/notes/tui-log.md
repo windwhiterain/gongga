@@ -22,12 +22,14 @@ wrapped and given their one positions by that first layout; a page inserted at
 the placeholder width is not allowed to keep positions computed from unwrapped
 one-row bodies.
 
-The active streaming block is outside history in the fixed reservation. Starting
-another stream seals the previous one; a finished answer moves into history once.
-The reservation's height is its own expanded or folded state, not a cap that
-reflows history. An opened summary is an overlay over that reservation: a new
-stream stays underneath it until the overlay closes. Collapsing the reservation
-clears the overlay and reveals the stream again.
+Open streaming blocks stay outside history. Provider deltas for several tool
+calls may interleave, so each stream key owns one writer block and the fixed
+reservation only points at the block currently being shown. Switching that pointer
+never seals another open block; a call's structured completion seals and attaches
+its own block once. The reservation's height is its own expanded or folded state,
+not a cap that reflows history. An opened summary is an overlay over that
+reservation: a new stream stays underneath it until the overlay closes. Collapsing
+the reservation clears the overlay and reveals the stream again.
 
 ## Blocks and drawing
 

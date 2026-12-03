@@ -38,7 +38,7 @@ struct Entry {
     /// Assigned once, when the block enters the history, and never derived: a block
     /// that grew would otherwise move every block after it, which is what the
     /// operator saw as the log drifting under a new message. A block that can still
-    /// grow is not in the history -- it is the reservation's.
+    /// grow stays outside history; the reservation may show any one of them.
     top: i64,
     /// The window this block belongs to, as the line said.
     ///
@@ -879,13 +879,16 @@ impl Log {
 
     /// Takes one window's blocks and ledger out of memory.
     fn drop_window(&mut self, window: &str) {
-        let Some(ledger) = self.views.remove(window) else {
-            return;
-        };
-        for at in ledger.blocks.into_iter().chain(ledger.streaming) {
-            self.entries.remove(&at);
+        if let Some(streams) = self.open.remove(window) {
+            for at in streams.values() {
+                self.entries.remove(at);
+            }
         }
-        self.open.remove(window);
+        if let Some(ledger) = self.views.remove(window) {
+            for at in ledger.blocks.into_iter().chain(ledger.streaming) {
+                self.entries.remove(&at);
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -1108,13 +1111,14 @@ impl Log {
         self.reindex_window(&self.entries[&at].window.clone());
     }
 
-    /// Shares the window's name and records its one active block outside history.
+    /// Shares the window's name and points the reservation at an open block.
     ///
     /// # Invariant
     ///
-    /// The region is SPEC's `currently stream`: a block still being written. A
-    /// sealed block is history, and a re-sent part must not pull it back out and
-    /// draw its folded row as though it were news.
+    /// The region is SPEC's `currently stream`, but provider deltas for several
+    /// calls may interleave. Switching the displayed block never seals another open
+    /// one: each key keeps one writer block until its own completion. A sealed block
+    /// is history, and a re-sent part must not pull it back out as though it were news.
     fn attach_stream(&mut self, at: BlockId) {
         // A sealed block is history: a re-sent part must not pull it back into the
         // region. A block still being written is the region's, whatever its kind.
@@ -1125,7 +1129,21 @@ impl Log {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
         if self.views.get(&window).and_then(|ledger| ledger.streaming) != Some(at) {
-            self.seal_active(&window);
+            let previous_open = self
+                .views
+                .get(&window)
+                .and_then(|ledger| ledger.streaming)
+                .is_some_and(|previous| {
+                    self.entries.get(&previous).is_some_and(|entry| {
+                        self.open
+                            .get(&window)
+                            .and_then(|streams| streams.get(&entry.key))
+                            == Some(&previous)
+                    })
+                });
+            if !previous_open {
+                self.seal_active(&window);
+            }
         }
         let ledger = self.views.entry(window).or_default();
         let was_sealed = ledger.blocks.iter().any(|id| *id == at);
@@ -1581,6 +1599,10 @@ impl Log {
                 at
             }
         };
+        let was_open = self
+            .open
+            .get(name)
+            .is_some_and(|streams| streams.get(key) == Some(&at));
         let before = self.entries[&at].rows();
         let width = self.width_of(&self.entries[&at].window);
         let Some(entry) = self.entries.get_mut(&at) else {
@@ -1594,8 +1616,8 @@ impl Log {
         entry.reflow(width);
         self.remeasure(at, before);
         self.close(name, key);
-        // A described call is history: it must not hold the streaming region.
-        if self.is_streaming(at) {
+        // An inactive open call was never in history; a sealed one already was.
+        if was_open || self.is_streaming(at) {
             self.attach(at);
         }
     }
@@ -1707,6 +1729,7 @@ impl Log {
                     entry.append(text, width);
                 }
                 self.remeasure(at, before);
+                self.attach_stream(at);
                 at
             }
             None if text.trim().is_empty() && tag.is_empty() => {
