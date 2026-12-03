@@ -143,20 +143,23 @@ impl Pane {
         (self.max_scroll - self.offset).max(0) as usize
     }
 
-    /// Writes the bound this view is drawn within, keeping the offset inside it.
+    /// Writes the bound this view is drawn within.
     ///
     /// # Invariant
     ///
-    /// Called by the frame that draws it, because only a frame knows how tall the
-    /// view is: a gesture between frames stops at this bound.
+    /// Only a frame knows how tall the view is, so this is where the bound comes
+    /// from -- but **only `keep bottom` may write the offset here**: a following
+    /// window is at its newest row by definition. A window the operator scrolled is
+    /// never moved by a bound changing under it; a page landing above, a row landing
+    /// below, or a block growing all change the numbers around it and leave the row
+    /// it is reading where it was. See `docs/notes/tui-log.md`.
     pub fn bound(&mut self, first: i64, rows: usize, height: usize) {
         let max = first + (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
         self.first = first;
-        self.offset = match self.follow {
-            true => max,
-            false => self.offset.clamp(first, max),
-        };
+        if self.follow {
+            self.offset = max;
+        }
     }
 }
 

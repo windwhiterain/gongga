@@ -835,6 +835,12 @@ choice:
    the page that rebuilds it all name a row by its index in the session's table
    (`row:<index>`, `c:<call_id>`). The position a published event carries is the
    stream's own counter -- what a client missed -- and is never a row.
+4. **`offset` has two writers and no more.** The operator's own scroll gesture, and
+   going to / keeping the bottom. A bound changing under the view -- a page landing
+   above it, a row landing below it, a block growing, a window re-measured -- writes
+   `offset` never: those change the numbers around the row the operator is reading and
+   leave that row where it is. `Pane::bound` used to clamp a scrolled window into the
+   new interval, which is how a refill pulled a reader back to the bottom.
 
 Two consequences, each of which was a bug:
 
