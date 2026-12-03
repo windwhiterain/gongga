@@ -2003,7 +2003,6 @@ impl Agent {
         // read back, never appended twice.
         let ends_turn = outcome.end_turn;
         // A refused answer is not shown: the call it would open is gone.
-        let mut kept = true;
         let mut result_seq = outcome.result_seq;
         match outcome.result_seq {
             Some(seq) => match self.store.stored_tool_result(id, seq) {
@@ -2024,7 +2023,6 @@ impl Agent {
                         self.announce_row(name, Ok(seq));
                     }
                     Err(e) => {
-                        kept = false;
                         tracing::info!(
                             session = %name,
                             call_id = %call_id,
@@ -2044,11 +2042,11 @@ impl Agent {
             "tool end"
         );
         // The one chunk that ends the call, and the only one that knows how it went.
-        if kept {
+        if let Some(index) = result_seq {
             self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
                 session: name.to_string(),
                 call_id: call_id.clone(),
-                index: result_seq.unwrap_or(0),
+                index,
                 tool: tool.clone(),
                 stream: ToolStream::Stdout,
                 text: tail,
@@ -2121,11 +2119,11 @@ impl Agent {
         let result_seq = written.as_ref().ok().copied();
         self.announce_row(name, written);
         let _ = self.store.finish_tool_call(id, call_id, &said, "cancelled");
-        if result_seq.is_some() {
+        if let Some(index) = result_seq {
             self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
                 session: name.to_string(),
                 call_id: call_id.to_string(),
-                index: result_seq.unwrap_or(0),
+                index,
                 tool: tool.to_string(),
                 stream: ToolStream::Stdout,
                 text: String::new(),
