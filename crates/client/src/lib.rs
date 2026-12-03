@@ -1804,11 +1804,6 @@ impl Client {
             return;
         };
         if !self.advance_cursor(seq) {
-            trace_line(&format!(
-                "drop seq={seq} kind={} holed={}",
-                kind_name(&event),
-                self.holed
-            ));
             return;
         }
         if let Some(session) = event.session()
@@ -1842,17 +1837,8 @@ impl Client {
             && let Some(session) = event.session().map(str::to_owned)
             && !self.apply_row(sink, &session, row as u64, &event)
         {
-            let (wanted, held) = self
-                .sync(&session)
-                .map(|ledger| (ledger.expected, ledger.actual.bounds()))
-                .unwrap_or_default();
-            trace_line(&format!(
-                "refused seq={seq} row={row} kind={} session={session} wanted={wanted:?} held={held:?}",
-                kind_name(&event)
-            ));
             return;
         }
-        trace_line(&format!("drawn seq={seq} kind={}", kind_name(&event)));
         self.handle_event(event, sink);
     }
 
@@ -2333,7 +2319,7 @@ impl Client {
         if let Some(store) = self.store.as_ref()
             && let Err(e) = store.forget_sync(name)
         {
-            trace_line(&format!("sync row for {name} was not forgotten: {e}"));
+            eprintln!("client could not forget a sync row for {name}: {e}");
         }
     }
 
@@ -2531,10 +2517,6 @@ impl Client {
         // Read again: a row this answer drew may have announced a transcript, and
         // that word is newer than the one this fill began with.
         if let Some(mut ledger) = self.sync(&name) {
-            trace_line(&format!(
-                "fill {name} through={through} last={last} first={first} kind={:?}",
-                fill.kind
-            ));
             if emptied {
                 ledger.actual.clear();
             }
@@ -2789,19 +2771,8 @@ impl Client {
 
     /// Where a refill of one window would start, or `None` when it is current.
     pub fn behind_one(&self, name: &str) -> Option<i64> {
-        let from = self.behind_here(name);
-        if from.is_some() {
-            let sync = self.sync(name);
-            trace_line(&format!(
-                "behind {name} -> {from:?} drawn={:?} server={} loaded={} expected={:?} held={:?}",
-                sync.map(|ledger| ledger.drawn),
-                sync.map(|ledger| ledger.server).unwrap_or(0),
-                self.in_flight.get(name).is_some_and(|state| state.loaded),
-                sync.map(|ledger| ledger.expected),
-                sync.map(|ledger| ledger.actual.bounds()),
-            ));
-        }
-        from
+        self.behind_here(name)
+    }
     }
 
     fn behind_here(&self, name: &str) -> Option<i64> {
@@ -2842,10 +2813,6 @@ impl Client {
         let Some(mut held) = self.sync(name) else {
             return;
         };
-        trace_line(&format!(
-            "landed {name} first={first} last={last} server={}",
-            held.server
-        ));
         if first <= 0 || last < first {
             held.actual.clear();
             held.drawn = Some(0);
@@ -2894,7 +2861,7 @@ impl Client {
         if let Some(store) = self.store.as_ref()
             && let Err(e) = store.save_sync(name, row.into_values())
         {
-            trace_line(&format!("sync row for {name} was not written: {e}"));
+            eprintln!("client could not write a sync row for {name}: {e}");
         }
     }
 
@@ -3593,24 +3560,6 @@ fn title_note(session: &protocol::SessionInfo) -> String {
     parts.join(" · ")
 }
 
-/// Writes one diagnosis line to `TUI_WIRE_TRACE`, when that is set.
-///
-/// Temporary: which stream position a row was refused at is not visible from
-/// either end of the pipe.
-fn trace_line(text: &str) {
-    use std::io::Write as _;
-    let Some(path) = std::env::var_os("TUI_WIRE_TRACE") else {
-        return;
-    };
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(file, "client {text}");
-    }
-}
-
 /// The transcript row an event is written as, when the event states one.
 ///
 /// # Invariant
@@ -3625,21 +3574,6 @@ fn row_number(event: &Event) -> Option<i64> {
         Event::ToolCall(e) if e.index > 0 => Some(e.index),
         Event::ToolAnswer(e) if e.index > 0 => Some(e.index),
         _ => None,
-    }
-}
-
-fn kind_name(event: &Event) -> &'static str {
-    match event {
-        Event::Cmd { .. } => "cmd",
-        Event::CmdResult { .. } => "cmd_result",
-        Event::Response(_) => "response",
-        Event::ToolCall(_) => "tool_call",
-        Event::ToolAnswer(_) => "tool_answer",
-        Event::Session { .. } => "session",
-        Event::SessionGone { .. } => "session_gone",
-        Event::Transcript { .. } => "transcript",
-        Event::Status { .. } => "status",
-        _ => "other",
     }
 }
 

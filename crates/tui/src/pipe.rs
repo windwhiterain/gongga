@@ -16,28 +16,9 @@ use tokio::sync::mpsc;
 
 use crate::{Tui, UiEvent, closing, run};
 
-/// Writes one wire line to `TUI_WIRE_TRACE`, when that is set.
-///
-/// Temporary diagnosis: the frames and intents are the only place a disagreement
-/// between this window and the client process is visible.
-fn trace(what: &str, line: &str) {
-    use std::io::Write as _;
-    let Some(path) = std::env::var_os("TUI_WIRE_TRACE") else {
-        return;
-    };
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(file, "{what} {line}");
-    }
-}
-
 /// One intent on the child's stdin, flushed so a keystroke is not held back.
 async fn send(input: &mut ChildStdin, intent: &UiIntent) -> anyhow::Result<()> {
     let encoded = encode_intent(intent)?;
-    trace("intent", &encoded);
     input.write_all(encoded.as_bytes()).await?;
     input.flush().await?;
     Ok(())
@@ -89,7 +70,6 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
         {
             // A closed window still drains stdout until the child's writer exits.
             if !tx.is_closed() {
-                trace("frame", &line);
                 let frame = serde_json::from_str::<RenderMessage>(&line)
                     .context("decoding a frame from the client's stdout");
                 let _ = tx.send(frame);

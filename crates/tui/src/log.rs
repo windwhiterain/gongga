@@ -22,24 +22,6 @@ pub(crate) type BlockId = u64;
 use client::render_wire::PastRow;
 use client::window_index::Ledger;
 
-/// Writes one diagnosis line to `TUI_WIRE_TRACE`, when that is set.
-///
-/// Temporary: which step dropped which rows is not visible from the screen, and
-/// guessing at it has cost this session a day.
-fn trace_log(text: &str) {
-    use std::io::Write as _;
-    let Some(path) = std::env::var_os("TUI_WIRE_TRACE") else {
-        return;
-    };
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(file, "log {text}");
-    }
-}
-
 /// One block: a line that may still be growing, plus its rows.
 ///
 /// # Invariant
@@ -912,9 +894,6 @@ impl Log {
             }
         }
         self.drop_blocks(dropping);
-        trace_log(&format!(
-            "trim {window} first={first} last={last} above={above} below={below}"
-        ));
         (above, below)
     }
 
@@ -1376,7 +1355,6 @@ impl Log {
             .get(window)
             .map(|ledger| ledger.blocks.len())
             .unwrap_or(0);
-        trace_log(&format!("clear {window} blocks={rows}"));
         self.forget_blocks(window);
     }
 
