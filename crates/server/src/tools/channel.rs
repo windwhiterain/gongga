@@ -99,6 +99,7 @@ impl Tail<'_> {
             .send(ToolAnswerEvent {
                 session: session.to_string(),
                 call_id: self.call_id.to_string(),
+                index: 0,
                 tool: String::new(),
                 stream: ToolStream::Stdout,
                 text: text.to_string(),
@@ -151,6 +152,9 @@ pub struct Channels {
     /// Home whose relay is resolved on first use. When set, it wins over
     /// the constructor's placeholder `server`.
     relay_home: Option<PathBuf>,
+    /// The account a channel's program runs as, when this home names one. See
+    /// `docs/notes/server-exec.md`.
+    exec: Option<crate::config::ExecAccount>,
     /// What `[channel.<name>]` says each known name is.
     grammar: HashMap<String, spec::ChannelSpec>,
     /// Where a finished channel is announced.
@@ -226,6 +230,7 @@ impl Channels {
             root,
             server,
             None,
+            None,
             grammar,
             notify,
             remotes,
@@ -239,6 +244,7 @@ impl Channels {
         root: PathBuf,
         server: PathBuf,
         relay_home: Option<PathBuf>,
+        exec: Option<crate::config::ExecAccount>,
         grammar: HashMap<String, spec::ChannelSpec>,
         notify: Notifier,
         remotes: Arc<crate::remotes::Catalog>,
@@ -249,6 +255,7 @@ impl Channels {
             root,
             server,
             relay_home,
+            exec,
             grammar,
             notify,
             remotes,
@@ -273,6 +280,7 @@ impl Channels {
             cfg.home.join("channels"),
             cfg.home.join("bin"),
             Some(cfg.home.clone()),
+            cfg.exec.clone(),
             cfg.tools.channels.clone().into_iter().collect(),
             notify,
             crate::remotes::Catalog::load(cfg.endpoint.answer_timeout),
@@ -288,7 +296,9 @@ impl Channels {
     /// The same peers as the server's own: a subscription's action calls `exec` like
     /// any other caller, and a name it cannot resolve would be a name nobody can.
     pub fn without_words(cfg: &crate::config::Config, store: Store, root: PathBuf) -> Self {
-        Self::new(
+        // The same channels, from a home: the account is the home's, and a subscription's
+        // action starts programs like any other caller.
+        let mut channels = Self::new(
             store,
             root,
             PathBuf::from("gongga-server"),
@@ -296,7 +306,9 @@ impl Channels {
             Arc::new(|_| {}),
             crate::remotes::Catalog::load(cfg.endpoint.answer_timeout),
             cfg.endpoint.answer_timeout,
-        )
+        );
+        channels.exec = cfg.exec.clone();
+        channels
     }
 
     /// What the config says a program is; a program it does not mention is raw.
@@ -599,6 +611,17 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
     ) -> Result<(u32, RelayId), Refused> {
+        // Which account the program runs as is the relay's own business, and this is the
+        // one place that tells it: `Words` describes the program, and the `cmd` file it is
+        // written to is readable by anyone who can list the directory.
+        let mut env = words.env.clone();
+        if let Some(exec) = &self.exec {
+            env.push((::relay::exec::USER_ENV.to_string(), exec.user.clone()));
+            env.push((
+                ::relay::exec::PASSWORD_FILE_ENV.to_string(),
+                exec.password_file.display().to_string(),
+            ));
+        }
         let mut job = crate::tools::detached::DetachedJob::launch_program(
             relay,
             &[
@@ -611,7 +634,7 @@ impl Channels {
             ],
             &self.root,
             log,
-            &words.env,
+            &env,
         )
         .map_err(|e| Refused {
             code: None,

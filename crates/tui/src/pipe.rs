@@ -25,7 +25,11 @@ fn trace(what: &str, line: &str) {
     let Some(path) = std::env::var_os("TUI_WIRE_TRACE") else {
         return;
     };
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(file, "{what} {line}");
     }
 }

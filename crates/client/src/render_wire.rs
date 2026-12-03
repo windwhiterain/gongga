@@ -248,6 +248,20 @@ pub enum RenderMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "row", rename_all = "snake_case")]
 pub enum PastRow {
+    /// A call, as the item it is: a tool call is a transcript row like any other,
+    /// so a page of rows rebuilds it instead of flattening it into text.
+    ///
+    /// # Invariant
+    ///
+    /// `index` is the row's own number in the session's table -- the one a live
+    /// `ToolCallEvent` carries -- so a cleared window is rebuilt in the table's
+    /// order and nothing has to be re-invented on the way.
+    Call {
+        index: i64,
+        key: String,
+        head: protocol::Head,
+        streamed: bool,
+    },
     Line {
         /// The transcript row this line came from: the window's own coordinate.
         seq: i64,

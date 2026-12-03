@@ -1374,7 +1374,7 @@ impl Agent {
                                 text: text.clone(),
                                 done: false,
                                 item_id: item_id.clone(),
-                                seq,
+                                index: seq,
                                 call_id,
                             })),
                         )
@@ -1391,7 +1391,7 @@ impl Agent {
                         text: String::new(),
                         done: true,
                         item_id: item_id.clone(),
-                        seq: reserved.get(&item_id).copied().unwrap_or(0),
+                        index: reserved.get(&item_id).copied().unwrap_or(0),
                         call_id,
                     }));
                 }
@@ -1441,7 +1441,7 @@ impl Agent {
                         text: text.clone(),
                         done: true,
                         item_id: String::new(),
-                        seq: 0,
+                        index: 0,
                         call_id: None,
                     }));
                     // Operator-only: the model keeps its text, not the annotation.
@@ -1482,14 +1482,9 @@ impl Agent {
                     self.settle_item(session, &item_id, turn, u64::from(step));
                     // One start for the row, the event and the timing.
                     let started_at = crate::store::now_millis();
-                    // Before it runs: this id is what the result carries, which
-                    // is how a front-end holds a call and its output as one item.
-                    self.bus.publish(Event::ToolCall(protocol::ToolCallEvent {
-                        session: name.to_string(),
-                        call_id: call_id.clone(),
-                        head: call_head(&tool, &arguments),
-                        started_at,
-                    }));
+                    // Written first: the row's own index is what every window files
+                    // the block by, so the event cannot describe a row that does not
+                    // exist yet. See `ToolCallEvent::index`.
                     let call_row = self.store.append_message(
                         id,
                         Kind::ToolCall,
@@ -1497,6 +1492,13 @@ impl Agent {
                                 "turn": turn, "step": step, "started_at": started_at}),
                     );
                     let call_seq = call_row.as_ref().ok().copied();
+                    self.bus.publish(Event::ToolCall(protocol::ToolCallEvent {
+                        session: name.to_string(),
+                        call_id: call_id.clone(),
+                        index: call_seq.unwrap_or(0),
+                        head: call_head(&tool, &arguments),
+                        started_at,
+                    }));
                     self.announce_row(name, call_row);
                     if let Some(seq) = call_seq {
                         self.attach_call_reasoning(session, id, seq, &tool, &arguments, llm);
@@ -1747,7 +1749,7 @@ impl Agent {
                     text: String::new(),
                     done: true,
                     item_id: item_id.clone(),
-                    seq: reserved.get(&item_id).copied().unwrap_or(0),
+                    index: reserved.get(&item_id).copied().unwrap_or(0),
                     call_id,
                 }));
             }
@@ -2042,6 +2044,7 @@ impl Agent {
             self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
                 session: name.to_string(),
                 call_id: call_id.clone(),
+                index: 0,
                 tool: tool.clone(),
                 stream: ToolStream::Stdout,
                 text: tail,
@@ -2118,6 +2121,7 @@ impl Agent {
         self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
             session: name.to_string(),
             call_id: call_id.to_string(),
+            index: 0,
             tool: tool.to_string(),
             stream: ToolStream::Stdout,
             text: String::new(),
@@ -2191,7 +2195,7 @@ impl Agent {
                 text: line.text.clone(),
                 done: true,
                 item_id: String::new(),
-                seq: 0,
+                index: 0,
                 call_id: None,
             }));
         }
@@ -2280,7 +2284,7 @@ impl Agent {
                 text: String::new(),
                 done: true,
                 item_id: item_id.clone(),
-                seq: at.unwrap_or(0),
+                index: at.unwrap_or(0),
                 call_id: calls.get(&item_id).cloned(),
             }));
             self.settle_item(session, &item_id, turn, u64::from(step));

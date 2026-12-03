@@ -18,7 +18,8 @@ Branch: `fix/home-version-migrations`
 - Branch `fix/home-version-migrations` was created from current main at `56384121`.
 - The Rust remediation, documentation update, and content migrator are implemented.
 - Content commit `1304338` is on the local content `main`; protocol remains 19.
-- `scripts/ship.sh --check` reports "in agreement, and published", exit 0.
+- `scripts/ship.sh --check` reported "NOT PUBLISHED" on 2026-12-02 18:20: content commit `1304338` was local only, so the real home (version 9) could not find `migrate/9-to-10.py` and its server exited at start. `scripts/ship.sh` then pushed `45214c2..1304338` to `origin/main`; protocol remains 19.
+- The real home (`~/.gongga`) was the one home not reading the local `ship/`: no `GONGGA_SHIP_URL`, no `[ship] url`. Its server could not see `ship/migrate/9-to-10.py`, and the background content update (`lib.rs`, spawned after `bind`) never ran because the start exited first. Unblocked by a `git fetch` in `<home>/ship`; the migration then ran on the real database and `version` is 10. The home now carries `[ship] url = "C:/resource/gongga/ship"` as commit `6331efb` on its checkout's `local` branch. `--check-config` parses it (exit 0); the origin switch happens at the next start and has not been observed yet.
 - No measurement server or Python process from this session remains.
 
 ## What was tried

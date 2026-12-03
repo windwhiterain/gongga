@@ -135,6 +135,22 @@ pub struct Config {
     pub quota_interval: Duration,
     /// `[ship] url`: this home's content repository. See `docs/notes/server-ship.md`.
     pub ship_url: Option<String>,
+    /// `[exec]`: the account a channel's program runs as. See `docs/notes/server-exec.md`.
+    pub exec: Option<ExecAccount>,
+}
+
+/// The account a home runs its channels' programs as.
+///
+/// # Invariant
+///
+/// Named once, at startup: a home that states an account states it for every channel,
+/// and a channel that could not log on as it is a channel that fails. See
+/// [`SPEC`](SPEC.md), "Exec Account".
+#[derive(Debug, Clone)]
+pub struct ExecAccount {
+    pub user: String,
+    /// Where the account's password is read, absolute.
+    pub password_file: PathBuf,
 }
 
 /// The model the server talks to by default: which provider serves it, and how.
@@ -408,6 +424,7 @@ struct FileConfig {
     agent: Option<FileAgent>,
     transport: Option<FileTransport>,
     endpoint: Option<FileEndpoint>,
+    exec: Option<FileExec>,
 }
 
 impl FileConfig {
@@ -424,6 +441,48 @@ impl FileConfig {
             .filter(|url| !url.is_empty())
             .map(str::to_string)
     }
+}
+
+/// `[exec]`, as a home states it.
+///
+/// # Invariant
+///
+/// A table that names an account names its password too: "no account" is the table's
+/// absence, so a half-stated one is a config to fix and not a quieter home.
+fn exec_account(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Option<ExecAccount>> {
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    let Some(user) = file
+        .user
+        .as_deref()
+        .map(str::trim)
+        .filter(|user| !user.is_empty())
+    else {
+        return Ok(None);
+    };
+    let Some(password_file) = file.password_file.as_ref() else {
+        anyhow::bail!(
+            "[exec] names user = {user:?} and no password_file: a channel could not log on as \
+             it, so this home would start none"
+        );
+    };
+    let password_file = if password_file.is_absolute() {
+        password_file.clone()
+    } else {
+        home.join(password_file)
+    };
+    let password_file = std::path::absolute(&password_file).unwrap_or(password_file);
+    if !password_file.is_file() {
+        anyhow::bail!(
+            "[exec] password_file {} is not a file: a channel could not log on as {user:?}",
+            password_file.display()
+        );
+    }
+    Ok(Some(ExecAccount {
+        user: user.to_string(),
+        password_file,
+    }))
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -444,6 +503,16 @@ struct FileServer {
 struct FileShip {
     /// A URL or a path. Which commit is installed is still the protocol's question.
     url: Option<String>,
+}
+
+/// `[exec]`: the account a channel's program runs as.
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct FileExec {
+    /// A local account's name. Absent is no account: programs run as this server, as they
+    /// did before this table existed.
+    user: Option<String>,
+    /// The file holding that account's password; a relative path is inside the home.
+    password_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -913,6 +982,10 @@ impl Config {
                 .unwrap_or(DEFAULT_QUOTA_INTERVAL_SECS),
         );
 
+        // A name without a password is a home that cannot start its channels: said here,
+        // where the file is named, rather than one channel at a time.
+        let exec = exec_account(file.exec.as_ref(), &home)?;
+
         Ok(Self {
             read: READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
             config_path: std::path::absolute(&config_path).unwrap_or(config_path),
@@ -930,6 +1003,7 @@ impl Config {
             disk_low,
             quota_interval,
             ship_url,
+            exec,
         })
     }
 }

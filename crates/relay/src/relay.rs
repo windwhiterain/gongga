@@ -10,7 +10,7 @@
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// The pair's version: what the two files below mean.
@@ -77,18 +77,141 @@ fn program_of(name: &str) -> std::path::PathBuf {
     .unwrap_or_else(|| std::path::PathBuf::from(name))
 }
 
-/// Runs one channel until its program ends.
-pub fn run(dir: &Path) -> anyhow::Result<()> {
-    let words: Words = serde_json::from_slice(&std::fs::read(dir.join("cmd"))?)?;
-    // SPEC's "validate" is the protocol and not the build: a peer's relay is whatever
-    // that machine installed.
-    if !words.build.is_empty() && words.build != protocol::version_line() {
-        eprintln!(
-            "gongga-relay: this relay is build {} and the file was written by {}: one shape,              two builds, which is what the protocol check above is for",
-            protocol::version_line(),
-            words.build
-        );
+/// The account a home names for its channels; `None` on a platform that starts them as
+/// this process, which is what a home without `[exec]` says on every platform.
+#[cfg(windows)]
+type Account = crate::exec::Account;
+
+#[cfg(not(windows))]
+#[derive(Debug, Clone)]
+struct Account;
+
+#[cfg(not(windows))]
+impl Account {
+    fn from_env() -> anyhow::Result<Option<Account>> {
+        Ok(None)
     }
+}
+
+/// A channel's program, and the streams this process holds of it.
+struct Program {
+    stdin: Option<Box<dyn Write + Send>>,
+    stdout: Option<Box<dyn Read + Send>>,
+    stderr: Option<Box<dyn Read + Send>>,
+    wait: Wait,
+}
+
+/// How a program is waited on and stopped: the platform's own spawn, or a home's account.
+enum Wait {
+    Plain(std::process::Child),
+    #[cfg(windows)]
+    Account(crate::exec::Child),
+}
+
+impl Program {
+    fn plain(mut child: std::process::Child) -> Self {
+        Self {
+            stdin: child
+                .stdin
+                .take()
+                .map(|pipe| Box::new(pipe) as Box<dyn Write + Send>),
+            stdout: child
+                .stdout
+                .take()
+                .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+            stderr: child
+                .stderr
+                .take()
+                .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+            wait: Wait::Plain(child),
+        }
+    }
+
+    #[cfg(windows)]
+    fn account(mut child: crate::exec::Child) -> Self {
+        Self {
+            stdin: child
+                .stdin
+                .take()
+                .map(|pipe| Box::new(pipe) as Box<dyn Write + Send>),
+            stdout: child
+                .stdout
+                .take()
+                .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+            stderr: child
+                .stderr
+                .take()
+                .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+            wait: Wait::Account(child),
+        }
+    }
+
+    fn id(&self) -> u32 {
+        match &self.wait {
+            Wait::Plain(child) => child.id(),
+            #[cfg(windows)]
+            Wait::Account(child) => child.id(),
+        }
+    }
+
+    fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stdout.take()
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        self.stderr.take()
+    }
+
+    fn write_stdin(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if let Some(stdin) = self.stdin.as_mut() {
+            stdin.write_all(bytes)?;
+            stdin.flush()?;
+        }
+        Ok(())
+    }
+
+    fn close_stdin(&mut self) {
+        self.stdin = None;
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        match &mut self.wait {
+            Wait::Plain(child) => Ok(child.try_wait()?.and_then(|status| status.code())),
+            #[cfg(windows)]
+            Wait::Account(child) => child.try_wait(),
+        }
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        match &mut self.wait {
+            Wait::Plain(child) => child.kill(),
+            #[cfg(windows)]
+            Wait::Account(child) => child.kill(),
+        }
+    }
+}
+
+/// Starts one channel's program, as the account the home names when it names one.
+///
+/// # Invariant
+///
+/// A home that names an account never falls back to this process's own: a channel that
+/// ran with the server's rights would be the one thing the name exists to prevent.
+fn start(words: &Words, account: Option<&Account>) -> anyhow::Result<Program> {
+    #[cfg(windows)]
+    if let Some(account) = account {
+        let child = crate::exec::spawn(
+            account,
+            &program_of(&words.program),
+            &words.args,
+            &words.cwd,
+            &words.env,
+        )
+        .map_err(|e| anyhow::anyhow!("starting {:?} in {:?}: {e}", words.program, words.cwd))?;
+        return Ok(Program::account(child));
+    }
+    #[cfg(not(windows))]
+    let _ = account;
     let mut command = Command::new(program_of(&words.program));
     command
         .args(&words.args)
@@ -103,19 +226,36 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|e| anyhow::anyhow!("starting {:?} in {:?}: {e}", words.program, words.cwd))?;
+    Ok(Program::plain(child))
+}
+
+/// Runs one channel until its program ends.
+pub fn run(dir: &Path) -> anyhow::Result<()> {
+    let words: Words = serde_json::from_slice(&std::fs::read(dir.join("cmd"))?)?;
+    // SPEC's "validate" is the protocol and not the build: a peer's relay is whatever
+    // that machine installed.
+    if !words.build.is_empty() && words.build != protocol::version_line() {
+        eprintln!(
+            "gongga-relay: this relay is build {} and the file was written by {}: one shape,              two builds, which is what the protocol check above is for",
+            protocol::version_line(),
+            words.build
+        );
+    }
+    let account = Account::from_env()?;
+    let mut child = start(&words, account.as_ref())?;
     let pid = child.id();
     // Its streams are pumped into `out` here: Git's bash cannot write to an inherited
     // handle.
     let log = std::sync::Arc::new(std::sync::Mutex::new(append(&dir.join("out"))?));
     let mut pumps = Vec::new();
-    if let Some(pipe) = child.stdout.take() {
+    if let Some(pipe) = child.take_stdout() {
         let log = std::sync::Arc::clone(&log);
         pumps.push(std::thread::spawn(move || pump(pipe, log)));
     }
-    if let Some(pipe) = child.stderr.take() {
+    if let Some(pipe) = child.take_stderr() {
         // Kept apart on request: a line of logging between two frames is no frame.
         let log = if words.split_streams {
             std::sync::Arc::new(std::sync::Mutex::new(append(&dir.join("err"))?))
@@ -172,11 +312,8 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
 }
 
 /// The child's status, when it has ended.
-fn ended(child: &mut Child) -> anyhow::Result<Option<i32>> {
-    match child.try_wait()? {
-        Some(status) => Ok(Some(status.code().unwrap_or(0))),
-        None => Ok(None),
-    }
+fn ended(child: &mut Program) -> anyhow::Result<Option<i32>> {
+    Ok(child.try_wait()?)
 }
 
 /// Copies one stream into the log for as long as it says anything.
@@ -205,7 +342,7 @@ fn pump<R: Read>(mut pipe: R, log: std::sync::Arc<std::sync::Mutex<std::fs::File
 /// # Invariant
 ///
 /// One line, one command: `input <base64>` writes to stdin, `kill` ends the program.
-fn drain(path: &Path, offset: u64, child: &mut Child) -> anyhow::Result<u64> {
+fn drain(path: &Path, offset: u64, child: &mut Program) -> anyhow::Result<u64> {
     let Ok(mut file) = std::fs::File::open(path) else {
         return Ok(offset);
     };
@@ -225,9 +362,7 @@ fn drain(path: &Path, offset: u64, child: &mut Child) -> anyhow::Result<u64> {
     for line in whole.lines() {
         match line.trim_end() {
             "kill" => {
-                if let Some(stdin) = child.stdin.take() {
-                    drop(stdin);
-                }
+                child.close_stdin();
                 #[cfg(unix)]
                 {
                     // The whole group: a program started with `&` is still its child.
@@ -246,10 +381,7 @@ fn drain(path: &Path, offset: u64, child: &mut Child) -> anyhow::Result<u64> {
                     tracing::warn!("`in` carried an input that is not base64; it is dropped");
                     continue;
                 };
-                if let Some(stdin) = child.stdin.as_mut() {
-                    stdin.write_all(&bytes)?;
-                    stdin.flush()?;
-                }
+                child.write_stdin(&bytes)?;
             }
         }
     }

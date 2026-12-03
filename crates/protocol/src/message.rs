@@ -729,7 +729,7 @@ pub struct ResponseEvent {
     /// handed out twice. `0` is a part with no row reserved: a tool call's arguments,
     /// whose block is its call id.
     #[serde(default)]
-    pub seq: i64,
+    pub index: i64,
     pub part: ResponsePart,
     pub text: String,
     /// True on the final chunk for this part of this turn.
@@ -944,6 +944,16 @@ pub enum HeadKind {
 pub struct ToolCallEvent {
     pub session: String,
     pub call_id: String,
+    /// The transcript row this call is written as: the index of its row in the
+    /// session's own table, the same number a refill answers with.
+    ///
+    /// # Invariant
+    ///
+    /// The row is written before the event is published, so the call, its output
+    /// and the answer are one ordering -- the table's -- and a front-end files the
+    /// block by this number and no other.
+    #[serde(default)]
+    pub index: i64,
     /// The call's arguments, each marked with whether SPEC's `abstract` shows it.
     pub head: Head,
     /// When the tool started, in milliseconds since the epoch: `0` when the row
@@ -964,6 +974,10 @@ pub struct ToolCallEvent {
 pub struct ToolAnswerEvent {
     pub session: String,
     pub call_id: String,
+    /// The transcript row this output is written as; `0` while only a stream of
+    /// chunks is arriving and no row holds it yet.
+    #[serde(default)]
+    pub index: i64,
     pub tool: String,
     pub stream: ToolStream,
     pub text: String,

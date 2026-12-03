@@ -3380,7 +3380,7 @@ fn replay_transcript(
                 text: part.text.clone(),
                 done: false,
                 item_id: part.item.clone(),
-                seq: part.seq,
+                index: part.seq,
                 call_id: part.call_id.clone(),
             }),
         ));
@@ -4491,7 +4491,7 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
             // A row that kept its item's id names the block it belongs to; its own
             // number names it whether or not the id was kept.
             item_id: row.item_id.clone().unwrap_or_default(),
-            seq: row.seq,
+            index: row.seq,
             call_id,
         })
     };
@@ -4506,6 +4506,7 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
         Some(Kind::ToolResult) => Event::ToolAnswer(ToolAnswerEvent {
             session: name.to_string(),
             call_id: row.call_id.clone().unwrap_or_default(),
+            index: row.seq,
             tool: row.name.clone().unwrap_or_default(),
             stream: ToolStream::Stdout,
             text: row.text.clone(),
@@ -4519,6 +4520,7 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
         Some(Kind::ToolCall) => Event::ToolCall(protocol::ToolCallEvent {
             session: name.to_string(),
             call_id: row.call_id.clone().unwrap_or_default(),
+            index: row.seq,
             head: crate::agent::call_head(row.name.as_deref().unwrap_or_default(), &row.text),
             // A row that kept no start says 0: no earlier moment is claimed.
             started_at: row.started_at.unwrap_or(0),

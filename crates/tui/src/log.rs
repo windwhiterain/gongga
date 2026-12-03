@@ -22,6 +22,24 @@ pub(crate) type BlockId = u64;
 use client::render_wire::PastRow;
 use client::window_index::Ledger;
 
+/// Writes one diagnosis line to `TUI_WIRE_TRACE`, when that is set.
+///
+/// Temporary: which step dropped which rows is not visible from the screen, and
+/// guessing at it has cost this session a day.
+fn trace_log(text: &str) {
+    use std::io::Write as _;
+    let Some(path) = std::env::var_os("TUI_WIRE_TRACE") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "log {text}");
+    }
+}
+
 /// One block: a line that may still be growing, plus its rows.
 ///
 /// # Invariant
@@ -894,6 +912,9 @@ impl Log {
             }
         }
         self.drop_blocks(dropping);
+        trace_log(&format!(
+            "trim {window} first={first} last={last} above={above} below={below}"
+        ));
         (above, below)
     }
 
@@ -1048,6 +1069,7 @@ impl Log {
     /// arrived while the request was in flight.
     pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> (usize, i64) {
         let newest = rows.last().map_or(0, |row| match row {
+            PastRow::Call { index, .. } => *index,
             PastRow::Line { seq, .. } | PastRow::Block { seq, .. } => *seq,
         });
         let at = self.views.get(name).map_or(0, |ledger| {
@@ -1123,6 +1145,20 @@ impl Log {
     /// One block of a page: finished, and stamped with the row it came from.
     fn page_entry(name: &str, row: &PastRow, width: usize) -> Entry {
         let mut entry = match row {
+            // A call is its own kind of item: it keeps its structure, so a page
+            // rebuilds the row a live `tool_call` draws. See `PastRow::Call`.
+            PastRow::Call { key, head, .. } => {
+                let mut entry = Entry::with_tag(
+                    name,
+                    crate::LineKind::ToolCall,
+                    &head.name,
+                    String::new(),
+                    width,
+                );
+                entry.key = key.clone();
+                entry.call = Some(head.clone());
+                entry
+            }
             PastRow::Line { kind, text, .. } => Entry::new(name, *kind, text.clone(), width),
             PastRow::Block {
                 key,
@@ -1148,6 +1184,7 @@ impl Log {
         };
         // A page says where each of its rows came from.
         let (seq, from) = match row {
+            PastRow::Call { index, .. } => (*index, *index),
             PastRow::Line { seq, .. } => (*seq, *seq),
             PastRow::Block { seq, from, .. } => (*seq, *from),
         };
@@ -1333,6 +1370,12 @@ impl Log {
     /// The view alone: SPEC's command row shows the last `cmd` or `cmd_result`, so
     /// the previous one leaves the screen.
     pub fn clear(&mut self, window: &str) {
+        let rows = self
+            .views
+            .get(window)
+            .map(|ledger| ledger.blocks.len())
+            .unwrap_or(0);
+        trace_log(&format!("clear {window} blocks={rows}"));
         self.forget_blocks(window);
     }
 
@@ -2256,11 +2299,7 @@ impl Log {
         // Everything here is signed, because a page of the past sits below the first
         // block: the row on screen is `top - offset`, and `top` may be negative. The
         // view is clamped to *this interval*, never to `0..total`.
-        let first = ledger
-            .blocks
-            .first()
-            .map(|at| entries[at].top)
-            .unwrap_or(0);
+        let first = ledger.blocks.first().map(|at| entries[at].top).unwrap_or(0);
         let total = ledger
             .blocks
             .last()

@@ -1,0 +1,98 @@
+# 2026-12-03 — 受限账户跑 agent（`gongga-agent`）
+
+起因：agent 的 PowerShell 递归删过 `C:\Users\17124`。在同一个 SID 上加 deny 是两头堵：
+只 deny 目录本身 → 内容照删；deny 继承到内容 → 连编辑器保存（替换式写）都失败。
+所以换成第二个账户：ACL 只对别人的 SID 有意义。
+
+目标定为：**能读、能写，不能删**。
+
+## 账户与原则
+
+- 本地用户 `gongga-agent`，标准用户，不在 `Administrators`。
+- `C:\Users\17124` 的 DACL 关闭继承，原来只有 `SYSTEM` / `Administrators` / `17124`。
+  新账户要获得什么，必须显式给 —— 没有"默认允许"。
+
+## 关键 ACE
+
+```powershell
+icacls 'C:\Users\17124' /grant:r 'gongga-agent:(OI)(CI)(RX,W)' /C
+```
+
+`W`（Write）**不含** `DELETE` / `DELETE_CHILD`，所以是"读写但不能删"。这条继承到整棵树，
+第一次铺开约 140 秒（几十万对象）。
+
+需要保留删除的三个例外（它们要清理自己的临时/缓存文件，否则编译器和工具直接报错）：
+
+| 路径 | 权限 | 原因 |
+| --- | --- | --- |
+| `~\.cargo` | `(OI)(CI)(M)` | cargo 替换 registry / git db 文件 |
+| `~\AppData\Local\Temp` | `(OI)(CI)(M)` | 工具删自己的临时文件 |
+| `~\AppData\Local\mbx` | `(OI)(CI)(M)` | mbx 构建缓存 |
+
+结论：**没有 deny ACE**。删除被拒是因为"没有 DELETE 授权"，不是因为有拒绝项，
+所以以后要给某个子树放行删除，直接加 Allow 即可，不用动 deny。
+
+## 实测（真以 gongga-agent 起进程）
+
+| 动作 | 结果 |
+| --- | --- |
+| 列 `~`、读文件 | OK |
+| 原地覆盖 / 追加 | OK |
+| 新建文件 / 新建目录 | OK |
+| 删文件（自己新建的也一样） | `UnauthorizedAccessException` |
+| 重命名 / 覆盖式移动 | `UnauthorizedAccessException` |
+| 送回收站（VB API） | 失败 |
+| `Remove-Item ~\Documents -Recurse` | 失败，目录与内容都在 |
+| `Remove-Item ~\Desktop -Recurse` | 同上 |
+| 删 `~\.gitconfig` / `~\.ssh` | 拒绝 |
+| 以 17124 读写删 | 全部照常，无回归 |
+
+## 语义边界（必须记住）
+
+- **不能删 ≠ 不能破坏**：有写权限就能把文件内容清空（truncate）或覆盖成垃圾。
+  这条 ACL 只挡住"整个目录消失"，挡不住"内容被改写"。
+- **重命名被拒**是"不能删"的直接后果：重命名 = 删掉旧名字。所以原子替换式保存
+  （写临时文件再 rename）在 `~` 里会失败；原地覆盖没问题。
+- **能写 = 能埋开机自启**：`~\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup`
+  之类的位置现在可写，将来会以 17124 的身份执行。要堵就把这几个目录设成只读。
+
+## 运行入口
+
+`C:\resource\agent-env\as-agent.ps1 <命令…>` —— 以 `gongga-agent` 跑一条命令并返回真实退出码。
+
+两个坑（都在脚本里避掉）：
+
+- `Start-Process -Credential` 不保证把调用者的环境块带过去，所以 PATH / TEMP /
+  `GIT_CONFIG_GLOBAL` 写进临时 `.cmd` 作业文件里显式 `set`。
+- 非管理员无权 wait 别人的进程（`WaitForExit` 要 SYNCHRONIZE），退出码由作业自己回写到
+  marker 文件。`echo %errorlevel%>file` 里的 `0>` 会被 cmd 当成 stdin 重定向，必须写
+  `>file echo %errorlevel%`。
+
+配套：
+
+- `C:\resource\agent-env\gitconfig` — `safe.directory = *` + 用户身份 + `autocrlf=input` /
+  `longpaths=true`（不能 `[include] ~/.gitconfig`，那时它对 agent 已不可读；现在可读了，
+  但仍用这份独立的，免得 agent 改到你的 git 配置）。
+- `C:\resource\agent-env\tmp` — agent 的 TEMP（`C:\resource` 对两账户都可写）。
+- 密码：`C:\Users\17124\AppData\Local\agent-account\password.txt`，ACL 只有 17124 + SYSTEM。
+
+## 撤销
+
+```powershell
+icacls 'C:\Users\17124' /remove:g gongga-agent            # 递归移除需要 /T
+icacls 'C:\Users\17124\.cargo' /remove:g gongga-agent
+icacls 'C:\Users\17124\AppData\Local\Temp' /remove:g gongga-agent
+icacls 'C:\Users\17124\AppData\Local\mbx' /remove:g gongga-agent
+Remove-LocalUser gongga-agent
+```
+
+## 还差的一步
+
+harness 本身（OpenCode / CodeBuddy / gongga-server）现在仍跑在 `17124` 下，它的 shell 工具
+还是用户权限 —— 上面这些限制只对 `as-agent.ps1` 起的进程生效。要让保护真正生效，必须让那个
+进程以 `gongga-agent` 启动。
+
+## 附带
+
+`C:\$Recycle.Bin\<SID>` 上保留 `Everyone` deny（Write/Delete/ChangePermissions/TakeOwnership），
+所有删除都变永久删除，回收站不再堆积。

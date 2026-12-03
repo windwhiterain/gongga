@@ -629,6 +629,9 @@ pub trait Sink {
     fn older_page(&mut self, window: &str, rows: &[PastRow]) {
         for row in rows {
             match row {
+                PastRow::Call { key, head, .. } => {
+                    self.stream(window, key, kind_of(head.kind), &head_label(head), &head.detail(), true);
+                }
                 PastRow::Line { kind, text, .. } => self.line(window, *kind, text),
                 PastRow::Block {
                     key,
@@ -651,6 +654,9 @@ pub trait Sink {
     fn newer_page(&mut self, window: &str, rows: &[PastRow]) {
         for row in rows {
             match row {
+                PastRow::Call { key, head, .. } => {
+                    self.stream(window, key, kind_of(head.kind), &head_label(head), &head.detail(), true);
+                }
                 PastRow::Line { kind, text, .. } => self.line(window, *kind, text),
                 PastRow::Block {
                     key,
@@ -771,6 +777,29 @@ impl Sink for Page {
 
     fn status(&mut self, _text: &str) {}
 
+    /// A call is a row of the transcript, so a page of rows keeps it as one.
+    ///
+    /// # Invariant
+    ///
+    /// The default would flatten the call into the text it streams, and a window
+    /// rebuilt from that page could no longer draw the call it is looking at --
+    /// which is how a tool call was drawn once and then lost.
+    fn tool_call(
+        &mut self,
+        _window: &str,
+        key: &str,
+        head: &protocol::Head,
+        streamed: bool,
+        _started_at: i64,
+    ) {
+        self.rows.push(PastRow::Call {
+            index: self.seq,
+            key: key.to_string(),
+            head: head.clone(),
+            streamed,
+        });
+    }
+
     fn rewrite(&mut self, _window: &str, key: &str, text: &str) {
         if let Some(PastRow::Block { text: body, .. }) = self.block(key) {
             body.clear();
@@ -791,34 +820,6 @@ impl Sink for Page {
         }
     }
 
-    /// A call arrives with the shape it was drawn in, and its key may be unseen: the
-    /// row is made here rather than looked for.
-    fn tool_call(
-        &mut self,
-        window: &str,
-        key: &str,
-        head: &protocol::Head,
-        streamed: bool,
-        started_at: i64,
-    ) {
-        let _ = started_at;
-        // `streamed` says the call id was seen before, so its block is already in
-        // the drawing whether or not its stream is still open. Opening another drew
-        // the same call twice: once as its fields, once as its summary.
-        if streamed || self.at.contains_key(key) {
-            self.relabel(window, key, &head_label(head), kind_of(head.kind));
-            self.rewrite(window, key, &head.detail());
-            return;
-        }
-        self.stream(
-            window,
-            key,
-            kind_of(head.kind),
-            &head_label(head),
-            &head.detail(),
-            !streamed,
-        );
-    }
 }
 
 /// The one-shot mode's sink: it prints nothing, but it remembers what went
@@ -1699,6 +1700,11 @@ impl Client {
             return;
         };
         if !self.advance_cursor(seq) {
+            trace_line(&format!(
+                "drop seq={seq} kind={} holed={}",
+                kind_name(&event),
+                self.holed
+            ));
             return;
         }
         if let Some(sync) = event.session().and_then(|session| self.sync.get(session))
@@ -1721,12 +1727,25 @@ impl Client {
             return;
         }
         // One writer for a row: recorded, then drawn, so a fill cannot repeat it.
-        if row_of(&event)
+        // The number a row is recorded under is the transcript's own, never the
+        // stream's: `sync.expected` and the refills speak rows, and a published
+        // event's position is another counter entirely. See `handle_delta`.
+        if let Some(row) = row_number(&event)
             && let Some(session) = event.session().map(str::to_owned)
-            && !self.apply_row(sink, &session, seq, &event)
+            && !self.apply_row(sink, &session, row as u64, &event)
         {
+            let (wanted, held) = self
+                .sync
+                .get(&session)
+                .map(|sync| (sync.expected, sync.actual.bounds()))
+                .unwrap_or_default();
+            trace_line(&format!(
+                "refused seq={seq} row={row} kind={} session={session} wanted={wanted:?} held={held:?}",
+                kind_name(&event)
+            ));
             return;
         }
+        trace_line(&format!("drawn seq={seq} kind={}", kind_name(&event)));
         self.handle_event(event, sink);
     }
 
@@ -2068,12 +2087,12 @@ impl Client {
         // `item_id`, and a row number is handed out once.
         let key = match (&e.call_id, e.part) {
             (Some(call_id), ResponsePart::ToolCall) => format!("c:{call_id}"),
-            _ if e.seq > 0 => self.block_of(&e.session, format!("row:{}", e.seq), e.done),
-            _ if !e.item_id.is_empty() => self.block_of(&e.session, e.item_id.clone(), e.done),
-            _ => {
-                let part = format!("{}:{}:{:?}", e.turn, e.step, e.part);
-                self.block_of(&e.session, part, e.done)
-            }
+            // The row's own index, and nothing minted: a block and the page that
+            // later rebuilds it must name the same row the same way, or one row is
+            // two blocks. See `docs/notes/client-lib.md`.
+            _ if e.index > 0 => format!("row:{}", e.index),
+            _ if !e.item_id.is_empty() => format!("item:{}", e.item_id),
+            _ => format!("{}:{}:{:?}", e.turn, e.step, e.part),
         };
         let (kind, label) = match e.part {
             // No label: the kind's colour (dim italic) already says this is the
@@ -2396,6 +2415,10 @@ impl Client {
             FillKind::Whole | FillKind::Tail => {}
         }
         if let Some(sync) = self.sync.get_mut(&name) {
+            trace_line(&format!(
+                "fill {name} through={through} last={last} first={first} kind={:?}",
+                fill.kind
+            ));
             sync.server = sync.server.max(last);
             // A newer page never moves the journal's watermark backwards.
             if fill.kind == FillKind::Newer {
@@ -2653,6 +2676,22 @@ impl Client {
 
     /// Where a refill of one window would start, or `None` when it is current.
     pub fn behind_one(&self, name: &str) -> Option<i64> {
+        let from = self.behind_here(name);
+        if from.is_some() {
+            let sync = self.sync.get(name);
+            trace_line(&format!(
+                "behind {name} -> {from:?} drawn={:?} server={} loaded={} expected={:?} held={:?}",
+                sync.map(|sync| sync.drawn),
+                sync.map(|sync| sync.server).unwrap_or(0),
+                sync.map(|sync| sync.loaded).unwrap_or(false),
+                sync.map(|sync| sync.expected),
+                sync.map(|sync| sync.actual.bounds()),
+            ));
+        }
+        from
+    }
+
+    fn behind_here(&self, name: &str) -> Option<i64> {
         let sync = self.sync.get(name)?;
         if sync.fill.is_some() || sync.blocked {
             return None;
@@ -2684,6 +2723,10 @@ impl Client {
         let Some(sync) = self.sync.get_mut(name) else {
             return;
         };
+        trace_line(&format!(
+            "landed {name} first={first} last={last} server={}",
+            sync.server
+        ));
         let created = sync.created;
         // A window that holds no row: it cleared itself and is owed the tail again.
         if first <= 0 || last < first {
@@ -3377,6 +3420,56 @@ fn title_note(session: &protocol::SessionInfo) -> String {
     parts.push(format!("{} messages", session.messages));
     parts.push(format!("seq {}", session.transcript));
     parts.join(" · ")
+}
+
+/// Writes one diagnosis line to `TUI_WIRE_TRACE`, when that is set.
+///
+/// Temporary: which stream position a row was refused at is not visible from
+/// either end of the pipe.
+fn trace_line(text: &str) {
+    use std::io::Write as _;
+    let Some(path) = std::env::var_os("TUI_WIRE_TRACE") else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "client {text}");
+    }
+}
+
+/// The transcript row an event is written as, when the event states one.
+///
+/// # Invariant
+///
+/// The copy of a window is kept in transcript rows, the same numbers `get_messages`
+/// answers with and a front-end reports back: `sync.expected`, `Actual` and the
+/// refills all speak them. The position a published event carries is the stream's
+/// own counter -- "what did this client miss" -- and is never a row.
+fn row_number(event: &Event) -> Option<i64> {
+    match event {
+        Event::Response(e) if e.index > 0 => Some(e.index),
+        Event::ToolCall(e) if e.index > 0 => Some(e.index),
+        Event::ToolAnswer(e) if e.index > 0 => Some(e.index),
+        _ => None,
+    }
+}
+
+fn kind_name(event: &Event) -> &'static str {
+    match event {
+        Event::Cmd { .. } => "cmd",
+        Event::CmdResult { .. } => "cmd_result",
+        Event::Response(_) => "response",
+        Event::ToolCall(_) => "tool_call",
+        Event::ToolAnswer(_) => "tool_answer",
+        Event::Session { .. } => "session",
+        Event::SessionGone { .. } => "session_gone",
+        Event::Transcript { .. } => "transcript",
+        Event::Status { .. } => "status",
+        _ => "other",
+    }
 }
 
 /// Whether a refill's answer already carries this event.

@@ -671,6 +671,25 @@ def _environment_block(env):
     return "\0".join("%s=%s" % (key, value) for key, value in sorted(env.items())) + "\0\0"
 
 
+def wipe(path):
+    """Removes a directory an earlier run left, read-only files included.
+
+    `shutil.rmtree(ignore_errors=True)` says nothing when a checkout's object files
+    refuse to go, and what it leaves behind -- a `ship` git will not read -- fails
+    the next run's content checkout, which reads as a server that cannot start.
+    """
+    def again(function, target, _error):
+        try:
+            os.chmod(target, 0o700)
+            function(target)
+        except OSError:
+            pass
+
+    if os.path.isdir(path):
+        shutil.rmtree(path, onexc=again)
+    return not os.path.isdir(path)
+
+
 def _child_environment(extra):
     """This shell's environment minus anything that points at another harness.
 
@@ -1993,7 +2012,7 @@ def seed_ship_checkout(home):
     # git will not read makes every command in it edit the repository above it.
     if not is_repo_root(git, checkout):
         if os.path.isdir(checkout):
-            shutil.rmtree(checkout, ignore_errors=True)
+            wipe(checkout)
         clone = subprocess.run([git, "clone", "-q", source, checkout], capture_output=True)
         if clone.returncode != 0:
             return "cannot clone the content into %s: %s" % (
@@ -2480,15 +2499,15 @@ def main(argv=None):
             return 2
 
     if os.path.isdir(options.client_home) and not options.keep_client:
-        shutil.rmtree(options.client_home, ignore_errors=True)
+        wipe(options.client_home)
     os.makedirs(options.client_home, exist_ok=True)
     if options.keep_client:
         print("reusing the client directory at %s" % options.client_home)
 
     if os.path.isdir(options.home) and not options.keep_home:
-        shutil.rmtree(options.home, ignore_errors=True)
-        if os.path.isdir(options.home):
-            print("warning: %s is still there after wiping; a server may be holding it" % options.home, file=sys.stderr)
+        if not wipe(options.home):
+            print("cannot remove %s: a process still holds it" % options.home, file=sys.stderr)
+            return 2
     elif options.keep_home:
         print("reusing the home at %s" % options.home)
     elif not os.path.isdir(options.home):

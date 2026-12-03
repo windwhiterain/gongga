@@ -30,6 +30,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
+    # The pipes a channel's program is read through, when the home names an account.
+    "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
 
