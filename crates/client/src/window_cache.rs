@@ -360,6 +360,17 @@ impl Cache {
         let mut framed = Vec::new();
         Self::encode(record, &mut framed)?;
         self.with(window, true, |slot| {
+            // A journal is a copy of a transcript, so a row it already holds is not
+            // written again: replaying the same rows N times must not make the file N
+            // times as long. A `Clear` is what lets a number appear again.
+            if let Record::Event { seq, .. } = record {
+                if slot.events.is_none() {
+                    slot.events = Some(Self::scan(slot.file.as_mut()?)?);
+                }
+                if let Some(&at) = slot.events.as_ref()?.get(seq) {
+                    return Some(at);
+                }
+            }
             let file = slot.file.as_mut()?;
             let at = file.seek(SeekFrom::End(0)).ok()?;
             if file.write_all(&framed).is_err() {
@@ -468,6 +479,31 @@ impl Cache {
         })
     }
 
+    /// Every row number this file holds, and where its record starts.
+    ///
+    /// # Invariant
+    ///
+    /// Only events after the newest `Clear` are indexed, and each number has one
+    /// offset: the index is what says a row is already written down.
+    fn scan(file: &mut File) -> Option<BTreeMap<u64, u64>> {
+        let mut events = BTreeMap::new();
+        let end = file.metadata().ok()?.len();
+        let mut at = 0;
+        file.seek(SeekFrom::Start(at)).ok()?;
+        while at < end {
+            let (next, record) = Self::record_at(file)?;
+            match record {
+                Record::Event { seq, .. } => {
+                    events.insert(seq, at);
+                }
+                Record::Clear => events.clear(),
+                _ => {}
+            }
+            at = next;
+        }
+        Some(events)
+    }
+
     /// The rows this window holds above `before`, newest first, at most `count`.
     ///
     /// # Invariant
@@ -481,22 +517,7 @@ impl Cache {
             let result = (|| {
                 let file = slot.file.as_mut()?;
                 if slot.events.is_none() {
-                    let mut events = BTreeMap::new();
-                    let end = file.metadata().ok()?.len();
-                    let mut at = 0;
-                    file.seek(SeekFrom::Start(at)).ok()?;
-                    while at < end {
-                        let (next, record) = Self::record_at(file)?;
-                        match record {
-                            Record::Event { seq, .. } => {
-                                events.insert(seq, at);
-                            }
-                            Record::Clear => events.clear(),
-                            _ => {}
-                        }
-                        at = next;
-                    }
-                    slot.events = Some(events);
+                    slot.events = Some(Self::scan(file)?);
                 }
                 let mut out = Vec::new();
                 for (&seq, &at) in slot.events.as_ref()?.range(..before).rev().take(count) {
