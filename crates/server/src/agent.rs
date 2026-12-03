@@ -110,7 +110,7 @@ impl Agent {
         };
         self.bus.publish(Event::Record {
             id: row.id,
-            seq: row.seq,
+            index: row.index,
             session: row
                 .session_id
                 .and_then(|id| self.store.name_of_session(id).ok().flatten()),
@@ -1236,12 +1236,20 @@ impl Agent {
         if head_missing && generation > 0 {
             self.bus.publish(Event::Transcript {
                 session: name.to_string(),
-                seq: crate::store::HEAD_SLOTS,
+                index: crate::store::HEAD_SLOTS,
                 first: Some(1),
             });
         }
         // A request cannot answer the model's own half step; fill the boundary first.
         self.fill_resume_mark(id, &name);
+        // A dangling tool_call without a matching tool_result makes the provider
+        // refuse the request. Answer any such call with a cancelled result before
+        // the request is assembled.
+        if let Ok(dangling) = self.find_dangling_tool_calls(id) {
+            for (call_id, tool, turn, step) in dangling {
+                self.answer_interrupted(id, name, &call_id, &tool, turn, step as u32);
+            }
+        }
         // Pinned here, so every retry of this request replays the window that was
         // current when it started.
         let phase_started = std::time::Instant::now();
@@ -1249,7 +1257,7 @@ impl Agent {
         phases.source_ms = phase_started.elapsed().as_millis() as u64;
         // Where a failed attempt's rows end: the retry inside `llm.stream` sends this
         // window. See `docs/notes/server-agent.md`.
-        let window = source.upto_seq;
+        let window = source.upto_index;
         // One number for "how long the model took": the whole stream, retries included.
         let requested = std::time::Instant::now();
         // ttft and tps are the stream's own: a clock read here would count a tool as
@@ -1296,7 +1304,7 @@ impl Agent {
             Default::default();
         // When each draft was last written, so a fast stream is not one write per chunk.
         let mut drafted: std::collections::HashMap<String, std::time::Instant> = Default::default();
-        // The row each item's stream was given. See `ResponseEvent::seq`.
+        // The row each item's stream was given. See `ResponseEvent::index`.
         let mut reserved: std::collections::HashMap<String, i64> = Default::default();
         let mut ran_tools = false;
         // Whether this step said anything to the reader, not only to itself.
@@ -1344,8 +1352,8 @@ impl Agent {
                     let due = drafted
                         .get(&item_id)
                         .is_none_or(|at| at.elapsed() >= DRAFT_FLUSH);
-                    let mut seq = reserved.get(&item_id).copied().unwrap_or(0);
-                    if text_worth_keeping(part) && (due || seq == 0) {
+                    let mut index = reserved.get(&item_id).copied().unwrap_or(0);
+                    if text_worth_keeping(part) && (due || index == 0) {
                         drafted.insert(item_id.clone(), std::time::Instant::now());
                         if let Ok(at) = self.store.save_draft(
                             id,
@@ -1356,14 +1364,14 @@ impl Agent {
                             &whole.1,
                             &whole.2,
                         ) {
-                            seq = at;
+                            index = at;
                             reserved.insert(item_id.clone(), at);
                         }
                     }
                     // The text and the chunk that carries it are one step: a
                     // snapshot read afterwards sees both, never one of them.
                     self.bus.step(|_| {
-                        session.open_push(&item_id, turn, part, call_id.clone(), seq, &text);
+                        session.open_push(&item_id, turn, part, call_id.clone(), index, &text);
                         (
                             (),
                             Some(Event::Response(ResponseEvent {
@@ -1374,7 +1382,7 @@ impl Agent {
                                 text: text.clone(),
                                 done: false,
                                 item_id: item_id.clone(),
-                                index: seq,
+                                index: index,
                                 call_id,
                             })),
                         )
@@ -1491,17 +1499,17 @@ impl Agent {
                         &json!({"call_id": call_id, "name": tool, "arguments": arguments,
                                 "turn": turn, "step": step, "started_at": started_at}),
                     );
-                    let call_seq = call_row.as_ref().ok().copied();
+                    let call_index = call_row.as_ref().ok().copied();
                     self.bus.publish(Event::ToolCall(protocol::ToolCallEvent {
                         session: name.to_string(),
                         call_id: call_id.clone(),
-                        index: call_seq.unwrap_or(0),
+                        index: call_index.unwrap_or(0),
                         head: call_head(&tool, &arguments),
                         started_at,
                     }));
                     self.announce_row(name, call_row);
-                    if let Some(seq) = call_seq {
-                        self.attach_call_reasoning(session, id, seq, &tool, &arguments, llm);
+                    if let Some(index) = call_index {
+                        self.attach_call_reasoning(session, id, index, &tool, &arguments, llm);
                     }
                     let _ = self
                         .store
@@ -1878,7 +1886,7 @@ impl Agent {
         &self,
         session: &SessionHandle,
         id: i64,
-        call_seq: i64,
+        call_index: i64,
         tool: &str,
         arguments: &str,
         llm: &LlmClient,
@@ -1892,7 +1900,7 @@ impl Agent {
         }
         let limit = self.memory_token_limit(id, llm, &tuning);
         let key = crate::prefix_cache::digest(&format!("{tool}\u{0}{arguments}"));
-        if let Err(e) = self.store.register_call_memory(id, call_seq, key, limit) {
+        if let Err(e) = self.store.register_call_memory(id, call_index, key, limit) {
             tracing::warn!(session = id, error = %e, "could not attach the reasoning to its call");
         }
     }
@@ -2004,21 +2012,21 @@ impl Agent {
         let ends_turn = outcome.end_turn;
         // A refused answer is not shown: the call it would open is gone.
         let mut kept = true;
-        match outcome.result_seq {
-            Some(seq) => match self.store.stored_tool_result(id, seq) {
+        match outcome.result_index {
+            Some(index) => match self.store.stored_tool_result(id, index) {
                 Ok((stored, stored_ok)) => {
                     output = stored;
                     status = if stored_ok { "ok" } else { "error" };
                     tail = output.clone();
                 }
                 Err(e) => {
-                    tracing::warn!(session = %name, seq, error = %e, "a command's stored result row could not be read");
+                    tracing::warn!(session = %name, index, error = %e, "a command's stored result row could not be read");
                 }
             },
             None => {
                 let appended = self.store.append_message(id, Kind::ToolResult, &content);
                 match appended {
-                    Ok(seq) => self.announce_row(name, Ok(seq)),
+                    Ok(index) => self.announce_row(name, Ok(index)),
                     Err(e) => {
                         kept = false;
                         tracing::info!(
@@ -2080,6 +2088,26 @@ impl Agent {
         } else {
             CallEnd::Ran
         }
+    }
+
+    /// Answers any `tool_call` row that has no matching `tool_result` row yet,
+    /// so a later request cannot be refused for an unfinished pair.
+    fn find_dangling_tool_calls(&self, session_id: i64) -> anyhow::Result<Vec<(String, String, i64, i64)>> {
+        let conn = self.store.lock();
+        let mut stmt = conn.prepare(
+            "SELECT m.call_id, tc.name, m.turn, m.step FROM messages m\n             JOIN tool_calls tc ON m.session_id = tc.session_id AND m.call_id = tc.call_id\n             WHERE m.session_id = ?1 AND m.kind = 'tool_call'\n               AND NOT EXISTS (\n                 SELECT 1 FROM messages m2\n                 WHERE m2.session_id = m.session_id\n                   AND m2.call_id = m.call_id\n                   AND m2.kind = 'tool_result'\n               )"
+        )?;
+        let mut result = Vec::new();
+        let mut rows = stmt.query(params![session_id])?;
+        while let Some(row) = rows.next()? {
+            result.push((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ));
+        }
+        Ok(result)
     }
 
     /// Answers a call that will never run, so no stored call is left unanswered.
@@ -2159,11 +2187,11 @@ impl Agent {
         kind: Kind,
         payload: &serde_json::Value,
     ) -> anyhow::Result<i64> {
-        if let Some(seq) = at.filter(|seq| *seq > 0) {
-            match self.store.append_message_at(id, seq, kind, payload) {
-                Ok(()) => return Ok(seq),
+        if let Some(index) = at.filter(|index| *index > 0) {
+            match self.store.append_message_at(id, index, kind, payload) {
+                Ok(()) => return Ok(index),
                 Err(e) => tracing::warn!(
-                    session = id, seq, error = %e,
+                    session = id, index, error = %e,
                     "a row's reserved number was taken; appending it"
                 ),
             }
@@ -2199,7 +2227,7 @@ impl Agent {
                 call_id: None,
             }));
         }
-        self.announce_row(session, Ok(rows.seq));
+        self.announce_row(session, Ok(rows.index));
     }
 
     /// Publishes where a session's transcript now ends, after a row was written.
@@ -2211,10 +2239,10 @@ impl Agent {
     /// `docs/notes/protocol-message.md`.
     pub(crate) fn announce_row(&self, session: &str, written: anyhow::Result<i64>) {
         match written {
-            Ok(seq) => {
+            Ok(index) => {
                 self.bus.publish(Event::Transcript {
                     session: session.to_string(),
-                    seq,
+                    index,
                     first: None,
                 });
             }
@@ -2323,8 +2351,8 @@ impl Agent {
             Kind::ThinkingMark,
             &json!({"text": crate::prompts::harness_wrap(text)}),
         ) {
-            Ok(seq) => {
-                self.announce_row(session, Ok(seq));
+            Ok(index) => {
+                self.announce_row(session, Ok(index));
                 tracing::info!(
                     session = %session,
                     "filled a resume boundary: the request would have ended on the model's own words"
@@ -2348,8 +2376,8 @@ impl Agent {
             Kind::ThinkingMark,
             &json!({"text": crate::prompts::harness_wrap(crate::prompts::shared().render(crate::prompts::THINKING_MARK, &[]))}),
         ) {
-            Ok(seq) => {
-                self.announce_row(session, Ok(seq));
+            Ok(index) => {
+                self.announce_row(session, Ok(index));
                 tracing::info!(
                     session = %session,
                     "appended a turn boundary: the provider refused the transcript without one"
@@ -2385,7 +2413,7 @@ impl Agent {
             .store
             .append_message(id, Kind::Error, &json!({"text": said}))
         {
-            Ok(seq) => {
+            Ok(index) => {
                 self.bus.publish(Event::Log {
                     level: LogLevel::Error,
                     message: said.to_string(),
@@ -2393,7 +2421,7 @@ impl Agent {
                 });
                 self.bus.publish(Event::Transcript {
                     session: session.to_string(),
-                    seq,
+                    index,
                     first: None,
                 });
             }
@@ -2716,14 +2744,14 @@ mod tests {
         let read = store.prompt(id).expect("a readable row").expect("one row");
         assert_eq!(read, first, "the five rows rebuild the same prompt");
         // The first transcript row follows the five head slots.
-        let seq = store
+        let index = store
             .append_message(
                 id,
                 crate::store::Kind::Text,
                 &serde_json::json!({"role":"user","text":"hello"}),
             )
             .expect("a message");
-        assert_eq!(seq, 6, "ordinary messages start after the five head rows");
+        assert_eq!(index, 6, "ordinary messages start after the five head rows");
     }
 
     #[test]
