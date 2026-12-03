@@ -1266,7 +1266,7 @@ impl Tui {
         let mut moved = false;
         for (key, clock) in &mut self.running {
             let elapsed = client::protocol::spent((now - clock.started_ms).max(0) as u64);
-            let label = format!("{} · {elapsed}", SPINNER[phase]);
+            let label = format!("{} {elapsed}", SPINNER[phase]);
             if label == clock.drawn {
                 continue;
             }
