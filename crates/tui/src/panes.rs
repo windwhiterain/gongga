@@ -121,7 +121,12 @@ impl Pane {
     /// so a scroll between frames stops where the last one ended. See
     /// `docs/notes/tui-panes.md`.
     pub fn scroll_by(&mut self, rows: i64) {
-        let next = (self.offset - rows).clamp(0, self.max_scroll);
+        // The top is `first`, not zero: an older page sits below the first block, so
+        // the row coordinates run negative and `0` is somewhere in the middle of a
+        // window that has paged. Clamping to zero let the operator scroll into the
+        // empty space above the oldest row the window holds -- where there was
+        // nothing left to ask for.
+        let next = (self.offset - rows).clamp(self.first, self.max_scroll);
         self.offset = next;
         // Pushing into the past leaves the tail, whatever the clamp did: a view with
         // nowhere to scroll is at its top *and* its bottom, and reading the clamp
