@@ -313,6 +313,9 @@ impl WindowFacts for PipeFrontend {
     fn stamp_of(&self, window: &str) -> Option<(i64, i64)> {
         self.journal.stamp_of(window)
     }
+    fn save_sync(&mut self, session: &str, row: [i64; 9]) {
+        self.journal.save_sync(session, row);
+    }
     fn floor_of(&self, window: &str) -> Option<i64> {
         self.journal.floor_of(window)
     }

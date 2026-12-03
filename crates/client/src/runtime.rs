@@ -403,6 +403,10 @@ pub async fn run(
                     // to the window the operator happens to be looking at is how the
                     // rows they scrolled up for were thrown away.
                     ui.sink().trim(&name, first, last);
+                    // The bookkeeping is state too: it goes where the rows go.
+                    if let Some(row) = client.sync_row(&name) {
+                        ui.save_sync(&name, row);
+                    }
                 }
             }
             Step::Input(FrontendEvent::Intent(UiIntent::Quit)) => break Ok(()),

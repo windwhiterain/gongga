@@ -13,6 +13,14 @@ use crate::LineKind;
 pub trait WindowFacts {
     /// What a window's journal says it has drawn, and of which session.
     fn stamp_of(&self, window: &str) -> Option<(i64, i64)>;
+    /// Writes one session's sync bookkeeping into the copy.
+    ///
+    /// # Invariant
+    ///
+    /// The numbers a reconciliation needs are state, so the front-end writes them
+    /// where the rows are written: a restart reads them back instead of re-guessing.
+    /// A front-end with no store keeps nothing, and this is a no-op for it.
+    fn save_sync(&mut self, _session: &str, _row: [i64; 9]) {}
     /// The oldest transcript row a window's journal says it holds.
     fn floor_of(&self, window: &str) -> Option<i64>;
     /// How many rows a pane could draw, as the last frame found it.

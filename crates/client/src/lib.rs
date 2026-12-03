@@ -2795,6 +2795,64 @@ impl Client {
         self.sync.get(name)
     }
 
+    /// One session's sync bookkeeping, as the row it is written as.
+    ///
+    /// # Invariant
+    ///
+    /// The numbers are the state, so the row is their only durable copy: `created`,
+    /// `server`, the row drawn (and whether anything was declared), the interval the
+    /// window draws, the interval it wants, and whether a fill is blocked.
+    pub(crate) fn sync_row(&self, name: &str) -> Option<[i64; 9]> {
+        let sync = self.sync.get(name)?;
+        let (lo, hi) = sync.actual.bounds();
+        let (drawn, known) = match sync.drawn {
+            Drawn::At { seq, .. } => (seq, 1),
+            Drawn::Unknown => (0, 0),
+        };
+        Some([
+            sync.created,
+            sync.server,
+            drawn,
+            known,
+            lo,
+            hi,
+            sync.expected.0,
+            sync.expected.1,
+            i64::from(sync.blocked),
+        ])
+    }
+
+    /// Puts a session's stored bookkeeping back into the state it was read from.
+    ///
+    /// # Invariant
+    ///
+    /// The row is the state and this is the only way back: a window that restarts
+    /// reads where it was instead of guessing, so the interval it reports and the
+    /// page it is owed are the ones it had.
+    pub(crate) fn restore_sync(&mut self, name: &str, row: [i64; 9]) {
+        let Some(sync) = self.sync.get_mut(name) else {
+            return;
+        };
+        if sync.created != row[0] {
+            // A name handed out again is a different transcript: nothing of the old
+            // one is restored under it.
+            return;
+        }
+        sync.server = sync.server.max(row[1]);
+        if row[3] != 0 {
+            sync.drawn = Drawn::At {
+                created: row[0],
+                seq: row[2],
+            };
+        }
+        sync.actual.clear();
+        if row[5] >= row[4] && row[5] > 0 {
+            sync.actual.insert_run(row[4], row[5]);
+        }
+        sync.expected = (row[6], row[7]);
+        sync.blocked = row[8] != 0;
+    }
+
     pub(crate) fn expected_of(&self, name: &str) -> (i64, i64) {
         self.sync
             .get(name)
