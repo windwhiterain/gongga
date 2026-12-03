@@ -174,4 +174,49 @@ impl Store {
             .map_err(|e| anyhow!("reading a transcript's end: {e}"))?;
         Ok(newest)
     }
+
+    /// One session's sync bookkeeping, as the row it is.
+    ///
+    /// # Invariant
+    ///
+    /// The numbers `sync` needs are state, so they are rows: a restart reads them back
+    /// instead of guessing, and there is no second copy of them in memory that could
+    /// disagree. See `docs/notes/client-store.md`.
+    pub fn sync_row(&self, session: &str) -> anyhow::Result<Option<[i64; 9]>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT created, server, drawn, drawn_known, actual_lo, actual_hi, \
+             expected_lo, expected_hi, blocked FROM sync WHERE session = ?1",
+        )?;
+        let mut rows = statement.query(rusqlite::params![session])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some([
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get(5)?,
+            row.get(6)?,
+            row.get(7)?,
+            row.get(8)?,
+        ]))
+    }
+
+    /// Writes one session's sync bookkeeping back.
+    pub fn save_sync(&self, session: &str, row: [i64; 9]) -> rusqlite::Result<()> {
+        let mut statement = self.conn.prepare_cached(
+            "INSERT INTO sync (session, created, server, drawn, drawn_known, actual_lo, \
+             actual_hi, expected_lo, expected_hi, blocked) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+             ON CONFLICT(session) DO UPDATE SET created = ?2, server = ?3, drawn = ?4, \
+             drawn_known = ?5, actual_lo = ?6, actual_hi = ?7, expected_lo = ?8, \
+             expected_hi = ?9, blocked = ?10",
+        )?;
+        statement.execute(rusqlite::params![
+            session, row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8]
+        ])?;
+        Ok(())
+    }
 }
