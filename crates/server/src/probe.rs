@@ -151,6 +151,52 @@ impl AttemptProbe {
         self.parse_errors += u64::from(data.is_null() && name != "[DONE]");
         *self.event_kinds.entry(name.to_string()).or_default() += 1;
 
+        if name.is_empty() && data.get("choices").is_some() {
+            let mut recognized = false;
+            for choice in data["choices"].as_array().into_iter().flatten() {
+                let delta = &choice["delta"];
+                let reasoning = delta["reasoning_content"]
+                    .as_str()
+                    .or_else(|| delta["reasoning"].as_str())
+                    .unwrap_or_default();
+                if !reasoning.is_empty() {
+                    self.first_reasoning_ms.get_or_insert(at);
+                    self.last_reasoning_ms = Some(at);
+                    self.reasoning_deltas += 1;
+                    self.reasoning_chars += reasoning.chars().count() as u64;
+                    recognized = true;
+                }
+                let output = delta["content"].as_str().unwrap_or_default();
+                if !output.is_empty() {
+                    self.first_output_ms.get_or_insert(at);
+                    self.last_output_ms = Some(at);
+                    self.output_deltas += 1;
+                    self.output_chars += output.chars().count() as u64;
+                    recognized = true;
+                }
+                for call in delta["tool_calls"].as_array().into_iter().flatten() {
+                    let arguments = call["function"]["arguments"].as_str().unwrap_or_default();
+                    if !arguments.is_empty() {
+                        self.first_tool_arguments_ms.get_or_insert(at);
+                        self.last_tool_arguments_ms = Some(at);
+                        self.tool_argument_deltas += 1;
+                        self.tool_argument_chars += arguments.chars().count() as u64;
+                        recognized = true;
+                    }
+                }
+            }
+            if let Some(usage) = data.get("usage") {
+                self.usage = Some(usage.clone());
+            }
+            if recognized {
+                *self
+                    .event_kinds
+                    .entry("chat.completion.chunk".to_string())
+                    .or_default() += 1;
+            }
+            return;
+        }
+
         let delta = data["delta"].as_str().unwrap_or_default();
         match name {
             "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {

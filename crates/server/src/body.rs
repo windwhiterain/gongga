@@ -19,7 +19,7 @@ use crate::transcript::Transcript;
 
 /// A model request's body, assembled once from the stored rows.
 pub struct RequestBody {
-    /// Which shape the rows are written in: one is copied, the other converted.
+    /// Which shape the rows are written in: Responses is copied, the others converted.
     face: Face,
     /// Whether Responses rows carry their database sequence for the memory adapter.
     memory_mask: bool,
@@ -43,6 +43,14 @@ pub struct RequestBody {
     /// of the transcript a provider has already been sent -- so the newest is always
     /// held until another arrives, or until the body ends.
     held: Option<String>,
+    /// Adjacent Chat Completions calls, held until their tool outputs arrive.
+    ///
+    /// # Invariant
+    ///
+    /// One assistant turn carries all of a step's calls in one `tool_calls` array;
+    /// separate assistant messages would put the second call before the first one's
+    /// tool output, which the provider refuses.
+    chat_calls: Option<Value>,
 }
 
 impl RequestBody {
@@ -65,6 +73,7 @@ impl RequestBody {
             wrote: false,
             counter,
             held: None,
+            chat_calls: None,
         }
     }
 
@@ -76,27 +85,53 @@ impl RequestBody {
     /// store and send" is a promise about the request, and a transcript that quietly
     /// lost a row would be sent anyway.
     fn push(&mut self, item: String, seq: i64) -> Result<(), IoError> {
-        if self.face == Face::Responses {
-            if self.memory_mask {
-                if let Ok(mut value) = serde_json::from_str::<Value>(&item) {
-                    value["gongga_seq"] = Value::from(seq);
-                    self.emit(value.to_string());
+        match self.face {
+            Face::Responses => {
+                if self.memory_mask {
+                    if let Ok(mut value) = serde_json::from_str::<Value>(&item) {
+                        value["gongga_seq"] = Value::from(seq);
+                        self.emit(value.to_string());
+                    } else {
+                        self.emit(item);
+                    }
                 } else {
                     self.emit(item);
                 }
-            } else {
-                self.emit(item);
             }
-            return Ok(());
-        }
-        let stored = serde_json::from_str::<serde_json::Value>(&item)
-            .map_err(|e| IoError::other(format!("a stored row is not JSON: {e}")))?;
-        let message = crate::anthropic::item(&stored).map_err(IoError::other)?;
-        if let Some(previous) = self.held.replace(message.to_string())
-            && let Ok(mut previous) = serde_json::from_str::<serde_json::Value>(&previous)
-        {
-            crate::anthropic::breakpoint(&mut previous);
-            self.emit(previous.to_string());
+            Face::ChatCompletions => {
+                let stored = serde_json::from_str::<Value>(&item)
+                    .map_err(|e| IoError::other(format!("a stored row is not JSON: {e}")))?;
+                let message = crate::chat::item(&stored).map_err(IoError::other)?;
+                if stored.get("type").and_then(Value::as_str) == Some("function_call") {
+                    if let Some(calls) = self
+                        .chat_calls
+                        .as_mut()
+                        .and_then(|held| held["tool_calls"].as_array_mut())
+                    {
+                        if let Some(incoming) = message["tool_calls"].as_array() {
+                            calls.extend(incoming.iter().cloned());
+                        }
+                    } else {
+                        self.chat_calls = Some(message);
+                    }
+                    return Ok(());
+                }
+                if let Some(calls) = self.chat_calls.take() {
+                    self.emit(calls.to_string());
+                }
+                self.emit(message.to_string());
+            }
+            Face::Anthropic => {
+                let stored = serde_json::from_str::<Value>(&item)
+                    .map_err(|e| IoError::other(format!("a stored row is not JSON: {e}")))?;
+                let message = crate::anthropic::item(&stored).map_err(IoError::other)?;
+                if let Some(previous) = self.held.replace(message.to_string())
+                    && let Ok(mut previous) = serde_json::from_str::<Value>(&previous)
+                {
+                    crate::anthropic::breakpoint(&mut previous);
+                    self.emit(previous.to_string());
+                }
+            }
         }
         Ok(())
     }
@@ -105,6 +140,9 @@ impl RequestBody {
     fn flush_held(&mut self) {
         if let Some(held) = self.held.take() {
             self.emit(held);
+        }
+        if let Some(calls) = self.chat_calls.take() {
+            self.emit(calls.to_string());
         }
     }
 
@@ -279,12 +317,14 @@ async fn resolved(mut files: Files, face: Face, item: String, pictures: Vec<Imag
     // One text block either way; the pictures differ by face.
     let (kind, mut parts) = match face {
         Face::Responses => ("input_text", Vec::new()),
+        Face::ChatCompletions => ("text", Vec::new()),
         Face::Anthropic => ("text", Vec::new()),
     };
     parts.insert(0, serde_json::json!({"type": kind, "text": text}));
     for picture in &pictures {
         parts.push(match face {
             Face::Responses => files.part(picture).await,
+            Face::ChatCompletions => files.chat_part(picture),
             Face::Anthropic => files.base64_part(picture),
         });
     }

@@ -9,6 +9,7 @@ pub(crate) use ::relay::base64;
 mod blobs;
 mod body;
 mod bus;
+mod chat;
 mod checkpoint_cmd;
 mod clock;
 mod commands;
