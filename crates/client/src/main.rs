@@ -49,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
     let lines = BufReader::new(tokio::io::stdin()).lines();
     let result = runtime::run(&args, owner_pid, |_, root, endpoint| {
         // A row's home never depends on a greeting; the client keeps both.
-        let journal = WindowJournal::open(root, endpoint);
+        let journal = WindowJournal::with_cache(root, endpoint);
         let roster = Roster::new(root, endpoint);
         Ok(Box::new(PipeFrontend::new(lines, tx, journal, roster)) as Box<dyn Frontend>)
     })
@@ -332,6 +332,9 @@ impl WindowFacts for PipeFrontend {
     fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
         self.journal.events(window, before, count)
     }
+    fn local_lines(&self, window: &str) -> Vec<(LineKind, String)> {
+        self.journal.local_lines(window)
+    }
     // Only a real vocabulary change is a frame; the UI asks for candidates itself.
     fn refresh_completion(&mut self, version: u64) {
         self.send(RenderMessage::Vocabulary { version });
@@ -485,7 +488,9 @@ impl Sink for PipeSink<'_> {
         if matches!(
             kind,
             LineKind::Command | LineKind::Result | LineKind::System | LineKind::Error
-        ) {}
+        ) {
+            self.front.journal.cache().line(window, kind, text);
+        }
         self.wire.line(window, kind, text);
     }
     fn stream(
@@ -511,15 +516,6 @@ impl Sink for PipeSink<'_> {
         self.wire.note(kind, text);
     }
     fn layout(&mut self, layout: &Layout) {
-        // The list is the only thing that says which server row a name is, so the
-        // copy is told here and nowhere else: a transcript filed under an invented
-        // key would be another session's state.
-        let sessions: Vec<(i64, String)> = layout
-            .listed
-            .iter()
-            .map(|row| (row.id, row.name.clone()))
-            .collect();
-        self.front.journal.note_sessions(&sessions);
         self.wire.layout(layout);
     }
     fn rewrite(&mut self, window: &str, key: &str, text: &str) {

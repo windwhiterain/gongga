@@ -15,7 +15,7 @@ pub mod notice;
 pub mod render_wire;
 pub mod runtime;
 pub mod server;
-pub mod store;
+pub mod window_cache;
 pub mod window_command;
 pub mod window_index;
 pub mod window_input;
@@ -95,15 +95,6 @@ pub struct Args {
     /// binary another is a flag the reader cannot type.
     #[arg(long = "client_only", alias = "client-only", global = true)]
     pub client_only: bool,
-    /// Do not draw the startup cover: a window driven by a script has no hands to
-    /// dismiss it, and a keystroke it invents is input nobody typed.
-    ///
-    /// # Invariant
-    ///
-    /// The cover only ever holds a frame: skipping it changes what is drawn, never
-    /// what is read, so a harness that skips it is still the same window.
-    #[arg(long = "no_cover", alias = "no-cover", global = true)]
-    pub no_cover: bool,
     /// Accepted for older callers: this build never kills a process to stop it.
     ///
     /// # Invariant
@@ -148,8 +139,6 @@ impl Args {
                 "--home",
                 "--client-home",
                 "--key",
-                "--no_cover",
-                "--no-cover",
                 "--client_only",
                 "--client-only",
                 "--parent",
@@ -422,15 +411,6 @@ pub enum LineKind {
 /// One session in the list the window draws on the left.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Listed {
-    /// The server's own row id: the key its stored rows carry.
-    ///
-    /// # Invariant
-    ///
-    /// Travels with the name, because the copy files a transcript under this number
-    /// and a name alone would file it under nothing. `0` is a row that does not state
-    /// one.
-    #[serde(default)]
-    pub id: i64,
     pub name: String,
     /// The status word, spelled: `idle`, `running`, `error`. A front-end that
     /// knows no protocol type can still draw it.
@@ -1296,7 +1276,6 @@ impl Client {
             .iter()
             .rev()
             .map(|s| Listed {
-                id: s.id,
                 name: s.name.clone(),
                 status: match s.status {
                     SessionStatus::Idle => "idle",

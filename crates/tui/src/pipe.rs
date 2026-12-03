@@ -35,7 +35,7 @@ const CLOCK: std::time::Duration = std::time::Duration::from_millis(100);
 /// Runs the window over the two pipes until either end goes away.
 pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     // A terminal that cannot open must not leave a child or a reader behind.
-    let mut tui = Tui::for_pipe(!args.no_cover)?;
+    let mut tui = Tui::for_pipe()?;
     let client::child::Child {
         mut process,
         mut input,

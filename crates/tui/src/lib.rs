@@ -825,13 +825,13 @@ impl QuickEdit {
 
 impl Tui {
     /// A window that only draws: the client keeps the records and the words.
-    pub fn for_pipe(cover: bool) -> anyhow::Result<Self> {  
-        let mut window = Self::assemble(cover)?;
+    pub fn for_pipe() -> anyhow::Result<Self> {
+        let mut window = Self::assemble()?;
         window.asks_client = true;
         Ok(window)
     }
 
-    fn assemble(cover: bool) -> anyhow::Result<Self> {
+    fn assemble() -> anyhow::Result<Self> {
         enable_raw_mode().context("enabling raw mode")?;
         // Before the window draws a prompt the console could paste into.
         let quick_edit = QuickEdit::off();
@@ -854,10 +854,7 @@ impl Tui {
             // A blank cell is never written to, so a dead process's last frame stays.
             terminal.clear().context("clearing the alternate screen")?;
             // Asked once, before the event stream takes the stdin the answer arrives on.
-            let cover = match cover {
-                true => Some(cover::Cover::new(picker()).context("decoding the embedded cover")?),
-                false => None,
-            };
+            let cover = cover::Cover::new(picker()).context("decoding the embedded cover")?;
             anyhow::Ok((terminal, cover))
         })();
         let (terminal, cover) = match initialized {
@@ -871,7 +868,7 @@ impl Tui {
             terminal,
             cursor_hidden: false,
             screen: Screen {
-                cover,
+                cover: Some(cover),
                 panes: Panes::new(),
                 completion: None,
                 input: InputLine::default(),

@@ -13,14 +13,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::Listed;
-use crate::window_journal::escaped;
+use crate::window_cache::escaped;
 
 /// One session the list held, as the frame drew it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Row {
-    /// The server's id for the session: the key its stored rows carry.
-    #[serde(default)]
-    id: i64,
     name: String,
     status: String,
     title: String,
@@ -29,7 +26,6 @@ struct Row {
 impl Row {
     fn of(listed: &Listed) -> Self {
         Self {
-            id: listed.id,
             name: listed.name.clone(),
             status: listed.status.clone(),
             title: listed.title.clone(),
@@ -38,7 +34,6 @@ impl Row {
 
     fn listed(&self) -> Listed {
         Listed {
-            id: self.id,
             name: self.name.clone(),
             status: self.status.clone(),
             title: self.title.clone(),
@@ -164,7 +159,6 @@ mod tests {
             .as_nanos();
         let root = std::env::temp_dir().join(format!("gongga-roster-{}-{at}", std::process::id()));
         let listed = vec![Listed {
-            id: 7,
             name: "one".to_string(),
             status: "running".to_string(),
             title: "hello".to_string(),

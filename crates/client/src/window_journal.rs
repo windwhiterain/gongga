@@ -1,60 +1,45 @@
-//! What the client knows about the windows it has drawn, and the copy of the
-//! server's state behind them.
+//! The window's own facts, held by the client rather than a front-end.
 //!
-//! See `docs/notes/client-store.md`.
-//!
-//! # Invariant
-//!
-//! The rows are the server's, in the server's own table: a transcript row is written
-//! by its `(session_id, seq)`, so applying a delta twice is applying it once. Nothing
-//! this process invents is a row -- a command echo, a notice, a rendered block are the
-//! window's, and a window is not a state.
+//! See `docs/notes/client-window-journal.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::LineKind;
 use crate::protocol;
 use crate::render_wire::CursorMessage;
-use crate::store::Store;
+use crate::window_cache::{Cache, Record};
 
-/// What the client knows about the windows it has drawn, and their rows.
+/// What the client knows about the windows it has drawn, and their journals.
 ///
 /// # Invariant
 ///
 /// No terminal type and no query crosses a process boundary: a frame reports its
-/// facts, the cursor half of `Sink` is consumed here, and a refill reads the answer
-/// from this one place.
+/// facts, the cursor half of `Sink` is consumed here, and a refill reads the
+/// answer from this one place. The disk journal is owned here too, so a stamp
+/// survives the process that wrote it. See `docs/notes/client-window-journal.md`.
 pub struct WindowJournal {
-    /// The server's own id for each session a window names: the key its rows carry.
-    ///
-    /// # Invariant
-    ///
-    /// Told by the session list and nothing else. A window whose session has no id is
-    /// one whose rows cannot be filed at all, and it is not invented here.
-    ids: BTreeMap<String, i64>,
-    /// When each session was created, as the greeting or a stamp stated it.
-    created: BTreeMap<String, i64>,
+    stamps: BTreeMap<String, (i64, i64)>,
+    floors: BTreeMap<String, i64>,
     drawn: Vec<String>,
     room: BTreeMap<String, usize>,
     wants: BTreeSet<String>,
     settled: Vec<(u64, bool)>,
-    /// The copy itself, under this client's own root and endpoint.
-    store: Option<Store>,
-    /// Where that copy lives, so `repoint` can open the next endpoint's.
-    root: PathBuf,
+    /// One journal per window, under this client's own root and endpoint.
+    cache: Cache,
 }
 
 impl Default for WindowJournal {
     fn default() -> Self {
         Self {
-            ids: BTreeMap::new(),
-            created: BTreeMap::new(),
+            stamps: BTreeMap::new(),
+            floors: BTreeMap::new(),
             drawn: Vec::new(),
             room: BTreeMap::new(),
             wants: BTreeSet::new(),
             settled: Vec::new(),
-            store: None,
-            root: PathBuf::new(),
+            // A log built with no front-end in mind invents no directory.
+            cache: Cache::none(),
         }
     }
 }
@@ -64,71 +49,71 @@ impl WindowJournal {
         Self::default()
     }
 
-    /// The copy of one endpoint's state under this client's root.
-    ///
-    /// # Invariant
-    ///
-    /// One endpoint is one state: another server's rows are another file, never a
-    /// second meaning for the same number.
-    pub fn open(root: &Path, endpoint: &str) -> Self {
-        let mut journal = Self {
-            root: root.to_path_buf(),
+    /// The facts and the journals of one endpoint under this client's root.
+    pub fn with_cache(root: &Path, endpoint: &str) -> Self {
+        Self {
+            cache: Cache::new(root, endpoint),
             ..Self::default()
-        };
-        journal.repoint(root, endpoint);
-        journal
-    }
-
-    /// Points at another endpoint's copy: `connect_server` moved the address.
-    ///
-    /// # Invariant
-    ///
-    /// Another endpoint is another state, so the ids and the creation times it never
-    /// stated are dropped with it.
-    pub fn repoint(&mut self, root: &Path, endpoint: &str) {
-        self.root = root.to_path_buf();
-        self.ids.clear();
-        self.created.clear();
-        self.store = Store::open(&path_of(root, endpoint)).ok();
-    }
-
-    /// Records which server row each named session is.
-    ///
-    /// # Invariant
-    ///
-    /// The session list is the only source: a name and the id its rows carry travel
-    /// together, or the rows of one session would be filed under another's key.
-    pub fn note_sessions(&mut self, sessions: &[(i64, String)]) {
-        for (id, name) in sessions {
-            if *id > 0 {
-                self.ids.insert(name.clone(), *id);
-            } else {
-                self.ids.remove(name);
-            }
         }
+    }
+
+    /// Points at another endpoint's journals: `connect_server` moved the address.
+    ///
+    /// # Invariant
+    ///
+    /// Another endpoint is another journal, so the in-memory stamps and floors
+    /// must not answer for it. Frame facts stay: what a frame drew is still what
+    /// it drew, and `drawn` is rebuilt by the next frame anyway.
+    pub fn repoint(&mut self, root: &Path, endpoint: &str) {
+        self.cache = Cache::new(root, endpoint);
+        self.stamps.clear();
+        self.floors.clear();
+    }
+
+    /// The journals themselves, for a view that reads blocks back off disk.
+    pub fn cache(&self) -> &Cache {
+        &self.cache
     }
 
     /// Eats the cursor half of `Sink`: those answers belong to the client.
     ///
     /// # Invariant
     ///
-    /// What a window *holds* is its rows, so a transcript's end is read from them and
-    /// never kept beside them; what is remembered here is the creation time, which is
-    /// the one fact about a session the rows do not carry.
+    /// `Rewind` keeps the stamp, because everything up to it came from rows that
+    /// still exist; `Older` does not move it, because a page of the past lands
+    /// above the held rows. A stamp or a floor is written down, so the next
+    /// process answers with the same number. See `docs/notes/client-window-journal.md`.
     pub fn consume(&mut self, cursor: CursorMessage) {
         match cursor {
             CursorMessage::Settled { id, ok } => self.settled.push((id, ok)),
             CursorMessage::Transcript {
                 session,
                 created,
-                seq: _,
+                seq,
             } => {
-                self.created.insert(session, created);
+                self.cache.stamp(&session, created, seq);
+                self.stamps.insert(session, (created, seq));
             }
             CursorMessage::Landed {
-                window, created, ..
+                window,
+                created,
+                drawn,
+                floor,
             } => {
-                self.created.insert(window, created);
+                let (floor, drawn) = match self.stamp_of(&window).zip(self.floor_of(&window)) {
+                    Some(((old_created, old_drawn), old_floor))
+                        if old_created == created
+                            && floor <= old_drawn.saturating_add(1)
+                            && drawn.saturating_add(1) >= old_floor =>
+                    {
+                        (floor.min(old_floor), drawn.max(old_drawn))
+                    }
+                    _ => (floor, drawn),
+                };
+                self.cache.append(&window, &Record::Floor { seq: floor });
+                self.cache.stamp(&window, created, drawn);
+                self.stamps.insert(window.clone(), (created, drawn));
+                self.floors.insert(window, floor);
             }
             CursorMessage::Rewind { window } => {
                 let _ = self.rewind(&window);
@@ -137,83 +122,78 @@ impl WindowJournal {
         }
     }
 
+    /// Records that every row up to `seq` of the session is on screen.
+    pub fn stamp(&mut self, window: &str, created: i64, seq: i64) {
+        self.cache.stamp(window, created, seq);
+        self.stamps.insert(window.to_string(), (created, seq));
+    }
+
     /// Writes down one row of a transcript: the client's copy of the server's state.
     ///
     /// # Invariant
     ///
-    /// The row is the server's, under the key the server gave it: `(session_id, seq)`
-    /// is an upsert, so a row delivered twice is stored once.
+    /// Written where the row is drawn, with the number the server gave it, so the
+    /// journal and the window say the same thing about the same row. This is the
+    /// client's and not a front-end's: only the side that receives a `(seq, event)`
+    /// pair can key a row by its number. See `docs/notes/client-window-journal.md`.
     pub fn event(&mut self, window: &str, seq: u64, session: &str, body: &protocol::Event) {
-        let Some(id) = self.ids.get(session).copied() else {
-            return;
-        };
-        let Some(store) = self.store.as_ref() else {
-            return;
-        };
-        let Ok(fields) = serde_json::to_value(body) else {
-            return;
-        };
-        let display = fields.to_string();
-        let kind = fields
-            .get("t")
-            .and_then(|t| t.as_str())
-            .unwrap_or("row")
-            .to_string();
-        let call_id = fields.get("call_id").and_then(|c| c.as_str());
-        let created_at = now_ms();
-        let _ = store.upsert_row(
-            id, seq as i64, &kind, None, &display, call_id, None, None, created_at,
+        self.cache.append(
+            window,
+            &Record::Event {
+                seq,
+                session: session.to_string(),
+                body: body.clone(),
+            },
         );
-        let _ = window;
     }
 
     /// The rows this window holds above `before`, newest first, at most `count`.
     pub fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
-        let Some(id) = self.ids.get(window).copied() else {
-            return Vec::new();
-        };
-        let Some(store) = self.store.as_ref() else {
-            return Vec::new();
-        };
-        store
-            .rows_before(id, before as i64, count)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(seq, display)| {
-                serde_json::from_str::<protocol::Event>(&display)
-                    .ok()
-                    .map(|event| (seq as u64, event))
-            })
-            .collect()
+        self.cache.events(window, before, count)
     }
 
-    /// What a window has drawn, and of which session: the rows are the authority.
+    /// The lines this client drew itself: the command echoes a reopen replays.
+    pub fn local_lines(&self, window: &str) -> Vec<(LineKind, String)> {
+        self.cache.local_lines(window)
+    }
+
+    /// What a window has drawn, and of which session: the disk is the authority.
+    ///
+    /// # Invariant
+    ///
+    /// The journal outlives the process, so a fresh client answers with the same
+    /// number; the in-memory map is only for a journal that keeps nothing on disk.
     pub fn stamp_of(&self, window: &str) -> Option<(i64, i64)> {
-        let created = *self.created.get(window)?;
-        let id = self.ids.get(window).copied()?;
-        let newest = self.store.as_ref()?.newest(id).ok()?;
-        Some((created, newest))
+        let end = self.cache.end(window);
+        self.cache
+            .stamp_at(window, end)
+            .map(|(_, created, seq)| (created, seq))
+            .or_else(|| self.stamps.get(window).copied())
     }
 
     /// The oldest transcript row a window holds.
     pub fn floor_of(&self, window: &str) -> Option<i64> {
-        let id = self.ids.get(window).copied()?;
-        let floor = self.store.as_ref()?.oldest(id).ok()?;
-        (floor > 0).then_some(floor)
+        self.floors.get(window).copied().or_else(|| {
+            let end = self.cache.end(window);
+            self.cache.floor(window, end).map(|(_, seq)| seq)
+        })
     }
 
     /// Throws away what no stored row accounts for, and answers where to cut.
     ///
     /// # Invariant
     ///
-    /// The cut is the row the window ends at: rows above it were drawn after the last
-    /// one the copy accounts for, so they are not the copy's.
+    /// The cut is a position in the journal, not a count of blocks: every block
+    /// above the newest stamp was drawn after the last row the stamp accounts for.
     pub fn rewind(&mut self, window: &str) -> Option<u64> {
-        let (_, seq) = self.stamp_of(window)?;
-        let id = self.ids.get(window).copied()?;
-        let store = self.store.as_ref()?;
-        let _ = store.trim_above(id, seq);
-        Some(seq as u64)
+        self.cache.rewind(window);
+        self.stamp_offset(window)
+    }
+
+    /// Where the newest stamp of a window sits in its journal, if it has one.
+    pub fn stamp_offset(&self, window: &str) -> Option<u64> {
+        let end = self.cache.end(window);
+        self.cache.stamp_at(window, end).map(|(at, _, _)| at)
     }
 
     /// The windows the last frame drew.
@@ -248,17 +228,21 @@ impl WindowJournal {
         }
     }
 
-    /// Says this window holds nothing on screen.
+    /// Says this window holds nothing, keeping the rows it can still be paged from.
     ///
     /// # Invariant
     ///
-    /// The rows stay: a window that left the frame lost its drawing, not the copy of
-    /// the server's state, and a page above them is still read from there.
+    /// A front-end draws the windows a frame draws and nothing else, so a window
+    /// that leaves the frame loses its tree and the stamp has to say so: the next
+    /// restore would otherwise append a page under a window that starts empty.
+    /// The rows stay, because a page above them is still read from here. See
+    /// `docs/notes/client-window-journal.md`.
     pub fn forget_held(&mut self, window: &str) {
         let Some((created, _)) = self.stamp_of(window) else {
             return;
         };
-        self.created.insert(window.to_string(), created);
+        self.cache.stamp(window, created, 0);
+        self.stamps.insert(window.to_string(), (created, 0));
     }
 
     /// Records how many rows a pane could draw this frame.
@@ -282,49 +266,67 @@ impl WindowJournal {
     }
 
     /// Forgets a window whose session was deleted.
-    ///
-    /// # Invariant
-    ///
-    /// The rows go with it: the server no longer has the session, so a copy of its
-    /// transcript is a copy of nothing.
     pub fn forget(&mut self, window: &str) {
-        if let Some(id) = self.ids.get(window).copied()
-            && let Some(store) = self.store.as_ref()
-        {
-            let _ = store.remove_session(id);
-        }
-        self.ids.remove(window);
-        self.created.remove(window);
+        self.cache.remove(window);
+        self.stamps.remove(window);
+        self.floors.remove(window);
         self.wants.remove(window);
     }
 }
 
-/// One endpoint's copy under this client's root.
-fn path_of(root: &Path, endpoint: &str) -> PathBuf {
-    root.join(escaped(endpoint)).join("state.db")
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// The wall clock, in the server's own milliseconds.
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// One path component from a name: every byte that is not plainly a word is escaped.
-///
-/// # Invariant
-///
-/// One endpoint is one directory, so the escaping has to be a function of the name
-/// alone -- two names cannot land on one file.
-pub fn escaped(window: &str) -> String {
-    let mut out = String::with_capacity(window.len());
-    for byte in window.bytes() {
-        match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => out.push(byte as char),
-            other => out.push_str(&format!("%{other:02X}")),
+    #[test]
+    fn a_stamp_outlives_the_journal_that_wrote_it() {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gongga-journal-{}-{at}", std::process::id()));
+        {
+            let mut journal = WindowJournal::with_cache(&root, "test-endpoint");
+            assert_eq!(journal.stamp_of("cmd"), None);
+            journal.consume(CursorMessage::Transcript {
+                session: "cmd".to_string(),
+                created: 42,
+                seq: 7,
+            });
+            assert_eq!(journal.stamp_of("cmd"), Some((42, 7)));
         }
+        {
+            let mut fresh = WindowJournal::with_cache(&root, "test-endpoint");
+            assert_eq!(fresh.stamp_of("cmd"), Some((42, 7)));
+            fresh.consume(CursorMessage::Landed {
+                window: "cmd".to_string(),
+                created: 42,
+                drawn: 9,
+                floor: 3,
+            });
+            assert_eq!(fresh.stamp_of("cmd"), Some((42, 9)));
+            assert_eq!(fresh.floor_of("cmd"), Some(3));
+        }
+        {
+            let again = WindowJournal::with_cache(&root, "test-endpoint");
+            assert_eq!(again.stamp_of("cmd"), Some((42, 9)));
+            assert_eq!(again.floor_of("cmd"), Some(3));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
-    out
+
+    #[test]
+    fn repoint_forgets_the_old_endpoints_facts() {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("gongga-repoint-{}-{at}", std::process::id()));
+        let mut journal = WindowJournal::with_cache(&root, "one");
+        journal.stamp("cmd", 1, 5);
+        assert_eq!(journal.stamp_of("cmd"), Some((1, 5)));
+        journal.repoint(&root, "two");
+        assert_eq!(journal.stamp_of("cmd"), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

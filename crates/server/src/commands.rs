@@ -5432,7 +5432,6 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
         .or_else(|| tuning.model.clone());
     let thinking_effort = tuning.thinking_effort.clone();
     protocol::SessionInfo {
-        id: row.id,
         name: row.name.clone(),
         status: row.status,
         created_at: row.created_at,
