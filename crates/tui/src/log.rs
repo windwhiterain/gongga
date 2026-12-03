@@ -1014,24 +1014,11 @@ impl Log {
     /// number of rows, so the whole column is measured again. Nothing else may --
     /// not an insertion, not a seal, not a frame.
     fn remeasure_all(&mut self, window: &str) {
-        let Some(ledger) = self.views.get(window) else {
-            return;
-        };
-        let blocks = ledger.blocks.clone();
-        let Some(first) = blocks.first().copied() else {
-            return;
-        };
-        // The oldest block keeps the position it was given: a position is assigned
-        // once, at insertion, and every later block is the one before it plus its
-        // rows. Re-anchoring the column at 0 moved every row a reader was on the
-        // moment an older page landed above it.
-        let mut top = self.entries[&first].top;
-        for at in blocks {
-            if let Some(entry) = self.entries.get_mut(&at) {
-                entry.top = top;
-                top += entry.rows() as i64;
-            }
-        }
+        // No position is written here. A block's row is assigned once, when it enters
+        // (`attach`, `insert_page`), and the frame is `position - offset`; a pass that
+        // re-laid the column out -- from 0, or from the oldest block -- moved every row
+        // a reader was on the moment a block above them changed height.
+        let _ = window;
     }
 
     /// Re-places a window only if the block `at` changed height.
