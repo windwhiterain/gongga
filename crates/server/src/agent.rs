@@ -2004,6 +2004,7 @@ impl Agent {
         let ends_turn = outcome.end_turn;
         // A refused answer is not shown: the call it would open is gone.
         let mut kept = true;
+        let mut result_seq = outcome.result_seq;
         match outcome.result_seq {
             Some(seq) => match self.store.stored_tool_result(id, seq) {
                 Ok((stored, stored_ok)) => {
@@ -2018,7 +2019,10 @@ impl Agent {
             None => {
                 let appended = self.store.append_message(id, Kind::ToolResult, &content);
                 match appended {
-                    Ok(seq) => self.announce_row(name, Ok(seq)),
+                    Ok(seq) => {
+                        result_seq = Some(seq);
+                        self.announce_row(name, Ok(seq));
+                    }
                     Err(e) => {
                         kept = false;
                         tracing::info!(
@@ -2044,7 +2048,7 @@ impl Agent {
             self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
                 session: name.to_string(),
                 call_id: call_id.clone(),
-                index: 0,
+                index: result_seq.unwrap_or(0),
                 tool: tool.clone(),
                 stream: ToolStream::Stdout,
                 text: tail,
@@ -2101,33 +2105,34 @@ impl Agent {
         step: u32,
     ) {
         let said = crate::store::interrupted_call();
-        self.announce_row(
-            name,
-            self.store.append_message(
-                id,
-                Kind::ToolResult,
-                &json!({
-                    "call_id": call_id,
-                    "output": said,
-                    "images": [],
-                    "turn": turn,
-                    "step": step,
-                    "ok": false,
-                    "elapsed_ms": 0,
-                }),
-            ),
+        let written = self.store.append_message(
+            id,
+            Kind::ToolResult,
+            &json!({
+                "call_id": call_id,
+                "output": said,
+                "images": [],
+                "turn": turn,
+                "step": step,
+                "ok": false,
+                "elapsed_ms": 0,
+            }),
         );
+        let result_seq = written.as_ref().ok().copied();
+        self.announce_row(name, written);
         let _ = self.store.finish_tool_call(id, call_id, &said, "cancelled");
-        self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
-            session: name.to_string(),
-            call_id: call_id.to_string(),
-            index: 0,
-            tool: tool.to_string(),
-            stream: ToolStream::Stdout,
-            text: String::new(),
-            done: true,
-            head: Some(result_head(false, 0)),
-        }));
+        if result_seq.is_some() {
+            self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
+                session: name.to_string(),
+                call_id: call_id.to_string(),
+                index: result_seq.unwrap_or(0),
+                tool: tool.to_string(),
+                stream: ToolStream::Stdout,
+                text: String::new(),
+                done: true,
+                head: Some(result_head(false, 0)),
+            }));
+        }
     }
 
     /// Forgets the drafts of items whose finished rows were just written.
