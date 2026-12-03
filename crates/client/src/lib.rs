@@ -977,8 +977,8 @@ pub struct Client {
     /// [`QUOTA_PROVIDERS`] of them.
     quota: Vec<QuotaRow>,
     /// Per session: where the server's transcript stands, and what this client
-    /// has drawn of it. See [`Sync`].
-    sync: HashMap<String, Sync>,
+    /// has drawn of it. See [`SyncState`].
+    sync: HashMap<String, SyncState>,
     /// The position of the last event applied on this link: a jump is a hole.
     cursor: Option<u64>,
 }
@@ -1001,11 +1001,18 @@ enum Drawn {
 ///
 /// # Invariant
 ///
-/// Two numbers, neither derived from the other: `server` is the last thing a
-/// `SessionInfo` or `Transcript` said, `drawn` is what the front-end declared.
-/// Answering "in sync" from anything but their comparison is a guess.
+/// What one session's sync keeps track of -- not the copy.
+///
+/// # Invariant
+///
+/// The copy is the store (`crates/client/src/store.rs`): the rows themselves, in the
+/// same shape the server keeps them. Nothing here is a row. These are the four numbers
+/// a reconciliation needs -- the row the server has written to, the interval the
+/// window says it draws, the interval it wants, and the row it has drawn -- plus the
+/// page in flight. `Client::sync(name)` is the function that answers with it, and
+/// every question about what is owed is asked of those numbers.
 #[derive(Debug)]
-pub struct Sync {
+pub struct SyncState {
     /// Its `created_at`: a name handed out again is a different transcript.
     created: i64,
     /// The last row the server says it has written.
@@ -1177,7 +1184,7 @@ impl Actual {
     }
 }
 
-impl Sync {
+impl SyncState {
     /// Whether rows below the copy are owed: the copy holds a middle of the
     /// session's `[1, server]`, and the server has rows under it.
     ///
@@ -2217,7 +2224,7 @@ impl Client {
     /// dropped. That `created_at` check is why the stamp is a pair and not a
     /// number -- `seq` alone compares two unrelated transcripts happily.
     fn stamp_server(&mut self, row: &SessionInfo) {
-        let entry = self.sync.entry(row.name.clone()).or_insert(Sync {
+        let entry = self.sync.entry(row.name.clone()).or_insert(SyncState {
             created: row.created_at,
             server: row.transcript,
             drawn: Drawn::At {
@@ -2781,10 +2788,10 @@ impl Client {
     /// # Invariant
     ///
     /// There is one name for it: `sync`. The copy of the server's state, the rows
-    /// the window wants and the rows it holds are all fields of `Sync`, and every
-    /// question about what is owed is asked of `Sync` -- never of a helper named
+    /// the window wants and the rows it holds are all fields of `SyncState`, and every
+    /// question about what is owed is asked of `SyncState` -- never of a helper named
     /// after the question.
-    pub fn sync(&self, name: &str) -> Option<&Sync> {
+    pub fn sync(&self, name: &str) -> Option<&SyncState> {
         self.sync.get(name)
     }
 
