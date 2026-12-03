@@ -15,4 +15,4 @@ mkdir -p "$tmp"
 
 TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp" \
   "$python" "$root/ship/skills/handoff/test_handoff.py" \
-  --schema-source "$root/crates/server/src/store.rs"
+  --schema-source "$root/crates/server/src/schema_tables.sql"

@@ -1,5 +1,5 @@
 
-**WRITING TEST IS NOT ALLOWED**
+**WRITING RUST TEST IS NOT ALLOWED**
 **CODE THAT WILL PANIC IS NOT ALLOWED**
 
 - @file(SPEC.md) is the only source of truth (agents should not edit without user's permission).
@@ -21,16 +21,6 @@
 - 每个检查点把 feature 分支合回 main，让并行的工作能跟上；最终合并后删掉 feature 分支，子 session 的 worktree 由 parent 删。
 
 ## Disk low：立刻 Wait, 等待 Monitor 清理空间
-
-### 跑法：不弹 UAC 的用户级路径
-
-脚本提权走 `Start-Process -Verb RunAs -Wait` + `-NoExit`，在无人值守的会话里会留下
-一个提权窗口。改跑它**自身的正文**（等价于用户在 UAC 点「否」的路径，系统级项目跳过）：
-
-```bash
-powershell -NoProfile -ExecutionPolicy Bypass -Command \
-  "Invoke-Expression (Get-Content -Raw '<clean-disk.ps1 的绝对路径>')"
-```
 
 ### 读结果：`SUMMARY_JSON` 与退出码，不要读散文
 
@@ -85,8 +75,8 @@ Remove-Item -LiteralPath $empty -Force -Recurse -ErrorAction SilentlyContinue
   （0 一致 / 1 真漂移 / 3 远端没应答），它不是可选项。
 - **报"做完了"之前，这一轮的每一道门都要有一次真实的执行**：`mbx build`、
   `mbx fmt --check`、`comments-check`（对着**基线**比，别只看总数）、
-  `test-layout-check`、`scripts/skill_contract.sh`、`scripts/ship.sh --check`，
-  以及单测够不着时的 L3 真进程脚本。没跑就说没跑，跑红了就说红了。
+  `test-layout-check`、`scripts/skill_contract.sh`、`scripts/handoff_selftest.sh`、
+  `scripts/ship.sh --check`，以及单测够不着时的 L3 真进程脚本。没跑就说没跑，跑红了就说红了。
 - **不能只凭"代码看起来对"结案。** 同一类结论至少要有一个可复现的观测：真帧、真进程、
   真 sqlite 行、`exit=N`、`sha`。这一轮就吃过教训——我为了省一次网络往返关掉了
   `pre-commit`，于是把一个"pin 指向未发布 commit"的提交记了进去；hook 一直是好的，

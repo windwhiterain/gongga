@@ -26,6 +26,11 @@
 # 20: a transcript row states its author in `display.by`, and `10-to-11.py` backfills
 # it. A protocol-19 server guesses from the row kind, so it must keep the last content
 # that speaks 19.
+#
+# 21: `messages` names its row column `index` (it was `seq`), and a session carries a
+# NOT NULL `session_key`. A skill that writes the database directly -- `handoff` does --
+# cannot serve a build whose schema says otherwise, and a protocol-20 build from before
+# that rename does. A build reading 20 installs the last commit that speaks 20.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 20
+protocol = 21
