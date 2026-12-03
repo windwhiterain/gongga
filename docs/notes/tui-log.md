@@ -25,7 +25,9 @@ one-row bodies.
 The active streaming block is outside history in the fixed reservation. Starting
 another stream seals the previous one; a finished answer moves into history once.
 The reservation's height is its own expanded or folded state, not a cap that
-reflows history.
+reflows history. An opened summary is an overlay over that reservation: a new
+stream stays underneath it until the overlay closes. Collapsing the reservation
+clears the overlay and reveals the stream again.
 
 ## Blocks and drawing
 

@@ -1415,7 +1415,7 @@ impl Log {
         (row < total)
             .then(|| {
                 self.ledger(window)
-                    .and_then(|ledger| ledger.streaming.or(ledger.viewed))
+                    .and_then(|ledger| ledger.viewed.or(ledger.streaming))
             })
             .flatten()
     }
@@ -1463,8 +1463,8 @@ impl Log {
         let separator = tail_height > 0 && tail_height < height;
         let block = self
             .ledger(window)?
-            .streaming
-            .or(self.ledger(window)?.viewed)?;
+            .viewed
+            .or(self.ledger(window)?.streaming)?;
         let expanded = self
             .views
             .get(window)
@@ -1961,6 +1961,10 @@ impl Log {
             return false;
         };
         ledger.streaming_expanded = !ledger.streaming_expanded;
+        if !ledger.streaming_expanded {
+            // Collapsing the widget clears its overlay and reveals the stream under it.
+            ledger.viewed = None;
+        }
         true
     }
 
@@ -2019,7 +2023,7 @@ impl Log {
         }
         let block = self
             .ledger(window)
-            .and_then(|ledger| ledger.streaming.or(ledger.viewed));
+            .and_then(|ledger| ledger.viewed.or(ledger.streaming));
         let Some(entry) = block.and_then(|block| self.entries.get(&block).map(|e| (block, e)))
         else {
             pad_rows(&mut rows, tail_height);

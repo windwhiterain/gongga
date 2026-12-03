@@ -23,13 +23,14 @@ pub struct Ledger {
     pub blocks: Vec<u64>,
     /// The one active streaming block, rendered in the fixed reservation.
     pub streaming: Option<u64>,
-    /// The sealed block the operator opened, drawn in the reservation instead of the
-    /// streaming one.
+    /// The sealed block the operator opened, drawn over the streaming one.
     ///
     /// # Invariant
     ///
-    /// The reservation's second occupant and never a change to the history: an opened
-    /// item keeps its folded row in the list, so opening it moves nothing.
+    /// The reservation's overlay and never a change to the history: an opened item
+    /// keeps its folded row in the list, so opening it moves nothing. A new stream
+    /// stays underneath until the overlay is cleared. Clearing it is final for that
+    /// opening: expanding the stream never restores the details.
     pub viewed: Option<u64>,
     /// Whether the reservation takes the whole pane.
     pub streaming_expanded: bool,
