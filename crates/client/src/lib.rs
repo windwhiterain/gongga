@@ -2873,23 +2873,6 @@ impl Client {
             .unwrap_or(1)
     }
 
-    pub(crate) fn drawn_floor(&self, name: &str) -> Option<i64> {
-        self.sync.get(name)?.floor()
-    }
-
-    /// The oldest row the copy holds: where the page above a window starts.
-    ///
-    /// # Invariant
-    ///
-    /// Derived from the rows the copy holds, never kept beside them: the drawing
-    /// states its range, the copy records exactly that, and a page above is anchored
-    /// on the oldest row of it. A second number could disagree with the first.
-    pub(crate) fn renderer_floor(&self, name: &str) -> Option<i64> {
-        // The oldest row the window draws: `actual` is the interval the window states,
-        // so its lower bound is the row a page of the past starts below.
-        self.sync.get(name)?.held_floor()
-    }
-
     pub(crate) fn extend_drawn(&mut self, name: &str, created: i64, first: i64, through: i64) {
         if let Some(sync) = self.sync.get_mut(name)
             && sync.created == created

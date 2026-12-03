@@ -298,10 +298,12 @@ pub async fn answer_older(
         let floor = if before > 0 {
             before
         } else {
-            let Some(floor) = client
-                .renderer_floor(&name)
-                .or_else(|| client.drawn_floor(&name))
-            else {
+            // `sync` is the client's state for this session: the anchor is the oldest
+            // row it says the window draws, which is `actual`'s lower bound.
+            let Some(sync) = client.sync(&name) else {
+                continue;
+            };
+            let Some(floor) = sync.held_floor().or_else(|| sync.floor()) else {
                 continue;
             };
             floor
