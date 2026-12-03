@@ -921,18 +921,25 @@ impl Log {
     /// The transcript rows the renderer currently holds, oldest and newest.
     pub fn held(&self, window: &str) -> Option<(i64, i64)> {
         let ledger = self.views.get(window)?;
+        // The first block to state a row, and the last to: one block without a number
+        // is one the sink had no stamp for, and taking it as the window's oldest made
+        // a window full of rows report `(0, 0)` -- which the copy reads as "empty" and
+        // answers with a `Clear`, over and over.
         let oldest = ledger
             .blocks
-            .first()
-            .or(ledger.streaming.as_ref())
-            .map(|at| self.entries[at].from)?;
+            .iter()
+            .chain(ledger.streaming.iter())
+            .map(|at| self.entries[at].from)
+            .find(|from| *from > 0)?;
         let newest = ledger
-            .streaming
-            .or(ledger.blocks.last().copied())
-            .map(|at| self.entries[&at].seq)
-            .filter(|seq| *seq > 0)
-            .or_else(|| self.stamps.get(window).copied())?;
-        (oldest > 0 && newest >= oldest).then_some((oldest, newest))
+            .blocks
+            .iter()
+            .chain(ledger.streaming.iter())
+            .rev()
+            .map(|at| self.entries[at].seq)
+            .find(|seq| *seq > 0)
+            .or_else(|| self.stamps.get(window).copied().filter(|seq| *seq > 0))?;
+        (newest >= oldest).then_some((oldest, newest))
     }
 
     /// Stamps block `at` with the row its window's sink is on.
