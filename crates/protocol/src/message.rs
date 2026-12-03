@@ -1593,7 +1593,7 @@ pub struct ArgSpec {
     /// # Invariant
     ///
     /// Free to change, and it does: `set_session --name <session>` and
-    /// `get_messages --session <session>` bind different names to one idea.
+    /// `get_trajectory --session <session>` bind different names to one idea.
     /// What a sticky entry keys on is `kind`, never this.
     pub name: String,
     pub description: String,

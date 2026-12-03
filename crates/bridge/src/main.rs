@@ -94,7 +94,7 @@ struct Bridge {
     seen: Dedupe,
     /// Messages accepted but not yet handed over, oldest first.
     queue: VecDeque<Incoming>,
-    /// `get_messages` probes: command id -> the message waiting on the answer.
+    /// `get_trajectory` probes: command id -> the message waiting on the answer.
     probes: HashMap<u64, Incoming>,
     /// Read-backs: command id -> the session being read.
     reads: HashMap<u64, String>,
@@ -209,7 +209,7 @@ impl Bridge {
                 let id = self
                     .command(
                         sink,
-                        "get_messages",
+                        "get_trajectory",
                         args_of(&[("session", &session), ("range", "-1")]),
                     )
                     .await?;
@@ -422,7 +422,7 @@ impl Bridge {
         let id = self
             .command(
                 sink,
-                "get_messages",
+                "get_trajectory",
                 args_of(&[("session", session), ("range", from.as_str())]),
             )
             .await?;

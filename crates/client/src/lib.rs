@@ -1208,7 +1208,7 @@ impl Sync {
     ///
     /// # Invariant
     ///
-    /// Exact, by number: `get_messages` asks for rows that exist and a replay asks
+    /// Exact, by number: `get_trajectory` asks for rows that exist and a replay asks
     /// for the same ones, so only the rows already handed over may be dropped.
     fn holds(&self, seq: u64) -> bool {
         self.actual.contains(seq as i64)
@@ -2996,9 +2996,9 @@ impl Client {
         self.begin_fill(name, format!("{from}:{through}"), FillKind::Newer)
     }
 
-    /// Sends one `get_messages` refill and remembers what the window is owed.
+    /// Sends one `get_trajectory` refill and remembers what the window is owed.
     fn begin_fill(&mut self, name: &str, range: String, kind: FillKind) -> Option<ClientMessage> {
-        if !self.connected || self.catalog.command("get_messages").is_none() {
+        if !self.connected || self.catalog.command("get_trajectory").is_none() {
             return None;
         }
         let id = self.next_id();
@@ -3017,7 +3017,7 @@ impl Client {
         });
         Some(ClientMessage::Command {
             id,
-            name: "get_messages".to_string(),
+            name: "get_trajectory".to_string(),
             args,
             skill: None,
         })
@@ -3284,7 +3284,7 @@ impl Client {
     /// # Invariant
     ///
     /// The kind is the catalog's, not the argument's name: `set_session --name`
-    /// and `get_messages --session` bind different names to one idea, and only
+    /// and `get_trajectory --session` bind different names to one idea, and only
     /// the kind says which is the session. A client command names none:
     /// `set_render_session` has a session argument, but says whether that
     /// session is drawn -- following it would undo what it says.
@@ -3476,7 +3476,7 @@ fn trace_line(text: &str) {
 ///
 /// # Invariant
 ///
-/// The copy of a window is kept in transcript rows, the same numbers `get_messages`
+/// The copy of a window is kept in transcript rows, the same numbers `get_trajectory`
 /// answers with and a front-end reports back: `sync.expected`, `Actual` and the
 /// refills all speak them. The position a published event carries is the stream's
 /// own counter -- "what did this client miss" -- and is never a row.
@@ -3508,7 +3508,7 @@ fn kind_name(event: &Event) -> &'static str {
 ///
 /// # Invariant
 ///
-/// Only the kinds `get_messages --replay true` replays: the rows a window drew, the
+/// Only the kinds `get_trajectory --replay true` replays: the rows a window drew, the
 /// parts still streaming under them, and where the transcript ends (`last_seq`). A
 /// session row, a status, a usage reading and a deletion are no part of a
 /// transcript, so an answer never carries them -- and dropping one because it was

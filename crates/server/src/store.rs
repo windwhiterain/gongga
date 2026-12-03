@@ -4683,7 +4683,7 @@ pub(crate) fn activity_detail(item: &serde_json::Value) -> String {
 /// # Invariant
 ///
 /// An absent field is left out, never rendered as `{}` and never guessed at:
-/// this line is what `get_messages` shows, and a blank one reads as "nothing
+/// this line is what `get_trajectory` shows, and a blank one reads as "nothing
 /// happened here". See `docs/notes/server-store.md`.
 pub(crate) fn activity_brief(item: &serde_json::Value) -> String {
     let Some(kind) = item["type"].as_str() else {

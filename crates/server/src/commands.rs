@@ -1210,7 +1210,7 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
-            name: "get_messages".into(),
+            name: "get_trajectory".into(),
             description: "Read the transcript: a range of sequence numbers, oldest first. \
                      Each row arrives as the event it was published as, before the result."
                 .into(),
@@ -1754,7 +1754,9 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
             };
             cancel(d, origin, keep_alive).await
         }
-        "get_messages" => get_messages(d, args, origin.session()).await,
+        // The window's own reader. `get_trajectory` is the name it was built under and
+        // still answers, so a caller left on it is not a broken build.
+        "get_messages" | "get_trajectory" => get_trajectory(d, args, origin.session()).await,
         "new_channel" => new_channel(d, args, origin.session()).await,
         "new_channel_id" => new_channel_id(d, args, origin.session()).await,
         "input_channel" => input_channel(d, args, origin.session()).await,
@@ -3270,8 +3272,8 @@ async fn ls_subscription(d: &Dispatch, args: &Args, caller: Option<&str>) -> Out
     Outcome::ok(serde_json::Value::Array(listed).to_string())
 }
 
-async fn get_messages(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
-    let name = match caller_session("get_messages", args, caller) {
+async fn get_trajectory(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
+    let name = match caller_session("get_trajectory", args, caller) {
         Ok(name) => name,
         Err(refusal) => return refusal,
     };
@@ -4427,7 +4429,7 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
     .with_events(events)
 }
 
-/// The reply `get_messages` makes: the window and where the transcript ends.
+/// The reply `get_trajectory` makes: the window and where the transcript ends.
 ///
 /// # Invariant
 ///
