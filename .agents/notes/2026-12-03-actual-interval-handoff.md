@@ -94,12 +94,35 @@ format, layout, and skill contract passed. The touched file added 0 comments
 violations. `ship.sh --check` remained red only because the isolated content
 checkout is protocol 19 while the build reads 20.
 
+## Continuous paging follow-up
+
+The first-layout fix exposed a second bug on large transcripts. `Pane::settle`
+computed the ledger's signed `first` but never stored it, so after an `Older`
+page placed blocks at negative positions the pane still clamped at zero. The
+first wheel moved from offset 3 to 0 and every later wheel/PageUp was stuck.
+`0a45f172` stores `first` in `settle` and extends the client's target by one pane
+height when the viewport reaches the run's first object.
+
+Verification used 655 real transcript rows copied read-only from the live `tui`
+session into an isolated test session. Repeated wheel offsets continued through
+`0 -> -3 -> -6`; PageUp continued through `-24 -> -42`; 51 `get_trajectory`
+requests were observed during continuous wheel paging. A clean side-target build
+then paged to the oldest `You are continuing` message and Ctrl+Down returned to
+the newest. The capture has 0 post-content blank frames, 0 duplicate marker
+frames, and no panic. Data: `.dev/verify/continuous-page-result.json`; run:
+`.dev/live/20261203-183451`.
+
+Build, 5 client tests, 10 TUI tests, format, layout, and skill contract passed.
+The two touched Rust files added 0 comments violations. Temporary diagnostics
+were removed; the concurrent `seq -> index` client edits remain unstaged.
+
 ## Deployment pending
 
-The user's live TUI is still the old process and maps
-`C:/resource/gongga/target/debug/gongga-tui.exe`. After the user closes that
-window, run `mbx build -j 1` in the main worktree and restart the TUI. Do not
-hand-copy the isolated binary and do not kill the user's window.
+The main TUI currently running from
+`C:/resource/gongga/target/debug/gongga-tui.exe` predates `0a45f172`. After the
+user closes that window, run `mbx build -j 1` in the main worktree and restart
+the TUI. Do not hand-copy the side-target binary and do not kill the user's
+window.
 
 ## References
 
