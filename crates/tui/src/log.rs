@@ -983,41 +983,46 @@ impl Log {
         }
         let ledger = self.views.entry(Arc::from(name)).or_default();
         let at = at.min(ledger.blocks.len());
-        // Where the insertion starts, in the coordinates a pane's offset is in.
-        let top = ledger
-            .blocks
-            .get(at)
-            .map(|at| self.entries[at].top)
-            .or_else(|| {
-                ledger
-                    .blocks
-                    .last()
-                    .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
-            })
-            .unwrap_or(0);
-        // A page lands where it belongs and every block already drawn keeps its own
-        // position: the past goes below the first block, the rest above the insertion.
-        let widths: Vec<i64> = ids
-            .iter()
-            .map(|at| self.entries[at].rows() as i64)
-            .collect();
-        let total: i64 = widths.iter().sum();
-        let mut cursor = match at {
-            0 => {
-                ledger
-                    .blocks
-                    .first()
-                    .map(|at| self.entries[at].top)
-                    .unwrap_or(0)
-                    - total
+        // An unmeasured window has no width. Its first layout assigns every
+        // block's one position after wrapping.
+        let mut top = 0;
+        if width > 0 {
+            // Where the insertion starts, in the coordinates a pane's offset is in.
+            top = ledger
+                .blocks
+                .get(at)
+                .map(|at| self.entries[at].top)
+                .or_else(|| {
+                    ledger
+                        .blocks
+                        .last()
+                        .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
+                })
+                .unwrap_or(0);
+            // A page lands where it belongs and every block already drawn keeps its own
+            // position: the past goes below the first block, the rest above the insertion.
+            let widths: Vec<i64> = ids
+                .iter()
+                .map(|at| self.entries[at].rows() as i64)
+                .collect();
+            let total: i64 = widths.iter().sum();
+            let mut cursor = match at {
+                0 => {
+                    ledger
+                        .blocks
+                        .first()
+                        .map(|at| self.entries[at].top)
+                        .unwrap_or(0)
+                        - total
+                }
+                _ => top,
+            };
+            for (id, width) in ids.iter().zip(widths) {
+                if let Some(entry) = self.entries.get_mut(id) {
+                    entry.top = cursor;
+                }
+                cursor += width;
             }
-            _ => top,
-        };
-        for (id, width) in ids.iter().zip(widths) {
-            if let Some(entry) = self.entries.get_mut(id) {
-                entry.top = cursor;
-            }
-            cursor += width;
         }
         ledger.blocks.splice(at..at, ids.iter().copied());
         let added = ids.iter().map(|at| self.entries[at].rows()).sum();
@@ -1087,12 +1092,13 @@ impl Log {
     fn attach(&mut self, at: BlockId) {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
-        // The position is taken once, at the end of what the window holds: the blocks
-        // already drawn keep theirs, which is what makes a screen row `top - offset`
-        // and nothing else.
-        let top = self.end_top(&window);
-        if let Some(entry) = self.entries.get_mut(&at) {
-            entry.top = top;
+        // Place a measured block once at the run's end. An unmeasured run is
+        // positioned by its first layout.
+        if self.width_of(&window) > 0 {
+            let top = self.end_top(&window);
+            if let Some(entry) = self.entries.get_mut(&at) {
+                entry.top = top;
+            }
         }
         let ledger = self.views.entry(window).or_default();
         if ledger.streaming == Some(at) {
@@ -2179,6 +2185,20 @@ impl Log {
         }
     }
 
+    /// Places an unmeasured run once, after its first real-width layout.
+    fn place_first_layout(&mut self, window: &str) {
+        let Some(ledger) = self.views.get_mut(window) else {
+            return;
+        };
+        let mut top = 0;
+        for at in &ledger.blocks {
+            if let Some(entry) = self.entries.get_mut(at) {
+                entry.top = top;
+                top += entry.rows() as i64;
+            }
+        }
+    }
+
     /// Lays this window's blocks out at `width`, and no other window's.
     ///
     /// # Invariant
@@ -2190,25 +2210,30 @@ impl Log {
     /// laying the log out twice per frame. See `docs/notes/tui-log.md`.
     fn lay_out(&mut self, window: &str, width: usize) {
         let width = width.max(1);
-        let blocks = {
+        let (blocks, first_layout) = {
             let Some(ledger) = self.views.get_mut(window) else {
                 return;
             };
             if ledger.width == width {
                 return;
             }
+            let first_layout = ledger.width == 0;
             ledger.width = width;
-            ledger
+            let blocks = ledger
                 .blocks
                 .iter()
                 .chain(ledger.streaming.as_ref())
                 .copied()
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (blocks, first_layout)
         };
         for at in blocks {
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.reflow(width);
             }
+        }
+        if first_layout {
+            self.place_first_layout(window);
         }
         // A width is a shape change: a re-wrapped block may hold more rows than it
         // did, so the whole column is measured again -- and only here.
