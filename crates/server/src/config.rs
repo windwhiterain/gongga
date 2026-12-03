@@ -160,7 +160,7 @@ pub struct ModelConfig {
     pub provider: Option<String>,
     /// The name the provider's API takes in its `model` field.
     pub model_name: String,
-    /// Base URL of an OpenAI-compatible Responses API. Defaults to MiniMax CN.
+    /// Base URL of the selected OpenAI-compatible or Anthropic API face.
     pub base_url: String,
     /// Context window of the model; `--context_limit` is a percentage of it.
     pub context: Option<u64>,
@@ -171,7 +171,8 @@ pub struct ModelConfig {
     pub temperature: Option<f32>,
     /// The longest answer to ask for. Required by the anthropic-messages face.
     pub max_output_tokens: Option<u32>,
-    /// The endpoint's protocol label: `openai-responses`, `anthropic-messages`, ...
+    /// The endpoint's protocol label: `openai-responses`, `openai-completions`,
+    /// `anthropic-messages`, ...
     pub api: String,
     /// Where a request's measured tokens are recorded, when a store exists.
     pub measure: Option<crate::store::Store>,

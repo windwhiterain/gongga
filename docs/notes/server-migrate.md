@@ -79,11 +79,11 @@ same idempotent work.
 ## an_ordered_rewrite_is_a_versioned_step
 
 The 5-to-6 step moves each session's head into reserved slots: the prompt to
-seq 1, the tool schema to seq 2, the rows they displaced following in order.
+index 1, the tool schema to index 2, the rows they displaced following in order.
 That is a rewrite of rows already sent, so it remains a Python migrator. It drops
 `context_no_update` for the duration; `9-to-10.py` recreates the transcript triggers
 after the earlier steps have finished. Only the head region moves: monitor marks and
-compact checkpoints name seqs far past it, so they keep pointing at the same rows.
+compact checkpoints name indexes far past it, so they keep pointing at the same rows.
 
 ## an_interpreter_is_asked_not_looked_for
 

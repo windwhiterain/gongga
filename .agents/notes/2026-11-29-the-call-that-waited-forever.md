@@ -14,7 +14,7 @@ bench 的 TUI 里一条 `bash` 的行时间一直涨到 200s+，但：
 在「写调用行 / 登记块 / 记调用 / channel 起落」四处各打一行，跑一次：
 
 ```
-TRACE call row written session=ctn/28131 tool=bash seq=Some(8)
+TRACE call row written session=ctn/28131 tool=bash index=Some(8)
                                           ← 没有下一行
 ```
 

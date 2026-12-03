@@ -64,16 +64,21 @@ The note has to be the *first prompt*, not a harness injection. Any message to a
 session with no prompt row is marked `first_prompt`, whatever its origin -- the
 marker is a fact about the session (it has no head row yet), not the caller: the
 note arrives over the wire as a `Client` origin (see below), so an origin test
-would never mark it. A first prompt that arrives while a turn is still running is a
-transcript that was emptied under that turn, so `commands::deliver` writes it now,
-as a `text` row (`Store::write_first_prompt`), instead of queueing it: the inbox is
-delivered oldest first, and a message written against the transcript that was cut
-would land ahead of the note that explains where the work stands. Landing it as `inject`
-would hide it from `store.user_texts`, so `plan_of` would write the prompt row
-without ever planning the note's references: the mention would stay literal and
-the file body would be missing from the plan. With the `text` row in place,
-`prefix_cache::plan` runs on the note exactly as it runs after `new_session` and
-one `send_message`.
+would never mark it. A continuing first prompt that arrives while a turn is still
+running is a transcript that was emptied under that turn, so `commands::deliver`
+writes it now, as a `text` row (`Store::write_first_prompt`), instead of queueing it:
+the inbox is delivered oldest first, and a message written against the transcript
+that was cut would land ahead of the note that explains where the work stands.
+Landing it as `inject` would hide it from `store.user_texts`, so `plan_of` would write
+the prompt row without ever planning the note's references: the mention would stay
+literal and the file body would be missing from the plan. With the `text` row in
+place, `prefix_cache::plan` runs on the note exactly as it runs after `new_session`
+and one `send_message`.
+
+`handoff(continue=false)` takes the busy-session inject path instead. The inject
+carries `first_prompt` and `continue=false`; if the running turn continues, its next
+step writes the note as the first `text` row. If no turn remains, the inbox sweep
+writes that same row without starting a continuation.
 
 The note goes back to the session through `gongga-cli`, so on the wire it is a
 `Client` origin, not a tool's. A handoff no longer writes `keepalive_handoff_at`:
@@ -164,7 +169,7 @@ own -- the call this command is running on included. The rows are gone from SQLi
 Four things make that acceptable rather than dangerous:
 
 - **The archive is a session, not a file.** A mentor needs no new command, no export
-  format and no sync protocol: `get_messages` reads it and `send_message` answers from
+  format and no sync protocol: `get_trajectory` reads it and `send_message` answers from
   it, which is what every client already does. An archive nobody can query is a file
   with extra steps.
 - **The copy is verified before anything is deleted, in the same transaction.** Every
@@ -188,15 +193,15 @@ Four things make that acceptable rather than dangerous:
 - **The instructions ride in the note.** What used to come back as this call's result
   -- which session this continues, which mentor holds the archive, how to read and ask
   it -- is cut with the call, so the skill sends it inside the note. One message, once.
-- **Seq does not restart; the head slots do their work.** `append_message_conn` puts
-  every ordinary row past `HEAD_SLOTS`, so an emptied session's note is seq 6 and the
+- **Index does not restart; the head slots do their work.** `append_message_conn` puts
+  every ordinary row past `HEAD_SLOTS`, so an emptied session's note is index 6 and the
   head is stamped at 1..5 by the first request that reads it. Nothing records where a
   note ends, because there is no note: what is here is what is sent.
 
 ## the handover is also a row
 
 The script writes one `events` row per handover -- mechanism, mentor, rows moved,
-the seq it covers, the call in flight (kept by the mentor), the note's size, and the
+the index it covers, the call in flight (kept by the mentor), the note's size, and the
 size the context was measured at -- in the same transaction as the action. Nothing reads it
 to decide what to send: it exists so "how many times did this session compact" is
 a count instead of an inference from two columns and a mentor's name, and so a
@@ -224,7 +229,7 @@ and the shell is what you chose to do.
 | `--session` and `--mentor` name the same session | the copy and the delete cancel each other: the archive is the thing removed |
 | an empty `--note` | the session is emptied with nothing left to send, which is memory loss, not a fold |
 | a session with no rows | reports instead of writing a mentor whose only content is a marker |
-| a copied row that does not match | rolls everything back; the originals survive and stderr names the seq |
+| a copied row that does not match | rolls everything back; the originals survive and stderr names the index |
 
 A mentor that already has rows is appended to, never overwritten -- a second handover
 into the same mentor is a continuation of the archive, and the first handover's marker

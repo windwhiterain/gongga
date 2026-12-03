@@ -109,13 +109,13 @@ home 状态文件，而且 supervisor 得为它再解析一次 home。选了退�
 判据是持久的（不订阅 bus，广播会 `Lagged`，重启后也没有真相）：
 
 ```
-sessions.status = 'error' AND sessions.monitor_seq < 该会话最后一条 message 的 seq
+sessions.status = 'error' AND sessions.monitor_index < 该会话最后一条 message 的 index
 ```
 
-- 新列 `sessions.monitor_seq INTEGER NOT NULL DEFAULT 0`：上一个 turn 由
-  `store.begin_turn` 先写入用户消息行，`last_seq` 因此严格增长，「这份 transcript 已经交
+- 新列 `sessions.monitor_index INTEGER NOT NULL DEFAULT 0`：上一个 turn 由
+  `store.begin_turn` 先写入用户消息行，`last_index` 因此严格增长，「这份 transcript 已经交
   出去过」用一列就够。
-- 交付成功后写 `monitor_seq = last_seq`；交付失败不写，下一轮重试。
+- 交付成功后写 `monitor_index = last_index`；交付失败不写，下一轮重试。
 - 两个入口，同一个函数：启动时一次（跨重启的账）、已有 2 秒 tick 一次。
   加 `CREATE INDEX sessions_by_status ON sessions(status)`。
 
@@ -158,7 +158,7 @@ status 不是 `error` 时清 0。轮到 monitor 自己 `status = 'error'` 时：
    用的模型是这个，失败原因是这些」。
 
 候选耗尽 → 一条 `Event::Log` + 日志，说明 monitor 停手；失败会话的 `error` 状态仍然可见。
-同时把 `monitor_seq` 推到当前 `last_seq`，让这件事只发生一次（`monitor_seq` 的含义因此是
+同时把 `monitor_index` 推到当前 `last_index`，让这件事只发生一次（`monitor_index` 的含义因此是
 「这份 transcript 已经交给 monitor，或者已经放弃」）。不递归、不自造重试预算。
 
 ### 2.6 与 `model_pool` 的边界
@@ -177,7 +177,7 @@ supervisor 在「没来得及说」的重启里给子进程 `GONGGA_LAST_EXIT=<c
 1. `crates/server/src/supervise.rs` + `main.rs` 分叉 + `exit(2)` + 退避 + 忽略 Ctrl-C。
 2. `protocol::ServerInfo.supervisor`；服务端从 `GONGGA_SUPERVISOR` 填；`tui::run` 两处判据；
    `cli::server::stop` 杀树。
-3. `sessions.monitor_seq` / `monitor_attempts` 列 + 索引 + `store` 读写 + `migrate`。
+3. `sessions.monitor_index` / `monitor_attempts` 列 + 索引 + `store` 读写 + `migrate`。
 4. `providers` 的 `tier`；`quota` 的 provider 表；`monitor::candidates`。
 5. `monitor.rs`：报告拼装 + `sweep` + 换模型重投；`lib.rs` 启动与 2 秒 tick 各一次。
 6. §2.7 的 `GONGGA_LAST_EXIT`。
@@ -229,13 +229,13 @@ selftest 因此加了两条断言：`@skill:monitor` 必须出现在 prompt 行�
 第一版把原因写成「monitor 的第一份 prompt 在建的时候还不知道 shell 站哪」。**错了**——用户指出
 「会话已经建立了，cwd 就是会话的 cwd」，这话对，数据也对：
 
-- 那次失败**第一份** prompt（seq 2）的 index 是 21,400 字符，`@file:AGENTS.md` **在**；
+- 那次失败**第一份** prompt（index 2）的 index 是 21,400 字符，`@file:AGENTS.md` **在**；
 - 丢的是后面的行。
 
 真正的机制：`SessionHandle::cwd()` = `ShellSet::reported_cwd()`，即**会话 shell 的当前目录**，
 `Shell` 每条命令后用 `pwd` 刷新；index 每步从这个活值重建，而 `prompt.cwd` 冻结在第一次存下的
-值。于是行与行看起来同一个目录，背后却是 shell 当时所在。实测：seq 11 `cd /c/Users/17124/.gongga`
-→ seq 13 剩 12,017（只有 `self-control`）；seq 45、63 `cd /c/resource/gongga` → seq 65 回到
+值。于是行与行看起来同一个目录，背后却是 shell 当时所在。实测：index 11 `cd /c/Users/17124/.gongga`
+→ index 13 剩 12,017（只有 `self-control`）；index 45、63 `cd /c/resource/gongga` → index 65 回到
 21,400。
 
 结论不变（skill 仍然是对的载体），但理由换了：skill 经 `<home>/skills` 解析，**shell 移动它也不动**，

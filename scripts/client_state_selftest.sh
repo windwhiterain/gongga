@@ -111,15 +111,15 @@ after_create=$(md5sum "$home/client.toml" | cut -d' ' -f1)
 sent=$("${cli[@]}" '{"name":"send_message","args":{"message":"should not land"}}' 2>&1); code=$?
 [[ $code -ne 0 && "$sent" == *"missing required argument"* ]]
 ok "send_message with no --session is refused instead of using the sticky session" $?
-read_back=$("${cli[@]}" '{"name":"get_messages","args":{"session":"s1"}}' 2>&1)
+read_back=$("${cli[@]}" '{"name":"get_trajectory","args":{"session":"s1"}}' 2>&1)
 [[ "$read_back" != *"should not land"* ]]
 ok "the refused message never reached s1" $?
 
 # 2. The same for a read: `session` is optional in the catalog (the caller's own
 #    session fills it), so a one-shot with no caller is refused by the handler.
-got=$("${cli[@]}" '{"name":"get_messages","args":{}}' 2>&1); code=$?
+got=$("${cli[@]}" '{"name":"get_trajectory","args":{}}' 2>&1); code=$?
 [[ $code -ne 0 && "$got" == *"acts on a session"* ]]
-ok "get_messages with no --session and no caller is refused" $?
+ok "get_trajectory with no --session and no caller is refused" $?
 
 # 3. A command the server accepts writes nothing back: the file a window keeps is
 #    the window's, and this process has no window.

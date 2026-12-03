@@ -79,5 +79,5 @@ No tool output found for tool call call_00_jXpZ...
 ## 留下的
 
 - 排障期间 `llm.rs` 里临时加过 `GONGGA_DUMP_REQUEST`（把请求体落盘），验完已删。
-- `session recheck` 里多了两条我发的 `继续，只回一句…`（seq 10、22），是排障时触发的；
+- `session recheck` 里多了两条我发的 `继续，只回一句…`（index 10、22），是排障时触发的；
   要干净就 `del_session recheck`。

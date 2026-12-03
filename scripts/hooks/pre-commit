@@ -137,6 +137,35 @@ WHY
   fi
 fi
 
+# A skill that writes the database directly is bound to the schema, and nothing else in
+# this tree compares the two: `handoff` rolls a transcript into a mentor session with its
+# own SQL. Its gate reads `crates/server/src/schema_tables.sql`, so the commit that
+# renames a column is the moment the two can drift apart -- the content lives in the
+# submodule, and its own commits never pass through this hook.
+if git diff --cached --name-only | grep -qxE 'crates/server/src/schema_tables\.sql'; then
+  if [[ -f scripts/handoff_selftest.sh ]]; then
+    if ! out=$(bash scripts/handoff_selftest.sh 2>&1); then
+      printf '%s\n' "$out" | tail -n 20 | sed 's/^/  /' >&2
+      cat >&2 <<'WHY'
+
+pre-commit: this commit changes the schema a skill writes, and the skill no longer
+matches it.
+
+  `scripts/handoff_selftest.sh` builds a database from
+  `crates/server/src/schema_tables.sql` and runs `ship/skills/handoff` against it.
+  `handoff` inserts and selects rows itself -- it is no client of this server's
+  commands -- so a column renamed here with the skill left behind is a handoff that
+  fails on every home, and no build can notice it afterwards.
+
+  Fix `ship/skills/handoff` in the same change (it is a submodule: commit there
+  first; the test reads the working tree), and raise the content's protocol when an
+  older build can no longer read what it writes.
+WHY
+      exit 1
+    fi
+  fi
+fi
+
 # Nothing about the content's protocol is being committed: no round trip, no opinion.
 if ! git diff --cached --name-only | grep -qxE 'ship|crates/server/ship\.toml'; then
 	exit 0

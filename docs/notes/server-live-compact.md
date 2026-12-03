@@ -105,7 +105,7 @@ session that asked for it.
 
 The origin opens at plan finish, which is the agent's own act inside its turn: the
 newest row at that moment is the `tool_call` of the very command switching the mode,
-and its output is appended after the origin. Taking `MAX(seq)` therefore recorded a
+and its output is appended after the origin. Taking `MAX(index)` therefore recorded a
 permanent prefix ending on a call the walk could not complete, because compaction
 drops everything between that origin and the latest round.
 
@@ -138,9 +138,9 @@ mask fields simply omitted.
 A `memorize` call inserts a checkpoint whose `kind` is `mask`, its summary artifacts and a
 `memory_blocks` row in one transaction. The block joins the tail of the unmasked queue: a
 memorize masks nothing, and nothing about the view moves. The checkpoint row
-temporarily has `result_seq = 0` inside that transaction: its stable public id contains
+temporarily has `result_index = 0` inside that transaction: its stable public id contains
 the checkpoint id, and the id-bearing tool result cannot be written before that id
-exists. The result seq is filled before commit, so no reader can observe the
+exists. The result index is filled before commit, so no reader can observe the
 placeholder. Unlike a cut, a mask checkpoint does not advance `context_generation` or
 clear measured context: the canonical transcript did not shrink.
 
@@ -170,9 +170,9 @@ id, inclusive source range and generation; `recall` returns newly recalled ids,
 `auto_masked` ids and the generation. `memory_view_events` is the durable audit for
 automatic displacement as well as explicit operations.
 
-A mask request owns a `MemoryView`: the pinned upto-seq, generation and complete masked
+A mask request owns a `MemoryView`: the pinned upto-index, generation and complete masked
 span snapshot. `Transcript` applies only the latest `cut` projection and otherwise sends
-every row. `build_head` adds `gongga_memory` and the body adds `gongga_seq` to every
+every row. `build_head` adds `gongga_memory` and the body adds `gongga_index` to every
 stored item, including one whose pictures resolve asynchronously. Retries reopen rows
 but reuse the same owned view, never a newly queried current generation. The private
 fields are absent in cut mode and on ordinary providers.

@@ -41,7 +41,7 @@ import socket
 import struct
 import time
 
-#: The channel's frame: magic, version, flags, connection, sequence, ack, message,
+#: The channel's frame: magic, version, flags, connection, index, ack, message,
 #: fragment index, fragment count, window. See `docs/notes/protocol-frame.md`.
 MAGIC = 0x4747
 VERSION = 1
@@ -67,10 +67,10 @@ class Unreachable(GonggaError):
     """The server did not answer at all: nothing to refuse, nothing to retry."""
 
 
-def _frame(flags, connection, sequence, ack, message, index, count, payload=b""):
+def _frame(flags, connection, index, ack, message, frag_index, count, payload=b""):
     head = struct.pack(
-        ">HBBIIIIHHH", MAGIC, VERSION, flags, connection, sequence, ack, message,
-        index, count, WINDOW,
+        ">HBBIIIIHHH", MAGIC, VERSION, flags, connection, index, ack, message,
+        frag_index, count, WINDOW,
     )
     return head + payload
 
@@ -117,9 +117,9 @@ class Client:
         self.pid = 0
         self._sock = None
         self._connection = 0
-        self._sequence = 0
+        self._index = 0
         self._message = 0
-        # The next sequence this side expects, and the ones that arrived past a gap.
+        # The next index this side expects, and the ones that arrived past a gap.
         # A cumulative ack is the next one expected, never the highest number seen.
         self._expected = 1
         self._ahead = set()
@@ -160,8 +160,8 @@ class Client:
             sock.close()
             self._sock = None
             raise Unreachable(f"nothing answered at {self.address[0]}:{self.address[1]}")
-        # The first data frame is sequence 1: `_send` counts it.
-        self._sequence = 0
+        # The first data frame is index 1: `_send` counts it.
+        self._index = 0
         self._send({"t": "hello", "client": {
             "version": "python", "build": "python", "label": self.label,
             # Which session this client speaks for: a command notices it (a
@@ -277,7 +277,7 @@ class Client:
     # -- the wire -----------------------------------------------------------
 
     def _send(self, message):
-        # One message id, one sequence per frame: the channel drops a frame that
+        # One message id, one index per frame: the channel drops a frame that
         # repeats either, and a payload bigger than the path's datagram has to
         # travel as several. One datagram per message is what a loopback drops
         # silently above about 1.5k, and the command then never arrives.
@@ -285,10 +285,10 @@ class Client:
         self._message += 1
         limit = max(64, int(self.mtu) - HEADER)
         parts = [payload[at:at + limit] for at in range(0, len(payload), limit)] or [b""]
-        for index, part in enumerate(parts):
-            self._sequence += 1
-            self._sock.send(_frame(DATA | ACK, self._connection, self._sequence,
-                                   self._expected, self._message, index, len(parts), part))
+        for frag_index, part in enumerate(parts):
+            self._index += 1
+            self._sock.send(_frame(DATA | ACK, self._connection, self._index,
+                                   self._expected, self._message, frag_index, len(parts), part))
 
     @staticmethod
     def _decode(data):
@@ -296,37 +296,37 @@ class Client:
             return None
         return struct.unpack(">HBBIIIIHHH", data[:HEADER])
 
-    def _acknowledge(self, sequence):
-        """Books one received sequence and tells the peer how far this side has it.
+    def _acknowledge(self, index):
+        """Books one received index and tells the peer how far this side has it.
 
         # Invariant
 
-        `_expected` is the next sequence expected, so the ack is cumulative and an
+        `_expected` is the next index expected, so the ack is cumulative and an
         out-of-order frame retires nothing. The channel retransmits what is not
         acknowledged and gives up when it has retransmitted enough, so a client
         waiting with nothing to send -- one command in flight, no reply yet -- must
         still answer: without this its connection dies after about a second and a
         slow command loses the answer it was waiting for.
         """
-        if sequence == self._expected:
+        if index == self._expected:
             self._expected = (self._expected + 1) & 0xFFFFFFFF
             while self._expected in self._ahead:
                 self._ahead.discard(self._expected)
                 self._expected = (self._expected + 1) & 0xFFFFFFFF
-        elif (sequence - self._expected) & 0xFFFFFFFF < 0x80000000:
+        elif (index - self._expected) & 0xFFFFFFFF < 0x80000000:
             # Past a gap: remembered, not acknowledged.
-            self._ahead.add(sequence)
+            self._ahead.add(index)
         self._sock.send(_frame(ACK, self._connection, 0, self._expected, 0, 0, 1))
 
     def _whole(self, data, parts):
         """One frame in, one whole message out when its fragments are in."""
-        (magic, version, flags, connection, sequence, _ack, message_id,
-         index, count, _window) = struct.unpack(">HBBIIIIHHH", data[:HEADER])
+        (magic, version, flags, connection, index, _ack, message_id,
+         frag_index, count, _window) = struct.unpack(">HBBIIIIHHH", data[:HEADER])
         if magic != MAGIC or version != VERSION or not flags & DATA:
             return None
-        self._acknowledge(sequence)
+        self._acknowledge(index)
         piece = parts.setdefault(message_id, {})
-        piece[index] = data[HEADER:]
+        piece[frag_index] = data[HEADER:]
         if len(piece) < count:
             return None
         whole = b"".join(piece[at] for at in range(count))
@@ -395,14 +395,14 @@ def _event(message):
     """The event a message carries, and its place in the stream.
 
     Two envelopes travel and an event has one more layer than it used to: an
-    event is `{"t": "event", "v": {"seq": n, "event": {...}}}`. `seq` is the
+    event is `{"t": "event", "v": {"index": n, "event": {...}}}`. `index` is the
     server's stream cursor -- absent when the event is only this connection's
     answer -- and a gap in it says the server published something this client
     never received.
     """
     payload = message.get("v", message)
     if message.get("t") == "event":
-        return payload.get("event", {}), payload.get("seq")
+        return payload.get("event", {}), payload.get("index")
     if message.get("t") == "row":
         return payload.get("event", {}), None
     return payload, None

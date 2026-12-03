@@ -15,11 +15,11 @@ transcript as the literal text: no `pictures` row, no `uploads` row, no log line
 ## The evidence it was silent
 
 - `pictures` held no row containing `remote://`, and `uploads` names no copy of one.
-- `Rusd/mentor/4` (352) seq 411: the skill printed
+- `Rusd/mentor/4` (352) index 411: the skill printed
   `@image(remote://lichen-vm/C:/Users/17124/rusd-client/tier-sample.png)` for files
   that were on the server, and the model saw nothing. It then printed bare
-  `@image(C:/...)` from an `exec` and wrote "I can see the three renders" (seq 420).
-- `Rusd/mentor/3` (338) seq 1173 reaches the same conclusion in prose.
+  `@image(C:/...)` from an `exec` and wrote "I can see the three renders" (index 420).
+- `Rusd/mentor/3` (338) index 1173 reaches the same conclusion in prose.
 - A local reference was never the problem: the paste in session `fix` (copy 305)
   uploaded, and a direct `/v1/responses` request naming that `file_id` read the
   picture's first line back.

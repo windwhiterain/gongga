@@ -95,7 +95,7 @@ and separate stdout/stderr captures. No server was started.
 | `{"intent":"quit"}` | 0 | 4 frames (`layout`, `status` x2) | empty |
 | empty stdin (EOF) | 0 | 4 frames | empty |
 | submit, bad line, older, quit | 0 | 9 frames, incl. `unreadable intent` note | empty |
-| `{"intent":"submit","line":"/get_messages\nsecond line"}` , quit | 0 | 9 frames; the echoed line is one frame | empty |
+| `{"intent":"submit","line":"/get_trajectory\nsecond line"}` , quit | 0 | 9 frames; the echoed line is one frame | empty |
 
 Every stdout line parsed as JSON in Python; the frame with `\n` in its text stayed
 a single line. Machine-readable record: `.dev/verify/<sha>-pipe.json`.

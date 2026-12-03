@@ -68,10 +68,10 @@ fn content(
 }
 
 /// Announces a row the command stored, as the loop's own `announce_row` does.
-fn announce(d: &Dispatch, name: &str, seq: i64) {
+fn announce(d: &Dispatch, name: &str, index: i64) {
     d.bus.publish(protocol::Event::Transcript {
         session: name.to_string(),
-        seq,
+        index,
         first: None,
     });
 }
@@ -113,13 +113,13 @@ pub async fn live_compact(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome
     };
     match d.store.append_live_compact_result(id, &call_id, &content) {
         Ok(crate::live_compact::Commit::Checkpointed(committed)) => {
-            announce(d, &name, committed.result_seq);
+            announce(d, &name, committed.result_index);
             d.agent.log_event(
                 Some(id),
                 "live_compact",
                 &json!({
                     "checkpoint": committed.checkpoint_id,
-                    "result_seq": committed.result_seq,
+                    "result_index": committed.result_index,
                     "generation": committed.generation,
                     "continue": committed.continue_turn,
                 }),
@@ -127,7 +127,7 @@ pub async fn live_compact(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome
             Outcome::ok_with(
                 embedded,
                 json!({
-                    "result_seq": committed.result_seq,
+                    "result_index": committed.result_index,
                     "end_turn": !committed.continue_turn,
                     "checkpoint": committed.checkpoint_id,
                     "generation": committed.generation,
@@ -224,23 +224,23 @@ pub async fn memorize(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     };
     match d.store.memorize(id, &call_id, &content) {
         Ok(crate::memory::MemorizeCommit::Checkpointed(committed)) => {
-            announce(d, &name, committed.result_seq);
+            announce(d, &name, committed.result_index);
             d.agent.log_event(
                 Some(id),
                 "memorize",
                 &json!({
                     "memory": committed.id,
                     "checkpoint": committed.checkpoint_id,
-                    "result_seq": committed.result_seq,
-                    "source_after_seq": committed.source_after_seq,
-                    "cutoff_seq": committed.cutoff_seq,
+                    "result_index": committed.result_index,
+                    "source_after_index": committed.source_after_index,
+                    "cutoff_index": committed.cutoff_index,
                     "view_generation": committed.view_generation,
                 }),
             );
             Outcome::ok_with(
                 committed.output.clone(),
                 json!({
-                    "result_seq": committed.result_seq,
+                    "result_index": committed.result_index,
                     "memory": committed.id,
                     "checkpoint": committed.checkpoint_id,
                     "view_generation": committed.view_generation,
@@ -278,12 +278,12 @@ pub async fn recall(d: &Dispatch, _args: &Args, origin: &Origin) -> Outcome {
     };
     match d.store.recall(id, &call_id, &content, token_limit) {
         Ok(committed) => {
-            announce(d, &name, committed.result_seq);
+            announce(d, &name, committed.result_index);
             d.agent.log_event(
                 Some(id),
                 "recall",
                 &json!({
-                    "result_seq": committed.result_seq,
+                    "result_index": committed.result_index,
                     "recalled": committed.recalled,
                     "auto_masked": committed.auto_masked,
                     "view_generation": committed.view_generation,
@@ -292,7 +292,7 @@ pub async fn recall(d: &Dispatch, _args: &Args, origin: &Origin) -> Outcome {
             Outcome::ok_with(
                 committed.output.clone(),
                 json!({
-                    "result_seq": committed.result_seq,
+                    "result_index": committed.result_index,
                     "recalled": committed.recalled,
                     "auto_masked": committed.auto_masked,
                     "view_generation": committed.view_generation,

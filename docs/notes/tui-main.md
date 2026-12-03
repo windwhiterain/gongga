@@ -32,7 +32,7 @@ meant:
 ```sh
 gongga-tui            # the window
 gongga-tui cli        # the catalog, exactly like `gongga-cli` with nothing at all
-gongga-tui cli get_messages main -5:
+gongga-tui cli get_trajectory main -5:
 ```
 
 The word is taken off the front of the command and the rest is the layer's.

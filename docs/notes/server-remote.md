@@ -34,7 +34,7 @@ One JSON object per line, in both directions, tagged so a frame says what it is:
 `Op::Open / Write / Signal / Close` are the shell's; `Op::Stat / Read / List` are
 the file side. Files travel base64 because a line has no binary.
 
-`Event::Out` carries `seq` per shell and per stream, so a client can tell a gap
+`Event::Out` carries `index` per shell and per stream, so a client can tell a gap
 from a quiet job; `Event::End` carries the exit status the peer itself observed.
 
 ## `remote::runner` (`gongga-runner`)

@@ -46,7 +46,7 @@ Each was measured before it was changed, and each had a number that named it.
    the thought and left the fact, and the floor `max(limit/2, still visible)` ratcheted
    up to the ceiling. Now a round is two blocks sharing its call key — the result row,
    and the reasoning after it — with the `tool_call` row left visible as the separator.
-   The unique key had to name the block (`call_seq, start_seq`), which SQLite cannot
+   The unique key had to name the block (`call_index, start_index`), which SQLite cannot
    alter, so an older table is set aside, recreated, refilled with its ids, and the
    unmasked count recomputed.
 7. **The rig could not evict a tape past its pool** (`rig 64b6ad4`, on
@@ -59,9 +59,9 @@ Each was measured before it was changed, and each had a number that named it.
 
 ## Two mistakes of mine worth keeping
 
-- **`upto_seq` counts transcript rows, not tokens.** Clamping token positions by it
+- **`upto_index` counts transcript rows, not tokens.** Clamping token positions by it
   collapsed the offload range to 81 and every span fell outside; the view files settle
-  it (`drops` reach 20 610, `upto_seq` 85).
+  it (`drops` reach 20 610, `upto_index` 85).
 - **`_split_node` lives on the tree core**, not on the cache wrapper the offload method
   sits on. The first version raised on its first victim and freed nothing, silently.
 

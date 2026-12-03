@@ -44,7 +44,7 @@ SPEC 把 `set_event_detail --mode all|line` 换成了 `set_event_ui [--block_siz
   合并视图仍保留跨会话到达顺序。
 - **F2 面板高度**：你定「维持均分」。截图确认代价：刚连上、两个会话都没内容时，屏幕是两条表头
   加一大片空。
-- **F3 命令行那一行吃掉 `get_messages` 的多行回执**：帧里只剩 `2 row(s) at seq 1..2`。按你的规
+- **F3 命令行那一行吃掉 `get_messages` 的多行回执**：帧里只剩 `2 row(s) at index 1..2`。按你的规
   则改成「命令带 `--session` 就归那个会话的面板」，回显 / 读回来的行 / 回执一起过去；那一线只
   留没点会话名的命令。`CmdResult` 只有 id，所以 echo 到达时就把窗口记进 `Client::results`，
   断线时清空。

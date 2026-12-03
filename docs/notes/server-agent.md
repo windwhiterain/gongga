@@ -168,7 +168,7 @@ model would be sent it again on every turn.
 ## a failed attempt's fragments are dropped before the retry
 
 `llm.stream` retries inside one call, so a retry sends the window pinned when the
-request started (`RequestSource::upto_seq`, which is `store.last_seq` at that
+request started (`RequestSource::upto_index`, which is `store.last_index` at that
 moment). Anything a failed attempt wrote after that number is therefore *not* in
 the retry's request and cannot be in its answer: it is a fragment of a stream
 that died. `step_inner` keeps the number as `window` and, when the stream finally
@@ -196,7 +196,7 @@ watched six characters appear needs to know they were withdrawn.
 
 Reports a failure and leaves it somewhere readable. The `Event::Log` is
 broadcast and forgotten, so the same sentence also goes into the transcript as
-a `notice` -- readable through `get_messages`, never sent back to the model (see
+a `notice` -- readable through `get_trajectory`, never sent back to the model (see
 `a_notice_is_readable_but_never_sent_back_to_the_model` in `server-store.md`).
 Without it "why did that turn fail" was unanswerable a minute later, which is
 how a refusal's reason went missing entirely.
@@ -414,6 +414,11 @@ A retry is the only news a stalled request ever produces, so it goes to the
 operator instead of into the transcript: the turn looks alive, and the reason it
 is slow is on screen.
 
+A completed Chat response can still be incomplete when its `finish_reason` is
+`length`. The step keeps the streamed text and returns `Resumed`, so the next
+request continues from a resume mark instead of ending the turn after a partial
+sentence. A `tool_calls` finish with no parsed call is treated the same way.
+
 ## provider usage goes to the events ledger
 
 Every completed request appends an `events` row of kind `usage` with the model and
@@ -607,7 +612,7 @@ Three things have to agree for an error to be readable, and they did not:
   is a line no window ever shows (`server-store.md`).
 - **it is attributed.** A replay draws it as a line about *that session*, not about
   nobody, which is what an agent reading another session's transcript through
-  `get_messages` reads. The line the failure used to leave there said `level: info`
+  `get_trajectory` reads. The line the failure used to leave there said `level: info`
   and named no session at all.
 
 One string, measured once: `Agent::error` formats it and `Agent::write_error` both
@@ -658,7 +663,7 @@ returned are exactly the ones the plan carries, so `meta::expand` leaves those m
 literal. Everything is read in `home`, the session's own directory: a `cd` in its shell
 must not rewrite what was already sent.
 
-**A failed attempt's window.** The pinned `upto_seq` is also where a failed attempt's
+**A failed attempt's window.** The pinned `upto_index` is also where a failed attempt's
 rows end: the retry inside `llm.stream` sends that window, so what the failed attempt
 wrote after it is dropped before the next one is sent.
 

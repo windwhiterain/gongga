@@ -49,7 +49,7 @@ crates/bundle    gongga-bundle     别名 bundle
 上提的模块只换了位置：`State::load` 仍独占 `client.toml`，一次性 `gongga-cli` 不读
 不写它；六条 client 命令仍由窗口解析，不上线。行为不变。
 
-裁定：`Client` 状态机与重连校验归 `[client]` 库，不归前端，第二个前端因此不必重写 seq
+裁定：`Client` 状态机与重连校验归 `[client]` 库，不归前端，第二个前端因此不必重写 index
 补洞与 greeting resync；`[client]` 描述里的 `render` 读作「产出 `Sink` 事件」，实际绘制由各
 binary 做（`crates/client/src/lib.rs:424-526` 已是这套不带终端类型的词汇）。依赖方向仍是单向：
 `tui → client`，`server` 不依赖任何客户端 crate。
@@ -158,7 +158,7 @@ pub enum UiEvent { Submit(String), Quit }
 下面的不变式与分步仍然有效，且被形态 2 契约继承。
 
 `crates/tui/src/run.rs` 的 `interactive`（885 行）同时握着两件事：窗口的键盘与屏幕，
-以及任何前端都需要的连接生命周期。WebUI 若另写一份，就会有两份拨号退避、两份 seq
+以及任何前端都需要的连接生命周期。WebUI 若另写一份，就会有两份拨号退避、两份 index
 补洞、两份 transcript 补拉 —— 这正是 `crates/client` 当初存在要消灭的重复。
 
 要抽进 `client` 库的（与终端无关）：拨号与退避（`dial_now` / `wait_for`）、
@@ -183,13 +183,13 @@ pub enum UiEvent { Submit(String), Quit }
 - 一个进程一个 `Client` + 一个 `Link`；多浏览器共享一个 `Sink` 广播，
   不每个 WebSocket 连接各起一个 Client。
 - `Sink` 是同步 `&mut`，WebUI 的 adapter 只能 `try_send` 到广播队列、不能 await；
-  慢客户端靠「内存快照 + `get_messages --replay true`」补齐，不静默丢帧
-  （SPEC 的每个事件一个 seq）。
+  慢客户端靠「内存快照 + `get_trajectory --replay true`」补齐，不静默丢帧
+  （SPEC 的每个事件一个 index）。
 - 状态按前端实例分文件（形态 1 当时的读法），一次性 `gongga-cli` 零状态。
 - WebUI 默认 `--client_only`：不 spawn、不 cancel 别人的服务端；`--parent`
   所有权模型不动。
 - 复用现有轮子：`Sink` / `NullSink`、`protocol::Operation`、
-  `get_messages --replay`（`REPLAY_TURN`）、`bridge` 的平级客户端模型。
+  `get_trajectory --replay`（`REPLAY_TURN`）、`bridge` 的平级客户端模型。
 
 以上按形态 1（一个 Rust 进程内嵌多个前端）所写。形态 2 的「单 UI / 一个 client 一个 UI」
 裁定推翻了前两条里的广播与快照，`client spawn server` 推翻了 `--client_only` 不动的做法；
@@ -301,7 +301,7 @@ server + client + TUI，WebUI 等自行分发；若指的是别的，说一声�
 **不变式（按裁定 3 + 20:21 澄清重写）**：一个 client 进程只有一个 `Client` + 一个
 `Link` + 一个 UI；一个 server 可以被多个 client 连接，且可以在另一台机器上 —— client
 不拥有它，除非那个 server 是它自己起的；`Sink` 同步 `&mut`，adapter 只能 `try_send`、
-不能 await，管道两端都要持续 drain；不静默丢帧，每个事件一个 seq、greeting 才给全量；
+不能 await，管道两端都要持续 drain；不静默丢帧，每个事件一个 index、greeting 才给全量；
 `RenderMessage` 是语义级，颜色、列宽、折行归 UI；`CursorMessage` 只在 client 内消费；
 一次性 `gongga-cli` 零状态；不新增第二套协议。
 
@@ -582,7 +582,7 @@ the terminal's own `take_held` needed as well.
  2.. 3  version  u8   1
  3.. 4  flags    u8   SYN|ACK|FIN|RST|DATA
  4.. 8  conn_id  u32  服务端分配
- 8..12  seq      u32  包序号（ARQ 单位）
+ 8..12  index      u32  包序号（ARQ 单位）
 12..16  ack      u32  累积确认
 16..20  msg_id   u32  本分片所属逻辑消息
 20..22  frag_idx u16
@@ -661,7 +661,7 @@ enum ResponsePart { Reasoning, ToolCall, Output, Activity }
 
 `turn` 从 1 递增，客户端可据此丢弃 cancel 之后到达的陈旧 delta。
 
-`get_messages` 不再把 transcript 塞进 `cmd_result.data`，而是把每一行**按它当初被发布成什么
+`get_trajectory` 不再把 transcript 塞进 `cmd_result.data`，而是把每一行**按它当初被发布成什么
 事件就重发什么事件**：text/reasoning/tool_call/builtin_call 走 `response`（part 一一对应），
 tool_result 走 `tool_answer`（按 call_id 归属，正是直播那一块封存的位置），notice 与 system
 是 harness 说给读者听的话，走 `log` —— `agent.rs` 写 notice 那行时发的就是 `log`。事件词汇表
@@ -673,7 +673,7 @@ tool_result 走 `tool_answer`（按 call_id 归属，正是直播那一块封存
 
 代价是行上的两个标识不在线上了。`turn` 用 `REPLAY_TURN = 0`（直播的 turn 从 1 起）：它既让
 一条重发的行自成一个块、不会接进正在写的那条答案里，也是前端区分「读回来的」和「直播的」唯一
-记号（bridge 靠它决定要不要缓冲）。`seq` 只在回执里报（`last_seq` 与那句 `seq a..b`）——
+记号（bridge 靠它决定要不要缓冲）。`index` 只在回执里报（`last_index` 与那句 `index a..b`）——
 推进游标要的是它，「读到第几行了」不再逐行标在屏幕上。
 
 ## 4. 服务端
@@ -1152,7 +1152,7 @@ gongga MSYS_NO_PATHCONV=1 /cancel         -> 这才是 cancel
 ```
 
 这是 SPEC 里「`cli: cmd fully documented and diagnosed`」的反面：系统提示明明写着
-`gongga-cli <command>`，照做却得到沉默的错误行为。而一次 `get_messages` 要三次调用才摸对。
+`gongga-cli <command>`，照做却得到沉默的错误行为。而一次 `get_trajectory` 要三次调用才摸对。
 
 根子在**层次**：argv 已经是 token 了，谁启动这个进程就是谁写下了命令名，没有任何歧义需要
 再解一遍。歧义只存在于**输入框**里 —— 那里一行字既可能是命令也可能是要说的话，才需要一个
@@ -1167,14 +1167,14 @@ gongga MSYS_NO_PATHCONV=1 /cancel         -> 这才是 cancel
 里查，命中就回一句「`/x` 是输入行语法，命令行直接写 `gongga-cli x ...`」，并补齐剩下的参数。
 Windows 上 Git Bash 会**在程序启动之前**把 `/x` 改写成 `C:/.../Git/x`，所以这条规则认的是
 「以已知命令名结尾的路径」，而不只是开头的 `/` —— 否则模型看到的仍是一句无用的
-`unknown command "C:/SoftWare/git/Git/get_messages"`。
+`unknown command "C:/SoftWare/git/Git/get_trajectory"`。
 
-### 命令（SPEC 的 5 条服务端命令 + `get_messages` + 2 条客户端命令）
+### 命令（SPEC 的 5 条服务端命令 + `get_trajectory` + 2 条客户端命令）
 
 服务端：`send_message --message <m> --session <s>`、
 `set_session --session <s> [--cwd <path>] [--llm <provider/model>] [--context_limit <n%>]`、
 `del_session --session <s>`、`interrupt_session --session <s>`、`cancel`、
-`get_messages --session <s> --range <a:b>`。
+`get_trajectory --session <s> --range <a:b>`。
 - **会话名一律叫 `--session`**。以前 `set_session` / `del_session` / `interrupt_session` 写的是
   `--name`，只有 `send_message` 是 `--session` —— 同一个东西四种拼法，代价是 sticky
   `session` 只能填上其中三条。现在四条一致，`set_sticky_cmd_argument --name session
@@ -1194,14 +1194,14 @@ Windows 上 Git Bash 会**在程序启动之前**把 `/x` 改写成 `C:/.../Git/
   turn 最多 30s 落盘。下次启动 `resume_pending` 自动重放。
   **它不杀 detached 作业**（回执里会报「N 个还在跑，用 `del_bash` 停」）——
   那正是 detached 存在的理由，见上一节。
-- `get_messages` 是**唯一的读命令**，也是 SPEC「structured for agentic retrieval」第一次
+- `get_trajectory` 是**唯一的读命令**，也是 SPEC「structured for agentic retrieval」第一次
   真的被用上：`send_message` 是 fire-and-forget、`response` 是一堆交错的增量，两者都不适合
-  「我不在场，告诉我它最后说了什么」。它取 `--range <a:b>` 这段**闭区间**的 seq
-  （两端都含、负数从末尾数，`-500:` 就是尾巴），顺手把 `last_seq` 和会话 `status`
+  「我不在场，告诉我它最后说了什么」。它取 `--range <a:b>` 这段**闭区间**的 index
+  （两端都含、负数从末尾数，`-500:` 就是尾巴），顺手把 `last_index` 和会话 `status`
   带回来 —— 调用方据此推进游标，不许多跑一趟，也不会因为「这一轮只有工具调用」
   而判断不出该从哪继续。**只读就不排队**：它不拿会话门，因为读一份正在被追加的
   transcript 正是 TUI 回放在做的事，两者都没有东西要写。行本身按它当初的事件重发
-  （`response`/`tool_answer`/`log`，`turn=0`），`data` 只留 `session`/`status`/`last_seq`——
+  （`response`/`tool_answer`/`log`，`turn=0`），`data` 只留 `session`/`status`/`last_index`——
   调用方推进游标要的是「读到哪儿了」，不是行。
 
 客户端（本地执行，不上线）：`set_sticky_cmd_argument --name --value`、
@@ -1320,7 +1320,7 @@ Paragraph 自动换行（那样拿不到换行后的总行数）。`scroll` 的�
 因为一条命令给三个答复就是让人自己拼。
 
 - `--block_size <line>`：一个块最多占几行，超出的**跟着尾部走**——块显示它最新的几行，
-  更早的行不再进滚动范围（全文在库里，用 `get_messages` 读）。`0` 就是不限高。SPEC 的措辞是
+  更早的行不再进滚动范围（全文在库里，用 `get_trajectory` 读）。`0` 就是不限高。SPEC 的措辞是
   "max line count of a **non-output** block"：助手的回答不受限，因为它是操作者来读的东西，
   其余（thinking / tool call / 工具输出 / 命令回显）都是进度，值得收。这一条取代了原来的
   `set_event_detail --mode all|line`：一个数字不必记词汇，而旧的「折成一行且固定头部」在真实
@@ -1708,8 +1708,8 @@ Git Bash 自动探测常见安装路径，找不到再退回 PATH 上的 `bash`�
 | `send_message` 拿到 ack 就退出（实测 0.45s），turn 在后台跑完才落库 | 通过 |
 | `cancel` 后 pending 行**保留**，下个服务端 `resumed=1` 重放（真实 provider） | 通过 |
 | `set_session` / `del_session` / 不存在的会话报错 | 通过 |
-| `get_messages`：真实 66 条 transcript 上 `--after_seq 64 --limit 5` 只回 seq 65、66，`last_seq=66` | 通过 |
-| `get_messages`：空窗口仍报 `last_seq`（游标不许倒退） | 通过（单测） |
+| `get_trajectory`：真实 66 条 transcript 上 `--after_index 64 --limit 5` 只回 index 65、66，`last_index=66` | 通过 |
+| `get_trajectory`：空窗口仍报 `last_index`（游标不许倒退） | 通过（单测） |
 | `bridge`：QQ 通道解码（@ 提及剥离、群/单聊事件、非消息事件忽略）、发消息类型、配置模板、`/stop` | 通过（单测 17 个） |
 | `bridge` 启动缺凭据 / 白名单为空 | 通过：写模板 → 警告 → 明确报错退出 |
 | `bridge` 端到端（真 QQ 沙箱收发） | **未验证**（需要 AppID/AppSecret 与沙箱群） |
@@ -1790,8 +1790,8 @@ job(s) keep running -- they outlive the server, stop them with del_bash`）→ �
 19. **重连会在服务端留下一份旧 peer 条目**：`serve` 的 `conns` 只在「往那个地址发包失败」时
     才删，而客户端重连后换了本地端口，旧地址再也不会来包，于是每重启一次留一条（内存极小，
     但确实是只增不减）。要不要让 `handle_connection` 结束时通知主循环清掉自己那一项？
-20. **`get_messages` 不在 SPEC 的命令表里**：SPEC 的 §Cmd 列了 4 条服务端命令 + `cancel`，
-    没有 `get_messages`。它是 IM 桥接的读出口（见 §9），删掉桥接就得从 `response` 增量里
+20. **`get_trajectory` 不在 SPEC 的命令表里**：SPEC 的 §Cmd 列了 4 条服务端命令 + `cancel`，
+    没有 `get_trajectory`。它是 IM 桥接的读出口（见 §9），删掉桥接就得从 `response` 增量里
     自己拼答案。要不要保留并写进 SPEC，还是让桥接改用别的读法？
 21. **名单里没写 `endpoints` 的模型一律当作支持 `/responses`**：实测 `deepseek-official`、
     `minimax-cn` 都能用（真的跑通了），但一个只支持 `/chat/completions` 的模型会在请求时
@@ -1816,7 +1816,7 @@ job(s) keep running -- they outlive the server, stop them with del_bash`）→ �
 ## 9. IM 桥接（`crates/bridge`，二进制 `gongga-bridge`）
 
 目标：在聊天软件里说一句话，等于在 TUI 里敲一行 `send_message`。**服务端一行没改**（除了
-§4 那条只读的 `get_messages`）。
+§4 那条只读的 `get_trajectory`）。
 
 ### 为什么是客户端，不是插到服务端里
 
@@ -1851,18 +1851,18 @@ transcript 说，不会开新会话。
 一次消息的完整往返（全在 `main.rs` 的状态机里）：
 
 ```text
-收消息 → 去重（MsgId）→ 白名单 → 不知道游标就先 get_messages(limit=1) 问 last_seq
-      → set_session(幂等) → send_message → 立刻回「收到，正在跑…」(msg_seq=1)
-      → Status{Idle} → get_messages(after_seq=last_seq) → 取最后一条 assistant text
-      → 回结果 (msg_seq=2)
+收消息 → 去重（MsgId）→ 白名单 → 不知道游标就先 get_trajectory(limit=1) 问 last_index
+      → set_session(幂等) → send_message → 立刻回「收到，正在跑…」(msg_index=1)
+      → Status{Idle} → get_trajectory(after_index=last_index) → 取最后一条 assistant text
+      → 回结果 (msg_index=2)
 ```
 
 **回复从 transcript 读，不从 `response` 增量拼。** 增量是给屏幕看的：reasoning、
 tool-call 参数、output 三段交错，一个 turn 里会被工具调用切成好几段，拼出来的「最后一句」
 取决于你用什么规则切。transcript 里的行本来就是 typed 的（`kind`/`role`），「最后一条
-assistant text」没有歧义 —— 这也正是 `get_messages` 存在的理由。
+assistant text」没有歧义 —— 这也正是 `get_trajectory` 存在的理由。
 
-游标（`last_seq`）是桥接器**唯一的隐藏状态**，且只在这个进程里。第一次说话前必须先问一次
+游标（`last_index`）是桥接器**唯一的隐藏状态**，且只在这个进程里。第一次说话前必须先问一次
 「transcript 现在到哪了」，否则回读窗口会从 0 开始，把会话的全部历史拉回来、把某条旧回答
 当新回答发出去。
 
@@ -1870,7 +1870,7 @@ assistant text」没有歧义 —— 这也正是 `get_messages` 存在的理由
 
 | 限制 | 后果 | 这里的做法 |
 |---|---|---|
-| 被动回复只对 **5 分钟**内的消息有效，一条消息最多回 **5 次**（`msg_seq` 1~5） | gongga 一个 turn 可能跑十分钟 | 先回 ack（seq 1），结果用 seq 2；passive 被拒就降级成主动消息 |
+| 被动回复只对 **5 分钟**内的消息有效，一条消息最多回 **5 次**（`msg_index` 1~5） | gongga 一个 turn 可能跑十分钟 | 先回 ack（index 1），结果用 index 2；passive 被拒就降级成主动消息 |
 | 主动消息频控：认证 60/min、未认证 30/min，单群 20/min、每天 1000 条 | 一个人用远够，公开服务不够 | 不额外做限流，把失败写进日志 |
 | 群消息**不支持流式** | 无法把 delta 边跑边发 | 回复必须是拼好的整段，超长按字符切（`max_chars`，默认 1800） |
 | 新机器人默认开 **IP 白名单**，只作用于正式环境 | 上线要有固定公网 IP | 默认 `sandbox = true`：沙箱不要审核、不要上线、不受 IP 白名单约束 |
@@ -1906,7 +1906,7 @@ assistant text」没有歧义 —— 这也正是 `get_messages` 存在的理由
   落盘要再开一份存储，而错的代价是「多跑一次」而不是「丢活」，暂时接受。
 - **【待确认】** `on_idle` 拿到 Idle 就去回读，如果这期间用户又发了一条，回读窗口会把新的
   用户消息也包含进去 —— `final_reply` 只取最后一条 assistant text，所以不会串话，但那条
-  新消息的回答会留到下一个 Idle 才发。要不要用 `after_seq = 发消息前的 last_seq` 锁死窗口？
+  新消息的回答会留到下一个 Idle 才发。要不要用 `after_index = 发消息前的 last_index` 锁死窗口？
 
 ## 10. 自我进化（agent 换掉正在跑它的那个服务端）
 
@@ -1969,7 +1969,7 @@ home 就空着，没有进程去 resume 这个回合 —— 一次失败的进�
 
 验证过的部分：`stage` 在本机跑通（含 162 个测试）；launcher 的两个分支分别用「活 pid」
 「死 pid」+ 独立端口验过（该等的时候等，该死的时候 exec）；新二进制在独立 home/端口上
-真的接得住客户端（`set_session` / `get_messages` 回执正常）。身份检查另在沙箱里验过四条：
+真的接得住客户端（`set_session` / `get_trajectory` 回执正常）。身份检查另在沙箱里验过四条：
 被取代的 launcher 退出而不 exec、当前的 launcher 照常接管、`swap` 拒绝旧 stamp、`clean`
 杀掉陈旧等待者并保留当前 stamp 的文件。
 
@@ -2060,10 +2060,10 @@ evolve launcher 的等待与 supersede 守卫。
 ### 11.2 monitor 会话：一次失败只交付一次
 
 **触发是数据，不是事件。** `sessions.status = 'error'` 且
-`monitor_seq < 该会话最新的 message seq`。订阅 bus 会更即时也更不正确：广播会 `Lagged`，
-而这个进程不在时结束的 turn 什么都没发布。两列在 `sessions` 上：`monitor_seq`（上一次交给
+`monitor_index < 该会话最新的 message index`。订阅 bus 会更即时也更不正确：广播会 `Lagged`，
+而这个进程不在时结束的 turn 什么都没发布。两列在 `sessions` 上：`monitor_index`（上一次交给
 monitor 的那一行）与 `monitor_attempts`（这次失败换过几个模型）。turn 在开始前就写入用户行
-（`store::begin_turn`），所以 `seq` 只增，一个比较就够。入口是同一个 `monitor::sweep`：
+（`store::begin_turn`），所以 `index` 只增，一个比较就够。入口是同一个 `monitor::sweep`：
 启动时一次（端口绑定之前）、已有的 2 秒 tick 一次。
 
 **一个会话，名字是 `@monitor/...`，没有任何保留。** 内置会话叫 `@monitor/providers` 与

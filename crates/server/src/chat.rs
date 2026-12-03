@@ -319,6 +319,117 @@ struct Tool {
     called: bool,
 }
 
+/// Filters thinking markers, buffering a partial trailing marker.
+#[derive(Default)]
+struct ContentFilter {
+    pending: String,
+}
+
+impl ContentFilter {
+    fn push(&mut self, text: &str) -> String {
+        self.pending.push_str(text);
+        self.drain(false)
+    }
+
+    fn finish(&mut self) -> String {
+        self.drain(true)
+    }
+
+    fn drain(&mut self, final_chunk: bool) -> String {
+        let mut out = String::new();
+        let mut at = 0;
+        while at < self.pending.len() {
+            let rest = &self.pending[at..];
+            if rest.starts_with('<') {
+                if let Some(len) = complete_think_tag(rest) {
+                    at += len;
+                    continue;
+                }
+                if !final_chunk && partial_think_tag(rest) {
+                    break;
+                }
+            }
+            let ch = rest.chars().next().expect("a nonempty string");
+            out.push(ch);
+            at += ch.len_utf8();
+        }
+        self.pending = self.pending[at..].to_string();
+        out
+    }
+}
+
+fn complete_think_tag(text: &str) -> Option<usize> {
+    if text.starts_with("<think>") {
+        return Some("<think>".len());
+    }
+    if text.starts_with("</think>") {
+        return Some("</think>".len());
+    }
+    for prefix in ["<think_", "</think_"] {
+        if let Some(rest) = text.strip_prefix(prefix)
+            && rest.len() >= 9
+            && rest.as_bytes()[8] == b'>'
+            && rest.as_bytes()[..8].iter().all(u8::is_ascii_hexdigit)
+        {
+            return Some(prefix.len() + 9);
+        }
+    }
+    None
+}
+
+fn partial_think_tag(text: &str) -> bool {
+    if "<think>".starts_with(text) || "</think>".starts_with(text) {
+        return true;
+    }
+    for prefix in ["<think_", "</think_"] {
+        if prefix.starts_with(text) {
+            return true;
+        }
+        if let Some(rest) = text.strip_prefix(prefix) {
+            return rest.len() <= 8 && rest.bytes().all(|byte| byte.is_ascii_hexdigit());
+        }
+    }
+    false
+}
+
+fn strip_think_tags(text: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        if rest.starts_with('<')
+            && let Some(len) = complete_think_tag(rest)
+        {
+            at += len;
+            continue;
+        }
+        let ch = rest.chars().next().expect("a nonempty string");
+        out.push(ch);
+        at += ch.len_utf8();
+    }
+    out
+}
+
+/// Step 5 content reasoning may end with `</think_<hash>>`.
+fn split_think_output(text: &str) -> (String, String) {
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        if rest.starts_with("</think")
+            && let Some(len) = complete_think_tag(rest)
+        {
+            let before = strip_think_tags(&text[..at]);
+            if !before.trim().is_empty() {
+                return (before, strip_think_tags(&rest[len..]));
+            }
+            break;
+        }
+        let ch = rest.chars().next().expect("a nonempty string");
+        at += ch.len_utf8();
+    }
+    (String::new(), strip_think_tags(text))
+}
+
 /// What a stream of this face adds up to, kept between events.
 #[derive(Default)]
 pub struct Stream {
@@ -326,8 +437,11 @@ pub struct Stream {
     serial: u64,
     reasoning: Option<Part>,
     output: Option<Part>,
+    output_raw: String,
+    content: ContentFilter,
     tools: BTreeMap<u64, Tool>,
     usage: Option<Usage>,
+    finish_reason: Option<String>,
     completed: bool,
     failed: bool,
 }
@@ -373,6 +487,12 @@ impl Stream {
             return Ok(());
         };
         for choice in choices {
+            if let Some(reason) = choice["finish_reason"]
+                .as_str()
+                .filter(|reason| !reason.is_empty())
+            {
+                self.finish_reason = Some(reason.to_string());
+            }
             let delta = &choice["delta"];
             let reasoning = delta["reasoning_content"]
                 .as_str()
@@ -408,32 +528,36 @@ impl Stream {
             }
             let content = delta["content"].as_str().unwrap_or_default();
             if !content.is_empty() {
-                let item_id = if let Some(part) = &self.output {
-                    part.id.clone()
-                } else {
-                    let item_id = self.item_id("output");
-                    self.output = Some(Part {
-                        id: item_id.clone(),
-                        text: String::new(),
-                    });
-                    out.send(LlmEvent::PartStart {
+                self.output_raw.push_str(content);
+                let content = self.content.push(content);
+                if !content.is_empty() {
+                    let item_id = if let Some(part) = &self.output {
+                        part.id.clone()
+                    } else {
+                        let item_id = self.item_id("output");
+                        self.output = Some(Part {
+                            id: item_id.clone(),
+                            text: String::new(),
+                        });
+                        out.send(LlmEvent::PartStart {
+                            part: ResponsePart::Output,
+                            item_id: item_id.clone(),
+                            call_id: None,
+                        })
+                        .await?;
+                        item_id
+                    };
+                    if let Some(part) = self.output.as_mut() {
+                        part.text.push_str(&content);
+                    }
+                    out.send(LlmEvent::Delta {
                         part: ResponsePart::Output,
-                        item_id: item_id.clone(),
-                        call_id: None,
+                        item_id,
+                        text: content,
+                        field: Some(Field::OutputText),
                     })
                     .await?;
-                    item_id
-                };
-                if let Some(part) = self.output.as_mut() {
-                    part.text.push_str(content);
                 }
-                out.send(LlmEvent::Delta {
-                    part: ResponsePart::Output,
-                    item_id,
-                    text: content.to_string(),
-                    field: Some(Field::OutputText),
-                })
-                .await?;
             }
             let Some(tool_calls) = delta["tool_calls"].as_array() else {
                 continue;
@@ -510,7 +634,51 @@ impl Stream {
             return Ok(());
         }
         self.completed = true;
-        if let Some(part) = self.reasoning.take() {
+        let tail = self.content.finish();
+        if !tail.is_empty() {
+            if let Some(part) = self.output.as_mut() {
+                part.text.push_str(&tail);
+            } else {
+                self.output = Some(Part {
+                    id: self.item_id("output"),
+                    text: tail,
+                });
+            }
+        }
+        let (reasoning_text, output_text) =
+            split_think_output(&std::mem::take(&mut self.output_raw));
+        let mut reasoning = self.reasoning.take();
+        let mut output = self.output.take();
+        let mut output_id_reused = false;
+        if !reasoning_text.is_empty() {
+            if let Some(part) = reasoning.as_mut() {
+                part.text.push_str(&reasoning_text);
+            } else {
+                let id = output
+                    .as_ref()
+                    .map(|part| part.id.clone())
+                    .unwrap_or_else(|| self.item_id("reasoning"));
+                output_id_reused = output.as_ref().is_some_and(|part| part.id == id);
+                reasoning = Some(Part {
+                    id,
+                    text: reasoning_text,
+                });
+            }
+        }
+        if let Some(part) = output.as_mut() {
+            part.text = output_text;
+            if part.text.is_empty() {
+                output = None;
+            } else if output_id_reused {
+                part.id = self.item_id("output");
+            }
+        } else if !output_text.is_empty() {
+            output = Some(Part {
+                id: self.item_id("output"),
+                text: output_text,
+            });
+        }
+        if let Some(part) = reasoning {
             let item = json!({
                 "type": "reasoning",
                 "summary": [],
@@ -530,7 +698,7 @@ impl Stream {
             })
             .await?;
         }
-        if let Some(part) = self.output.take() {
+        if let Some(part) = output {
             out.send(LlmEvent::Output {
                 item_id: part.id.clone(),
                 text: part.text,
@@ -542,6 +710,9 @@ impl Stream {
             })
             .await?;
         }
+        let incomplete = self.finish_reason.as_deref().is_some_and(|reason| {
+            reason == "length" || (reason == "tool_calls" && self.tools.is_empty())
+        });
         for (_, tool) in std::mem::take(&mut self.tools) {
             if tool.called {
                 continue;
@@ -592,6 +763,6 @@ impl Stream {
             })
             .await?;
         }
-        out.complete(self.usage.take()).await
+        out.complete(self.usage.take(), incomplete).await
     }
 }

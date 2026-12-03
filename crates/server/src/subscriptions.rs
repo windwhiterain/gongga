@@ -224,7 +224,7 @@ impl Subscriptions {
         };
         self.bus.publish(protocol::Event::Record {
             id: event.id,
-            seq: event.seq,
+            index: event.index,
             session: row.session.clone().into(),
             kind: event.kind,
             payload: payload.clone(),

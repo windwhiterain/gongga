@@ -50,7 +50,7 @@ display 文案。`sessions.handover` 列也删除，旧 home 的笔记由 `store
 | 检查 | 结果 |
 | --- | --- |
 | 旧 home 的笔记变成它的第 1 条消息，列消失 | ok |
-| 第一课落成普通 user 行（工具调用/结果之后） | ok，seq 6 |
+| 第一课落成普通 user 行（工具调用/结果之后） | ok，index 6 |
 | 第一课的 `@file: plan.md`、`@skill: probe` 成为 index root | ok |
 | 后续一轮不再重写 prompt 行 | ok，仍是 1 行 |
 | 后续一轮的缓存命中 | 2016/2056 = 98.1% |
@@ -65,8 +65,8 @@ display 文案。`sessions.handover` 列也删除，旧 home 的笔记由 `store
 - `scripts/replay_audit.py` 的 prose 锚点 "Do not ask for confirmation; the user has already
   authorised bash execution." 也早就不在 config 里了；改为现存的 "do not ask for confirmation,
   and leave nothing behind."。
-- `ship/skills/heir/SKILL.md` 说"`heir` 之后 seq 从 1 重新开始"——脚本只删行、不重编号，
-  在飞的 call 保留原 seq（实测 seq 3 的 call 留下来）。已改成"没有在飞的 call 时从 1 开始"。
+- `ship/skills/heir/SKILL.md` 说"`heir` 之后 index 从 1 重新开始"——脚本只删行、不重编号，
+  在飞的 call 保留原 index（实测 index 3 的 call 留下来）。已改成"没有在飞的 call 时从 1 开始"。
 
 ## 没做的
 

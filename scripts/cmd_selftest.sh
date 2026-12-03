@@ -112,10 +112,10 @@ sent=$("${cli[@]}" '{"name":"send_message","args":{"session":"main","message":"h
 [[ "$sent" == *'"ok":true'* ]]
 ok "send_message --session main <message>" $?
 
-# 5. get_messages names its session and reads the transcript back.
-got=$("${cli[@]}" '{"name":"get_messages","args":{"session":"main"}}' 2>&1)
+# 5. get_trajectory names its session and reads the transcript back.
+got=$("${cli[@]}" '{"name":"get_trajectory","args":{"session":"main"}}' 2>&1)
 [[ "$got" == *'hello there'* ]]
-ok "get_messages --session main (omitted range is the whole transcript)" $?
+ok "get_trajectory --session main (omitted range is the whole transcript)" $?
 
 # 6. `exec` as a command: a shell channel, named by `id`, started here.
 started=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"main/shell","wait":8000}}' 2>&1)
@@ -301,7 +301,7 @@ say "unknown skill answered: $(printf '%s' "$absent" | tail -1 | head -c 300)"
 ok "an unknown skill id is refused with where to look" $?
 
 # 16. The session it deleted is gone.
-left=$("${cli[@]}" '{"name":"get_messages","args":{"session":"doomed"}}' 2>&1)
+left=$("${cli[@]}" '{"name":"get_trajectory","args":{"session":"doomed"}}' 2>&1)
 [[ "$left" == *"no session"* || "$left" == *'"ok":false'* ]]
 ok "the session the operation deleted is gone" $?
 

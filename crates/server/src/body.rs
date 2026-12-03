@@ -21,7 +21,7 @@ use crate::transcript::Transcript;
 pub struct RequestBody {
     /// Which shape the rows are written in: Responses is copied, the others converted.
     face: Face,
-    /// Whether Responses rows carry their database sequence for the memory adapter.
+    /// Whether Responses rows carry their database index for the memory adapter.
     memory_mask: bool,
     /// The object up to and including `"input":[`.
     head: Option<Vec<u8>>,
@@ -84,12 +84,12 @@ impl RequestBody {
     /// A row that cannot be expressed stops the body here: SPEC's "everything must
     /// store and send" is a promise about the request, and a transcript that quietly
     /// lost a row would be sent anyway.
-    fn push(&mut self, item: String, seq: i64) -> Result<(), IoError> {
+    fn push(&mut self, item: String, index: i64) -> Result<(), IoError> {
         match self.face {
             Face::Responses => {
                 if self.memory_mask {
                     if let Ok(mut value) = serde_json::from_str::<Value>(&item) {
-                        value["gongga_seq"] = Value::from(seq);
+                        value["gongga_index"] = Value::from(index);
                         self.emit(value.to_string());
                     } else {
                         self.emit(item);
@@ -165,18 +165,18 @@ impl RequestBody {
             match rows.next() {
                 Some(Err(e)) => return Step::Failed(IoError::other(e)),
                 Some(Ok(Stored {
-                    seq,
+                    index,
                     item,
                     pictures,
                 })) => {
                     if pictures.is_empty() {
-                        if let Err(e) = self.push(item, seq) {
+                        if let Err(e) = self.push(item, index) {
                             return Step::Failed(e);
                         }
                         return Step::Ready(true);
                     }
                     // The one value resolved while writing: the provider's file per picture.
-                    return Step::Resolving((seq, item, pictures));
+                    return Step::Resolving((index, item, pictures));
                 }
                 None => {
                     self.rows = None;
@@ -240,9 +240,9 @@ impl RequestBody {
                 }
                 Step::Ready(false) => break,
                 Step::Failed(e) => return Err(e),
-                Step::Resolving((seq, item, pictures)) => {
+                Step::Resolving((index, item, pictures)) => {
                     let text = resolved(self.files.clone(), self.face, item, pictures).await;
-                    self.push(text, seq).map_err(IoError::other)?;
+                    self.push(text, index).map_err(IoError::other)?;
                     self.drain(&mut body);
                 }
             }
@@ -290,7 +290,7 @@ type Next = std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send>>;
 
 /// One stored row as a request reads it: the item, and the pictures it named.
 pub struct Stored {
-    pub seq: i64,
+    pub index: i64,
     pub item: String,
     pub pictures: Vec<ImageRef>,
 }

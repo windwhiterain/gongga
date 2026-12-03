@@ -202,10 +202,10 @@ impl Bridge {
             let known = self
                 .chats
                 .get(&session)
-                .and_then(|state| state.last_seq)
+                .and_then(|state| state.last_index)
                 .is_some();
             if !known {
-                // One row: the probe only needs `last_seq`, the end of the transcript.
+                // One row: the probe only needs `last_index`, the end of the transcript.
                 let id = self
                     .command(
                         sink,
@@ -347,9 +347,9 @@ impl Bridge {
         // can go in.
         if let Some(incoming) = self.probes.remove(&id) {
             let session = incoming.chat.session_name(self.kind);
-            match data.as_ref().and_then(|value| value["last_seq"].as_i64()) {
+            match data.as_ref().and_then(|value| value["last_index"].as_i64()) {
                 Some(last) => {
-                    self.chats.entry(session).or_default().last_seq = Some(last);
+                    self.chats.entry(session).or_default().last_index = Some(last);
                 }
                 None => {
                     let text = format!("读不到会话 transcript，没有执行：{message}");
@@ -389,13 +389,13 @@ impl Bridge {
             let rows = self.rows.remove(&session).unwrap_or_default();
             // The read started at the cursor, so everything in these rows is owed.
             let text = clip(&final_reply(&rows, &pending.text), self.max_chars);
-            let last = data.as_ref().and_then(|value| value["last_seq"].as_i64());
+            let last = data.as_ref().and_then(|value| value["last_index"].as_i64());
             // Delivery commits the turn: on failure the pending reply and cursor
             // stay for recovery to settle.
             deliver(out, &pending.chat, &pending.reply, 2, &text).await?;
             if let Some(state) = self.chats.get_mut(&session) {
-                if let Some(seq) = last {
-                    state.last_seq = Some(seq);
+                if let Some(index) = last {
+                    state.last_index = Some(index);
                 }
                 state.waiting.pop_front();
             }
@@ -418,7 +418,7 @@ impl Bridge {
         }
         // The server answers a range: from the row after the cursor on is exactly
         // what this chat is still owed an answer for.
-        let from = format!("{}:", state.last_seq.unwrap_or(0) + 1);
+        let from = format!("{}:", state.last_index.unwrap_or(0) + 1);
         let id = self
             .command(
                 sink,
@@ -482,13 +482,13 @@ async fn deliver(
     out: &Arc<dyn Outbox>,
     chat: &ChatId,
     reference: &MsgRef,
-    seq: u32,
+    index: u32,
     text: &str,
 ) -> anyhow::Result<()> {
     let outgoing = Outgoing {
         chat: chat.clone(),
         text: text.to_string(),
-        reply_to: Some((reference.clone(), seq)),
+        reply_to: Some((reference.clone(), index)),
     };
     let result = out.send(outgoing).await;
     if let Err(e) = &result {

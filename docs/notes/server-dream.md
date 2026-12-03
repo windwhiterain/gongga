@@ -55,6 +55,8 @@ is abandoned at 120s.
 `send_message` and the `handoff` skill both take `continue`, default `true`.
 With `false`, the message is expanded and written into the session's context but
 no turn is opened and a running turn is not interrupted; if the session is busy,
-the row waits in the inbox as an inject. `handoff(continue=false)` still archives,
-verifies and empties the transcript -- it only skips opening the continuation's
-turn. The agent loop ends; the turn and its context remain.
+the row waits in the inbox as an inject. A running turn that continues reads it at
+its next step; if no turn remains, the inbox sweep writes it without starting one.
+`handoff(continue=false)` still archives, verifies and empties the transcript -- it
+only skips opening the continuation's turn. The agent loop ends; the turn and its
+context remain.

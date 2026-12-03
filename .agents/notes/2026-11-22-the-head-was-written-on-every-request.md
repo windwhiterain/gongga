@@ -39,7 +39,7 @@ head predates 11-21 03:25 carries it.
 
 ## What it cost besides the bytes
 
-- seq stopped identifying a row: 18 `(session, seq)` groups held more than one
+- index stopped identifying a row: 18 `(session, index)` groups held more than one
   row, and `get_messages --range 1:1` returned a hundred of them.
 - The duplicated rows cannot be deleted through any ordinary API: the
   `context_cut_tail_only` trigger only allows a delete at the tail. Only a

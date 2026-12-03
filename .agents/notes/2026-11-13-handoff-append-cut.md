@@ -6,19 +6,19 @@ append/cut API". Fix it. Source of truth: `ship/skills/handoff/` (content repo).
 
 ## The bug (proven, not inferred)
 - Server migration adds trigger `context_cut_tail_only` (crates/server/src/store.rs):
-  BEFORE DELETE on messages, aborts when `OLD.seq < MAX(seq)` of the session.
-- handoff's old cut was `DELETE ... WHERE seq < kept.seq` (delete everything BELOW the
+  BEFORE DELETE on messages, aborts when `OLD.index < MAX(index)` of the session.
+- handoff's old cut was `DELETE ... WHERE index < kept.index` (delete everything BELOW the
   in-flight call). In-memory probe: that statement ABORTS ("context may only be cut at
   its tail"); even a bulk tail delete aborts (SQLite deletes ascending). Only a
   tail-first, row-by-row cut works.
 
 ## The fix
 - transcript.py: cut one row at a time newest-first; the in-flight call IS the tail, so
-  it is cut with the rest and appended back verbatim (call_id preserved) at seq 1.
-- test_handoff.py: the kept-call test asserted the call stays at its ORIGINAL seq 2;
-  under tail-only cut that is impossible, so expectations updated to seq 1 / [1,2].
+  it is cut with the rest and appended back verbatim (call_id preserved) at index 1.
+- test_handoff.py: the kept-call test asserted the call stays at its ORIGINAL index 2;
+  under tail-only cut that is impossible, so expectations updated to index 1 / [1,2].
   (Necessary consequence of the model change, not new test work.)
-- SKILL.md: mechanism + seq rule synced to append/cut.
+- SKILL.md: mechanism + index rule synced to append/cut.
 - Local commit d921a08 (on local main). PUBLISHED to origin/main as d252062 via
   cherry-pick onto origin/main + fast-forward push (9d2dbb3..d252062).
 
@@ -29,7 +29,7 @@ append/cut API". Fix it. Source of truth: `ship/skills/handoff/` (content repo).
   test uses UPDATE, which context_no_update forbids) -> left for user authorization.
 - Separate real-model run (temporary verifier under target/, since removed): real
   SCHEMA + extracted migration triggers; proved the trigger is live (below-tail delete
-  aborts), then handoff PASS for kept-call (session=1 row at seq1, mentor=6) and no-call
+  aborts), then handoff PASS for kept-call (session=1 row at index1, mentor=6) and no-call
   (session=0, mentor=4); context_tokens=0; note delivered. Ran on BOTH local and the
   cherry-picked publish state.
 - scripts/skill_contract.sh: PASS. ship.sh --check --local: protocol 9==9.

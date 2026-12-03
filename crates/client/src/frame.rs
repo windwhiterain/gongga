@@ -6,7 +6,7 @@
 //! # Invariant
 //!
 //! The rows are the server's, in the server's own table: a transcript row is written
-//! by its `(session_id, seq)`, so applying a delta twice is applying it once. Nothing
+//! by its `(session_id, index)`, so applying a delta twice is applying it once. Nothing
 //! this process invents is a row -- a command echo, a notice, a rendered block are the
 //! window's, and a window is not a state.
 

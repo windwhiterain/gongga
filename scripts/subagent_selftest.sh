@@ -326,7 +326,7 @@ import json, sqlite3, sys
 db = sqlite3.connect("file:%s/gongga.db?mode=ro" % sys.argv[1], uri=True)
 row = db.execute(
     "select display from messages where session_id=(select id from sessions where name='probe') "
-    "and kind='system' order by seq limit 1").fetchone()
+    "and kind='system' order by [index] limit 1").fetchone()
 card = (json.loads(row[0]).get("tail") or "").strip()
 last = [json.loads(line) for line in open(sys.argv[2], encoding="utf-8") if line.strip()][-1]
 if not card:
@@ -398,7 +398,7 @@ await alone 1 || hard "the waiting session's turn never ended"
 spent=$(( $(date +%s%3N) - started ))
 # The last result of that session, as one value: an `output` is multi-line, so a
 # line of the answer is not the answer.
-waits=$(query "select json_extract(display,'\$.output') from messages where session_id=(select id from sessions where name='alone') and kind='tool_result' order by seq desc limit 1")
+waits=$(query "select json_extract(display,'\$.output') from messages where session_id=(select id from sessions where name='alone') and kind='tool_result' order by [index] desc limit 1")
 # SPEC gives `wait` a `time` back: the answer is how long it waited, and nothing
 # arrived, so that is the ceiling it sat out.
 waits_s=$(printf '%s' "$waits" | head -1 | sed -n 's/^\([0-9][0-9]*\)\.[0-9]*s$/\1/p')
@@ -422,7 +422,7 @@ before=$(turns_of alone)
 "${cli[@]}" '{"name":"send_message","args":{"session":"'"$child_from_alone"'","message":"answer at once"}}' >"$work/child-quick.out" 2>&1
 await "$child_from_alone" 1 || hard "the child's turn never ended"
 await alone $(( before + 1 )) || hard "the parent's waiting turn never ended"
-last=$(query "select json_extract(display,'\$.output') from messages where session_id=(select id from sessions where name='alone') and kind='tool_result' order by seq desc limit 1")
+last=$(query "select json_extract(display,'\$.output') from messages where session_id=(select id from sessions where name='alone') and kind='tool_result' order by [index] desc limit 1")
 # The answer is the time it waited, so "it came back" is a number smaller than the
 # 2.5 s ceiling: a wait that sat the whole clock would be that ceiling.
 last_s=$(printf '%s' "$last" | head -1 | sed -n 's/^\([0-9][0-9]*\)\.[0-9]*s$/\1/p')

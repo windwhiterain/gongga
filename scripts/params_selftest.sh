@@ -121,8 +121,8 @@ import json, sqlite3, sys
 home, dump = sys.argv[1], sys.argv[2]
 c = sqlite3.connect("file:" + home + "/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='fresh'").fetchone()[0]
-rows = {seq: json.loads(display) for seq, display in
-        c.execute("select seq, display from messages where session_id=? and seq in (2,5)", (sid,))}
+rows = {index: json.loads(display) for index, display in
+        c.execute("select [index], display from messages where session_id=? and [index] in (2,5)", (sid,))}
 section = rows[2].get("parameters")
 assert section and "description" in section, rows[2]
 assert rows[5].get("parameters") in (None, ""), rows[5]
@@ -148,9 +148,9 @@ import json, sqlite3, sys
 c = sqlite3.connect(sys.argv[1] + "/gongga.db")
 fresh = c.execute("select id from sessions where name='fresh'").fetchone()[0]
 legacy = c.execute("select id from sessions where name='legacy'").fetchone()[0]
-assert c.execute("select count(*) from messages where session_id=? and seq in (1,2,3,4,5)",
+assert c.execute("select count(*) from messages where session_id=? and [index] in (1,2,3,4,5)",
                  (legacy,)).fetchone()[0] == 0, "the older session already has a head"
-tools = json.loads(c.execute("select display from messages where session_id=? and seq=2", (fresh,)).fetchone()[0])
+tools = json.loads(c.execute("select display from messages where session_id=? and [index]=2", (fresh,)).fetchone()[0])
 tools.pop("parameters", None)
 rows = [
     (1, "instructions", {"instructions": ""}),
@@ -160,9 +160,9 @@ rows = [
     (5, "info", {"tail": "Session `legacy`.", "parameters": "OLDER SECTION WORDS",
                  "cwd": ".", "model": "fake/flash-fake", "remote": None}),
 ]
-for seq, kind, payload in rows:
-    c.execute("insert into messages (session_id, seq, kind, content, display, call_id, turn, step, created_at) "
-              "values (?, ?, ?, NULL, ?, NULL, NULL, NULL, 1)", (legacy, seq, kind, json.dumps(payload)))
+for index, kind, payload in rows:
+    c.execute("insert into messages (session_id, [index], kind, content, display, call_id, turn, step, created_at) "
+              "values (?, ?, ?, NULL, ?, NULL, NULL, NULL, 1)", (legacy, index, kind, json.dumps(payload)))
 c.commit()
 INNER
 ok "a head stamped before the move is planted with the section in its info row" $?

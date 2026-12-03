@@ -95,7 +95,7 @@ Subagent `benchmark/rig-fix` confirmed the mechanism from the fork code
   sympy 1.0.1.dev FROM THE CHECKOUT (import_assert OK), reproduction red at base
   (total sum prints `0`, expected `n`). Peer tree
   `/home/whting/gongga-container-probe/rootfs-py36/f-sympy__sympy-12419`, wrapper `binany/bash`.
-- `calls-to-first-edit` is a post-hoc transcript query (first edit/write call seq), not
+- `calls-to-first-edit` is a post-hoc transcript query (first edit/write call index), not
   new machinery.
 
 ## Process correction (user)
@@ -119,7 +119,7 @@ Wide diff baseline 12419 against the instrumented rig: completed on its own, 879
 every request (no retry) -> no concurrent duplicate. The ORIGINAL wedge (home-50245)
 had its last two requests.jsonl entries identical (a harness retry created concurrency).
 That retry-concurrency + retraction-under-pressure is the trigger combination.
-Also guard=VOID: the model escaped the container to the peer's Python 3.12 (seq 200/206)
+Also guard=VOID: the model escaped the container to the peer's Python 3.12 (index 200/206)
 and made no edit (patch bytes 0) -- environment chasing, a separate bench defect.
 Relayed to the subagent: force retry-concurrency for the dump, or fix from the confirmed
 mechanism. Standing TUI launch now added to bench_target.sh (pid to $home/tui.pid,
@@ -190,7 +190,7 @@ force-progress-first enforcement needs checking. Data .dev/verify/97d39ea9-maske
 
 Q1 mask caused the loop? NO -- intrinsic model looping. Masking begins step 11; the loop
 runs before any masking. Model diagnosed root cause at step 5 (full visibility) then chose
-to explore. Fatal error: treats I as the IMAGINARY unit, not identity (seq49 step10, full
+to explore. Fatal error: treats I as the IMAGINARY unit, not identity (index49 step10, full
 visibility). 77% (46/60) bash calls probe the same MatMul(I) path; 48% re-run repro -- with
 content VISIBLE. Masking only evicted the step-5 diagnosis by step13 (removed a stopping
 anchor): secondary aggravator, not cause.

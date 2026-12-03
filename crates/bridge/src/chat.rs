@@ -85,7 +85,7 @@ pub struct ChatState {
     /// `None` until the first message, and the transcript is never written to
     /// before that read: otherwise the read-back replays the whole history and
     /// relays an old answer as if it were new.
-    pub last_seq: Option<i64>,
+    pub last_index: Option<i64>,
     /// Messages handed over and unanswered, oldest first: the server's order.
     pub waiting: VecDeque<Pending>,
 }

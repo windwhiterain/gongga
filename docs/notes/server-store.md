@@ -23,7 +23,7 @@ rebuild the exact same wire head from those same rows -- storage order is send o
 and neither read nor send searches for a row. There is no comparison: a second rendering would be a second set of bytes for a prefix the
 provider has already cached. A version 5 session had the whole prompt in one row and its
 head behind the opening line; 5-to-6 moved it into fixed slots, and 6-to-7 split that row
-into the five, shifting ordinary messages and their stored seq references by three.
+into the five, shifting ordinary messages and their stored index references by three.
 
 `MessageRow::parse` renders each head row as its own line: `instructions:` (slot 1),
 `tools:` (2), `agents.md:` (3, the standing rules), `plan:` (4) and `info:` (5,
@@ -178,7 +178,7 @@ tables. Existing homes are brought forward by the Python migrator chain before t
 open.
 
 Version 10's `9-to-10.py` adds the `steps` table, the remaining indexes --
-`messages_by_latest_step`, a partial covering index on `(session_id, seq, turn, step)`
+`messages_by_latest_step`, a partial covering index on `(session_id, index, turn, step)`
 for rows that stand in a step, plus `events_by_kind_id` and
 `events_by_session_kind_id` for monitor sweeps -- and groups old transcript rows into
 steps. A group that violates a repair invariant is repaired before it is marked
@@ -340,14 +340,14 @@ how "belongs to no step" is spelled, and a payload that is not JSON is skipped r
 than failing a whole home's migration.
 
 `steps` carries the completion marker independently of the message rows. A step row
-stores `session_id`, `turn`, `step`, `end_seq` and `completed`.
+stores `session_id`, `turn`, `step`, `end_index` and `completed`.
 `begin_step` inserts `completed = 0`; every normal, failed or cancelled step exit calls
 `repair_step`, and only a step whose drafts, calls, wire items and reasoning
 items all satisfy their invariants is marked `completed = 1`. A process killed before
 that write leaves the step incomplete, and startup repair visits only that row.
 
 A step is named by its row id. `turn` restarts with the server and `step` with each
-turn, so a label alone repeats across runs, and no seq is stored for a step: the seq
+turn, so a label alone repeats across runs, and no index is stored for a step: the index
 the next message would take is not a fact about the step, and it repeats once rows are
 removed. Repair selects a step's rows by the label its own writes carry
 (`messages.turn`, `messages.step`, and the same two on `drafts`), so a later run with
@@ -355,7 +355,7 @@ the same label also sees the earlier run's rows. That is safe because a complete
 holds no row a repair would change: only a completed step that breaks an invariant --
 corruption, not a crash -- can make a later step with the same label fail its repair.
 
-Version 13's `12-to-13.py` rebuilds `steps` without `start_seq`; the column was part
+Version 13's `12-to-13.py` rebuilds `steps` without `start_index`; the column was part
 of a UNIQUE constraint, which SQLite cannot drop in place.
 
 ## pictures in a row
@@ -370,7 +370,7 @@ row reads them back -- the same field both ways, so `deliver_pending` and
 
 That is the SPEC's "structured for agentic retrieval/mutation" taken seriously.
 Base64 in a `messages` row would turn the transcript into a binary dump: a
-picture is re-sent on every request of every later turn, and `get_messages` --
+picture is re-sent on every request of every later turn, and `get_trajectory` --
 which the CLI prints -- would pour it into a terminal. A path is small, readable,
 and lets the same picture be looked at again only when a request actually needs
 it.
@@ -386,7 +386,7 @@ the `pictures` table holds the copy's ids and the path it was deduped on.
 
 A `builtin_call` row is the one kind with no text of its own: nothing was
 returned to it, because it ran at the provider. Leaving `text` empty made
-`get_messages` print a line with no verb on it, and -- worse -- the row fell
+`get_trajectory` print a line with no verb on it, and -- worse -- the row fell
 through to the `unknown message kind` warning, so every read of the transcript
 logged a complaint about a kind this server writes itself.
 
@@ -428,7 +428,7 @@ row, so a request never holds the transcript as a value. It brings its own
 connection because it reads *while* the request is being written: taking the
 store's would park the turn that is waiting on that write.
 
-The window is closed at a seq when the walk is made, which is what lets a retry
+The window is closed at an index when the walk is made, which is what lets a retry
 replay the same bytes as the attempt it follows. Without it, a row landing
 mid-request would make attempt two send a longer transcript than attempt one --
 and a retry that is not the same request is not a retry.
@@ -449,7 +449,7 @@ being sent is a line no window ever draws.
 
 A row written behind the operator's message -- the live-compaction plan notice --
 travels in the same answer, because it is the same kind of row: `role: user`, drawn
-by `row_event` as an input line. The seq is the last one written, which is what a
+by `row_event` as an input line. The index is the last one written, which is what a
 watermark needs: "every row up to here" is not a claim about any one of them.
 
 
@@ -463,7 +463,7 @@ otherwise the transcript replays half an answer the model never gave.
 Only `messages` rows: the attempt's tool calls ran inside that window and their
 `tool_calls` rows are the record of what actually happened on the machine.
 
-## Store::last_seq
+## Store::last_index
 
 Where the transcript ends. A negative bound in `--range` is resolved against it at
 read time, which is what makes `-1` mean "the newest row" rather than "one row
@@ -487,17 +487,17 @@ see `docs/notes/server-agent.md`.
 
 ## Store::messages_between
 
-Both ends stated. The cursor form this replaced (`after_seq` plus a count from
+Both ends stated. The cursor form this replaced (`after_index` plus a count from
 the tail) could also truncate, which was the one thing it did that a range
 cannot -- and truncation is a policy, so it moved to the caller.
 
-`last_seq` comes back with the rows, because a caller still needs to know where
+`last_index` comes back with the rows, because a caller still needs to know where
 the transcript ends: an empty window and an empty transcript are different
 answers.
 
 ## the_upper_end_stops_the_window
 
-A gap in `seq` cannot happen today -- `append_message` is the only writer and rows
+A gap in `index` cannot happen today -- `append_message` is the only writer and rows
 go only with their session -- so this pins the query's contract rather than a bug
 that was seen.
 
@@ -505,7 +505,7 @@ that was seen.
 
 One transaction, two statements: `INSERT INTO sessions ... SELECT` copies the source's
 own facts -- model, placement, tuning, last measurement -- and `INSERT INTO messages ...
-SELECT` copies its rows at their own `seq`. Nothing is read into Rust and written back,
+SELECT` copies its rows at their own `index`. Nothing is read into Rust and written back,
 so a copy taken while a turn appends holds every row or none, and the source cannot lose
 a row to it.
 
@@ -529,7 +529,7 @@ are one table: `REPLACED` names a column and the value the copy holds instead.
 and `keepalive_handoff_at` describe the source's own run or lineage. A column the
 table does not name is copied verbatim, so a column a later version adds rides
 along, and a column an older home still carries does not stop the clone by name.
-`monitor_seq` travels, because it describes rows the copy also holds -- a monitor
+`monitor_index` travels, because it describes rows the copy also holds -- a monitor
 turn should not be handed the same rows twice.
 
 What is not the transcript does not move: `pending_tasks` (work owed to the source),
@@ -540,7 +540,7 @@ id, and both sessions live in one home, so the clone reads the same bytes -- whi
 also why `orphaned_blobs` may keep a file either session names.
 
 An empty source clones to a session with no rows, which is what `set_session` makes
-too. `rows` and `last_seq` come back so the command can say how much moved.
+too. `rows` and `last_index` come back so the command can say how much moved.
 
 A `Some(Dream)` parameter makes the copy a disposable dream: `cache_keepalive` off,
 the `live_compact` opt-in explicitly off, mode `work`, and `dream_of` /
@@ -716,12 +716,12 @@ than in every tool that reads a home.
 
 ## A failure, and what a monitor turn has already been told
 
-Two columns on `sessions` carry SPEC's monitor: `monitor_seq` is the last row a
+Two columns on `sessions` carry SPEC's monitor: `monitor_index` is the last row a
 monitor turn was handed, and `monitor_attempts` is how many attempts that search
 has made for the current failure.
 
 They are columns rather than a table because a turn writes its user row before it
-starts, so `seq` only grows: `monitor_seq < last_seq` is exactly "a failure nobody
+starts, so `index` only grows: `monitor_index < last_index` is exactly "a failure nobody
 has been told about", and it survives a restart that a broadcast subscriber would
 not. `finish_turn` clears the counter and pushes the marker past the transcript
 whenever a turn ends *not* in error, which is what makes a later failure a new
@@ -757,8 +757,8 @@ start that stopped between the insert and the drop would append the same lesson 
 on the next one.
 
 **`events_after`.** `after` is exclusive and is the log's `id`, not the session's
-`seq`: one cursor has to mean one place in one stream, and the id is monotonic over the
-whole table while `seq` is only monotonic per session. A reader that keeps the last id
+`index`: one cursor has to mean one place in one stream, and the id is monotonic over the
+whole table while `index` is only monotonic per session. A reader that keeps the last id
 it saw resumes exactly where it stopped, with no overlap and no gap. `kind` and
 `session` are filters on the way out, never on the way in. The SQL names only the
 filters a caller stated: an optional `(? IS NULL OR column = ?)` would hide the

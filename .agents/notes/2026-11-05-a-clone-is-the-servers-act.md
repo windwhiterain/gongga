@@ -14,7 +14,7 @@ wire can.
 
 - `Store::clone_session`: one transaction, two statements. `INSERT INTO sessions ...
   SELECT` copies the source's own facts (model, placement, tuning, last measurement);
-  `INSERT INTO messages ... SELECT` copies the rows at their own `seq`. No row is read
+  `INSERT INTO messages ... SELECT` copies the rows at their own `index`. No row is read
   into Rust and written back, so a copy taken while a turn appends holds every row or
   none, and the source cannot lose one. `status` is the only column not copied -- it
   says what the session is doing now, and a copy is doing nothing.
@@ -25,7 +25,7 @@ wire can.
 
 Verdict from the user, answering what a clone is: *完全相同*. So the copy keeps the
 prompt row (`system`) too -- the clone reads row for row what the source reads, at the
-same `seq`, rather than re-rendering its own head and renumbering. `context_tokens` and
+same `index`, rather than re-rendering its own head and renumbering. `context_tokens` and
 the rest of the last measurement travel with it for the same reason: they describe a
 transcript the copy now holds. A turn the clone runs later is still its own.
 
@@ -40,7 +40,7 @@ Verified: `cargo build`, `cargo fmt --check`, `cargo test -p gongga-server` (8 p
 
 - a temporary home and a real `gongga-server`: five rows written into `main` (including
   a `system` row), `clone_session main copy` answered `cloned 5 row(s)`, the two
-  sessions compared equal in sqlite on `seq/kind/content/display/call_id/created_at`
+  sessions compared equal in sqlite on `index/kind/content/display/call_id/created_at`
   and on the settings columns, `get_messages --session copy` read them back, and the
   three refusals (taken name, unknown source, nothing written by either) held.
 - `scripts/tui_live.py` with a real window: one turn, then `/clone_session main copy`

@@ -195,8 +195,17 @@ state.
 
 `continue=false` writes the expanded message into the session's context without
 opening a turn. An idle session takes the row directly; a busy one takes it as an
-inbox inject, where the running turn reads it at its next step. Either way no new
-agent loop is started, and the message still clears a keepalive mute.
+inbox inject, where the running turn reads it at its next step. If that turn ends
+without reading the inject, the inbox sweep writes the row but does not start another
+turn. A running turn that continues anyway is unaffected by the flag. The message
+still clears a keepalive mute.
+
+## set_raw_sse
+
+`set_raw_sse --enabled true|false` changes the home-wide raw SSE recording
+switch for every later model attempt. It is runtime state: no restart, config
+rewrite, or launcher change is needed. `GONGGA_RECORD_RAW_SSE` only sets the
+initial state when the server starts.
 
 ## mute_keepalive
 
@@ -330,7 +339,7 @@ making `--model goat/deepseek/...` ambiguous.
 Anything else is a typo, and a typo here would silently change how much of the
 conversation survives, so it is refused rather than rounded.
 
-## get_messages
+## get_trajectory
 
 `send_message` is fire-and-forget and streaming events are a delta soup: neither
 is a good way for a caller that was not watching to learn "what did it finally
@@ -344,10 +353,10 @@ Read-only and cheap: one planned range scan. It does not claim the session gate,
 because reading a transcript while a turn appends to it is exactly what the TUI's
 replay does, and neither has anything to write.
 
-## get_messages answers with events
+## get_trajectory answers with events
 
 `Outcome` carries an `events` list beside the result, and `run_commands` writes it to
-that connection before the `cmd_result`. Only `get_messages` uses it today. It is not
+that connection before the `cmd_result`. Only `get_trajectory` uses it today. It is not
 the bus: a broadcast would tell every client on the machine what one client read, and
 the read is a private question.
 
@@ -358,15 +367,15 @@ the one the live stream sealed), `log` for a notice or the prompt in force -- th
 harness talking to the reader, which `error` already sends that way. A row with nothing
 to show sends nothing.
 
-A *connection's* result keeps `session`, `status` and `last_seq` and drops the rows, so
+A *connection's* result keeps `session`, `status` and `last_index` and drops the rows, so
 there is one way to get a row rather than two. A caller with no connection -- an agent's
 `gongga_cli` tool call -- has nowhere else to read them, so its own result carries them
-(`server-tools-mod.md`). `last_seq` stays because a poller advances its cursor
+(`server-tools-mod.md`). `last_index` stays because a poller advances its cursor
 with it, and the snapshot rule -- rows, status and end from one read -- still holds.
 
-## get_messages --range
+## get_trajectory --range
 
-There is one way to name rows: a range. The old `--after_seq` + `--limit` pair
+There is one way to name rows: a range. The old `--after_index` + `--limit` pair
 was this range plus a truncation policy -- "the newest n after the cursor" --
 and a truncation policy is not something a terminal should hold: it silently
 answers a different question than the one asked, and the caller cannot tell.
@@ -383,13 +392,13 @@ caller's own when the line names none; a window fills it from the sticky entry.
 
 The syntax is Python's, with two differences that are deliberate:
 
-- **Both ends are inclusive.** `5:10` is seq 5 through 10. Python's half-open
+- **Both ends are inclusive.** `5:10` is index 5 through 10. Python's half-open
   range counts the gaps between elements; here every number names a row, and the
   unit is the row, so excluding the one the caller typed would be the surprise.
-  The reply always states the range it actually returned (`3 row(s) at seq 7..9`),
+  The reply always states the range it actually returned (`3 row(s) at index 7..9`),
   so a reader never has to remember which convention this is.
 - **A negative bound counts back from the newest row**, resolved against the
-  session's `last_seq` at read time: `-1` is the newest row, `-5:` the newest
+  session's `last_index` at read time: `-1` is the newest row, `-5:` the newest
   five, `-5:-2` the five-to-second-newest. This is the part Python and this
   command agree on exactly.
 
@@ -401,7 +410,7 @@ an empty window, and the reply says where the transcript actually ends.
 What is refused, because each is a typo rather than an intention:
 
 - a second colon (`1:2:3` has a step, and nothing here steps);
-- `0`, in either direction of spelling -- seq starts at 1, so 0 names no row;
+- `0`, in either direction of spelling -- index starts at 1, so 0 names no row;
 - a range written backwards (`10:5`, `-2:-5`);
 - `:` with neither bound, which names everything and is not what anyone meant;
 
@@ -431,7 +440,7 @@ reason `set_session --must_create` exists for a caller that means to start its o
 What is published is what a client needs to see the copy as it sees the source: the
 session list first, then every copied row as the event it streamed as -- `row_event`
 with `REPLAY_TURN`, the same rule a read answers with. This is the bus and not
-`Outcome::events`, and that difference from `get_messages` is the point: a read is one
+`Outcome::events`, and that difference from `get_trajectory` is the point: a read is one
 client's private question, while a clone is a session every client's tree should hold.
 A failed re-send is a warning in the log, never an undo: the rows are already durable,
 and a clone nobody was told about is still a clone.
@@ -681,10 +690,10 @@ session to be told to look somewhere empty. How many went is logged per session.
 The `"finished"` and `"detached"` kinds carry their output -- or the path to it --
 in the row itself, so they survive and wake the session that was waiting.
 
-## get_messages_pages_by_seq
+## get_trajectory_pages_by_index
 
-Reading is scoped to a session and paged by sequence number: an IM bridge asks
-"what appeared after the seq I left off at", so a wrong default here would make
+Reading is scoped to a session and paged by index: an IM bridge asks
+"what appeared after the index I left off at", so a wrong default here would make
 it resend old answers.
 
 ## a_report_is_one_document
@@ -756,7 +765,7 @@ empty name. A command whose session SPEC does *not* default -- `send_message`,
 `interrupt_session`, `del_session`, `set_session` -- still requires one.
 
 SPEC names three roles and gives each one word, so the catalog does too: `session`
-is the session a command acts *within* (`send_message`, `get_messages`,
+is the session a command acts *within* (`send_message`, `get_trajectory`,
 `ls_channel`, `ls_skill`), `id` is the one entity being addressed
 (`set_session`, `interrupt_session`, `clone_session`, `del_channel`,
 `rename_channel`, `new_channel`, `input_channel`), and `path` is a place

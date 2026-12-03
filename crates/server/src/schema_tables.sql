@@ -56,9 +56,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     worktree_merged INTEGER,
     worktree_changed INTEGER,
     -- The last row of this session a monitor turn was given. A turn writes its
-    -- user row before it starts, so `seq` only grows: this column is the whole
+    -- user row before it starts, so `[index]` only grows: this column is the whole
     -- record of "this failure has been reported", and it survives a restart.
-    monitor_seq INTEGER NOT NULL DEFAULT 0,
+    monitor_index INTEGER NOT NULL DEFAULT 0,
     -- The tier every request of this session sends, in the roster's spelling.
     -- NULL picks the shortest tier the roster declares, so a row written before
     -- this column existed reads what a session that never asked reads.
@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     live_compact INTEGER,
     live_compact_interval_tokens INTEGER,
     live_compact_mode TEXT,
-    live_compact_origin_seq INTEGER,
+    live_compact_origin_index INTEGER,
     live_compact_baseline_tokens INTEGER,
     live_compact_interval_effective INTEGER,
     -- Whether this session's head carries the one-shot meta plan. NULL follows the
@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS steps (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     turn       INTEGER NOT NULL,
     step       INTEGER NOT NULL,
-    end_seq    INTEGER,
+    end_index    INTEGER,
     completed  INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
     created_at INTEGER NOT NULL
 );
@@ -167,7 +167,7 @@ CREATE TABLE IF NOT EXISTS goals (
 CREATE TABLE IF NOT EXISTS messages (
     id         INTEGER PRIMARY KEY,
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    seq        INTEGER NOT NULL,
+    [index]        INTEGER NOT NULL,
     kind       TEXT NOT NULL,
     -- The entry as the LLM API takes it: one standard Responses input item, sent verbatim.
     -- NULL is the marker for a row no request is built from -- a notice, the prompt in force,
@@ -185,14 +185,14 @@ CREATE TABLE IF NOT EXISTS messages (
     step       INTEGER,
     created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, seq);
+CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, [index]);
 -- A call and its answer are paired by their number, and a start asks that of every
 -- call in every session: without this the question is a scan of the session per
 -- call, which is minutes of a large home's start. See `docs/notes/server-store.md`.
 CREATE INDEX IF NOT EXISTS messages_by_call ON messages(session_id, call_id, kind);
 CREATE INDEX IF NOT EXISTS messages_by_step ON messages(session_id, turn, step);
 CREATE INDEX IF NOT EXISTS messages_by_latest_step
-    ON messages(session_id, seq, turn, step)
+    ON messages(session_id, [index], turn, step)
    WHERE turn IS NOT NULL AND step IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS tool_calls (
@@ -211,14 +211,14 @@ CREATE INDEX IF NOT EXISTS tool_calls_by_call ON tool_calls(session_id, call_id)
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY,
     session_id INTEGER,
-    seq        INTEGER NOT NULL,
+    [index]        INTEGER NOT NULL,
     kind       TEXT NOT NULL,
     payload    TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS events_by_session ON events(session_id, seq);
+CREATE INDEX IF NOT EXISTS events_by_session ON events(session_id, [index]);
 -- Monitor sweeps ask either for one kind after a cursor or for one session's latest
--- event of a kind. Both answers are index seeks, not scans of the event log.
+-- event of a kind. Both answers are [index] seeks, not scans of the event log.
 CREATE INDEX IF NOT EXISTS events_by_kind_id ON events(kind, id);
 CREATE INDEX IF NOT EXISTS events_by_session_kind_id ON events(session_id, kind, id);
 
@@ -247,7 +247,7 @@ CREATE TABLE IF NOT EXISTS drafts (
     -- The transcript row this item is written as, reserved when its stream began: a
     -- reader keys the block by it, and the row that settles the item takes the same
     -- number. 0 is a draft written before numbers were reserved.
-    seq        INTEGER NOT NULL DEFAULT 0,
+    [index]        INTEGER NOT NULL DEFAULT 0,
     part       TEXT NOT NULL,
     text       TEXT NOT NULL,
     -- The provider's own summary of the thought, when it streamed one: a different

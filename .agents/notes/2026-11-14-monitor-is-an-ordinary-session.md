@@ -36,4 +36,4 @@ for a person. With no reserved namespace, a person who names a session
 
 `scripts/monitor_selftest.sh` and `scripts/disk_selftest.sh` (both rewritten for
 this shape) PASS on `07426b9c`, and a copied version-5 home opens with
-`sessions.monitor_attempts` dropped, `monitor_seq` kept and its 32 sessions intact.
+`sessions.monitor_attempts` dropped, `monitor_index` kept and its 32 sessions intact.

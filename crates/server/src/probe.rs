@@ -17,6 +17,7 @@ pub struct AttemptProbe {
     started: Instant,
     status: Option<u16>,
     outcome: String,
+    finish_reason: Option<String>,
     request_bytes: usize,
     headers_ms: Option<u64>,
     first_chunk_ms: Option<u64>,
@@ -31,6 +32,9 @@ pub struct AttemptProbe {
     last_tool_arguments_ms: Option<u64>,
     raw_chunks: u64,
     raw_bytes: u64,
+    raw_sse_path: Option<String>,
+    raw_sse_bytes: u64,
+    raw_sse_error: Option<String>,
     sse_events: u64,
     tail_events: u64,
     parse_errors: u64,
@@ -61,6 +65,7 @@ impl AttemptProbe {
             started: Instant::now(),
             status: None,
             outcome: "ended".to_string(),
+            finish_reason: None,
             request_bytes: 0,
             headers_ms: None,
             first_chunk_ms: None,
@@ -75,6 +80,9 @@ impl AttemptProbe {
             last_tool_arguments_ms: None,
             raw_chunks: 0,
             raw_bytes: 0,
+            raw_sse_path: None,
+            raw_sse_bytes: 0,
+            raw_sse_error: None,
             sse_events: 0,
             tail_events: 0,
             parse_errors: 0,
@@ -136,6 +144,18 @@ impl AttemptProbe {
         self.raw_bytes += bytes as u64;
     }
 
+    pub fn raw_sse_started(&mut self, path: String) {
+        self.raw_sse_path = Some(path);
+    }
+
+    pub fn raw_sse_written(&mut self, bytes: usize) {
+        self.raw_sse_bytes += bytes as u64;
+    }
+
+    pub fn raw_sse_failed(&mut self, error: String) {
+        self.raw_sse_error = Some(error);
+    }
+
     pub fn process(&mut self, elapsed: Duration) {
         let micros = elapsed.as_micros() as u64;
         self.process_total_us += micros;
@@ -154,6 +174,12 @@ impl AttemptProbe {
         if name.is_empty() && data.get("choices").is_some() {
             let mut recognized = false;
             for choice in data["choices"].as_array().into_iter().flatten() {
+                if let Some(reason) = choice["finish_reason"]
+                    .as_str()
+                    .filter(|reason| !reason.is_empty())
+                {
+                    self.finish_reason = Some(reason.to_string());
+                }
                 let delta = &choice["delta"];
                 let reasoning = delta["reasoning_content"]
                     .as_str()
@@ -244,7 +270,7 @@ impl AttemptProbe {
 
     pub fn to_json(self) -> Value {
         let elapsed_ms = self.ms();
-        json!({
+        let mut value = json!({
             "build_head_ms": self.build_head_ms,
             "transcript_open_ms": self.transcript_open_ms,
             "head_bytes": self.head_bytes,
@@ -254,6 +280,7 @@ impl AttemptProbe {
             "ended_at": crate::store::now_millis(),
             "elapsed_ms": elapsed_ms,
             "outcome": self.outcome,
+            "finish_reason": self.finish_reason,
             "http_status": self.status,
             "headers_ms": self.headers_ms,
             "first_chunk_ms": self.first_chunk_ms,
@@ -285,6 +312,10 @@ impl AttemptProbe {
             "tool_argument_chars": self.tool_argument_chars,
             "provider_items": self.provider_items,
             "usage": self.usage,
-        })
+        });
+        value["raw_sse_path"] = self.raw_sse_path.map(Value::from).unwrap_or(Value::Null);
+        value["raw_sse_bytes"] = Value::from(self.raw_sse_bytes);
+        value["raw_sse_error"] = self.raw_sse_error.map(Value::from).unwrap_or(Value::Null);
+        value
     }
 }

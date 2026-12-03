@@ -133,9 +133,9 @@ answered = {json.loads(d)["call_id"] for (d,) in c.execute(
 missing = calls - answered
 assert not missing, f"a request would arrive with no answer for {sorted(missing)}"
 # And it was appended: the answer is a row of its own, after the call it answers.
-rows = list(c.execute("select seq, kind from messages order by seq"))
-call_at = next(seq for seq, kind in rows if kind == "tool_call")
-assert any(kind == "tool_result" and seq > call_at for seq, kind in rows), rows
+rows = list(c.execute("select [index], kind from messages order by [index]"))
+call_at = next(index for index, kind in rows if kind == "tool_call")
+assert any(kind == "tool_result" and index > call_at for index, kind in rows), rows
 INNER
 ok "the call is answered by a row appended after it" $?
 

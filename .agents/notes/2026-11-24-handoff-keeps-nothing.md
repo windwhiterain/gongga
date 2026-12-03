@@ -7,11 +7,11 @@ user line ahead of it.
 
 Session `benchmark` (id 440) after its ninth handoff:
 
-- seq 6 `tool_call` — the handoff call, its `arguments.cmd.args.note` 9056 chars;
-- seq 7 `tool_result` — the answer that closed it;
-- seq 8 `inject` — `why no tool call no answer text?`, queued 10:43:00, **before** the
+- index 6 `tool_call` — the handoff call, its `arguments.cmd.args.note` 9056 chars;
+- index 7 `tool_result` — the answer that closed it;
+- index 8 `inject` — `why no tool call no answer text?`, queued 10:43:00, **before** the
   handoff started at 10:43:05;
-- seq 9 `text` — the same 9056 chars again.
+- index 9 `text` — the same 9056 chars again.
 
 The note was read twice (once as the kept call's argument, once as its own message),
 and the user's line landed ahead of it because `deliver_pending` delivers the inbox in
@@ -29,7 +29,7 @@ and the user's line landed ahead of it because `deliver_pending` delivers the in
   no provider accepts. `Agent` skips the announce and the `ToolAnswer` chunk for a
   refused answer.
 - `Store::write_first_prompt` writes a first prompt into a session the running turn just
-  emptied, as a `text` row (seq 6: `append_message_conn` already reserves 1..5 for the
+  emptied, as a `text` row (index 6: `append_message_conn` already reserves 1..5 for the
   head), and resets the live compact lineage the previous one owned.
 - `commands::deliver` takes that path when the turn is busy, the message is a first
   prompt, and the transcript is empty. Queued, it would wait behind whatever was
@@ -49,7 +49,7 @@ mentor could not be asked.
 - Real process, `.dev/verify/handoff-e2e.sh`: real server + fake provider + the real
   skill, one handoff — 13 checks PASS. Rows after the cut: head 1..5, note at 6, then
   only the model's answer; no `tool_call`/`tool_result`; the head's plan roots at the
-  note's own `@file`; `live_compact_origin_seq` NULL; the request after the cut carries
+  note's own `@file`; `live_compact_origin_index` NULL; the request after the cut carries
   the note once.
 - `mbx build`, `mbx fmt --check`, `comments-check` (at the baseline: 4 pre-existing
   files), `test-layout-check` (0), `scripts/skill_contract.sh` (PASS),

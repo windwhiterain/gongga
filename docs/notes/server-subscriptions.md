@@ -87,7 +87,7 @@ Three rules, and each of them is the version that cannot surprise a reader.
 
 - **A record's payload is lifted to the top level.** A log row is a `kind` plus free-form
   fields, so `turn_end`'s answer is `{event.answer}`, never `{event.payload.answer}`: the
-  fields are what a subscriber came for, and the envelope (`id`, `seq`, `kind`, `at`) is
+  fields are what a subscriber came for, and the envelope (`id`, `index`, `kind`, `at`) is
   still there for anyone who needs it. `{event.name}` and `{event.session}` are added to
   every event, so an action need not know which kind it watches to say whose it was.
 - **Only that spelling is a reference.** `{event.` starts one, `}` ends it, and every

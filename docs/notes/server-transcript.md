@@ -12,11 +12,11 @@ decided when the row was appended, so a walk cannot disagree with an earlier
 request about what a row is: rewriting a row would rewrite bytes the provider
 had already cached, and each such rewrite cost the whole transcript.
 
-`upto_seq` is fixed when the walk is made, so every row it returns was stored
+`upto_index` is fixed when the walk is made, so every row it returns was stored
 before the request began. That is what lets a retry replay one window: the
 window is the same set of rows, not a fresh reading of a transcript that moved
-underneath it. Each yielded row also carries its database `seq`; the memory-mask
-Responses body uses it for `gongga_seq`, without asking the adapter to infer seq
+underneath it. Each yielded row also carries its database `index`; the memory-mask
+Responses body uses it for `gongga_index`, without asking the adapter to infer index
 from wire order (outputs of one step can follow later calls). The walk yields only
 rows that have a wire form, and a mask request's tape end is measured by the same
 predicate (`store::SENDABLE_ROW`).
@@ -56,4 +56,4 @@ thinking, which was never true: the step thought, and the harness reordered it.
 The walk's `call, call, output, output` order is the Responses face's order. Chat
 Completions requires those adjacent calls to share one assistant message, so
 `body.rs` merges their `tool_calls` arrays before emitting the tool outputs. This
-changes no row and no seq: it is the message grouping that the face requires.
+changes no row and no index: it is the message grouping that the face requires.

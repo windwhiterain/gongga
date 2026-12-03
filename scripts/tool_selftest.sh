@@ -168,7 +168,7 @@ if row is None:
     print("")
     sys.exit(0)
 for (display,) in c.execute(
-        "select display from messages where session_id=? and kind='tool_result' order by seq desc limit 1",
+        "select display from messages where session_id=? and kind='tool_result' order by [index] desc limit 1",
         (row[0],)):
     print(json.loads(display).get("output", ""))
 INNER
@@ -212,7 +212,7 @@ import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 row = c.execute("select id from sessions where name='main'").fetchone()
 for (display,) in c.execute(
-        "select display from messages where session_id=? and kind='tool_result' order by seq",
+        "select display from messages where session_id=? and kind='tool_result' order by [index]",
         (row[0],)):
     text = json.loads(display).get("output", "")
     start = text.find("{")
@@ -252,7 +252,7 @@ say "wait answered: $(printf '%s' "$waited" | head -c 200)"
 waited_s=$(printf '%s' "$waited" | head -1 | sed -n 's/^\([0-9][0-9]*\)\.[0-9]*s$/\1/p')
 ok "wait ended on the news a subscription sent"   "$([[ -n "$waited_s" && $waited_s -lt 30 ]] && echo 0 || echo 1)"
 # The news itself is a message, which is what makes the wait worth anything.
-"${cli[@]}" '{"name":"get_messages","args":{"session":"main"}}' 2>/dev/null | grep -q 'news-from-sub'
+"${cli[@]}" '{"name":"get_trajectory","args":{"session":"main"}}' 2>/dev/null | grep -q 'news-from-sub'
 ok "the news reached the session as a message" "$?"
 
 # 5. A call's own clock. `wait` is the one tool whose wait is its work, so the

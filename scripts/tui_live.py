@@ -1873,15 +1873,15 @@ def split(text, parts):
 
 def events(with_tool, with_web, with_image, usage=(0, 0)):
     """The same event shapes as the plain fake, one delta per DELAY seconds."""
-    seq = iter(range(1, 100000))
+    index = iter(range(1, 100000))
 
     def ev(kind, **payload):
-        return {{"event": kind, "data": {{**payload, "sequence_number": next(seq)}}}}
+        return {{"event": kind, "data": {{**payload, "sequence_number": next(index)}}}}
 
     def pace():
         # A small drift: identical gaps from the client's point of view are what
         # a provider does not do, and the frame file should show the difference.
-        time.sleep(DELAY * (0.7 + (len(bin(next(seq))) % 7) / 10.0))
+        time.sleep(DELAY * (0.7 + (len(bin(next(index))) % 7) / 10.0))
 
     reasoning_text = " ".join(REASONING)
     answer_text = " ".join(ANSWER)

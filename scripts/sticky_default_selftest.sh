@@ -85,7 +85,7 @@ def cli(*args):
 
 def probe(name, tries=40):
     for _ in range(tries):
-        if cli(json.dumps({"name": "get_messages", "args": {"session": name}})).returncode == 0:
+        if cli(json.dumps({"name": "get_trajectory", "args": {"session": name}})).returncode == 0:
             return True
         time.sleep(0.2)
     return False

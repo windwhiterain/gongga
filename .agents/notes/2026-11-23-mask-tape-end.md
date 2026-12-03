@@ -5,18 +5,18 @@ Two defects were found on 2026-11-23 while answering a provider monitor for sess
 
 ## 1. Fixed: the tape end named a row no request carries
 
-`seq` counts published events, and the harness's own bookkeeping is one of them: a
+`index` counts published events, and the harness's own bookkeeping is one of them: a
 `notice`, a `live_compact_request`, a builtin call it cannot replay. Those rows have no
 wire form (`wire_item` answers `None`, so `content` is `NULL`), and no request sends them.
-A mask request stated its end as `store.last_seq`, which counts them — so when the
+A mask request stated its end as `store.last_index`, which counts them — so when the
 live-compact ask left a marker row newest, the request claimed an end no item held and the
-provider refused it: `gongga_memory requires every seq through upto_seq to be annotated`.
+provider refused it: `gongga_memory requires every index through upto_index to be annotated`.
 
-The adapter's rule is narrower than its wording: it only requires `max(annotated) == upto_seq`
+The adapter's rule is narrower than its wording: it only requires `max(annotated) == upto_index`
 (interior holes are accepted, a masked tail is not). The harness must therefore state the
-end it actually carries. `MemoryView::upto_seq` now does, measured by `store::SENDABLE_ROW`
+end it actually carries. `MemoryView::upto_index` now does, measured by `store::SENDABLE_ROW`
 — the same predicate the transcript walk reads, so the set and the end cannot drift apart
-again. `RequestSource::upto_seq` keeps `last_seq` on purpose: it is also where a failed
+again. `RequestSource::upto_index` keeps `last_index` on purpose: it is also where a failed
 attempt's rows end, and `truncate_after` would otherwise delete a marker row.
 
 ## 2. Open: a reasoning item that is not last fails the adapter's marker mapping
@@ -24,7 +24,7 @@ attempt's rows end, and `truncate_after` would otherwise delete a marker row.
 With the annotation fixed, the next mask request still fails —
 `memory marker rendering did not preserve exactly one marker`. Measured against the
 endpoint directly: the trigger is a `reasoning` item followed by any other item. The same
-items with contiguous seqs fail; dropping the reasoning item succeeds; a reasoning item as
+items with contiguous indexes fail; dropping the reasoning item succeeds; a reasoning item as
 the last item succeeds. The adapter marks `reasoning.content` with a nonce and requires it
 to survive a re-render, and vLLM's template does not replay reasoning text into the prompt
 when something follows it.

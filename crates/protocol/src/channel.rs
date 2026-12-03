@@ -361,7 +361,7 @@ struct ChannelCore {
     conn_id: u32,
     state: ConnState,
 
-    next_seq: u32,
+    next_index: u32,
     send_base: u32,
     in_flight: BTreeMap<u32, InFlight>,
     queued: VecDeque<Queued>,
@@ -402,7 +402,7 @@ impl ChannelCore {
                 Role::Client => ConnState::Handshaking,
                 Role::Server => ConnState::Established,
             },
-            next_seq: 1,
+            next_index: 1,
             send_base: 1,
             in_flight: BTreeMap::new(),
             queued: VecDeque::new(),
@@ -477,10 +477,10 @@ impl ChannelCore {
         Ok(())
     }
 
-    fn build_data(&self, q: &Queued, seq: u32) -> Frame {
+    fn build_data(&self, q: &Queued, index: u32) -> Frame {
         Frame::data(
             self.conn_id,
-            seq,
+            index,
             self.recv_expected,
             q.msg_id,
             q.frag_idx,
@@ -499,14 +499,14 @@ impl ChannelCore {
             let Some(q) = self.queued.pop_front() else {
                 break;
             };
-            let seq = self.next_seq;
-            self.next_seq = self.next_seq.wrapping_add(1);
-            let frame = self.build_data(&q, seq);
+            let index = self.next_index;
+            self.next_index = self.next_index.wrapping_add(1);
+            let frame = self.build_data(&q, index);
             io.send(&frame).await?;
             self.last_send = Instant::now();
             self.ack_due = None;
             self.in_flight.insert(
-                seq,
+                index,
                 InFlight {
                     payload: q.payload,
                     msg_id: q.msg_id,
@@ -533,11 +533,11 @@ impl ChannelCore {
     }
 
     fn on_ack(&mut self, ack: u32, window: u16) {
-        if seq_lt(self.next_seq, ack) {
+        if index_lt(self.next_index, ack) {
             return;
         }
         self.peer_window = window;
-        if seq_le(ack, self.highest_ack) && self.highest_ack != 0 {
+        if index_le(ack, self.highest_ack) && self.highest_ack != 0 {
             if ack == self.highest_ack {
                 self.dup_acks += 1;
             }
@@ -552,10 +552,10 @@ impl ChannelCore {
             .in_flight
             .keys()
             .copied()
-            .filter(|s| seq_lt(*s, ack))
+            .filter(|s| index_lt(*s, ack))
             .collect();
-        for seq in retired {
-            if let Some(pkt) = self.in_flight.remove(&seq) {
+        for index in retired {
+            if let Some(pkt) = self.in_flight.remove(&index) {
                 advanced = true;
                 if !pkt.retransmitted {
                     self.sample_rtt(pkt.sent_at.elapsed());
@@ -707,12 +707,12 @@ impl ChannelCore {
             return Ok(());
         }
 
-        if seq_lt(frame.seq, self.recv_expected) {
+        if index_lt(frame.index, self.recv_expected) {
             // Duplicate; re-ACK promptly so the sender can retire it.
             self.ack_due = Some(Instant::now());
             return Ok(());
         }
-        if frame.seq == self.recv_expected {
+        if frame.index == self.recv_expected {
             self.accept(frame, out)?;
             self.recv_expected = self.recv_expected.wrapping_add(1);
             while let Some(next) = self.recv_buf.remove(&self.recv_expected) {
@@ -724,7 +724,7 @@ impl ChannelCore {
             }
         } else {
             if self.recv_buf.len() < self.cfg.recv_buffer {
-                self.recv_buf.insert(frame.seq, frame);
+                self.recv_buf.insert(frame.index, frame);
             }
             // Out-of-order arrival: tell the sender right away.
             self.ack_due = Some(Instant::now());
@@ -925,7 +925,7 @@ fn spawn_inner(
         if core.state != ConnState::Closing {
             let fin = Frame::fin(
                 core.conn_id,
-                core.next_seq,
+                core.next_index,
                 core.recv_expected,
                 core.recv_window,
             );
@@ -1018,19 +1018,19 @@ async fn on_tick(
 
     // Resend expired packets a few per tick; one at a time stalls a whole burst.
     let mut expired = Vec::new();
-    for (&seq, pkt) in core.in_flight.iter() {
+    for (&index, pkt) in core.in_flight.iter() {
         if pkt.retransmits > core.cfg.max_retransmits {
             return Err(ChannelError::Timeout(pkt.retransmits));
         }
         if now.duration_since(pkt.sent_at) >= core.packet_rto(pkt.retransmits) {
-            expired.push(seq);
+            expired.push(index);
             if expired.len() >= MAX_RETRANSMITS_PER_TICK {
                 break;
             }
         }
     }
-    for seq in expired {
-        let Some(pkt) = core.in_flight.get_mut(&seq) else {
+    for index in expired {
+        let Some(pkt) = core.in_flight.get_mut(&index) else {
             continue;
         };
         pkt.retransmits += 1;
@@ -1038,7 +1038,7 @@ async fn on_tick(
         pkt.sent_at = now;
         let frame = Frame::data(
             core.conn_id,
-            seq,
+            index,
             core.recv_expected,
             pkt.msg_id,
             pkt.frag_idx,
@@ -1054,13 +1054,13 @@ async fn on_tick(
     if core.fast_retransmit {
         core.fast_retransmit = false;
         if let Some(pkt) = core.in_flight.get_mut(&core.send_base) {
-            let seq = core.send_base;
+            let index = core.send_base;
             pkt.retransmits += 1;
             pkt.retransmitted = true;
             pkt.sent_at = now;
             let frame = Frame::data(
                 core.conn_id,
-                seq,
+                index,
                 core.recv_expected,
                 pkt.msg_id,
                 pkt.frag_idx,
@@ -1089,11 +1089,11 @@ fn is_refusal(e: &std::io::Error) -> bool {
     }
 }
 
-/// Sequence-space comparison that survives 32-bit wraparound.
-fn seq_lt(a: u32, b: u32) -> bool {
+/// Index-space comparison that survives 32-bit wraparound.
+fn index_lt(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) < 0
 }
 
-fn seq_le(a: u32, b: u32) -> bool {
-    a == b || seq_lt(a, b)
+fn index_le(a: u32, b: u32) -> bool {
+    a == b || index_lt(a, b)
 }

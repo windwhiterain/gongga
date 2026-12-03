@@ -18,7 +18,7 @@ In memory only: a restart inside the five-minute retry window can re-run one
 message. Persisting it would mean a second store next to the harness's, and the
 cost of being wrong here is one duplicated turn per restart, not lost work.
 
-## ChatState::last_seq
+## ChatState::last_index
 
 `None` until the first message. It is both the probe's answer and the cursor the next
 read asks from: the bridge asks the server where the transcript
@@ -32,7 +32,7 @@ The same order the server runs its turns in (it queues, it does not interrupt).
 
 ## The read asks for exactly what is owed
 
-`get_messages` takes a range, and `on_idle` asks from the row after its cursor on:
+`get_trajectory` takes a range, and `on_idle` asks from the row after its cursor on:
 which rows are still owed is answered by the query rather than by filtering a tail
 window after it arrives. A fixed tail reaches back into the turn before, and that is
 how a tool-only turn used to relay the *previous* answer as if it were new.

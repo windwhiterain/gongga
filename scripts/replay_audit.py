@@ -118,16 +118,16 @@ def main():
         db.row_factory = sqlite3.Row
         sid = db.execute("select id from sessions where name='audit'").fetchone()["id"]
         blobs_before = sorted(os.listdir(os.path.join(HOME, "blobs")))
-        rows = [(r["seq"], r["kind"], r["display"]) for r in db.execute(
-            "select seq, kind, display from messages where session_id=? order by seq", (sid,))]
+        rows = [(r["index"], r["kind"], r["display"]) for r in db.execute(
+            "select [index], kind, display from messages where session_id=? order by [index]", (sid,))]
         # One prompt row per session, and one text per session: what the prose edit may
         # and may not do. The row is not sent as an item, so it lives in `display`.
         stamped = {}
         for r in db.execute("select session_id, display from messages where kind='system'"):
             stamped.setdefault(r["session_id"], []).append(json.loads(r["display"]))
         # Every session's rows, because a second session sent its own items too.
-        every = [{"seq": r["seq"], "kind": r["kind"], "content": r["display"]}
-                 for r in db.execute("select seq, kind, display from messages")]
+        every = [{"index": r["index"], "kind": r["kind"], "content": r["display"]}
+                 for r in db.execute("select [index], kind, display from messages")]
         db.close()
         # Both sessions own a payload with the fake's one id, so both go before the
         # check that deleting takes it.
@@ -142,7 +142,7 @@ def main():
         time.sleep(2)
 
     requests = [json.loads(l) for l in io.open(DUMP, encoding="utf-8") if l.strip()]
-    rows = [{"seq": s, "kind": k, "content": c} for s, k, c in rows]
+    rows = [{"index": s, "kind": k, "content": c} for s, k, c in rows]
     prompts = [json.loads(r["content"]) for r in rows if r["kind"] == "system"]
 
     print(f"== {len(requests)} requests, {len(rows)} rows, {len(prompts)} stored prompts")

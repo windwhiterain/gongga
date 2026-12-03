@@ -164,7 +164,7 @@ home, spaced, nested = sys.argv[1], sys.argv[2], sys.argv[3]
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='reader'").fetchone()[0]
 rows = [json.loads(d) for (d,) in c.execute(
-    "select display from messages where session_id=? and kind='system' order by seq", (sid,))]
+    "select display from messages where session_id=? and kind='system' order by [index]", (sid,))]
 assert len(rows) == 1, f"a first turn wrote {len(rows)} prompt rows"
 rooted = rows[0]["rooted"]
 print("== index")
@@ -181,7 +181,7 @@ assert f"@file({nested})" in rooted, rooted
 # What the file itself names came along with it, so the index still walks.
 assert any(one.startswith("@file(SPEC.md)") for one in rooted), rooted
 texts = [json.loads(d) for (d,) in c.execute(
-    "select display from messages where session_id=? and kind='text' order by seq", (sid,))]
+    "select display from messages where session_id=? and kind='text' order by [index]", (sid,))]
 user = [t for t in texts if t.get("role") == "user"]
 assert user, texts
 said = user[-1]["text"]

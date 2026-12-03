@@ -117,7 +117,7 @@ export class Block {
     this.rev = 0;
     this.el = null;
     // The transcript rows this block came from, and where its box is scrolled.
-    this.seq = 0;
+    this.index = 0;
     this.from = 0;
     this.inner = 0;
   }

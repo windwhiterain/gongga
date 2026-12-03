@@ -456,7 +456,7 @@ pub struct Outcome {
     ///
     /// # Invariant
     ///
-    /// A row that came off the store goes out with its own `seq`, because a client
+    /// A row that came off the store goes out with its own `index`, because a client
     /// that keeps the server's state must key the row by that number: a row sent
     /// without one can only be appended where it arrived, never placed. Only a row
     /// that is not stored yet -- the stream still being written -- goes out with
@@ -562,6 +562,21 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                     CompletionSource::Static(vec!["true".into(), "false".into()]),
                 ),
             ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "set_raw_sse".into(),
+            description: "Enable or disable raw SSE recording for subsequent model requests."
+                .into(),
+            args: vec![kind_arg(
+                "enabled",
+                "Whether raw SSE responses should be written under <home>/raw-sse.",
+                true,
+                "bool",
+                Some("true|false"),
+                CompletionSource::Static(vec!["true".into(), "false".into()]),
+            )],
         },
         CommandSpec {
             skill: None,
@@ -1211,13 +1226,13 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             skill: None,
             target: CommandTarget::Server,
             name: "get_trajectory".into(),
-            description: "Read the transcript: a range of sequence numbers, oldest first. \
+            description: "Read the transcript: a range of row indexes, oldest first. \
                      Each row arrives as the event it was published as, before the result."
                 .into(),
             args: vec![
                 pos(
                     "range",
-                    "Which rows, as a closed range of sequence numbers: `-1` the newest \
+                    "Which rows, as a closed range of row indexes: `-1` the newest \
                      row, `-5:` the newest five, `5:10` rows 5 through 10, `:10` the first 
                      ten, `5:` from 5 on. A negative number counts from the end; both ends 
                      inclusive, a missing end means the newest, and a range past the end is 
@@ -1257,7 +1272,7 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             target: CommandTarget::Server,
             name: "clone_session".into(),
             description: "Copy a session's transcript into a name that is free, row for row, \
-                      at the same `seq`. The copy reads exactly as the source does; a turn 
+                      at the same `index`. The copy reads exactly as the source does; a turn 
                       it runs later is its own."
                 .into(),
             args: vec![
@@ -1306,7 +1321,7 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 ),
                 pos(
                     "trajectory",
-                    "Which rows to re-send, as a closed range of sequence numbers: `-5:` the                      newest five, `5:10` rows 5 through 10, `5:` from 5 on. A negative number                      counts from the end; both ends inclusive. Omitted is the whole transcript.",
+                    "Which rows to re-send, as a closed range of row indexes: `-5:` the                      newest five, `5:10` rows 5 through 10, `5:` from 5 on. A negative number                      counts from the end; both ends inclusive. Omitted is the whole transcript.",
                     false,
                     Some("begin:end"),
                     CompletionSource::None,
@@ -1590,7 +1605,7 @@ fn arg_spec(
 /// missed name publishes a type the command refuses.
 fn type_of(name: &str) -> &'static str {
     match name {
-        "keep_alive" | "must_create" | "persistant" | "continue" | "replay" => "bool",
+        "keep_alive" | "must_create" | "persistant" | "continue" | "replay" | "enabled" => "bool",
         "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" => "int",
         "cmd" => "Cmd",
         "ids" => "list[str]",
@@ -1735,6 +1750,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
     match name {
         "send_message" => send_message(d, args, origin).await,
         "mute_keepalive" => mute_keepalive(d, args, origin).await,
+        "set_raw_sse" => set_raw_sse(d, args).await,
         "set_session" => set_session(d, args).await,
         // SPEC `new_session` is `set_session` that refuses a name already taken.
         "new_session" => {
@@ -1754,9 +1770,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
             };
             cancel(d, origin, keep_alive).await
         }
-        // The window's own reader. `get_trajectory` is the name it was built under and
-        // still answers, so a caller left on it is not a broken build.
-        "get_messages" | "get_trajectory" => get_trajectory(d, args, origin.session()).await,
+        "get_trajectory" => get_trajectory(d, args, origin.session()).await,
         "new_channel" => new_channel(d, args, origin.session()).await,
         "new_channel_id" => new_channel_id(d, args, origin.session()).await,
         "input_channel" => input_channel(d, args, origin.session()).await,
@@ -1924,6 +1938,24 @@ fn caller_session(name: &str, args: &Args, caller: Option<&str>) -> Result<Strin
              name one, or run it from a session's shell, where `$GONGGA_SESSION` is set"
         ))),
     }
+}
+
+/// Enables or disables raw SSE recording for every later model attempt.
+async fn set_raw_sse(d: &Dispatch, args: &Args) -> Outcome {
+    let enabled = match flag_of(args, "enabled") {
+        Ok(Some(enabled)) => enabled,
+        Ok(None) => return Outcome::err("--enabled is required"),
+        Err(error) => return Outcome::err(format!("--enabled: {error}")),
+    };
+    d.agent.raw_sse.store(enabled, Ordering::SeqCst);
+    let dir = crate::llm::raw_sse_dir(&d.agent.home);
+    Outcome::ok_with(
+        format!(
+            "raw SSE recording {}",
+            if enabled { "enabled" } else { "disabled" }
+        ),
+        json!({"enabled": enabled, "dir": dir}),
+    )
 }
 
 /// Mutes a session's heartbeat, or clears the mute when `mute=false`.
@@ -2105,6 +2137,7 @@ pub(crate) async fn deliver(
     if d.shutting_down.load(Ordering::SeqCst) || d.shutdown.is_cancelled() {
         let mut payload = message.to_json();
         payload["session"] = json!(name);
+        payload["continue"] = json!(continue_turn);
         if first_prompt {
             payload["first_prompt"] = json!(true);
         }
@@ -2135,6 +2168,7 @@ pub(crate) async fn deliver(
             return match d.store.add_pending_task(name, "inject", &{
                 let mut payload = message.to_json();
                 payload["session"] = json!(name);
+                payload["continue"] = json!(continue_turn);
                 if first_prompt {
                     payload["first_prompt"] = json!(true);
                 }
@@ -2162,7 +2196,7 @@ pub(crate) async fn deliver(
         turn_under_gate(d, session, name, &message, gate)
     } else {
         // A first prompt into an emptied transcript is written now, not queued.
-        if first_prompt && d.store.last_seq(session.id()).unwrap_or_default() == 0 {
+        if first_prompt && d.store.last_index(session.id()).unwrap_or_default() == 0 {
             return match d.store.write_first_prompt(session.id(), &message) {
                 Ok(rows) => {
                     d.agent.announce_operator_rows(name, rows);
@@ -2181,6 +2215,7 @@ pub(crate) async fn deliver(
         match d.store.add_pending_task(name, "inject", &{
             let mut payload = message.to_json();
             payload["session"] = json!(name);
+            payload["continue"] = json!(continue_turn);
             if first_prompt {
                 payload["first_prompt"] = json!(true);
             }
@@ -2899,31 +2934,31 @@ fn parse_percent(raw: &str) -> Result<u8, String> {
     Ok(value as u8)
 }
 
-/// An inclusive window of `seq` numbers, `first > last` meaning empty.
+/// An inclusive window of `index` numbers, `first > last` meaning empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct SeqWindow {
+struct IndexWindow {
     first: i64,
     last: i64,
 }
 
-/// A slice over sequence numbers; see `docs/notes/server-commands.md`.
-fn parse_seq_slice(raw: &str, last_seq: i64) -> Result<SeqWindow, String> {
+/// A slice over row indexes; see `docs/notes/server-commands.md`.
+fn parse_index_slice(raw: &str, last_index: i64) -> Result<IndexWindow, String> {
     let one = |part: &str, side: &str| -> Result<i64, String> {
         let part = part.trim();
         let n: i64 = part.parse().map_err(|_| {
-            format!("range takes sequence numbers like `5:10` or `-5:`, got {part:?} in the {side}")
+            format!("range takes row indexes like `5:10` or `-5:`, got {part:?} in the {side}")
         })?;
-        // Seq starts at 1, so 0 is a typo written either way.
+        // Index starts at 1, so 0 is a typo written either way.
         if n == 0 {
             return Err(format!(
-                "range counts sequence numbers from 1, or from -1 backwards; got 0 in the {side}"
+                "range counts row indexes from 1, or from -1 backwards; got 0 in the {side}"
             ));
         }
         // Negative counts back from the tail, like a Python index: -1 is the newest row.
         Ok(if n > 0 {
             n
         } else {
-            last_seq.saturating_add(n).saturating_add(1)
+            last_index.saturating_add(n).saturating_add(1)
         })
     };
 
@@ -2937,7 +2972,7 @@ fn parse_seq_slice(raw: &str, last_seq: i64) -> Result<SeqWindow, String> {
     let window = match raw.split_once(':') {
         None => {
             let at = one(raw, "index")?;
-            SeqWindow {
+            IndexWindow {
                 first: at,
                 last: at,
             }
@@ -2952,7 +2987,7 @@ fn parse_seq_slice(raw: &str, last_seq: i64) -> Result<SeqWindow, String> {
                 one(start, "start")?
             };
             let last = if end.trim().is_empty() {
-                last_seq
+                last_index
             } else {
                 one(end, "end")?
             };
@@ -2962,14 +2997,14 @@ fn parse_seq_slice(raw: &str, last_seq: i64) -> Result<SeqWindow, String> {
                     "range {raw} runs backwards: it starts at {first} and ends at {last}"
                 ));
             }
-            SeqWindow { first, last }
+            IndexWindow { first, last }
         }
     };
 
     // Clamp like a slice: asking for more than exists is fewer rows, not an error.
     let first = window.first.max(1);
-    let last = window.last.min(last_seq);
-    Ok(SeqWindow { first, last })
+    let last = window.last.min(last_index);
+    Ok(IndexWindow { first, last })
 }
 
 /// A path in a namespace, spelled however the caller spelled it: `/a/b` is `a/b`.
@@ -3289,16 +3324,16 @@ async fn get_trajectory(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outc
     if replay {
         return replay_transcript(d, &name, &session, args);
     }
-    let last_seq = match d.store.last_seq(session.id()) {
+    let last_index = match d.store.last_index(session.id()) {
         Ok(v) => v,
         Err(e) => return Outcome::err(e.to_string()),
     };
     let window = match args.word("range") {
-        None => SeqWindow {
+        None => IndexWindow {
             first: 1,
-            last: last_seq.max(1),
+            last: last_index.max(1),
         },
-        Some(raw) => match parse_seq_slice(raw, last_seq) {
+        Some(raw) => match parse_index_slice(raw, last_index) {
             Ok(w) => w,
             Err(e) => return Outcome::err(e),
         },
@@ -3320,7 +3355,7 @@ async fn get_trajectory(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outc
 ///
 /// A snapshot with its own stream position: rows, streaming parts and number are read
 /// inside the bus's gate, so a client can tell which events it receives are already
-/// here (`seq <= as_of`) and which are news. Without the number a refill repeats or
+/// here (`index <= as_of`) and which are news. Without the number a refill repeats or
 /// loses the tail of an answer.
 ///
 /// # Invariant
@@ -3335,15 +3370,15 @@ fn replay_transcript(
 ) -> Outcome {
     // Read inside the gate, the end included: a later row's event is numbered above.
     let (as_of, read) = d.bus.as_of(|| {
-        let last = d.store.last_seq(session.id())?;
+        let last = d.store.last_index(session.id())?;
         let window = match args.word("range") {
-            None => SeqWindow {
+            None => IndexWindow {
                 first: 1,
                 last: last.max(1),
             },
             // A range this build cannot read is a caller's mistake: refused here
             // rather than reported as a store failure.
-            Some(raw) => parse_seq_slice(raw, last).map_err(anyhow::Error::msg)?,
+            Some(raw) => parse_index_slice(raw, last).map_err(anyhow::Error::msg)?,
         };
         let rows = d
             .store
@@ -3363,7 +3398,7 @@ fn replay_transcript(
     let mut events: Vec<(Option<u64>, Event)> = read
         .messages
         .iter()
-        .filter_map(|row| row_event(name, row).map(|event| (Some(row.seq.max(0) as u64), event)))
+        .filter_map(|row| row_event(name, row).map(|event| (Some(row.index.max(0) as u64), event)))
         .collect();
     // Published and not yet stored: what a window that reconnected has no other copy of.
     for part in &open {
@@ -3382,24 +3417,24 @@ fn replay_transcript(
                 text: part.text.clone(),
                 done: false,
                 item_id: part.item.clone(),
-                index: part.seq,
+                index: part.index,
                 call_id: part.call_id.clone(),
             }),
         ));
     }
     let count = events.len();
     let message = format!(
-        "{count} event(s) at seq {first}..{} in {name} (transcript ends at seq {}, stream at {as_of})",
-        read.last_seq, read.last_seq
+        "{count} event(s) at index {first}..{} in {name} (transcript ends at index {}, stream at {as_of})",
+        read.last_index, read.last_index
     );
     Outcome::ok_with(
         message,
         json!({
             "session": name,
             "status": read.status,
-            "last_seq": read.last_seq,
-            "first_seq": first,
-            "through_seq": through,
+            "last_index": read.last_index,
+            "first_index": first,
+            "through_index": through,
             "as_of": as_of,
             "replayed": true,
         }),
@@ -3440,7 +3475,7 @@ async fn clone_session(d: &Dispatch, args: &Args) -> Outcome {
     // List, then rows: what a copy written behind the server's back cannot send. See
     // `docs/notes/server-commands.md`.
     publish_sessions(d);
-    match d.store.messages_between(report.id, 1, report.last_seq) {
+    match d.store.messages_between(report.id, 1, report.last_index) {
         Ok(transcript) => {
             for row in &transcript.messages {
                 if let Some(event) = row_event(&name, row) {
@@ -3458,14 +3493,14 @@ async fn clone_session(d: &Dispatch, args: &Args) -> Outcome {
     tracing::info!(session = %name, source = %source, rows = report.rows, "session cloned");
     Outcome::ok_with(
         format!(
-            "cloned {} row(s) of {source} into {name} (transcript ends at seq {})",
-            report.rows, report.last_seq
+            "cloned {} row(s) of {source} into {name} (transcript ends at index {})",
+            report.rows, report.last_index
         ),
         json!({
             "session": source,
             "name": name,
             "rows": report.rows,
-            "last_seq": report.last_seq,
+            "last_index": report.last_index,
         }),
     )
 }
@@ -3484,16 +3519,16 @@ async fn sync_session(d: &Dispatch, args: &Args) -> Outcome {
         Ok(s) => s,
         Err(e) => return Outcome::err(e.to_string()),
     };
-    let last_seq = match d.store.last_seq(session.id()) {
+    let last_index = match d.store.last_index(session.id()) {
         Ok(v) => v,
         Err(e) => return Outcome::err(e.to_string()),
     };
     let window = match args.word("trajectory") {
-        None => SeqWindow {
+        None => IndexWindow {
             first: 1,
-            last: last_seq.max(1),
+            last: last_index.max(1),
         },
-        Some(raw) => match parse_seq_slice(raw, last_seq) {
+        Some(raw) => match parse_index_slice(raw, last_index) {
             Ok(w) => w,
             Err(e) => return Outcome::err(e),
         },
@@ -3516,16 +3551,16 @@ async fn sync_session(d: &Dispatch, args: &Args) -> Outcome {
     }
     d.bus.publish(Event::Transcript {
         session: name.clone(),
-        seq: last_seq,
+        index: last_index,
         first: None,
     });
-    tracing::info!(session = %name, rows = sent, last_seq, "session synced");
+    tracing::info!(session = %name, rows = sent, last_index, "session synced");
     Outcome::ok_with(
-        format!("synced {name}: re-sent {sent} row(s), transcript ends at seq {last_seq}"),
+        format!("synced {name}: re-sent {sent} row(s), transcript ends at index {last_index}"),
         json!({
             "session": name,
             "rows": sent,
-            "last_seq": last_seq,
+            "last_index": last_index,
         }),
     )
 }
@@ -4402,10 +4437,10 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
             .unwrap_or_else(|_| serde_json::Value::String(row.payload.clone()));
         last_id = row.id;
         events.push((
-            Some(row.seq.max(0) as u64),
+            Some(row.index.max(0) as u64),
             Event::Record {
                 id: row.id,
-                seq: row.seq,
+                index: row.index,
                 session: row.session_id.and_then(|id| names.get(&id).cloned()),
                 kind: row.kind.clone(),
                 payload,
@@ -4433,7 +4468,7 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
 ///
 /// # Invariant
 ///
-/// `last_seq` and `status` come from the same snapshot as the rows, so the reply
+/// `last_index` and `status` come from the same snapshot as the rows, so the reply
 /// answers "these rows, as of this moment" without a second read.
 ///
 /// Split out from the handler so the shape the law names can be asserted without
@@ -4441,22 +4476,22 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
 fn transcript_outcome(name: &str, t: Transcript) -> Outcome {
     let message = if t.messages.is_empty() {
         format!(
-            "no rows in that range in {name} (transcript ends at seq {})",
-            t.last_seq
+            "no rows in that range in {name} (transcript ends at index {})",
+            t.last_index
         )
     } else {
-        let first = t.messages[0].seq;
-        let last = t.messages[t.messages.len() - 1].seq;
+        let first = t.messages[0].index;
+        let last = t.messages[t.messages.len() - 1].index;
         format!(
-            "{} row(s) at seq {first}..{last} in {name} (transcript ends at seq {})",
+            "{} row(s) at index {first}..{last} in {name} (transcript ends at index {})",
             t.messages.len(),
-            t.last_seq
+            t.last_index
         )
     };
     let events = t
         .messages
         .iter()
-        .filter_map(|row| row_event(name, row).map(|event| (Some(row.seq.max(0) as u64), event)))
+        .filter_map(|row| row_event(name, row).map(|event| (Some(row.index.max(0) as u64), event)))
         .collect();
     // The rows are the events; a long read is many small messages, not one that
     // cannot be carried.
@@ -4465,7 +4500,7 @@ fn transcript_outcome(name: &str, t: Transcript) -> Outcome {
         json!({
             "session": name,
             "status": t.status,
-            "last_seq": t.last_seq,
+            "last_index": t.last_index,
         }),
     )
     .with_events(events)
@@ -4493,7 +4528,7 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
             // A row that kept its item's id names the block it belongs to; its own
             // number names it whether or not the id was kept.
             item_id: row.item_id.clone().unwrap_or_default(),
-            index: row.seq,
+            index: row.index,
             call_id,
         })
     };
@@ -4508,7 +4543,7 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
         Some(Kind::ToolResult) => Event::ToolAnswer(ToolAnswerEvent {
             session: name.to_string(),
             call_id: row.call_id.clone().unwrap_or_default(),
-            index: row.seq,
+            index: row.index,
             tool: row.name.clone().unwrap_or_default(),
             stream: ToolStream::Stdout,
             text: row.text.clone(),
@@ -4522,7 +4557,7 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
         Some(Kind::ToolCall) => Event::ToolCall(protocol::ToolCallEvent {
             session: name.to_string(),
             call_id: row.call_id.clone().unwrap_or_default(),
-            index: row.seq,
+            index: row.index,
             head: crate::agent::call_head(row.name.as_deref().unwrap_or_default(), &row.text),
             // A row that kept no start says 0: no earlier moment is claimed.
             started_at: row.started_at.unwrap_or(0),
@@ -5029,14 +5064,29 @@ fn recovery_groups(
 ///
 /// # Invariant
 ///
-/// News a session is owed -- a message, or a notice about work something was waiting
-/// for -- owes a turn, so an idle session is woken for it. That is what a `wait` survives
-/// a stop by: SPEC leaves the news it waited for to the next start, and the next start
-/// delivers it to a session that is doing nothing.
+/// A normal message or wait notice owes a turn, so an idle session wakes for it.
+/// `send_message(continue=false)` is context only: a running turn may read it, but
+/// when none remains the inbox sweep writes it without waking the session.
 fn owes_a_turn(tasks: &[PendingTask]) -> bool {
+    tasks.iter().any(|task| {
+        task.kind == "turn"
+            || (task.kind == "inject" && !reads_at_its_own_turn(task) && message_continues(task))
+    })
+}
+
+/// Whether an inbox message asks for another turn when no running turn reads it.
+fn message_continues(task: &PendingTask) -> bool {
+    task.payload
+        .get("continue")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// Whether an inbox holds context that must be written even though it owes no turn.
+fn has_context_only_inject(tasks: &[PendingTask]) -> bool {
     tasks
         .iter()
-        .any(|task| task.kind == "turn" || (task.kind == "inject" && !reads_at_its_own_turn(task)))
+        .any(|task| task.kind == "inject" && !message_continues(task))
 }
 
 /// A row the session reads at its next turn, and never a reason to start one.
@@ -5088,13 +5138,19 @@ pub fn nudge_inboxes(d: &Dispatch) -> usize {
         let Ok(session) = d.sessions.get(&name) else {
             continue;
         };
+        let owed = owes_a_turn(&tasks);
+        if !owed {
+            if has_context_only_inject(&tasks) && !session.busy() && !session.is_deleted() {
+                d.agent.deliver_inbox(session.id(), &name);
+            }
+            continue;
+        }
         let owned = tasks
             .iter()
             .filter(|task| task.kind == "turn")
             .map(|task| task.id)
             .collect();
-        let owed = owes_a_turn(&tasks);
-        if let Some(work) = claim_recovery(d, session, owned, owed) {
+        if let Some(work) = claim_recovery(d, session, owned, true) {
             spawn_turn(d, work);
             started += 1;
         }
@@ -5211,12 +5267,18 @@ pub async fn resume_pending(d: &Dispatch) -> usize {
                 tracing::warn!(session = %name, error = %e, "could not clear a wait its news ended");
             }
         }
+        if !owed {
+            if has_context_only_inject(&kept) && !session.busy() && !session.is_deleted() {
+                d.agent.deliver_inbox(session.id(), &name);
+            }
+            continue;
+        }
         let owned = kept
             .iter()
             .filter(|task| task.kind == "turn")
             .map(|task| task.id)
             .collect();
-        if let Some(work) = claim_recovery(d, session, owned, owed) {
+        if let Some(work) = claim_recovery(d, session, owned, true) {
             tracing::info!(session = %name, "replaying work left pending");
             spawn_turn(d, work);
             woken.insert(name);
@@ -5445,7 +5507,7 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
         messages: row.messages,
         // Read from the transcript, not from a count on the row: a derived number
         // would be a second answer to the same question.
-        transcript: d.store.last_seq(row.id).unwrap_or(0),
+        transcript: d.store.last_index(row.id).unwrap_or(0),
         cwd,
         usage: row.usage,
         model,

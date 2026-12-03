@@ -8,7 +8,7 @@ The copy stores:
 
 * `sessions`, from the greeting and session deltas: a name's server id and
   creation time, plus the published session facts;
-* `messages`, keyed by `(session_id, seq)`: the last event observed for each row.
+* `messages`, keyed by `(session_id, [index])`: the last event observed for each row.
 
 `messages` is an event record, not a render-object cache. A streamed item arrives
 in chunks, so its last event is not its whole body. Refills therefore read whole

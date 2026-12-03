@@ -169,7 +169,7 @@ pub enum Event {
     Out {
         shell: u64,
         stream: Stream,
-        seq: u64,
+        index: u64,
         data: String,
     },
     /// The shell's pipes ended. `code` is its own status, when the endpoint can know it.

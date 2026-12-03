@@ -21,9 +21,9 @@ deepseek-flash, build 6f5f5ea), per-checkpoint transcript inspection:
 
 | arm | requests | output tokens | peak | checkpoints | first fix edit |
 | --- | ---: | ---: | ---: | ---: | --- |
-| base (no compact) | 55 | 26,766 | 49,035 | 0 | seq 77 |
-| live 10k | 99 | 115,980 | 37,614 | 10 | seq 222 (6 checkpoints before any edit) |
-| live 20k | 57 | 28,153 | 28,640 | 2 | seq 69 |
+| base (no compact) | 55 | 26,766 | 49,035 | 0 | index 77 |
+| live 10k | 99 | 115,980 | 37,614 | 10 | index 222 (6 checkpoints before any edit) |
+| live 20k | 57 | 28,153 | 28,640 | 2 | index 69 |
 
 - The compact calls themselves cost only 6,638 of the 10k arm's 115,980 output
   tokens. Summary generation is NOT the cost.
@@ -31,8 +31,8 @@ deepseek-flash, build 6f5f5ea), per-checkpoint transcript inspection:
   and the design oscillates across checkpoints (shallow-copy -> value-copy ->
   independent dict -> fallback-to-shared -> the eventual deepcopy). After each
   checkpoint the agent re-opens settled deliberation: re-reads the same Field
-  source, re-searches upstream tickets, re-defers the edit (seq 151 = 36,538 chars
-  "Now let me implement the fix" but reopens alternatives; seq 270 "implement from
+  source, re-searches upstream tickets, re-defers the edit (index 151 = 36,538 chars
+  "Now let me implement the fix" but reopens alternatives; index 270 "implement from
   reasoning" after the fix is already verified).
 - Damage scales with checkpoint COUNT, not summary cost: 20k (2 checkpoints) ~ base;
   10k (10 checkpoints) = 4.3x output, 1.8x requests.

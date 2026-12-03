@@ -19,7 +19,7 @@ use tokio::sync::broadcast;
 pub struct EventBus {
     tx: broadcast::Sender<Delta>,
     /// The last number handed out. Also the gate a snapshot is read through.
-    seq: Arc<Mutex<u64>>,
+    index: Arc<Mutex<u64>>,
 }
 
 impl EventBus {
@@ -27,7 +27,7 @@ impl EventBus {
         let (tx, _) = broadcast::channel(capacity);
         Self {
             tx,
-            seq: Arc::new(Mutex::new(0)),
+            index: Arc::new(Mutex::new(0)),
         }
     }
 
@@ -46,7 +46,7 @@ impl EventBus {
     /// together, so a snapshot afterwards has text and cursor together. `act` must not
     /// reach the bus, nor a lock the snapshot path takes, or it waits for itself.
     pub fn step<T>(&self, act: impl FnOnce(u64) -> (T, Option<Event>)) -> (u64, T) {
-        let mut inner = self.seq.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.index.lock().unwrap_or_else(|e| e.into_inner());
         let next = *inner + 1;
         let (value, event) = act(next);
         let Some(event) = event else {
@@ -56,7 +56,7 @@ impl EventBus {
         *inner = next;
         drop(inner);
         // No receivers is the common case when the CLI runs headless; ignore it.
-        let _ = self.tx.send(Delta { seq: next, event });
+        let _ = self.tx.send(Delta { index: next, event });
         (next, value)
     }
 
@@ -70,7 +70,7 @@ impl EventBus {
     /// news. `read` runs under the publishing gate and must therefore not
     /// publish.
     pub fn as_of<T>(&self, read: impl FnOnce() -> T) -> (u64, T) {
-        let inner = self.seq.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.index.lock().unwrap_or_else(|e| e.into_inner());
         (*inner, read())
     }
 
@@ -81,7 +81,7 @@ impl EventBus {
     /// A number, not a subscription: a client greeted here receives every event
     /// numbered above it, and one it has already drawn is never sent twice.
     pub fn position(&self) -> u64 {
-        *self.seq.lock().unwrap_or_else(|e| e.into_inner())
+        *self.index.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Delta> {

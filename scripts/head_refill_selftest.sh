@@ -5,13 +5,13 @@
 # head on the next request, but a loaded client had marked the whole requested
 # range held and never went back for the rows below its floor, so the head (tools,
 # plan, ...) never drew again. The fix announces the re-stamped head as a written
-# interval (`Transcript { first: Some(1), seq: 5 }`) and the client holds only rows
+# interval (`Transcript { first: Some(1), index: 5 }`) and the client holds only rows
 # it actually drew, fetching the owed interval as one Older page.
 #
 # Real server + fake LLM + a real `gongga-client` child showing the session. One
 # turn stamps the head; a DB cut simulates the handoff (the skill's own effect:
 # rows gone, context_tokens 0 -> generation bump); the note's turn re-stamps the
-# head. The verdict is an `older` frame carrying the head rows (seq 1..5) AFTER the
+# head. The verdict is an `older` frame carrying the head rows (index 1..5) AFTER the
 # cut -- the page the fix fetches. One verdict line. `-v` prints each check.
 set -uo pipefail
 
@@ -193,9 +193,9 @@ def ended(name):
 def head_older(f):
     if f.get("type") != "older" or f.get("window") != "probe":
         return False
-    seqs = {r.get("seq") for r in f.get("rows", []) if isinstance(r, dict)}
-    seqs |= {r.get("from") for r in f.get("rows", []) if isinstance(r, dict)}
-    return {1, 2, 4, 5} <= {s for s in seqs if isinstance(s, int)}
+    indexes = {r.get("index") for r in f.get("rows", []) if isinstance(r, dict)}
+    indexes |= {r.get("from") for r in f.get("rows", []) if isinstance(r, dict)}
+    return {1, 2, 4, 5} <= {s for s in indexes if isinstance(s, int)}
 
 ui = Client()
 try:
@@ -205,7 +205,7 @@ try:
     end = ui.wait(ended("probe"), 60, since); ui.drain()
     ok("the first turn ran", end is not None)
     gen0 = sql("select context_generation from sessions where name='probe'")
-    head0 = sql("select count(*) from messages where session_id=(select id from sessions where name='probe') and seq in (1,2,3,4,5)")
+    head0 = sql("select count(*) from messages where session_id=(select id from sessions where name='probe') and [index] in (1,2,3,4,5)")
     ok("the first turn stamped a five-row head", head0 == 5, "head rows=%s" % head0)
 
     # The handoff's own effect on the store: rows gone, context_tokens 0 (the
@@ -213,23 +213,23 @@ try:
     # call; here the session is idle, so the cut takes everything.
     c = sqlite3.connect(f"{home}/gongga.db")
     sid = c.execute("select id from sessions where name='probe'").fetchone()[0]
-    for (seq,) in c.execute("select seq from messages where session_id=? order by seq desc", (sid,)).fetchall():
-        c.execute("delete from messages where session_id=? and seq=?", (sid, seq))
+    for (index,) in c.execute("select [index] from messages where session_id=? order by [index] desc", (sid,)).fetchall():
+        c.execute("delete from messages where session_id=? and [index]=?", (sid, index))
     c.execute("update sessions set context_tokens=0 where id=?", (sid,))
     c.commit(); c.close()
     gen1 = sql("select context_generation from sessions where name='probe'")
     ok("the cut bumped context_generation", gen1 > gen0, "gen %s -> %s" % (gen0, gen1))
 
     # The note's turn re-stamps the head and announces the interval. The loaded
-    # window must fetch seq 1..5 as an Older page -- the head it had lost.
+    # window must fetch index 1..5 as an Older page -- the head it had lost.
     since = len(ui.frames)
     cli({"name": "send_message", "args": {"session": "probe", "message": "continuation note, say one word"}})
     page = ui.wait(head_older, 60, since)
     end = ui.wait(ended("probe"), 60, since); ui.drain()
     ok("the continuation turn ran", end is not None)
-    ok("a loaded window fetched the re-stamped head as an Older page (seq 1,2,4,5)",
+    ok("a loaded window fetched the re-stamped head as an Older page (index 1,2,4,5)",
        page is not None, "frames=%s" % json.dumps([f.get("type") for f in ui.frames[since:]]))
-    head1 = sql("select count(*) from messages where session_id=(select id from sessions where name='probe') and seq in (1,2,3,4,5)")
+    head1 = sql("select count(*) from messages where session_id=(select id from sessions where name='probe') and [index] in (1,2,3,4,5)")
     ok("the head is whole again in the store", head1 == 5, "head rows=%s" % head1)
 finally:
     ui.close()

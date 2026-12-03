@@ -14,7 +14,7 @@ separately, and remain visible at the newest position while history scrolls.
   history height.
 - Rendering, copying, clicks and box-wheel hit-testing all use the same split.
   The back-to-bottom hint is confined to history and cannot cover the tail.
-- Late Newer pages retain their seq-ordered insertion before live blocks.
+- Late Newer pages retain their index-ordered insertion before live blocks.
 - Window deletion, clear/rewind, layout and reflow include active blocks.
 
 ## Verification

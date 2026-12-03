@@ -145,7 +145,7 @@ fn schema() -> &'static str {
 /// What a character costs when nothing has been measured; see `docs/notes/server-store.md`.
 pub const CHARS_PER_TOKEN: f64 = 4.0;
 
-/// The head occupies seqs `1..=HEAD_SLOTS` (instructions, tools, agents_md, index,
+/// The head occupies indexes `1..=HEAD_SLOTS` (instructions, tools, agents_md, index,
 /// info); ordinary rows start after them.
 pub const HEAD_SLOTS: i64 = 5;
 
@@ -302,7 +302,7 @@ impl Store {
     ///
     /// # Invariant
     ///
-    /// The two sessions read the same: same rows at the same `seq`, same model,
+    /// The two sessions read the same: same rows at the same `index`, same model,
     /// placement and last measurement. One transaction, so a copy taken while a turn
     /// writes holds every row or none. The target must be a free name and the source
     /// must exist. See `docs/notes/server-store.md`.
@@ -335,7 +335,7 @@ impl Store {
             ("waiting_until", "NULL"),
             ("ended_at", "NULL"),
             ("live_compact", "CASE WHEN ?4 IS NULL THEN NULL ELSE 0 END"),
-            ("live_compact_origin_seq", "NULL"),
+            ("live_compact_origin_index", "NULL"),
             ("live_compact_baseline_tokens", "NULL"),
             ("live_compact_interval_tokens", "NULL"),
             ("live_compact_interval_effective", "NULL"),
@@ -403,17 +403,21 @@ impl Store {
                 "INSERT INTO messages (session_id, {list})
                  SELECT ?2, {list}
                    FROM messages WHERE session_id = (SELECT id FROM sessions WHERE name = ?1)
-                   ORDER BY seq"
+                   ORDER BY [index]"
             ),
             params![source, id],
         )?;
-        let last_seq = tx.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1",
+        let last_index = tx.query_row(
+            "SELECT COALESCE(MAX([index]), 0) FROM messages WHERE session_id = ?1",
             params![id],
             |r| r.get(0),
         )?;
         tx.commit()?;
-        Ok(CloneReport { id, rows, last_seq })
+        Ok(CloneReport {
+            id,
+            rows,
+            last_index,
+        })
     }
 
     /// The latest checkpoint of a session: the generation a dream is named for.
@@ -670,8 +674,8 @@ impl Store {
         let conn = self.lock();
         let mut stmt = conn.prepare(
             "SELECT s.id, s.name, COALESCE(s.model, s.model_name),
-                    s.monitor_seq,
-                    COALESCE((SELECT MAX(m.seq) FROM messages m WHERE m.session_id = s.id), 0)
+                    s.monitor_index,
+                    COALESCE((SELECT MAX(m.[index]) FROM messages m WHERE m.session_id = s.id), 0)
              FROM sessions s WHERE s.status = 'error'
                AND COALESCE((SELECT json_extract(e.payload, '$.origin') FROM events e
                              WHERE e.session_id = s.id AND e.kind = 'turn_end'
@@ -684,25 +688,25 @@ impl Store {
                     id: r.get(0)?,
                     name: r.get(1)?,
                     model: r.get(2)?,
-                    monitor_seq: r.get(3)?,
-                    last_seq: r.get(4)?,
+                    monitor_index: r.get(3)?,
+                    last_index: r.get(4)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
-    /// Records that a monitor turn has had this session's transcript, up to `seq`.
+    /// Records that a monitor turn has had this session's transcript, up to `index`.
     ///
     /// # Invariant
     ///
     /// Written after the turn is handed over, never before: a crash between the
     /// two repeats a report, which is recoverable, where the other order loses one.
-    pub fn mark_monitored(&self, session_id: i64, seq: i64) -> anyhow::Result<()> {
+    pub fn mark_monitored(&self, session_id: i64, index: i64) -> anyhow::Result<()> {
         let conn = self.lock();
         conn.execute(
-            "UPDATE sessions SET monitor_seq = ?2 WHERE id = ?1",
-            params![session_id, seq],
+            "UPDATE sessions SET monitor_index = ?2 WHERE id = ?1",
+            params![session_id, index],
         )?;
         Ok(())
     }
@@ -737,10 +741,10 @@ impl Store {
     }
 
     /// The newest row of `session_id`, as the database has it.
-    pub fn last_message_seq(&self, session_id: i64) -> anyhow::Result<i64> {
+    pub fn last_message_index(&self, session_id: i64) -> anyhow::Result<i64> {
         let conn = self.lock();
         Ok(conn.query_row(
-            "SELECT COALESCE((SELECT MAX(seq) FROM messages WHERE session_id = ?1), 0)",
+            "SELECT COALESCE((SELECT MAX([index]) FROM messages WHERE session_id = ?1), 0)",
             params![session_id],
             |r| r.get(0),
         )?)
@@ -1014,7 +1018,7 @@ impl Store {
 
     // -- transcript --------------------------------------------------------
 
-    /// Appends a message and returns its sequence number within the session.
+    /// Appends a message and returns its index within the session.
     pub fn append_message(
         &self,
         session_id: i64,
@@ -1031,16 +1035,16 @@ impl Store {
         content: &serde_json::Value,
     ) -> anyhow::Result<i64> {
         check_tool_result(conn, session_id, kind, content)?;
-        let seq: i64 = conn.query_row(
+        let index: i64 = conn.query_row(
             "INSERT INTO messages
-                 (session_id, seq, kind, content, display, call_id, turn, step, created_at)
+                 (session_id, [index], kind, content, display, call_id, turn, step, created_at)
              VALUES (
                 ?1,
                 -- Slots 1 through 5 are reserved for the head; the first transcript row is 6.
                 -- A draft that reserved a number keeps it, so this row goes after every
                 -- reservation: no append may take a row a stream is already drawn as.
-                (SELECT MAX(COALESCE((SELECT MAX(seq) FROM messages WHERE session_id = ?1), 5),
-                            COALESCE((SELECT MAX(seq) FROM drafts  WHERE session_id = ?1), 5)) + 1),
+                (SELECT MAX(COALESCE((SELECT MAX([index]) FROM messages WHERE session_id = ?1), 5),
+                            COALESCE((SELECT MAX([index]) FROM drafts  WHERE session_id = ?1), 5)) + 1),
                 ?2,
                 ?3,
                 ?4,
@@ -1049,7 +1053,7 @@ impl Store {
                 ?7,
                 ?8
              )
-             RETURNING seq",
+             RETURNING [index]",
             params![
                 session_id,
                 kind.as_str(),
@@ -1068,7 +1072,7 @@ impl Store {
             ],
             |r| r.get(0),
         )?;
-        Ok(seq)
+        Ok(index)
     }
 
     /// Writes a row at the number its item's stream reserved.
@@ -1082,36 +1086,36 @@ impl Store {
     pub fn append_message_at(
         &self,
         session_id: i64,
-        seq: i64,
+        index: i64,
         kind: Kind,
         content: &serde_json::Value,
     ) -> anyhow::Result<()> {
-        Self::append_message_at_conn(&self.lock(), session_id, seq, kind, content)
+        Self::append_message_at_conn(&self.lock(), session_id, index, kind, content)
     }
 
     pub(crate) fn append_message_at_conn(
         conn: &rusqlite::Connection,
         session_id: i64,
-        seq: i64,
+        index: i64,
         kind: Kind,
         content: &serde_json::Value,
     ) -> anyhow::Result<()> {
         check_tool_result(conn, session_id, kind, content)?;
         let taken: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1 AND seq = ?2)",
-            params![session_id, seq],
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1 AND [index] = ?2)",
+            params![session_id, index],
             |row| row.get(0),
         )?;
         if taken {
-            anyhow::bail!("row {seq} of this session is already written");
+            anyhow::bail!("row {index} of this session is already written");
         }
         conn.execute(
             "INSERT INTO messages
-                 (session_id, seq, kind, content, display, call_id, turn, step, created_at)
+                 (session_id, [index], kind, content, display, call_id, turn, step, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 session_id,
-                seq,
+                index,
                 kind.as_str(),
                 wire_item(kind, content).map(|item| item.to_string()),
                 serde_json::to_string(content)?,
@@ -1130,11 +1134,11 @@ impl Store {
         Ok(())
     }
 
-    /// Drops every row after `seq`, returning how many went.
+    /// Drops every row after `index`, returning how many went.
     ///
     /// # Invariant
     ///
-    /// Only a failed request attempt's own rows: its window was pinned to `seq`
+    /// Only a failed request attempt's own rows: its window was pinned to `index`
     /// before the request was sent, so a row beyond it is one that attempt wrote,
     /// and the retry that follows has to send what the first attempt sent. See
     /// `docs/notes/server-store.md`.
@@ -1158,15 +1162,16 @@ impl Store {
         Ok(tokens.max(0) as u64)
     }
 
-    pub fn truncate_after(&self, session_id: i64, seq: i64) -> anyhow::Result<usize> {
+    pub fn truncate_after(&self, session_id: i64, index: i64) -> anyhow::Result<usize> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let discarded = {
             let mut statement = tx.prepare(
                 "SELECT id FROM live_compact_checkpoints
-                 WHERE session_id = ?1 AND result_seq > ?2",
+                 WHERE session_id = ?1 AND result_index > ?2",
             )?;
-            let rows = statement.query_map(params![session_id, seq], |row| row.get::<_, i64>(0))?;
+            let rows =
+                statement.query_map(params![session_id, index], |row| row.get::<_, i64>(0))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
         for checkpoint in &discarded {
@@ -1185,9 +1190,9 @@ impl Store {
             let removed = tx.execute(
                 "DELETE FROM messages
                   WHERE session_id = ?1
-                    AND seq = (SELECT MAX(seq) FROM messages WHERE session_id = ?1)
-                    AND seq > ?2",
-                params![session_id, seq],
+                    AND [index] = (SELECT MAX([index]) FROM messages WHERE session_id = ?1)
+                    AND [index] > ?2",
+                params![session_id, index],
             )?;
             if removed == 0 {
                 break;
@@ -1262,16 +1267,16 @@ impl Store {
     }
 
     /// Where the transcript now ends, `0` for an empty one.
-    pub fn last_seq(&self, session_id: i64) -> anyhow::Result<i64> {
+    pub fn last_index(&self, session_id: i64) -> anyhow::Result<i64> {
         let conn = self.lock();
         Ok(conn.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1",
+            "SELECT COALESCE(MAX([index]), 0) FROM messages WHERE session_id = ?1",
             params![session_id],
             |r| r.get(0),
         )?)
     }
 
-    /// Rows in an inclusive `seq` window, oldest first. See `docs/notes/server-store.md`.
+    /// Rows in an inclusive `index` window, oldest first. See `docs/notes/server-store.md`.
     pub fn messages_between(
         &self,
         session_id: i64,
@@ -1281,16 +1286,16 @@ impl Store {
         let conn = self.lock();
         // One statement: rows and status from the same snapshot. Both
         // sub-selects coalesce so a missing id reads empty and idle.
-        let (last_seq, status): (i64, SessionStatus) = conn.query_row(
-            "SELECT COALESCE((SELECT MAX(seq) FROM messages WHERE session_id = ?1), 0),
+        let (last_index, status): (i64, SessionStatus) = conn.query_row(
+            "SELECT COALESCE((SELECT MAX([index]) FROM messages WHERE session_id = ?1), 0),
                     COALESCE((SELECT status FROM sessions WHERE id = ?1), 'idle')",
             params![session_id],
             |r| Ok((r.get(0)?, parse_status(&r.get::<_, String>(1)?))),
         )?;
         let mut stmt = conn.prepare(
-            "SELECT seq, kind, display FROM messages
-             WHERE session_id = ?1 AND seq >= ?2 AND seq <= ?3
-             ORDER BY seq ASC",
+            "SELECT [index], kind, display FROM messages
+             WHERE session_id = ?1 AND [index] >= ?2 AND [index] <= ?3
+             ORDER BY [index] ASC",
         )?;
         let rows = stmt
             .query_map(params![session_id, first, last], |r| {
@@ -1303,10 +1308,10 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()?;
         let messages = rows
             .into_iter()
-            .map(|(seq, kind, content)| MessageRow::parse(seq, &kind, &content))
+            .map(|(index, kind, content)| MessageRow::parse(index, &kind, &content))
             .collect();
         Ok(Transcript {
-            last_seq,
+            last_index,
             status,
             messages,
         })
@@ -1324,7 +1329,7 @@ impl Store {
         let conn = self.lock();
         let mut stmt = conn.prepare(
             "SELECT display FROM messages WHERE session_id = ?1 AND kind = 'text' \
-             ORDER BY seq DESC LIMIT 8",
+             ORDER BY [index] DESC LIMIT 8",
         )?;
         let rows = stmt.query_map(params![session_id], |r| r.get::<_, String>(0))?;
         for row in rows {
@@ -1403,14 +1408,14 @@ impl Store {
     pub fn prompt(&self, session_id: i64) -> anyhow::Result<Option<Prompt>> {
         let conn = self.lock();
         // Version 7 keeps the head in five rows: 1, 3, 4, 5.
-        let cell = |seq: i64, kinds: &[&str]| -> anyhow::Result<Option<serde_json::Value>> {
+        let cell = |index: i64, kinds: &[&str]| -> anyhow::Result<Option<serde_json::Value>> {
             let placeholders = std::iter::repeat_n("?", kinds.len())
                 .collect::<Vec<_>>()
                 .join(", ");
             let mut statement = conn.prepare(&format!(
-                "SELECT display FROM messages\n                 WHERE session_id = ?1 AND seq = ?2 AND kind IN ({placeholders})\n                 ORDER BY id DESC LIMIT 1"
+                "SELECT display FROM messages\n                 WHERE session_id = ?1 AND [index] = ?2 AND kind IN ({placeholders})\n                 ORDER BY id DESC LIMIT 1"
             ))?;
-            let mut bound: Vec<&dyn rusqlite::ToSql> = vec![&session_id, &seq];
+            let mut bound: Vec<&dyn rusqlite::ToSql> = vec![&session_id, &index];
             for kind in kinds {
                 bound.push(kind);
             }
@@ -1466,17 +1471,17 @@ impl Store {
     fn append_head_conn(
         conn: &rusqlite::Connection,
         session_id: i64,
-        seq: i64,
+        index: i64,
         kind: Kind,
         content: &serde_json::Value,
     ) -> anyhow::Result<()> {
         conn.execute(
             "INSERT INTO messages
-                 (session_id, seq, kind, content, display, call_id, turn, step, created_at)
+                 (session_id, [index], kind, content, display, call_id, turn, step, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, ?6)",
             params![
                 session_id,
-                seq,
+                index,
                 kind.as_str(),
                 wire_item(kind, content).map(|item| item.to_string()),
                 serde_json::to_string(content)?,
@@ -1491,20 +1496,20 @@ impl Store {
         let conn = self.lock();
         // Written once: a second write is refused, so a misread head cannot be
         // appended again.
-        for (seq, kind) in [
+        for (index, kind) in [
             (1, "instructions"),
             (3, "agents_md"),
             (4, "index"),
             (5, "info"),
         ] {
             let taken: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages\n                  WHERE session_id = ?1 AND seq = ?2 AND kind = ?3)",
-                params![session_id, seq, kind],
+                "SELECT EXISTS(SELECT 1 FROM messages\n                  WHERE session_id = ?1 AND [index] = ?2 AND kind = ?3)",
+                params![session_id, index, kind],
                 |r| r.get(0),
             )?;
             if taken {
                 anyhow::bail!(
-                    "session {session_id} already has a head row at {seq} ({kind}); context is \
+                    "session {session_id} already has a head row at {index} ({kind}); context is \
                      append and cut only"
                 );
             }
@@ -1541,7 +1546,7 @@ impl Store {
         let conn = self.lock();
         let display = conn
             .query_row(
-                "SELECT display FROM messages WHERE session_id = ?1 AND seq = 2 AND kind = 'tools'",
+                "SELECT display FROM messages WHERE session_id = ?1 AND [index] = 2 AND kind = 'tools'",
                 params![session_id],
                 |r| r.get::<_, String>(0),
             )
@@ -1562,7 +1567,7 @@ impl Store {
         let already = {
             let conn = self.lock();
             conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ?1 AND seq = 2 AND kind = 'tools')",
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ?1 AND [index] = 2 AND kind = 'tools')",
                 params![session_id],
                 |r| r.get::<_, bool>(0),
             )?
@@ -1606,17 +1611,17 @@ impl Store {
         summary: &str,
     ) -> anyhow::Result<i64> {
         let conn = self.lock();
-        let seq: i64 = conn.query_row(
+        let index: i64 = conn.query_row(
             "INSERT INTO drafts
-                 (session_id, item_id, turn, step, seq, part, text, summary, updated_at)
+                 (session_id, item_id, turn, step, [index], part, text, summary, updated_at)
              VALUES (
                 ?1,
                 ?2,
                 ?3,
                 ?4,
                 -- The first row after the head, or after the last reservation.
-                (SELECT MAX(COALESCE((SELECT MAX(seq) FROM messages WHERE session_id = ?1), 5),
-                            COALESCE((SELECT MAX(seq) FROM drafts  WHERE session_id = ?1), 5)) + 1),
+                (SELECT MAX(COALESCE((SELECT MAX([index]) FROM messages WHERE session_id = ?1), 5),
+                            COALESCE((SELECT MAX([index]) FROM drafts  WHERE session_id = ?1), 5)) + 1),
                 ?5,
                 ?6,
                 ?7,
@@ -1627,7 +1632,7 @@ impl Store {
                  summary = excluded.summary,
                  part = excluded.part,
                  updated_at = excluded.updated_at
-             RETURNING seq",
+             RETURNING [index]",
             params![
                 session_id,
                 item_id,
@@ -1640,7 +1645,7 @@ impl Store {
             ],
             |row| row.get(0),
         )?;
-        Ok(seq)
+        Ok(index)
     }
 
     /// Forgets an item's draft: its finished row is the record now.
@@ -1716,9 +1721,9 @@ impl Store {
     }
 
     fn repair_step_conn(conn: &rusqlite::Connection, step_id: i64) -> anyhow::Result<usize> {
-        let (session_id, turn, step, end_seq, completed): (i64, i64, i64, Option<i64>, bool) = conn
-            .query_row(
-                "SELECT session_id, turn, step, end_seq, completed FROM steps WHERE id = ?1",
+        let (session_id, turn, step, end_index, completed): (i64, i64, i64, Option<i64>, bool) =
+            conn.query_row(
+                "SELECT session_id, turn, step, end_index, completed FROM steps WHERE id = ?1",
                 params![step_id],
                 |row| {
                     Ok((
@@ -1733,8 +1738,8 @@ impl Store {
         if completed {
             return Ok(0);
         }
-        let last_seq: i64 = conn.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1",
+        let last_index: i64 = conn.query_row(
+            "SELECT COALESCE(MAX([index]), 0) FROM messages WHERE session_id = ?1",
             params![session_id],
             |row| row.get(0),
         )?;
@@ -1742,9 +1747,9 @@ impl Store {
 
         let drafts: Vec<(String, i64, u64, String, String, String)> = {
             let mut statement = conn.prepare(
-                "SELECT item_id, seq, turn, part, text, summary FROM drafts
+                "SELECT item_id, [index], turn, part, text, summary FROM drafts
                  WHERE session_id = ?1 AND turn = ?2 AND step = ?3
-                 ORDER BY (seq = 0), seq, updated_at, item_id",
+                 ORDER BY ([index] = 0), [index], updated_at, item_id",
             )?;
             let rows = statement.query_map(params![session_id, turn, step], |row| {
                 Ok((
@@ -1786,7 +1791,7 @@ impl Store {
                    AND NOT EXISTS (SELECT 1 FROM messages r
                                    WHERE r.session_id = c.session_id AND r.kind = 'tool_result'
                                      AND r.call_id = c.call_id)
-                 ORDER BY c.seq",
+                 ORDER BY c.[index]",
             )?;
             let rows = statement.query_map(params![session_id, turn, step], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -1924,13 +1929,13 @@ impl Store {
             anyhow::bail!("step {step_id} still has unfinished transcript repair");
         }
         let current_last: i64 = conn.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id = ?1",
+            "SELECT COALESCE(MAX([index]), 0) FROM messages WHERE session_id = ?1",
             params![session_id],
             |row| row.get(0),
         )?;
-        let final_end = end_seq.unwrap_or(last_seq).max(current_last);
+        let final_end = end_index.unwrap_or(last_index).max(current_last);
         conn.execute(
-            "UPDATE steps SET end_seq = ?2, completed = 1 WHERE id = ?1",
+            "UPDATE steps SET end_index = ?2, completed = 1 WHERE id = ?1",
             params![step_id, final_end],
         )?;
         Ok(repaired)
@@ -1957,7 +1962,7 @@ impl Store {
             match Self::append_message_at_conn(conn, session_id, at, kind, &payload) {
                 Ok(()) => return Ok(true),
                 Err(e) => tracing::warn!(
-                    session = session_id, seq = at, error = %e,
+                    session = session_id, index = at, error = %e,
                     "a draft's reserved row could not be written; appending it"
                 ),
             }
@@ -2104,7 +2109,7 @@ impl Store {
     pub fn user_texts(&self, session_id: i64) -> anyhow::Result<Vec<String>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT display FROM messages WHERE session_id = ?1 AND kind = 'text' ORDER BY seq",
+            "SELECT display FROM messages WHERE session_id = ?1 AND kind = 'text' ORDER BY [index]",
         )?;
         let rows = stmt.query_map(params![session_id], |row| row.get::<_, String>(0))?;
         let mut out = Vec::new();
@@ -2163,7 +2168,7 @@ impl Store {
         self.lock().execute(
             "UPDATE sessions SET live_compact_baseline_tokens = ?1
              WHERE id = ?2 AND context_generation = ?3
-               AND live_compact_origin_seq IS NOT NULL
+               AND live_compact_origin_index IS NOT NULL
                AND live_compact_baseline_tokens IS NULL",
             params![input_tokens as i64, session_id, generation as i64],
         )?;
@@ -2192,7 +2197,7 @@ impl Store {
              SELECT ?1, 'inject', ?2, ?3
               WHERE EXISTS (SELECT 1 FROM sessions
                              WHERE id = ?4 AND context_generation = ?5
-                               AND live_compact_origin_seq IS NOT NULL
+                               AND live_compact_origin_index IS NOT NULL
                                AND live_compact_baseline_tokens IS NOT NULL)
                 AND NOT EXISTS (SELECT 1 FROM pending_tasks
                                  WHERE session = ?1 AND kind = 'inject'
@@ -2236,16 +2241,16 @@ impl Store {
         )?;
         // SPEC: the origin ends a step, never a call. `docs/notes/server-live-compact.md`.
         let origin: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM messages
+            "SELECT COALESCE(MAX([index]), 0) FROM messages
               WHERE session_id = ?1 AND kind <> 'tool_call'",
             params![session_id],
             |row| row.get(0),
         )?;
         // Zero rows is a session that has not spoken: nothing is held back.
         tx.execute(
-            "UPDATE sessions SET live_compact_origin_seq = ?2,
+            "UPDATE sessions SET live_compact_origin_index = ?2,
                     live_compact_baseline_tokens = CASE WHEN ?3 > 0 THEN ?3 ELSE NULL END
-             WHERE id = ?1 AND live_compact_origin_seq IS NULL",
+             WHERE id = ?1 AND live_compact_origin_index IS NULL",
             params![session_id, origin, context_tokens],
         )?;
         tx.commit()?;
@@ -2270,10 +2275,10 @@ impl Store {
     ) -> anyhow::Result<crate::live_compact::Commit> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
-        let (call_seq, call_display, call_turn, call_step) = tx.query_row(
-            "SELECT seq, display, turn, step FROM messages
+        let (call_index, call_display, call_turn, call_step) = tx.query_row(
+            "SELECT [index], display, turn, step FROM messages
              WHERE session_id = ?1 AND kind = 'tool_call' AND call_id = ?2
-             ORDER BY seq DESC LIMIT 1",
+             ORDER BY [index] DESC LIMIT 1",
             params![session_id, call_id],
             |row| {
                 Ok((
@@ -2291,14 +2296,15 @@ impl Store {
             crate::tools::live_compact::LIVE_COMPACT_TOOL,
         )?;
         let bounds = crate::live_compact::bounds(&tx, session_id)?;
-        let Some(segment_after_seq) = bounds.segment_after else {
+        let Some(segment_after_index) = bounds.segment_after else {
             return Ok(crate::live_compact::Commit::Nothing(
                 "No compaction checkpoint has been opened for this session: nothing was \
                  compacted, and the history is untouched."
                     .to_string(),
             ));
         };
-        let Some(round) = crate::live_compact::ordinary_round(&tx, session_id, segment_after_seq)?
+        let Some(round) =
+            crate::live_compact::ordinary_round(&tx, session_id, segment_after_index)?
         else {
             return Ok(crate::live_compact::Commit::Nothing(
                 "No completed tool round since the last checkpoint: nothing was compacted, \
@@ -2314,12 +2320,12 @@ impl Store {
         )?;
         // What the summary answers: an ask newer than the last checkpoint, or the call.
         let asked: Option<i64> = tx.query_row(
-            "SELECT MAX(seq) FROM messages
-              WHERE session_id = ?1 AND kind = ?2 AND seq > ?3",
+            "SELECT MAX([index]) FROM messages
+              WHERE session_id = ?1 AND kind = ?2 AND [index] > ?3",
             params![
                 session_id,
                 crate::live_compact::REQUEST_KIND,
-                bounds.last_result_seq.unwrap_or(0)
+                bounds.last_result_index.unwrap_or(0)
             ],
             |row| row.get(0),
         )?;
@@ -2327,16 +2333,16 @@ impl Store {
         // The reasoning this step reached the call by, plus the call and its result:
         // rows a later checkpoint still has to send.
         let mut statement = tx.prepare(
-            "SELECT seq FROM messages
+            "SELECT [index] FROM messages
              WHERE session_id = ?1 AND kind = 'reasoning'
-               AND seq > ?2 AND seq < ?3 AND turn IS ?4 AND step IS ?5
-             ORDER BY seq",
+               AND [index] > ?2 AND [index] < ?3 AND turn IS ?4 AND step IS ?5
+             ORDER BY [index]",
         )?;
         let rows = statement.query_map(
             params![
                 session_id,
-                segment_after_seq,
-                call_seq,
+                segment_after_index,
+                call_index,
                 call_turn,
                 call_step
             ],
@@ -2344,31 +2350,31 @@ impl Store {
         )?;
         let mut artifacts = rows.collect::<Result<Vec<_>, _>>()?;
         drop(statement);
-        artifacts.push(call_seq);
+        artifacts.push(call_index);
 
-        let result_seq = Self::append_message_conn(&tx, session_id, Kind::ToolResult, content)?;
+        let result_index = Self::append_message_conn(&tx, session_id, Kind::ToolResult, content)?;
         tx.execute(
             "INSERT INTO live_compact_checkpoints
-             (session_id, segment_after_seq, request_seq, round_start_seq,
-              cutoff_seq, result_seq, created_at)
+             (session_id, segment_after_index, request_index, round_start_index,
+              cutoff_index, result_index, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 session_id,
-                segment_after_seq,
-                asked.unwrap_or(call_seq),
-                round.start_seq,
-                round.cutoff_seq,
-                result_seq,
+                segment_after_index,
+                asked.unwrap_or(call_index),
+                round.start_index,
+                round.cutoff_index,
+                result_index,
                 now_millis()
             ],
         )?;
         let checkpoint_id = tx.last_insert_rowid();
-        artifacts.push(result_seq);
-        for message_seq in artifacts {
+        artifacts.push(result_index);
+        for message_index in artifacts {
             tx.execute(
-                "INSERT INTO live_compact_artifacts (session_id, message_seq, checkpoint_id)
+                "INSERT INTO live_compact_artifacts (session_id, message_index, checkpoint_id)
                  VALUES (?1, ?2, ?3)",
-                params![session_id, message_seq, checkpoint_id],
+                params![session_id, message_index, checkpoint_id],
             )?;
         }
 
@@ -2419,7 +2425,7 @@ impl Store {
         Ok(crate::live_compact::Commit::Checkpointed(
             crate::live_compact::Committed {
                 checkpoint_id,
-                result_seq,
+                result_index,
                 generation: (current_generation.max(0) as u64).saturating_add(1),
                 continue_turn,
             },
@@ -2432,21 +2438,23 @@ impl Store {
         session_id: i64,
         mode: crate::live_compact::CompactMode,
     ) -> anyhow::Result<crate::llm::RequestSource> {
-        let upto_seq = self.last_seq(session_id)?;
+        let upto_index = self.last_index(session_id)?;
         let session_key: String = self.lock().query_row(
             "SELECT session_key FROM sessions WHERE id = ?1",
             params![session_id],
             |row| row.get(0),
         )?;
         let memory = match mode {
-            crate::live_compact::CompactMode::Mask => Some(self.memory_view(session_id, upto_seq)?),
+            crate::live_compact::CompactMode::Mask => {
+                Some(self.memory_view(session_id, upto_index)?)
+            }
             crate::live_compact::CompactMode::Cut => None,
         };
         Ok(crate::llm::RequestSource {
             db_path: self.path.clone(),
             session_id,
             session_key,
-            upto_seq,
+            upto_index,
             store: self.clone(),
             memory,
         })
@@ -2466,7 +2474,7 @@ impl Store {
             .query_row(
                 "SELECT kind, content FROM messages
                   WHERE session_id = ?1 AND content IS NOT NULL
-                  ORDER BY seq DESC LIMIT 1",
+                  ORDER BY [index] DESC LIMIT 1",
                 params![session_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -2520,12 +2528,16 @@ impl Store {
         Ok(())
     }
 
-    /// The output and status of a result row a command stored itself, by seq.
-    pub fn stored_tool_result(&self, session_id: i64, seq: i64) -> anyhow::Result<(String, bool)> {
+    /// The output and status of a result row a command stored itself, by index.
+    pub fn stored_tool_result(
+        &self,
+        session_id: i64,
+        index: i64,
+    ) -> anyhow::Result<(String, bool)> {
         let display: String = self.lock().query_row(
             "SELECT display FROM messages
-             WHERE session_id = ?1 AND seq = ?2 AND kind = 'tool_result'",
-            params![session_id, seq],
+             WHERE session_id = ?1 AND [index] = ?2 AND kind = 'tool_result'",
+            params![session_id, index],
             |row| row.get(0),
         )?;
         let value: serde_json::Value = serde_json::from_str(&display)?;
@@ -2593,21 +2605,23 @@ impl Store {
         payload: &serde_json::Value,
     ) -> anyhow::Result<EventRow> {
         let conn = self.lock();
-        let seq: i64 = conn
-            .query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM events", [], |r| {
-                r.get(0)
-            })
+        let index: i64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX([index]), 0) + 1 FROM events",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(1);
         let at = now_millis();
         let payload = serde_json::to_string(payload)?;
         conn.execute(
-            "INSERT INTO events (session_id, seq, kind, payload, created_at)
+            "INSERT INTO events (session_id, [index], kind, payload, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![session_id, seq, kind, payload.clone(), at],
+            params![session_id, index, kind, payload.clone(), at],
         )?;
         Ok(EventRow {
             id: conn.last_insert_rowid(),
-            seq,
+            index,
             session_id,
             kind: kind.to_string(),
             payload,
@@ -2619,8 +2633,8 @@ impl Store {
     ///
     /// # Invariant
     ///
-    /// `after` is exclusive and is the log's `id`, never `seq`: the id is monotonic over
-    /// the table where `seq` is per session, and a filter is applied on the way out.
+    /// `after` is exclusive and is the log's `id`, never `index`: the id is monotonic over
+    /// the table where `index` is per session, and a filter is applied on the way out.
     pub fn events_after(
         &self,
         after: i64,
@@ -2632,7 +2646,7 @@ impl Store {
         // Optional OR filters hide columns from SQLite's planner. Name only
         // stated filters so monitor sweeps seek their kind.
         let mut sql = String::from(
-            "SELECT id, seq, session_id, kind, payload, created_at FROM events WHERE id > ?",
+            "SELECT id, [index], session_id, kind, payload, created_at FROM events WHERE id > ?",
         );
         let mut values = vec![rusqlite::types::Value::Integer(after)];
         if let Some(kind) = kind {
@@ -2650,7 +2664,7 @@ impl Store {
             .query_map(rusqlite::params_from_iter(values.iter()), |r| {
                 Ok(EventRow {
                     id: r.get(0)?,
-                    seq: r.get(1)?,
+                    index: r.get(1)?,
                     session_id: r.get(2)?,
                     kind: r.get(3)?,
                     payload: r.get(4)?,
@@ -2692,7 +2706,7 @@ impl Store {
     ///
     /// # Invariant
     ///
-    /// A checkpoint, an artifact and the origin are seqs of a transcript that no
+    /// A checkpoint, an artifact and the origin are indexes of a transcript that no
     /// longer exists: kept, the next segment is measured against rows that were cut.
     /// Only a writer that knows a lineage ended calls this -- the "rows but no `text`"
     /// boundary below, and [`Store::write_first_prompt`].
@@ -2709,7 +2723,7 @@ impl Store {
             params![session_id],
         )?;
         tx.execute(
-            "UPDATE sessions SET live_compact_origin_seq = NULL,
+            "UPDATE sessions SET live_compact_origin_index = NULL,
                     live_compact_baseline_tokens = NULL,
                     live_compact_interval_effective = NULL
              WHERE id = ?1",
@@ -2779,7 +2793,7 @@ impl Store {
             ],
         )?;
         let id = tx.last_insert_rowid();
-        let seq = self.append_user_conn(&tx, session_id, expanded, Kind::Text)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text)?;
         tx.commit()?;
         Ok((
             id,
@@ -2788,7 +2802,7 @@ impl Store {
                     text: expanded.text.clone(),
                     injected: false,
                 }],
-                seq,
+                index,
             },
         ))
     }
@@ -2812,14 +2826,14 @@ impl Store {
         } else {
             Kind::Inject
         };
-        let seq = self.append_user_conn(&tx, session_id, expanded, kind)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, kind)?;
         tx.commit()?;
         Ok(OperatorRows {
             lines: vec![OperatorLine {
                 text: expanded.text.clone(),
                 injected: !first_prompt,
             }],
-            seq,
+            index,
         })
     }
 
@@ -2839,14 +2853,14 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         Self::reset_live_compact_lineage(&tx, session_id)?;
-        let seq = self.append_user_conn(&tx, session_id, expanded, Kind::Text)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text)?;
         tx.commit()?;
         Ok(OperatorRows {
             lines: vec![OperatorLine {
                 text: expanded.text.clone(),
                 injected: false,
             }],
-            seq,
+            index,
         })
     }
 
@@ -3042,7 +3056,7 @@ impl Store {
             } else {
                 Kind::Inject
             };
-            written.seq = self.append_user_conn(&tx, session_id, &expanded, kind)?;
+            written.index = self.append_user_conn(&tx, session_id, &expanded, kind)?;
             written.lines.push(OperatorLine {
                 text: expanded.text.clone(),
                 injected: !first_prompt,
@@ -3095,12 +3109,12 @@ impl Store {
         if status != SessionStatus::Error {
             // Owed nothing here, and the next failure is a new episode.
             tx.execute(
-                "UPDATE sessions SET monitor_seq = ?2 WHERE id = ?1",
+                "UPDATE sessions SET monitor_index = ?2 WHERE id = ?1",
                 params![session_id, now_millis()],
             )?;
             tx.execute(
                 "UPDATE sessions
-                    SET monitor_seq = COALESCE((SELECT MAX(m.seq) FROM messages m
+                    SET monitor_index = COALESCE((SELECT MAX(m.[index]) FROM messages m
                                                  WHERE m.session_id = sessions.id), 0)
                   WHERE id = ?1",
                 params![session_id],
@@ -3862,13 +3876,13 @@ pub struct SubscriptionRow {
 ///
 /// One publisher for both live and replayed rows: `commands::row_event` draws such
 /// a row as `ResponsePart::Input`, so a caller publishes these lines and only then
-/// announces `seq`. A window reads the announcement as "this row is drawn".
+/// announces `index`. A window reads the announcement as "this row is drawn".
 #[derive(Debug, Clone, Default)]
 pub struct OperatorRows {
     /// The lines, in the order they landed.
     pub lines: Vec<OperatorLine>,
-    /// The seq of the last row this transaction wrote.
-    pub seq: i64,
+    /// The index of the last row this transaction wrote.
+    pub index: i64,
 }
 
 /// One line a transaction wrote, and whose words they are.
@@ -4062,7 +4076,7 @@ pub struct Dream {
 pub struct CloneReport {
     pub id: i64,
     pub rows: usize,
-    pub last_seq: i64,
+    pub last_index: i64,
 }
 
 /// One session that stopped with an error, as `Store::failures` reports it.
@@ -4073,16 +4087,16 @@ pub struct Failure {
     /// The model the failed turn ran on, `provider/model_name`.
     pub model: String,
     /// The last row a monitor turn was given.
-    pub monitor_seq: i64,
+    pub monitor_index: i64,
     /// The session's newest row: this is what a monitor turn has not seen yet.
-    pub last_seq: i64,
+    pub last_index: i64,
 }
 
 /// One row of the event log, as stored: `payload` JSON, parsed by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventRow {
     pub id: i64,
-    pub seq: i64,
+    pub index: i64,
     pub session_id: Option<i64>,
     pub kind: String,
     pub payload: String,
@@ -4091,12 +4105,12 @@ pub struct EventRow {
 
 /// # Invariant
 ///
-/// `status` and `last_seq` come from the same snapshot: a reader is not told
-/// about a session that moved on between the rows and the status. It is read in the same statement as `last_seq`, so it is the session's
+/// `status` and `last_index` come from the same snapshot: a reader is not told
+/// about a session that moved on between the rows and the status. It is read in the same statement as `last_index`, so it is the session's
 /// state at the moment the window was taken, not a later guess.
 #[derive(Debug, Clone)]
 pub struct Transcript {
-    pub last_seq: i64,
+    pub last_index: i64,
     pub status: SessionStatus,
     pub messages: Vec<MessageRow>,
 }
@@ -4104,7 +4118,7 @@ pub struct Transcript {
 /// One row of the transcript, flattened for readers that are not the model.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct MessageRow {
-    pub seq: i64,
+    pub index: i64,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
@@ -4211,12 +4225,12 @@ impl Kind {
 
 impl MessageRow {
     /// Flatten one stored row, for callers with no store at hand.
-    pub(crate) fn parse(seq: i64, kind: &str, content: &str) -> Self {
+    pub(crate) fn parse(index: i64, kind: &str, content: &str) -> Self {
         let value: serde_json::Value =
             serde_json::from_str(content).unwrap_or(serde_json::Value::Null);
         let str_of = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_string);
         let mut row = MessageRow {
-            seq,
+            index,
             kind: kind.to_string(),
             role: None,
             call_id: None,
@@ -4512,7 +4526,7 @@ fn user_row(expanded: &crate::meta::Expanded) -> serde_json::Value {
 ///
 /// # Invariant
 ///
-/// `seq` counts published events, and the harness's own bookkeeping is one of them
+/// `index` counts published events, and the harness's own bookkeeping is one of them
 /// (`notice`, `live_compact_request`, a builtin call it cannot replay): `wire_item`
 /// answers `None` for those, so their `content` is `NULL` and no request carries them.
 /// The walk and a mask request's tape end must agree on this set, so both read it here.

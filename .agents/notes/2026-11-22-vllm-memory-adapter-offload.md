@@ -10,7 +10,7 @@ Remote peer is `whiting_main` (`whting@192.168.1.3`), RTX 3060 Ti. `~/.agents/re
 
 Patches in local `.dev/kv-mask/` and peer `~/kv-mask/exp/`:
 
-- `gongga_memory.py`: validates `gongga_memory/gongga_seq`, marks a render copy, requires the cleaned marked prompt to equal the original byte for byte, and maps seq spans with original HF token offsets. Unsupported/non-text items and missing masked seqs are refusals.
+- `gongga_memory.py`: validates `gongga_memory/gongga_index`, marks a render copy, requires the cleaned marked prompt to equal the original byte for byte, and maps index spans with original HF token offsets. Unsupported/non-text items and missing masked indexes are refusals.
 - `apply_server_patch.py`: installs the Responses adapter and propagates request ids through default and mamba-hybrid metadata paths.
 - `apply_patch5.py`: applies per-request `kvmask_keep` at `get_paged_mask_mod`, using `q_req` (not Flex's `b`). It resolves the Responses `_0` and EngineCore random suffixes exactly and resets each reused batch row before applying a view. View files are immutable under `~/kv-mask/exp/views/`.
 - View-content `cache_salt` isolates prefix namespaces. **Semantic verification runs with `--disable-prefix-caching`** because hybrid/Mamba state can otherwise contaminate results. Do not claim a canonical shared tape cache exists yet.
@@ -58,7 +58,7 @@ This proves sparse host reload for fully masked FullAttention pages under GPU pr
 
 `recall_probe.py` runs one server lifecycle over seven scenarios (full0, mask1,
 pressure, mask2, recall3, mask4, full5) on the small-pool server. The canonical
-salt is view-independent (`gongga_memory.py` keys `cache_salt` on `upto_seq` and
+salt is view-independent (`gongga_memory.py` keys `cache_salt` on `upto_index` and
 the previous salt, not on `drops`), so all views of one tape share one cache
 namespace; the ordinary tail lives in partial pages recomputed per view. At
 nulling, `gongga_offload.py` evicts the stale block hash
@@ -103,9 +103,9 @@ A real mask-mode harness session now talks to the patched vLLM end to end. An
 isolated temp-home test server (`.dev/kv-mask-home`, never the live home) built
 from this worktree registers the peer as a provider with
 `api = "openai-responses-memory-mask"`; `new_session --live_compact_mode mask`
-selects it. The harness emits `gongga_memory {upto_seq, view_generation, masked}`
-plus per-row `gongga_seq`, POSTs to the peer's `/v1/responses`, and gets `200 OK`
-across turns. The adapter materializes the harness's view: `upto_seq` tracks the
+selects it. The harness emits `gongga_memory {upto_index, view_generation, masked}`
+plus per-row `gongga_index`, POSTs to the peer's `/v1/responses`, and gets `200 OK`
+across turns. The adapter materializes the harness's view: `upto_index` tracks the
 session's growing transcript (6 → 8 → 10), `view_generation = 0`, `drops = []`,
 canonical `cache_salt`; the flex hook applies it (`block_size '(16, 128)'`).
 Evidence: `.dev/verify/c95aa6ba8b00-integration.json`; script

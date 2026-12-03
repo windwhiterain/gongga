@@ -39,7 +39,7 @@
 - `Stat{path}` -> `{path,exists,is_file,is_dir,size}`; NotFound is `exists:false`.
 - `Append{path,data:b64}` -> `{bytes}`; creates parents, raw bytes.
 - `Open{shell,cwd,program,args}` -> `{pid,cwd}`; `Write{shell,data:b64}`; events
-  `Out{shell,stream,seq,data:b64}` / `End{shell,code}`; `Close{shell}`.
+  `Out{shell,stream,index,data:b64}` / `End{shell,code}`; `Close{shell}`.
 - SSH argv mirrors `endpoint.rs::peer_command`: BatchMode + ServerAliveInterval=15 +
   ServerAliveCountMax=3 + TCPKeepAlive=yes (+ConnectTimeout), port/identity, host --
   peer_quote(runner words). Default runner `gongga runner`.

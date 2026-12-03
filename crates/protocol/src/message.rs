@@ -295,19 +295,19 @@ pub enum ServerMessage {
     ///
     /// # Invariant
     ///
-    /// `seq` is the stream's cursor: one counter, one step per published event, so a
+    /// `index` is the stream's cursor: one counter, one step per published event, so a
     /// client that skipped one sees the jump. `None` is an event that is only this
     /// connection's answer -- a command's rows or its result -- and so has no place in
     /// the stream everybody else sees. See `docs/notes/protocol-message.md`.
     Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        seq: Option<u64>,
+        index: Option<u64>,
         event: Event,
     },
     /// A command's stored transcript row; its number is never a stream cursor.
     Row {
         id: u64,
-        seq: Option<u64>,
+        index: Option<u64>,
         event: Event,
     },
     /// An event whose `t` this build does not know, or whose shape it cannot read.
@@ -321,7 +321,7 @@ pub enum ServerMessage {
         /// The event exactly as it arrived, so a front-end can pass it on.
         event: serde_json::Value,
         #[serde(default)]
-        seq: Option<u64>,
+        index: Option<u64>,
         /// Why this build could not read it: what a reader needs to tell a newer
         /// server from a corrupt frame.
         why: String,
@@ -387,7 +387,7 @@ pub struct ServerInfo {
 /// this and a client that keeps that are keeping one cursor.
 #[derive(Debug, Clone)]
 pub struct Delta {
-    pub seq: u64,
+    pub index: u64,
     pub event: Event,
 }
 
@@ -427,20 +427,20 @@ pub enum Event {
     Session { session: SessionInfo },
     /// A session is gone: a window named after it is emptied.
     SessionGone { name: String },
-    /// Where one session's transcript ends: every row up to `seq` is written down.
+    /// Where one session's transcript ends: every row up to `index` is written down.
     ///
     /// # Invariant
     ///
     /// The watermark a client keeps, not a fact about a window: one that drew every
-    /// event up to this has drawn every row up to `seq`. It can go backwards -- a
+    /// event up to this has drawn every row up to `index`. It can go backwards -- a
     /// failed step's rows are truncated -- so "different" is the comparison, not
     /// "behind".
     ///
-    /// `first` stated marks a *range write* `first..=seq` below the end (a re-stamped
+    /// `first` stated marks a *range write* `first..=index` below the end (a re-stamped
     /// head); see `docs/notes/protocol-message.md`.
     Transcript {
         session: String,
-        seq: i64,
+        index: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         first: Option<i64>,
     },
@@ -504,8 +504,8 @@ pub enum Event {
     Record {
         /// The log's own id: a cursor, monotonic over the whole table.
         id: i64,
-        /// Where this sits in the session's own sequence, when it has one.
-        seq: i64,
+        /// Where this sits in the session's own index, when it has one.
+        index: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         session: Option<String>,
         kind: String,
@@ -1043,7 +1043,7 @@ pub struct SessionInfo {
     #[serde(default)]
     pub ended_at: Option<i64>,
     pub messages: u64,
-    /// The seq of its last stored row, or 0 for an empty transcript.
+    /// The index of its last stored row, or 0 for an empty transcript.
     ///
     /// # Invariant
     ///
@@ -1878,7 +1878,7 @@ fn unrecognised_event(bytes: &[u8]) -> Option<ServerMessage> {
     let event = envelope.get("event")?.clone();
     event.get("t").and_then(|t| t.as_str())?;
     Some(ServerMessage::Unknown {
-        seq: envelope.get("seq").and_then(|seq| seq.as_u64()),
+        index: envelope.get("index").and_then(|index| index.as_u64()),
         event,
         why: "this build does not know that kind of event".to_string(),
     })

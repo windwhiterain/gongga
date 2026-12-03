@@ -49,14 +49,14 @@ pub struct Measurement {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Round {
-    pub start_seq: i64,
-    pub cutoff_seq: i64,
+    pub start_index: i64,
+    pub cutoff_index: i64,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Committed {
     pub checkpoint_id: i64,
-    pub result_seq: i64,
+    pub result_index: i64,
     pub generation: u64,
     /// Whether the turn goes on after this step; a `continue=false` call ends it there.
     pub continue_turn: bool,
@@ -81,14 +81,14 @@ pub struct Bounds {
     /// The last checkpoint's cutoff, or the origin: the first row a summary replaces.
     pub segment_after: Option<i64>,
     /// The last checkpoint's result row, so a request older than it is spent.
-    pub last_result_seq: Option<i64>,
+    pub last_result_index: Option<i64>,
 }
 
 /// Reads both boundaries in one look, so the delivery and the commit cannot disagree.
 pub fn bounds(conn: &Connection, session_id: i64) -> rusqlite::Result<Bounds> {
     let origin = conn
         .query_row(
-            "SELECT live_compact_origin_seq FROM sessions WHERE id = ?1",
+            "SELECT live_compact_origin_index FROM sessions WHERE id = ?1",
             params![session_id],
             |row| row.get::<_, Option<i64>>(0),
         )
@@ -96,7 +96,7 @@ pub fn bounds(conn: &Connection, session_id: i64) -> rusqlite::Result<Bounds> {
         .flatten();
     let last = conn
         .query_row(
-            "SELECT cutoff_seq, result_seq FROM live_compact_checkpoints
+            "SELECT cutoff_index, result_index FROM live_compact_checkpoints
               WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
             params![session_id],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
@@ -104,7 +104,7 @@ pub fn bounds(conn: &Connection, session_id: i64) -> rusqlite::Result<Bounds> {
         .optional()?;
     Ok(Bounds {
         segment_after: last.map(|(cutoff, _)| cutoff).or(origin),
-        last_result_seq: last.map(|(_, result)| result),
+        last_result_index: last.map(|(_, result)| result),
     })
 }
 
@@ -113,11 +113,11 @@ pub(crate) const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS live_compact_checkpoints (
     id                INTEGER PRIMARY KEY,
     session_id        INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    segment_after_seq INTEGER NOT NULL,
-    request_seq       INTEGER NOT NULL,
-    round_start_seq   INTEGER NOT NULL,
-    cutoff_seq        INTEGER NOT NULL,
-    result_seq        INTEGER NOT NULL,
+    segment_after_index INTEGER NOT NULL,
+    request_index       INTEGER NOT NULL,
+    round_start_index   INTEGER NOT NULL,
+    cutoff_index        INTEGER NOT NULL,
+    result_index        INTEGER NOT NULL,
     created_at        INTEGER NOT NULL,
     kind              TEXT NOT NULL DEFAULT 'cut'
 );
@@ -125,9 +125,9 @@ CREATE INDEX IF NOT EXISTS live_compact_checkpoints_by_session
     ON live_compact_checkpoints(session_id, id);
 CREATE TABLE IF NOT EXISTS live_compact_artifacts (
     session_id   INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    message_seq  INTEGER NOT NULL,
+    message_index  INTEGER NOT NULL,
     checkpoint_id INTEGER NOT NULL REFERENCES live_compact_checkpoints(id) ON DELETE CASCADE,
-    PRIMARY KEY (session_id, message_seq)
+    PRIMARY KEY (session_id, message_index)
 );
 "#;
 
@@ -140,20 +140,20 @@ pub(crate) fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
 pub fn ordinary_round(
     conn: &Connection,
     session_id: i64,
-    segment_after_seq: i64,
+    segment_after_index: i64,
 ) -> anyhow::Result<Option<Round>> {
     let latest = conn
         .query_row(
-            "SELECT m.seq, m.display FROM messages m
+            "SELECT m.[index], m.display FROM messages m
              JOIN tool_calls t ON t.session_id = m.session_id AND t.call_id = m.call_id
              WHERE m.session_id = ?1 AND m.kind = 'tool_result'
-               AND t.name <> 'live_compact' AND m.seq > ?2
-             ORDER BY m.seq DESC LIMIT 1",
-            params![session_id, segment_after_seq],
+               AND t.name <> 'live_compact' AND m.[index] > ?2
+             ORDER BY m.[index] DESC LIMIT 1",
+            params![session_id, segment_after_index],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?;
-    let Some((cutoff_seq, display)) = latest else {
+    let Some((cutoff_index, display)) = latest else {
         return Ok(None);
     };
     let value: serde_json::Value = serde_json::from_str(&display)?;
@@ -162,21 +162,24 @@ pub fn ordinary_round(
     };
 
     let mut statement = conn.prepare(
-        "SELECT seq, kind, call_id, display FROM messages
-         WHERE session_id = ?1 AND seq > ?2 AND seq <= ?3
-         ORDER BY seq DESC",
+        "SELECT [index], kind, call_id, display FROM messages
+         WHERE session_id = ?1 AND [index] > ?2 AND [index] <= ?3
+         ORDER BY [index] DESC",
     )?;
-    let rows = statement.query_map(params![session_id, segment_after_seq, cutoff_seq], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    })?;
+    let rows = statement.query_map(
+        params![session_id, segment_after_index, cutoff_index],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        },
+    )?;
     let mut entries = Vec::new();
     for row in rows {
-        let (seq, kind, call_id, display) = row?;
+        let (index, kind, call_id, display) = row?;
         let value: serde_json::Value = serde_json::from_str(&display)?;
         let same_step = value.get("step").and_then(serde_json::Value::as_u64) == Some(step);
         if !same_step || (kind != "tool_call" && kind != "tool_result") {
@@ -197,9 +200,9 @@ pub fn ordinary_round(
         {
             return Ok(None);
         }
-        entries.push((seq, kind, call_id));
+        entries.push((index, kind, call_id));
     }
-    let Some(start_seq) = entries.last().map(|(seq, _, _)| *seq) else {
+    let Some(start_index) = entries.last().map(|(index, _, _)| *index) else {
         return Ok(None);
     };
 
@@ -224,24 +227,25 @@ pub fn ordinary_round(
     }
 
     // Contiguous pre-call reasoning is retained; an earlier item ends that association.
-    let mut round_start_seq = start_seq;
+    let mut round_start_index = start_index;
     let mut statement = conn.prepare(
-        "SELECT seq, kind FROM messages
-         WHERE session_id = ?1 AND seq > ?2 AND seq < ?3
-         ORDER BY seq DESC",
+        "SELECT [index], kind FROM messages
+         WHERE session_id = ?1 AND [index] > ?2 AND [index] < ?3
+         ORDER BY [index] DESC",
     )?;
-    let rows = statement.query_map(params![session_id, segment_after_seq, start_seq], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })?;
+    let rows = statement.query_map(
+        params![session_id, segment_after_index, start_index],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+    )?;
     for row in rows {
-        let (seq, kind) = row?;
+        let (index, kind) = row?;
         if kind != "reasoning" {
             break;
         }
-        round_start_seq = seq;
+        round_start_index = index;
     }
     Ok(Some(Round {
-        start_seq: round_start_seq,
-        cutoff_seq,
+        start_index: round_start_index,
+        cutoff_index,
     }))
 }

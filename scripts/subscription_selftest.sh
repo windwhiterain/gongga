@@ -113,7 +113,7 @@ heard=""
 for _ in $(seq 1 100); do
   # Read once into a variable: `gongga-cli` leaves non-zero for a session that is
   # still running, and `pipefail` would report that as "no news".
-  heard=$(cli get_messages --session parent -3: 2>/dev/null)
+  heard=$(cli get_trajectory --session parent -3: 2>/dev/null)
   case "$heard" in *boom*) arrived=0; break ;; esac
   sleep 0.2
 done

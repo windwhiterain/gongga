@@ -255,8 +255,8 @@ ok "a machine that cannot be reached is refused, not run here" "$([[ "$(field "$
 cloned=$("${cli[@]}" '{"name":"clone_session","args":{"id":"main","new_id":"copy"}}' 2>&1)
 say "$cloned"
 ok "a command runs as itself" "$(has "$cloned" '"ok":true' && echo 0 || echo 1)"
-copied=$("${cli[@]}" '{"name":"get_messages","args":{"session":"copy"}}' 2>&1)
-ok "the cmd really ran" "$(has "$copied" 'last_seq' && echo 0 || echo 1)"
+copied=$("${cli[@]}" '{"name":"get_trajectory","args":{"session":"copy"}}' 2>&1)
+ok "the cmd really ran" "$(has "$copied" 'last_index' && echo 0 || echo 1)"
 
 # 7. ls_channel lists what the session has, and del_channel ends one.
 listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)

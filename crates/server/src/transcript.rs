@@ -9,19 +9,19 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::store::Kind;
 
-/// A walk over one session's sendable rows in `(0, upto_seq]`, oldest first.
+/// A walk over one session's sendable rows in `(0, upto_index]`, oldest first.
 ///
 /// # Invariant
 ///
 /// What comes back is the stored item, byte for byte, except for order inside a step: a
 /// step's calls come before the outputs they answered, because a request carries one
-/// assistant turn. It holds its own connection, and `upto_seq` is fixed when the walk is
+/// assistant turn. It holds its own connection, and `upto_index` is fixed when the walk is
 /// made. See `docs/notes/server-transcript.md`.
 pub struct Transcript {
     conn: Connection,
     session_id: i64,
-    upto_seq: i64,
-    after_seq: i64,
+    upto_index: i64,
+    after_index: i64,
     /// Permanent-prefix end and latest ordinary-round start, once compacted.
     projection: Option<(i64, i64)>,
     /// A row read ahead of the output held in front of it.
@@ -38,7 +38,7 @@ pub struct Transcript {
 
 /// One row as it was read, before the walk decides where it goes.
 struct Row {
-    seq: i64,
+    index: i64,
     stored: crate::body::Stored,
     kind: Option<crate::store::Kind>,
     step: Option<(i64, i64)>,
@@ -46,19 +46,19 @@ struct Row {
 
 impl Transcript {
     /// Opens the database at `path` read-only and stands at its start.
-    pub fn open(path: &Path, session_id: i64, upto_seq: i64) -> anyhow::Result<Self> {
+    pub fn open(path: &Path, session_id: i64, upto_index: i64) -> anyhow::Result<Self> {
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         let latest = conn
             .query_row(
-                "SELECT s.live_compact_origin_seq, c.round_start_seq
+                "SELECT s.live_compact_origin_index, c.round_start_index
                  FROM live_compact_checkpoints c
                  JOIN sessions s ON s.id = c.session_id
-                 WHERE c.session_id = ?1 AND c.result_seq <= ?2 AND c.kind = 'cut'
+                 WHERE c.session_id = ?1 AND c.result_index <= ?2 AND c.kind = 'cut'
                  ORDER BY c.id DESC LIMIT 1",
-                params![session_id, upto_seq],
+                params![session_id, upto_index],
                 |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?;
@@ -73,8 +73,8 @@ impl Transcript {
         Ok(Self {
             conn,
             session_id,
-            upto_seq,
-            after_seq: 0,
+            upto_index,
+            after_index: 0,
             projection,
             pending: VecDeque::new(),
             prefetched: VecDeque::new(),
@@ -97,8 +97,8 @@ impl Transcript {
 /// `docs/notes/server-live-compact.md`.
 fn whole_step_end(conn: &Connection, session_id: i64, origin: i64) -> anyhow::Result<i64> {
     let end = conn.query_row(
-        "SELECT COALESCE(MAX(seq), 0) FROM messages
-          WHERE session_id = ?1 AND seq <= ?2 AND kind <> 'tool_call'",
+        "SELECT COALESCE(MAX([index]), 0) FROM messages
+          WHERE session_id = ?1 AND [index] <= ?2 AND kind <> 'tool_call'",
         params![session_id, origin],
         |row| row.get(0),
     )?;
@@ -131,7 +131,7 @@ impl Iterator for Transcript {
                 if matches!(row.kind, Some(Kind::ToolResult))
                     && let Some(step) = row.step
                 {
-                    match self.call_after(row.seq, step) {
+                    match self.call_after(row.index, step) {
                         Ok(true) => {
                             self.held_step = Some(step);
                             self.held.push_back(row);
@@ -152,7 +152,7 @@ impl Iterator for Transcript {
                 self.release(Some(row));
                 continue;
             }
-            let more = match self.call_after(row.seq, step) {
+            let more = match self.call_after(row.index, step) {
                 Ok(more) => more,
                 Err(e) => return Some(Err(e)),
             };
@@ -198,14 +198,14 @@ impl Transcript {
     pub fn load(&mut self) -> anyhow::Result<(usize, usize)> {
         static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             format!(
-                "SELECT seq, content, kind, display, turn, step FROM messages
-              WHERE session_id = ?1 AND seq > ?2 AND seq <= ?3
+                "SELECT [index], content, kind, display, turn, step FROM messages
+              WHERE session_id = ?1 AND [index] > ?2 AND [index] <= ?3
                 AND {}
-                AND (?4 = 0 OR seq <= ?5 OR seq >= ?6
+                AND (?4 = 0 OR [index] <= ?5 OR [index] >= ?6
                      OR EXISTS (SELECT 1 FROM live_compact_artifacts a
                                 WHERE a.session_id = messages.session_id
-                                  AND a.message_seq = messages.seq))
-              ORDER BY seq",
+                                  AND a.message_index = messages.[index]))
+              ORDER BY [index]",
                 crate::store::SENDABLE_ROW
             )
         });
@@ -215,14 +215,14 @@ impl Transcript {
             let mut statement = self.conn.prepare(SQL.as_str())?;
             let mut found = statement.query(params![
                 self.session_id,
-                self.after_seq,
-                self.upto_seq,
+                self.after_index,
+                self.upto_index,
                 self.projection.is_some(),
                 self.projection.map(|p| p.0).unwrap_or(0),
                 self.projection.map(|p| p.1).unwrap_or(0),
             ])?;
             while let Some(row) = found.next()? {
-                let seq: i64 = row.get(0)?;
+                let index: i64 = row.get(0)?;
                 let item: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
                 let kind: String = row.get(2)?;
                 let display: String = row.get(3)?;
@@ -239,9 +239,9 @@ impl Transcript {
                     _ => Vec::new(),
                 };
                 queued.push_back(Row {
-                    seq,
+                    index,
                     stored: crate::body::Stored {
-                        seq,
+                        index,
                         item,
                         pictures,
                     },
@@ -263,14 +263,14 @@ impl Transcript {
         Ok(self.prefetched.pop_front())
     }
 
-    /// Whether `step` still has a call to make after `seq`: what an output at `seq`
+    /// Whether `step` still has a call to make after `index`: what an output at `index`
     /// is waiting for.
-    fn call_after(&self, seq: i64, step: (i64, i64)) -> anyhow::Result<bool> {
+    fn call_after(&self, index: i64, step: (i64, i64)) -> anyhow::Result<bool> {
         let found = self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM messages
                              WHERE session_id = ?1 AND turn = ?2 AND step = ?3
-                               AND kind = 'tool_call' AND seq > ?4)",
-            params![self.session_id, step.0, step.1, seq],
+                               AND kind = 'tool_call' AND [index] > ?4)",
+            params![self.session_id, step.0, step.1, index],
             |row| row.get::<_, bool>(0),
         )?;
         Ok(found)

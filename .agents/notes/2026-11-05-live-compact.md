@@ -118,7 +118,7 @@ differs on two of them:
 ### Changes (commit d1b700d, plus the fmt commit on top)
 
 - `begin_turn` appends one user-role plan-request row immediately behind the first
-  genuine operator row, decided by the same `live_compact_origin_seq IS NULL`
+  genuine operator row, decided by the same `live_compact_origin_index IS NULL`
   transition that establishes the origin, so it fires exactly once per fresh
   transcript (including after heir empties one).
 - The starting checkpoint is established at a turn end, not by the first usage:
@@ -182,7 +182,7 @@ differs on two of them:
 ## Focused-review predicate fix (2026-11-05 fourth round)
 
 The physically-empty test never fired on the real heir path: transcript.py
-deletes `seq < kept.seq`, leaving the in-flight call, and its result lands
+deletes `index < kept.index`, leaving the in-flight call, and its result lands
 before the lesson does. The fresh-lineage predicate is now "no kind='text'
 row survives", unified across all kinds: text is the only conversational
 kind, the kept pair is not text, the plan row is (so a lineage never
@@ -228,4 +228,4 @@ Independent review caught and required fixes for stale heir lineage state, monit
 
 The real three-arm claw run is `gongga-{base,live10k,live20k}-11880-607ea38`, same instance/model/prompt, three parallel arms with independent homes and ship caches. The WSL server binary sha256 is `3005ebdfa78d7118093a2e515ba57c49b7cad4d85f216a2057fa999d0b418759`. Results are stored remotely in `.dev/verify/607ea38-claw-swe.json`.
 
-All three inference/evaluation pairs exited 0 and resolved `django__django-11880`. Base: 70 requests, 84 tools, 2,852,985 input, 39,534 output, peak 65,108. 10k: 23/29, 508,507 input, 14,481 output, peak 30,093. 20k: 50/61, 2,021,616 input, 36,610 output, peak 62,966. Every arm had the plan row at seq 2, no compact notice, and zero checkpoints: Claw's single operator message produces one turn, while the current SPEC starts the interval only after the first turn ends. Baseline and 20k each made one spontaneous live_compact call, correctly rejected because no durable request existed. Therefore token/time differences are single-sample model variance, not measured compaction benefit; comparison with the old implementation's 0/10/2 checkpoints is not a like-for-like compaction experiment. A multi-turn benchmark is needed to measure automatic compaction under this SPEC. The three runs shared the pre-existing future-commit GC timeout warning; no sanitization claim is made. Run homes/caches/containers/processes were cleaned and raw artifacts/final DBs retained.
+All three inference/evaluation pairs exited 0 and resolved `django__django-11880`. Base: 70 requests, 84 tools, 2,852,985 input, 39,534 output, peak 65,108. 10k: 23/29, 508,507 input, 14,481 output, peak 30,093. 20k: 50/61, 2,021,616 input, 36,610 output, peak 62,966. Every arm had the plan row at index 2, no compact notice, and zero checkpoints: Claw's single operator message produces one turn, while the current SPEC starts the interval only after the first turn ends. Baseline and 20k each made one spontaneous live_compact call, correctly rejected because no durable request existed. Therefore token/time differences are single-sample model variance, not measured compaction benefit; comparison with the old implementation's 0/10/2 checkpoints is not a like-for-like compaction experiment. A multi-turn benchmark is needed to measure automatic compaction under this SPEC. The three runs shared the pre-existing future-commit GC timeout warning; no sanitization claim is made. Run homes/caches/containers/processes were cleaned and raw artifacts/final DBs retained.

@@ -433,7 +433,7 @@ async fn handle_connection(
             delta = bus_rx.recv() => {
                 match delta {
                     Ok(delta) => {
-                        if send_event(&sink, Some(delta.seq), delta.event).await.is_err() {
+                        if send_event(&sink, Some(delta.index), delta.event).await.is_err() {
                             break;
                         }
                     }
@@ -488,12 +488,12 @@ async fn run_commands(
         // A command's own events first: they are the answer, and the result that
         // follows is the sentence about it.
         let mut broken = false;
-        for (seq, event) in outcome.events {
+        for (index, event) in outcome.events {
             let sent = send_server(
                 &sink,
                 &ServerMessage::Row {
                     id: command.id,
-                    seq,
+                    index,
                     event,
                 },
             )
@@ -591,11 +591,11 @@ async fn send_server(sink: &protocol::ChannelSink, msg: &ServerMessage) -> anyho
 /// cannot answer, and the answer to that is a sentence, not a dropped link.
 async fn send_event(
     sink: &protocol::ChannelSink,
-    seq: Option<u64>,
+    index: Option<u64>,
     event: Event,
 ) -> anyhow::Result<()> {
     let bytes = encode_server(&ServerMessage::Event {
-        seq,
+        index,
         event: event.clone(),
     })?;
     let started = std::time::Instant::now();
@@ -633,7 +633,7 @@ async fn queue_event(
             );
             tracing::warn!(id, len, limit, "reply too large to send");
             let small = ServerMessage::Event {
-                seq: None,
+                index: None,
                 event: Event::CmdResult {
                     id,
                     ok: false,

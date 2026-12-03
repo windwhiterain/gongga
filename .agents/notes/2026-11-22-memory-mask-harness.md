@@ -46,7 +46,7 @@ summaries are canonical, so their KV is always a recomputable derivative.
 
 The tape is append-only and positions never move. `memorize` and `recall` change only the view.
 Every committed view has a monotonically increasing `view_generation`; an LLM request pins both
-`upto_seq` and `view_generation`, and every retry uses the same pair.
+`upto_index` and `view_generation`, and every retry uses the same pair.
 
 ## Tools and checkpoint boundaries
 
@@ -83,8 +83,8 @@ implementation.
 
 Canonical harness records are model-independent:
 
-- `memory_block`: id, session, source seq range, summary call/result seq, creation time.
-- `memory_view`: session, generation, pinned upto-seq, masked source spans, active recall leases.
+- `memory_block`: id, session, source index range, summary call/result index, creation time.
+- `memory_view`: session, generation, pinned upto-index, masked source spans, active recall leases.
 - Optional observed statistics: per-block attention EMA, last visible step, last recall step.
 
 Token ranges and physical KV block ids belong to the provider, not the database contract: they
@@ -98,9 +98,9 @@ be a semantic bug. Fallback to `cut` must be explicit.
 
 ## Request and engine path
 
-The existing `RequestSource` already pins `upto_seq`; add the view generation to that snapshot.
+The existing `RequestSource` already pins `upto_index`; add the view generation to that snapshot.
 For a mask-capable provider, send the full canonical tape plus a declarative view (memory ids and
-visible/masked seq spans), not physical block ids. The provider translates seq spans to token
+visible/masked index spans), not physical block ids. The provider translates index spans to token
 spans and then to its existing stable `mask_mod` closure. A new generation changes mask contents
 and forces the block-mask rebuild; an unchanged generation reuses it.
 

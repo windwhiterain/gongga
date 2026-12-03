@@ -20,7 +20,7 @@ User instruction: "仿照handoff， live_compact也接受一个continue参数".
   the merged commit. It supersedes `be1ef60d-…` and `74bc821c-…`, which were
   measured on the branch and lived in the feature worktree that has since been
   removed. The driver was `.dev/verify/live-compact-continue/drive.sh` (with
-  `fake_seq.py`, a scripted endpoint that asks `exec`, then `live_compact`, then
+  `fake_index.py`, a scripted endpoint that asks `exec`, then `live_compact`, then
   answers) and went with that worktree; recreate it from SPEC if the code changes.
 
 ## Verified (real processes, both modes, twice: pre- and post-rebase)

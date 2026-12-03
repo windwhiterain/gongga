@@ -13,8 +13,8 @@ retransmit payloads verbatim without re-encoding.
  2 ..  3  version    u8    1
  3 ..  4  flags      u8    SYN | ACK | FIN | RST | DATA
  4 ..  8  conn_id    u32   connection identifier assigned by the server
- 8 .. 12  seq        u32   packet sequence number (ARQ unit)
-12 .. 16  ack        u32   cumulative ack: next seq the sender expects
+ 8 .. 12  index        u32   packet index (ARQ unit)
+12 .. 16  ack        u32   cumulative ack: next index the sender expects
 16 .. 20  msg_id     u32   logical message a DATA fragment belongs to
 20 .. 22  frag_idx   u16   index of this fragment within the message
 22 .. 24  frag_cnt   u16   total fragments in the message

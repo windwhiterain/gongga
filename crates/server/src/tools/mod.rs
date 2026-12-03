@@ -207,7 +207,7 @@ pub struct ToolOutcome {
     pub end_turn: bool,
     /// The result row the command stored itself; `Some` means the loop reads it,
     /// not appends a second.
-    pub result_seq: Option<i64>,
+    pub result_index: Option<i64>,
 }
 
 impl ToolOutcome {
@@ -216,7 +216,7 @@ impl ToolOutcome {
             output: output.into(),
             ok: true,
             end_turn: false,
-            result_seq: None,
+            result_index: None,
         }
     }
 
@@ -225,7 +225,7 @@ impl ToolOutcome {
             output: output.into(),
             ok: false,
             end_turn: false,
-            result_seq: None,
+            result_index: None,
         }
     }
 }
@@ -505,7 +505,7 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
             .get("end_turn")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        outcome.result_seq = data.get("result_seq").and_then(Value::as_i64);
+        outcome.result_index = data.get("result_index").and_then(Value::as_i64);
     }
     outcome
 }
@@ -519,7 +519,7 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
 fn answer_rows(events: &[(Option<u64>, protocol::Event)]) -> Vec<Value> {
     events
         .iter()
-        .map(|(seq, event)| json!({"seq": seq, "event": event}))
+        .map(|(index, event)| json!({"index": index, "event": event}))
         .collect()
 }
 
@@ -1282,7 +1282,7 @@ pub(crate) fn capped(
         ),
         ok: outcome.ok,
         end_turn: outcome.end_turn,
-        result_seq: outcome.result_seq,
+        result_index: outcome.result_index,
     }
 }
 

@@ -83,7 +83,7 @@ every block of every window: `Entry::at` and each ledger's `blocks` are position
 that one vector. The cost is the flat, globally-indexed storage, not the splice. Making
 a page O(log n) means giving each window its own list of blocks (handles into an arena)
 and letting a position live in a per-window structure -- a change to how the log stores
-things, worth doing together with putting `seq` on a block, since that is the same
+things, worth doing together with putting `index` on a block, since that is the same
 "a block has a place that is a fact" idea.
 
 ## Left undone in the session that wrote this
@@ -105,7 +105,7 @@ top, and hide-then-show) pass on the build that carries them.
 - **The budget no longer follows the scroll.** `Panes::trim` keeps one margin on each
   side of the viewport: `Log::trim_newest` drops the newest blocks, whole blocks only, and
   never one the pane is drawing.
-- **A window states its range.** `RenderMessage::Row` and `PastRow`'s `seq`/`from` give
+- **A window states its range.** `RenderMessage::Row` and `PastRow`'s `index`/`from` give
   the front-end the transcript's own coordinates, and `UiIntent::Held` tells the client
   where the window now stops; `Sync::short` is what keeps that from looking like being
   behind.

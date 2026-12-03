@@ -53,7 +53,7 @@ impl Flags {
 pub struct Frame {
     pub flags: Flags,
     pub conn_id: u32,
-    pub seq: u32,
+    pub index: u32,
     /// Cumulative ack. Only meaningful when [`Flags::ACK`] is set.
     pub ack: u32,
     pub msg_id: u32,
@@ -68,7 +68,7 @@ impl Frame {
         Self {
             flags: Flags::from_bits(Flags::ACK),
             conn_id,
-            seq: 0,
+            index: 0,
             ack,
             msg_id: 0,
             frag_idx: 0,
@@ -82,7 +82,7 @@ impl Frame {
         Self {
             flags: Flags::from_bits(Flags::SYN),
             conn_id,
-            seq: 0,
+            index: 0,
             ack: 0,
             msg_id: 0,
             frag_idx: 0,
@@ -99,11 +99,11 @@ impl Frame {
         }
     }
 
-    pub fn fin(conn_id: u32, seq: u32, ack: u32, window: u16) -> Self {
+    pub fn fin(conn_id: u32, index: u32, ack: u32, window: u16) -> Self {
         Self {
             flags: Flags::from_bits(Flags::FIN | Flags::ACK),
             conn_id,
-            seq,
+            index,
             ack,
             msg_id: 0,
             frag_idx: 0,
@@ -117,7 +117,7 @@ impl Frame {
         Self {
             flags: Flags::from_bits(Flags::RST),
             conn_id,
-            seq: 0,
+            index: 0,
             ack: 0,
             msg_id: 0,
             frag_idx: 0,
@@ -130,7 +130,7 @@ impl Frame {
     #[allow(clippy::too_many_arguments)]
     pub fn data(
         conn_id: u32,
-        seq: u32,
+        index: u32,
         ack: u32,
         msg_id: u32,
         frag_idx: u16,
@@ -141,7 +141,7 @@ impl Frame {
         Self {
             flags: Flags::from_bits(Flags::DATA | Flags::ACK),
             conn_id,
-            seq,
+            index,
             ack,
             msg_id,
             frag_idx,
@@ -161,7 +161,7 @@ impl Frame {
         out.put_u8(VERSION);
         out.put_u8(self.flags.bits());
         out.put_u32(self.conn_id);
-        out.put_u32(self.seq);
+        out.put_u32(self.index);
         out.put_u32(self.ack);
         out.put_u32(self.msg_id);
         out.put_u16(self.frag_idx);
@@ -193,7 +193,7 @@ impl Frame {
         }
         let flags = Flags::from_bits(buf.get_u8());
         let conn_id = buf.get_u32();
-        let seq = buf.get_u32();
+        let index = buf.get_u32();
         let ack = buf.get_u32();
         let msg_id = buf.get_u32();
         let frag_idx = buf.get_u16();
@@ -211,7 +211,7 @@ impl Frame {
         Ok(Self {
             flags,
             conn_id,
-            seq,
+            index,
             ack,
             msg_id,
             frag_idx,

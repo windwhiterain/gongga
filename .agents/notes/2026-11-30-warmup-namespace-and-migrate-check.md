@@ -25,7 +25,7 @@
 
 ## 2. `call_memories` 迁移：真 home 上从没跑过 refill 路径 —— 现在跑过了
 
-`1a91a010` 把唯一键从 `(session_id, call_seq)` 换成 `(session_id, call_seq, start_seq)`，
+`1a91a010` 把唯一键从 `(session_id, call_index)` 换成 `(session_id, call_index, start_index)`，
 SQLite 改不了约束，于是「改名、重建、回填、重算计数」。**活着的 home 是同一份 build 迁过的，
 但当时 `call_memories` 是 0 行**，所以回填与重算那一段在任何真数据上都没执行过——
 这正是交接单担心的「发布给别人的 home 之前先拿副本跑一次」。
@@ -37,15 +37,15 @@ SQLite 改不了约束，于是「改名、重建、回填、重算计数」。*
 
 结果：
 
-- `call_memories_legacy` 已 drop，唯一键是 `(session_id, call_seq, start_seq)`；
+- `call_memories_legacy` 已 drop，唯一键是 `(session_id, call_index, start_index)`；
 - 6 行的 `memory_id` 原样保留（1..6）；
-- `start_seq` 按 transcript 重算：441 是 `9→7, 12→11, 16→14`，300 是 `6→6, 10→9, 12→12`；
-- `end_seq` 一律等于 `call_seq`；
+- `start_index` 按 transcript 重算：441 是 `9→7, 12→11, 16→14`，300 是 `6→6, 10→9, 12→12`；
+- `end_index` 一律等于 `call_index`；
 - `unmasked_count` 999 → 2（1 个可见 block + 1 个可见 call），**没有**给 300 凭空造 state 行；
 - 第二次启动逐行一致 —— 迁移是幂等的。
 
-一个顺带发现：迁移代码里那句注释「Invariant: the table set aside has no `start_seq` or
-`end_seq`」**是错的**——上一版的表两个字段都有。回填时把它们的值丢掉、从 transcript 重算，
+一个顺带发现：迁移代码里那句注释「Invariant: the table set aside has no `start_index` or
+`end_index`」**是错的**——上一版的表两个字段都有。回填时把它们的值丢掉、从 transcript 重算，
 语义上没错（重算出来的就是同一段），但注释与事实不符，谁读谁被误导。
 
 ## 第 2 条：答案预留改成 ceiling/4 的上限（`e7d8b952`，已合 main）

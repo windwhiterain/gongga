@@ -1470,13 +1470,13 @@ impl Client {
             ServerMessage::Denied { reason } => {
                 sink.note(LineKind::Error, &format!("connection refused: {reason}"));
             }
-            ServerMessage::Event { seq, event } => self.handle_delta(seq, event, sink),
-            ServerMessage::Row { id, seq, event } => self.handle_row(id, seq, event, sink),
+            ServerMessage::Event { index, event } => self.handle_delta(index, event, sink),
+            ServerMessage::Row { id, index, event } => self.handle_row(id, index, event, sink),
             // A kind this build does not know: the tag is what a reader needs;
             // the payload is the sending side's business.
-            ServerMessage::Unknown { event, seq, .. } => {
-                if let Some(seq) = seq {
-                    self.advance_cursor(seq);
+            ServerMessage::Unknown { event, index, .. } => {
+                if let Some(index) = index {
+                    self.advance_cursor(index);
                 }
                 let kind = event
                     .get("t")
@@ -1563,8 +1563,12 @@ impl Client {
             && window.snapshots.iter().any(|shot| index <= shot.as_of)
         {
             match &mut event {
-                Event::Transcript { seq, .. } => {
-                    if window.snapshots.iter().any(|shot| shot.rows.contains(*seq)) {
+                Event::Transcript { index, .. } => {
+                    if window
+                        .snapshots
+                        .iter()
+                        .any(|shot| shot.rows.contains(*index))
+                    {
                         return;
                     }
                 }
@@ -1859,10 +1863,10 @@ impl Client {
             // Where a session's transcript ends: a stamp, never a line of its own.
             Event::Transcript {
                 session,
-                seq,
+                index,
                 first,
             } => {
-                self.announce_transcript(&session, seq, first, sink);
+                self.announce_transcript(&session, index, first, sink);
             }
             // An edited roster: silent, and the catalog follows it.
             Event::Models { models } => self.catalog.set_models(models),
@@ -2268,9 +2272,9 @@ impl Client {
         let bounds = data
             .and_then(|data| {
                 Some((
-                    data.get("first_seq")?.as_i64()?,
-                    data.get("through_seq")?.as_i64()?,
-                    data.get("last_seq")?.as_i64()?,
+                    data.get("first_index")?.as_i64()?,
+                    data.get("through_index")?.as_i64()?,
+                    data.get("last_index")?.as_i64()?,
                     data.get("as_of")?.as_u64()?,
                 ))
             })
@@ -3110,7 +3114,7 @@ fn row_number(event: &Event) -> Option<i64> {
 /// # Invariant
 ///
 /// Only the kinds `get_trajectory --replay true` replays: the rows a window drew, the
-/// parts still streaming under them, and where the transcript ends (`last_seq`). A
+/// parts still streaming under them, and where the transcript ends (`last_index`). A
 /// session row, a status, a usage reading and a deletion are no part of a
 /// transcript, so an answer never carries them -- and dropping one because it was
 /// numbered before the answer would lose it for good.

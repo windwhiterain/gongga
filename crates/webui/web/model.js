@@ -151,11 +151,11 @@ export class ClientModel {
   }
 
   // A block made now takes the row its window's sink is on as its `from` and
-  // its newest row as `seq`; crates/tui/src/log.rs stamp_block is the same rule.
+  // its newest row as `index`; crates/tui/src/log.rs stamp_block is the same rule.
   stamp(block) {
-    const seq = this.stamps.get(block.window) ?? 0;
-    if (seq > 0 && block.from === 0) block.from = seq;
-    block.seq = seq;
+    const index = this.stamps.get(block.window) ?? 0;
+    if (index > 0 && block.from === 0) block.from = index;
+    block.index = index;
   }
 
   remember(block) {
@@ -178,8 +178,8 @@ export class ClientModel {
     block.sealed = true;
     // A page says where each of its rows came from; a line is one row. A block carries
     // its body as rows when the client fitted it, as a document does.
-    block.seq = count(row && row.seq, 0);
-    block.from = text(row && row.row, '') === 'block' ? count(row && row.from, 0) : block.seq;
+    block.index = count(row && row.index, 0);
+    block.from = text(row && row.row, '') === 'block' ? count(row && row.from, 0) : block.index;
     const rows = row && row.rows;
     block.rows = Array.isArray(rows) && rows.length !== 0 ? spansOf(rows) : null;
     this.dress(block);
@@ -280,7 +280,7 @@ export class ClientModel {
         this.applyCompletionFrame(frame);
         break;
       case 'row':
-        this.stamps.set(text(frame.window, ''), count(frame.seq, 0));
+        this.stamps.set(text(frame.window, ''), count(frame.index, 0));
         break;
       default:
         break;
@@ -689,7 +689,7 @@ export class ClientModel {
     const blocks = this.windows.get(name);
     if (blocks === undefined || blocks.length === 0) return 0;
     const block = older ? blocks[0] : blocks[blocks.length - 1];
-    return older ? (block.from ?? block.seq ?? 0) : (block.seq ?? this.stamps.get(name) ?? 0);
+    return older ? (block.from ?? block.index ?? 0) : (block.index ?? this.stamps.get(name) ?? 0);
   }
 
   // TUI panes.rs trim: a window is a view of the transcript, and keep_rows is the

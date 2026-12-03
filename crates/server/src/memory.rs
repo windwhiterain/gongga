@@ -19,15 +19,15 @@ pub(crate) const REFUSAL_CAUSE: &str = "refusal";
 /// How many successful requests raise the visible limit one step.
 const SUCCESS_STREAK_TO_GROW: i64 = 3;
 
-/// A committed memory checkpoint. The source range is `(source_after_seq, cutoff_seq]`.
+/// A committed memory checkpoint. The source range is `(source_after_index, cutoff_index]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Memorized {
     pub id: String,
     pub output: String,
     pub checkpoint_id: i64,
-    pub source_after_seq: i64,
-    pub cutoff_seq: i64,
-    pub result_seq: i64,
+    pub source_after_index: i64,
+    pub cutoff_index: i64,
+    pub result_index: i64,
     pub view_generation: u64,
 }
 
@@ -46,7 +46,7 @@ pub enum MemorizeCommit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryRecall {
     pub output: String,
-    pub result_seq: i64,
+    pub result_index: i64,
     pub recalled: Vec<String>,
     pub auto_masked: Vec<String>,
     pub view_generation: u64,
@@ -107,8 +107,8 @@ CREATE TABLE IF NOT EXISTS memory_state (
 CREATE TABLE IF NOT EXISTS memory_blocks (
     checkpoint_id   INTEGER PRIMARY KEY REFERENCES live_compact_checkpoints(id) ON DELETE CASCADE,
     session_id      INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    source_after_seq INTEGER NOT NULL,
-    cutoff_seq      INTEGER NOT NULL,
+    source_after_index INTEGER NOT NULL,
+    cutoff_index      INTEGER NOT NULL,
     summary         TEXT NOT NULL,
     token_count     INTEGER CHECK (token_count IS NULL OR token_count >= 0),
     unmasked_order  INTEGER,
@@ -125,13 +125,13 @@ CREATE TABLE IF NOT EXISTS call_memories (
     memory_id     INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id    INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     call_key      INTEGER NOT NULL,
-    call_seq      INTEGER NOT NULL,
-    start_seq     INTEGER NOT NULL,
-    end_seq       INTEGER NOT NULL,
+    call_index      INTEGER NOT NULL,
+    start_index     INTEGER NOT NULL,
+    end_index       INTEGER NOT NULL,
     visible_order INTEGER,
     token_count   INTEGER,
     updated_at    INTEGER NOT NULL,
-    UNIQUE(session_id, call_seq, start_seq)
+    UNIQUE(session_id, call_index, start_index)
 );
 CREATE INDEX IF NOT EXISTS call_memories_by_key
     ON call_memories(session_id, call_key);
@@ -227,7 +227,7 @@ pub(crate) fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
 
 #[derive(Debug)]
 pub(crate) struct StoredCall {
-    pub(crate) seq: i64,
+    pub(crate) index: i64,
     pub(crate) turn: Option<i64>,
     pub(crate) step: Option<i64>,
     pub(crate) arguments: Value,
@@ -254,10 +254,10 @@ pub(crate) fn stored_call(
     call_id: &str,
     expected_tool: &str,
 ) -> anyhow::Result<StoredCall> {
-    let (seq, display, turn, step) = conn.query_row(
-        "SELECT seq, display, turn, step FROM messages
+    let (index, display, turn, step) = conn.query_row(
+        "SELECT [index], display, turn, step FROM messages
          WHERE session_id = ?1 AND kind = 'tool_call' AND call_id = ?2
-         ORDER BY seq DESC LIMIT 1",
+         ORDER BY [index] DESC LIMIT 1",
         params![session_id, call_id],
         |row| {
             Ok((
@@ -272,7 +272,7 @@ pub(crate) fn stored_call(
         .with_context(|| format!("could not read tool call {call_id}"))?;
     let arguments = unwrap_call(display, call_id, expected_tool)?;
     Ok(StoredCall {
-        seq,
+        index,
         turn,
         step,
         arguments,
@@ -563,14 +563,15 @@ impl crate::store::Store {
             .ok_or_else(|| anyhow!("memorize requires a non-empty summary"))?;
 
         let bounds = crate::live_compact::bounds(&tx, session_id)?;
-        let Some(segment_after_seq) = bounds.segment_after else {
+        let Some(segment_after_index) = bounds.segment_after else {
             return Ok(MemorizeCommit::Nothing(
                 "No compaction checkpoint has been opened for this session: nothing was \
                  memorized, and the history and memory view are untouched."
                     .to_string(),
             ));
         };
-        let Some(round) = crate::live_compact::ordinary_round(&tx, session_id, segment_after_seq)?
+        let Some(round) =
+            crate::live_compact::ordinary_round(&tx, session_id, segment_after_index)?
         else {
             return Ok(MemorizeCommit::Nothing(
                 "No completed tool round since the last checkpoint: nothing was memorized, \
@@ -580,27 +581,27 @@ impl crate::store::Store {
             ));
         };
         let requested: Option<i64> = tx.query_row(
-            "SELECT MAX(seq) FROM messages
-             WHERE session_id = ?1 AND kind = ?2 AND seq > ?3",
+            "SELECT MAX([index]) FROM messages
+             WHERE session_id = ?1 AND kind = ?2 AND [index] > ?3",
             params![
                 session_id,
                 crate::live_compact::REQUEST_KIND,
-                bounds.last_result_seq.unwrap_or(0)
+                bounds.last_result_index.unwrap_or(0)
             ],
             |row| row.get(0),
         )?;
 
         let mut statement = tx.prepare(
-            "SELECT seq FROM messages
+            "SELECT [index] FROM messages
              WHERE session_id = ?1 AND kind = 'reasoning'
-               AND seq > ?2 AND seq < ?3 AND turn IS ?4 AND step IS ?5
-             ORDER BY seq",
+               AND [index] > ?2 AND [index] < ?3 AND turn IS ?4 AND step IS ?5
+             ORDER BY [index]",
         )?;
         let rows = statement.query_map(
             params![
                 session_id,
-                segment_after_seq,
-                call.seq,
+                segment_after_index,
+                call.index,
                 call.turn,
                 call.step
             ],
@@ -608,25 +609,25 @@ impl crate::store::Store {
         )?;
         let mut artifacts = rows.collect::<Result<Vec<_>, _>>()?;
         drop(statement);
-        artifacts.push(call.seq);
+        artifacts.push(call.index);
 
         ensure_state(&tx, session_id)?;
         tx.execute(
             "UPDATE memory_state SET unmasked_tokens = NULL WHERE session_id = ?1",
             params![session_id],
         )?;
-        // The id needs the checkpoint row. Its result_seq placeholder is transaction-local.
+        // The id needs the checkpoint row. Its result_index placeholder is transaction-local.
         tx.execute(
             "INSERT INTO live_compact_checkpoints
-             (session_id, segment_after_seq, request_seq, round_start_seq,
-              cutoff_seq, result_seq, created_at, kind)
+             (session_id, segment_after_index, request_index, round_start_index,
+              cutoff_index, result_index, created_at, kind)
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, 'mask')",
             params![
                 session_id,
-                segment_after_seq,
-                requested.unwrap_or(call.seq),
-                round.start_seq,
-                round.cutoff_seq,
+                segment_after_index,
+                requested.unwrap_or(call.index),
+                round.start_index,
+                round.cutoff_index,
                 crate::store::now_millis()
             ],
         )?;
@@ -635,20 +636,20 @@ impl crate::store::Store {
         // inside it are superseded, so no two blocks share a hidden span.
         tx.execute(
             "DELETE FROM call_memories
-             WHERE session_id = ?1 AND start_seq > ?2 AND end_seq <= ?3",
-            params![session_id, segment_after_seq, round.cutoff_seq],
+             WHERE session_id = ?1 AND start_index > ?2 AND end_index <= ?3",
+            params![session_id, segment_after_index, round.cutoff_index],
         )?;
         let next_order = read_state(&tx, session_id)?.next_unmasked_order;
         tx.execute(
             "INSERT INTO memory_blocks
-             (checkpoint_id, session_id, source_after_seq, cutoff_seq,
+             (checkpoint_id, session_id, source_after_index, cutoff_index,
               summary, unmasked_order, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 checkpoint_id,
                 session_id,
-                segment_after_seq,
-                round.cutoff_seq,
+                segment_after_index,
+                round.cutoff_index,
                 summary,
                 next_order,
                 crate::store::now_millis()
@@ -662,28 +663,28 @@ impl crate::store::Store {
             read_state(&tx, session_id)?.view_generation,
             "memory view generation",
         )?;
-        let start_seq = segment_after_seq
+        let start_index = segment_after_index
             .checked_add(1)
             .ok_or_else(|| anyhow!("memory source range overflow"))?;
         let output = serde_json::json!({
             "id": public_id(session_id, checkpoint_id),
-            "source_range": format!("{start_seq}:{}", round.cutoff_seq),
+            "source_range": format!("{start_index}:{}", round.cutoff_index),
             "view_generation": view_generation,
         })
         .to_string();
         let mut result = content.clone();
         result["output"] = Value::String(output.clone());
-        let result_seq = Self::append_message_conn(&tx, session_id, Kind::ToolResult, &result)?;
+        let result_index = Self::append_message_conn(&tx, session_id, Kind::ToolResult, &result)?;
         tx.execute(
-            "UPDATE live_compact_checkpoints SET result_seq = ?2 WHERE id = ?1",
-            params![checkpoint_id, result_seq],
+            "UPDATE live_compact_checkpoints SET result_index = ?2 WHERE id = ?1",
+            params![checkpoint_id, result_index],
         )?;
-        artifacts.push(result_seq);
-        for message_seq in artifacts {
+        artifacts.push(result_index);
+        for message_index in artifacts {
             tx.execute(
-                "INSERT INTO live_compact_artifacts (session_id, message_seq, checkpoint_id)
+                "INSERT INTO live_compact_artifacts (session_id, message_index, checkpoint_id)
                  VALUES (?1, ?2, ?3)",
-                params![session_id, message_seq, checkpoint_id],
+                params![session_id, message_index, checkpoint_id],
             )?;
         }
         tx.execute(
@@ -697,9 +698,9 @@ impl crate::store::Store {
             id: public_id(session_id, checkpoint_id),
             output,
             checkpoint_id,
-            source_after_seq: segment_after_seq,
-            cutoff_seq: round.cutoff_seq,
-            result_seq,
+            source_after_index: segment_after_index,
+            cutoff_index: round.cutoff_index,
+            result_index,
             view_generation,
         }))
     }
@@ -748,7 +749,7 @@ impl crate::store::Store {
                     "SELECT m.unmasked_order, m.token_count, EXISTS(
                          SELECT 1 FROM live_compact_checkpoints retired
                          WHERE retired.session_id = m.session_id AND retired.kind = 'cut'
-                           AND retired.result_seq >= c.result_seq)
+                           AND retired.result_index >= c.result_index)
                      FROM memory_blocks m
                      JOIN live_compact_checkpoints c ON c.id = m.checkpoint_id
                      WHERE m.session_id = ?1 AND m.checkpoint_id = ?2",
@@ -840,11 +841,11 @@ impl crate::store::Store {
         .to_string();
         let mut result = content.clone();
         result["output"] = Value::String(output.clone());
-        let result_seq = Self::append_message_conn(&tx, session_id, Kind::ToolResult, &result)?;
+        let result_index = Self::append_message_conn(&tx, session_id, Kind::ToolResult, &result)?;
         tx.commit()?;
         Ok(MemoryRecall {
             output,
-            result_seq,
+            result_index,
             recalled,
             auto_masked,
             view_generation,
@@ -855,7 +856,7 @@ impl crate::store::Store {
     pub fn memory_view(
         &self,
         session_id: i64,
-        upto_seq: i64,
+        upto_index: i64,
     ) -> anyhow::Result<crate::llm::MemoryView> {
         let connection = self.picture_conn();
         let connection = connection.lock().unwrap_or_else(|error| error.into_inner());
@@ -870,26 +871,26 @@ impl crate::store::Store {
         // Never the last row stored: that one may have no wire form. See `store::SENDABLE_ROW`.
         let tape_end = connection.query_row(
             &format!(
-                "SELECT COALESCE(MAX(seq), 0) FROM messages
-                  WHERE session_id = ?1 AND seq <= ?2 AND {}",
+                "SELECT COALESCE(MAX([index]), 0) FROM messages
+                  WHERE session_id = ?1 AND [index] <= ?2 AND {}",
                 crate::store::SENDABLE_ROW
             ),
-            params![session_id, upto_seq],
+            params![session_id, upto_index],
             |row| row.get::<_, i64>(0),
         )?;
         let mut statement = connection.prepare(
-            "SELECT m.checkpoint_id, m.source_after_seq, m.cutoff_seq
+            "SELECT m.checkpoint_id, m.source_after_index, m.cutoff_index
              FROM memory_blocks m
              JOIN live_compact_checkpoints c ON c.id = m.checkpoint_id
              WHERE m.session_id = ?1 AND m.unmasked_order IS NULL
-               AND c.result_seq <= ?2
-               AND c.result_seq > COALESCE((
-                   SELECT MAX(retired.result_seq) FROM live_compact_checkpoints retired
+               AND c.result_index <= ?2
+               AND c.result_index > COALESCE((
+                   SELECT MAX(retired.result_index) FROM live_compact_checkpoints retired
                    WHERE retired.session_id = m.session_id AND retired.kind = 'cut'
-                     AND retired.result_seq <= ?2), 0)
-             ORDER BY m.source_after_seq, m.checkpoint_id",
+                     AND retired.result_index <= ?2), 0)
+             ORDER BY m.source_after_index, m.checkpoint_id",
         )?;
-        let rows = statement.query_map(params![session_id, upto_seq], |row| {
+        let rows = statement.query_map(params![session_id, upto_index], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
@@ -898,12 +899,12 @@ impl crate::store::Store {
         })?;
         let mut hidden: Vec<([i64; 2], crate::llm::MemoryBlock)> = Vec::new();
         for row in rows {
-            let (checkpoint_id, source_after_seq, cutoff_seq) = row?;
-            let start_seq = source_after_seq
+            let (checkpoint_id, source_after_index, cutoff_index) = row?;
+            let start_index = source_after_index
                 .checked_add(1)
                 .ok_or_else(|| anyhow!("memory source range overflow"))?;
             hidden.push((
-                [start_seq.max(1), cutoff_seq],
+                [start_index.max(1), cutoff_index],
                 crate::llm::MemoryBlock {
                     id: checkpoint_id,
                     call: false,
@@ -914,11 +915,11 @@ impl crate::store::Store {
         // the first thought through the call itself. The result row after it is
         // the newest material and stays in view.
         let mut calls = connection.prepare(
-            "SELECT memory_id, call_key, start_seq, end_seq FROM call_memories
-             WHERE session_id = ?1 AND visible_order IS NULL AND end_seq <= ?2
-             ORDER BY start_seq",
+            "SELECT memory_id, call_key, start_index, end_index FROM call_memories
+             WHERE session_id = ?1 AND visible_order IS NULL AND end_index <= ?2
+             ORDER BY start_index",
         )?;
-        let call_rows = calls.query_map(params![session_id, upto_seq], |row| {
+        let call_rows = calls.query_map(params![session_id, upto_index], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
@@ -931,15 +932,15 @@ impl crate::store::Store {
         // tape shows as hidden.
         let mut grouped: Vec<(i64, i64, i64, i64)> = Vec::new();
         for row in call_rows {
-            let (memory_id, call_key, start_seq, end_seq) = row?;
+            let (memory_id, call_key, start_index, end_index) = row?;
             match grouped.last_mut() {
-                Some(last) if last.1 == call_key => last.3 = last.3.max(end_seq),
-                _ => grouped.push((memory_id, call_key, start_seq, end_seq)),
+                Some(last) if last.1 == call_key => last.3 = last.3.max(end_index),
+                _ => grouped.push((memory_id, call_key, start_index, end_index)),
             }
         }
-        for (memory_id, _key, start_seq, end_seq) in grouped {
+        for (memory_id, _key, start_index, end_index) in grouped {
             hidden.push((
-                [start_seq.max(1), end_seq],
+                [start_index.max(1), end_index],
                 crate::llm::MemoryBlock {
                     id: memory_id,
                     call: true,
@@ -953,7 +954,7 @@ impl crate::store::Store {
         let blocks: Vec<crate::llm::MemoryBlock> = hidden.iter().map(|(_, block)| *block).collect();
         let hidden: Vec<[i64; 2]> = hidden.into_iter().map(|(span, _)| span).collect();
         let view = crate::llm::MemoryView {
-            upto_seq: tape_end,
+            upto_index: tape_end,
             view_generation: nonnegative(generation, "memory view generation")?,
             visible: crate::llm::complement(&hidden, tape_end),
             blocks,
@@ -1168,7 +1169,7 @@ impl crate::store::Store {
     pub fn register_call_memory(
         &self,
         session_id: i64,
-        call_seq: i64,
+        call_index: i64,
         call_key: u64,
         max_unmasked_tokens: Option<u64>,
     ) -> anyhow::Result<LimitEnforced> {
@@ -1184,46 +1185,46 @@ impl crate::store::Store {
             let tx = connection.transaction()?;
             ensure_state(&tx, session_id)?;
             let boundary: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(seq), 0) FROM messages
-             WHERE session_id = ?1 AND kind = 'tool_call' AND seq < ?2",
-                params![session_id, call_seq],
+                "SELECT COALESCE(MAX([index]), 0) FROM messages
+             WHERE session_id = ?1 AND kind = 'tool_call' AND [index] < ?2",
+                params![session_id, call_index],
                 |row| row.get(0),
             )?;
             let first: Option<i64> = tx.query_row(
-                "SELECT MIN(seq) FROM messages
-             WHERE session_id = ?1 AND kind = 'reasoning' AND seq > ?2 AND seq < ?3
+                "SELECT MIN([index]) FROM messages
+             WHERE session_id = ?1 AND kind = 'reasoning' AND [index] > ?2 AND [index] < ?3
                AND content IS NOT NULL",
-                params![session_id, boundary, call_seq],
+                params![session_id, boundary, call_index],
                 |row| row.get(0),
             )?;
             let prev_result: Option<i64> = tx.query_row(
-                "SELECT MAX(seq) FROM messages
-             WHERE session_id = ?1 AND kind = 'tool_result' AND seq < ?2",
-                params![session_id, call_seq],
+                "SELECT MAX([index]) FROM messages
+             WHERE session_id = ?1 AND kind = 'tool_result' AND [index] < ?2",
+                params![session_id, call_index],
                 |row| row.get(0),
             )?;
             let mut order = read_state(&tx, session_id)?.next_unmasked_order;
             // A round is two blocks that are recalled together: the result it
             // produced, and the reasoning that follows it. The `tool_call` row
             // between two rounds is never masked, so the pairs never touch.
-            if let Some(result_seq) = prev_result {
+            if let Some(result_index) = prev_result {
                 let chars: i64 = tx.query_row(
                     "SELECT COALESCE(SUM(length(content)), 0) FROM messages
-                 WHERE session_id = ?1 AND seq = ?2 AND content IS NOT NULL",
-                    params![session_id, result_seq],
+                 WHERE session_id = ?1 AND [index] = ?2 AND content IS NOT NULL",
+                    params![session_id, result_index],
                     |row| row.get(0),
                 )?;
                 tx.execute(
                     "INSERT OR IGNORE INTO call_memories
-                 (session_id, call_key, call_seq, start_seq, end_seq,
+                 (session_id, call_key, call_index, start_index, end_index,
                   visible_order, token_count, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         session_id,
                         call_key as i64,
-                        call_seq,
-                        result_seq,
-                        result_seq,
+                        call_index,
+                        result_index,
+                        result_index,
                         order,
                         (chars / 4).max(1),
                         crate::store::now_millis()
@@ -1231,24 +1232,24 @@ impl crate::store::Store {
                 )?;
                 order = order.saturating_add(1);
             }
-            if let Some(start_seq) = first {
+            if let Some(start_index) = first {
                 let chars: i64 = tx.query_row(
                     "SELECT COALESCE(SUM(length(content)), 0) FROM messages
-                 WHERE session_id = ?1 AND seq >= ?2 AND seq <= ?3 AND content IS NOT NULL",
-                    params![session_id, start_seq, (call_seq - 1).max(start_seq)],
+                 WHERE session_id = ?1 AND [index] >= ?2 AND [index] <= ?3 AND content IS NOT NULL",
+                    params![session_id, start_index, (call_index - 1).max(start_index)],
                     |row| row.get(0),
                 )?;
                 tx.execute(
                     "INSERT OR IGNORE INTO call_memories
-                 (session_id, call_key, call_seq, start_seq, end_seq,
+                 (session_id, call_key, call_index, start_index, end_index,
                   visible_order, token_count, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         session_id,
                         call_key as i64,
-                        call_seq,
-                        start_seq,
-                        (call_seq - 1).max(start_seq),
+                        call_index,
+                        start_index,
+                        (call_index - 1).max(start_index),
                         order,
                         (chars / 4).max(1),
                         crate::store::now_millis()
@@ -1259,11 +1260,11 @@ impl crate::store::Store {
                 let returning: Vec<i64> = {
                     let mut recall = tx.prepare(
                         "SELECT memory_id FROM call_memories
-                     WHERE session_id = ?1 AND call_key = ?2 AND call_seq != ?3
-                       AND visible_order IS NULL ORDER BY call_seq",
+                     WHERE session_id = ?1 AND call_key = ?2 AND call_index != ?3
+                       AND visible_order IS NULL ORDER BY call_index",
                     )?;
                     let rows = recall
-                        .query_map(params![session_id, call_key as i64, call_seq], |row| {
+                        .query_map(params![session_id, call_key as i64, call_index], |row| {
                             row.get(0)
                         })?;
                     rows.collect::<rusqlite::Result<_>>()?

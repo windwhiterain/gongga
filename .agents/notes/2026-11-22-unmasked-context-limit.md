@@ -102,7 +102,7 @@ home, each with 1000 measured tokens and a projected visible total of 4000. Real
   request enforcement return normally instead of looking for a nonexistent FIFO head
   or advancing `view_generation` without a view change.
 
-After mapping the fixtures to real seq spans, a provider request stored
+After mapping the fixtures to real index spans, a provider request stored
 `context_tokens=4472` and `tape_tokens=4723`, exactly 226+25 masked tokens apart. A
 later request stored 8096 visible versus 8347 tape tokens. Config and request
 enforcement both left generation 4 unchanged with no evictable block.

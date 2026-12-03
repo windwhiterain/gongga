@@ -22,7 +22,7 @@ User 的指令：「把 get_message 的返回从 cmd_result 换成重发那几�
   ——不会并进正在被写的那条答案，也不会被 `done` 提前封口——同时是前端区分「读回来的」与
   「直播的」的唯一记号。
 - server：`row_event(name, row)` 逐行决定发哪个事件（没有内容可看就不发）；
-  `transcript_outcome` 的 `data` 只留 `session`/`status`/`last_seq`。快照那条不变量（行、
+  `transcript_outcome` 的 `data` 只留 `session`/`status`/`last_index`。快照那条不变量（行、
   状态、末尾来自同一次读）没动。
 - cli：删掉 `Client::handle_message` 与 `row_kind`——读回来的行本来就落在
   `handle_response`/`handle_tool_answer` 那条路上，`log` 照旧进 cmd 窗口。
@@ -32,8 +32,8 @@ User 的指令：「把 get_message 的返回从 cmd_result 换成重发那几�
 
 ## 复用换来的三处降级（都写在数据里，没有藏在字段名后面）
 
-- 行号 `seq` 不上线：逐行标签回到 `[main]`，「读到哪儿了」只看回执里的 `last_seq` 和那句
-  `seq a..b`。推进游标要的本来就是它。
+- 行号 `index` 不上线：逐行标签回到 `[main]`，「读到哪儿了」只看回执里的 `last_index` 和那句
+  `index a..b`。推进游标要的本来就是它。
 - `role` 没了：用户自己那句在 TUI 里是答案的颜色（直播时它由本地回显画成 User 色）。
 - `notice`/`system` 落 cmd 窗口而不是会话面板，并按 cmd 块的限高只显示首行；`tool_call`
   的工具名不在 `response` 里，参数 JSON 之前没有 `bash: ` 这样的标签。
@@ -50,7 +50,7 @@ User 的指令：「把 get_message 的返回从 cmd_result 换成重发那几�
 - 真帧（`scripts/tui_live.py --script .dev/live/readback.script` → `.dev/live/readback-reuse`，
   46 帧、峰值 14 帧/秒、最大间隔 45.0ms）：`$ get_messages --range -4:-1 --session main` 之后
   `[main] hi-from-fake`、`[main] thinking: …`、`[main] The log is a window …` 落进 main 的面板，
-  摘要 `4 row(s) at seq 6..9 in main (transcript ends at seq 9)` 跟在后面；`--split true` 之后
+  摘要 `4 row(s) at index 6..9 in main (transcript ends at index 9)` 跟在后面；`--split true` 之后
   再读一次，还是同一个面板。
 - 那四行里的 system 行走 `log`，于是落进 cmd 那条限高 1 行的 strip，屏幕上只剩它的后半句
   「without a handover note, read from …」。这是 SPEC「cmd/cmd_result use a separate single
@@ -65,4 +65,4 @@ User 的指令：「把 get_message 的返回从 cmd_result 换成重发那几�
 
 `events[]` 清单（SPEC.md:30-35）本来就是这七个，`get_messages` 那行（SPEC.md:50）说的
 「return the rows in that closed range」在新做法下依然成立。上一版要往 SPEC 塞第八种事件的
-那个问题，随撤回一起消失了。`EVENT_FIELDS` 也因此不用收 `seq`/`kind`/`role`。
+那个问题，随撤回一起消失了。`EVENT_FIELDS` 也因此不用收 `index`/`kind`/`role`。

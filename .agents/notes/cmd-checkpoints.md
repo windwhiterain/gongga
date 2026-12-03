@@ -15,8 +15,8 @@ User directives (2026-11-23):
   `run_command` passes `ctx.call_id`. Client/subscription origin: `None`.
 - Commit reads the stored `tool_call` row through the `gongga_cli` envelope
   (`arguments.cmd.name` / `.args`), so the loop stores the call agnostically.
-- Generic outcome signals: `ToolOutcome { end_turn, result_seq }`, populated by
-  `run_command` from `Outcome.data`. Loop: `result_seq` Some -> command stored the result
+- Generic outcome signals: `ToolOutcome { end_turn, result_index }`, populated by
+  `run_command` from `Outcome.data`. Loop: `result_index` Some -> command stored the result
   row (skip append, read its output); `end_turn` -> `CallEnd::EndsTurn`. No tool names.
 - Tool rows -> un-offered forwarders (`offered = false`); remove special `Cmd` structs.
 - config: `offered=false`, rewrite notices + standing prompt to `gongga_cli(...)`.

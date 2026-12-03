@@ -8,10 +8,10 @@ It is now the opposite statement: the request says what it keeps in view.
 ## The shape
 
 ```json
-{"gongga_memory": {"upto_seq": 1200, "view_generation": 9, "visible": [[1, 409], [689, 1200]]}}
+{"gongga_memory": {"upto_index": 1200, "view_generation": 9, "visible": [[1, 409], [689, 1200]]}}
 ```
 
-`visible` is ascending, disjoint, and covers every seq through `upto_seq`; what is not in
+`visible` is ascending, disjoint, and covers every index through `upto_index`; what is not in
 it is exactly what the request hides. `llm::complement` is the one subtraction both sides
 read it with, and `MemoryView::gaps` is the same function taken from the other end.
 

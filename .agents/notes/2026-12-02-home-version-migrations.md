@@ -35,7 +35,7 @@ Branch: `fix/home-version-migrations`
 - `STORE_SCHEMA_VERSION`, every `PRAGMA user_version` read/write, and all Rust historical repair helpers are removed.
 - `Store::open` creates the full current schema only when the database has no tables. Existing databases are opened without repair.
 - New-database schema includes the final session/channel/detached-job columns, message indexes, transcript triggers, and live-compaction/memory tables and triggers.
-- `steps` records `(session_id, turn, step, start_seq, end_seq, completed)`; a partial unique index permits one incomplete step per session.
+- `steps` records `(session_id, turn, step, start_index, end_index, completed)`; a partial unique index permits one incomplete step per session.
 - Every step exit repairs its own rows before writing `completed = 1`; startup visits only incomplete steps.
 - `ship/migrate/9-to-10.py` ports the remaining schema changes and repairs: drafts and channels rebuilds, column renames/adds/drops, handover settling, interrupted-call sealing, step backfill, wire-item backfill, reasoning repair, ended-at backfill, live-compaction and memory migration, legacy `call_memories` rebuild, indexes, and triggers.
 - Older migrator prose no longer says the server recreates triggers or fills wire items on open.

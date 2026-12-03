@@ -9,7 +9,7 @@ full:
   rows ≈ 3000 events ≈ 10 s);
 - a stream jump sets `Drawn::Lost`, whose answer to "what do I owe" is `Some(1)` — the
   whole transcript **again**. While a big fill is applied the connection stops reading its
-  `bus_rx`, the 4096-event broadcast buffer overflows, the next `seq` jumps, `Lost` is set,
+  `bus_rx`, the 4096-event broadcast buffer overflows, the next `index` jumps, `Lost` is set,
   and the loop starts over. That is why a session "时不时请求一大堆 events" with nobody
   scrolling.
 
@@ -22,7 +22,7 @@ never a constant — SPEC forbids a budget — it is what the pane needs at that
 ## Shape (what to build)
 
 1. **A page is a range, not a transcript.** `Client::ask_transcript(name, from, to)` and the
-   fill remembers the range. A fill's reply already carries `as_of` and `last_seq`; it needs
+   fill remembers the range. A fill's reply already carries `as_of` and `last_index`; it needs
    nothing else.
 2. **`Sync` learns two rows, not one.** Today's `drawn` is the *bottom* watermark ("every
    row ≤ this is drawn"). Add `floor`: the oldest row the window holds (`0` = none). The
@@ -36,7 +36,7 @@ never a constant — SPEC forbids a budget — it is what the pane needs at that
    `reindex()` (indices are global, so every ledger shifts). The journal is the client's own
    record, not the transcript's: for a prepend it is **rewritten** for that window in the
    new order (`Cache::rewrite(window, &[Record])`), which keeps `replay` a forward walk and
-   needs no ordering metadata. The window's `floor` is journaled as `Record::Floor { seq }`,
+   needs no ordering metadata. The window's `floor` is journaled as `Record::Floor { index }`,
    so a restart knows where its oldest row is.
 5. **Scrolling is the only trigger.** `answer_transcripts` asks for the range the frame is
    about to draw in that window — never for a range nothing draws. A hidden session costs

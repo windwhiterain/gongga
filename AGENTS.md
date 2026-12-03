@@ -21,19 +21,6 @@
 
 ## Disk low：立刻 Wait，等 Monitor 清理
 
-- 入口是 general skill `clean-disk`；无人值守加 `-NoElevate`。
-- 读结果只看 `SUMMARY_JSON` 与退出码：`0` 干净/本来就没有，`1` 有失败/残留/被占用。看 `freed_bytes`、`recycle_left`、`blocked`，不看散文。
-- `recycle_left > 0` 基本是别的账号建的东西（`icacls /grant` 也会被拒）；不要反复试。
-- 手工清某个 SID 的回收站（空目录镜像过去）：
-  ```powershell
-  $empty = 'C:\resource\gongga\.dev\empty-mirror'; New-Item -ItemType Directory -Force -Path $empty | Out-Null
-  $bin  = 'C:' + [char]92 + [char]36 + 'Recycle.Bin' + [char]92 + '<SID>'
-  & robocopy.exe $empty $bin /MIR /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /MT:8
-  Remove-Item -LiteralPath $empty -Force -Recurse -ErrorAction SilentlyContinue
-  ```
-  路径里的 `$` 用 `[char]36` 拼，`'C:\$Recycle.Bin'` 会被 shell 展开掉。
-- 自己写的递归探针在长路径上吞错会返回 0；以脚本自己的数字为准。
-
 ## Verification
 
 **每一道门都要有一个真实的执行，证据是退出码。**

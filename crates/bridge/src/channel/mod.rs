@@ -58,7 +58,7 @@ pub struct MsgRef {
 pub struct Outgoing {
     pub chat: ChatId,
     pub text: String,
-    /// `Some` answers that message, `seq` counting attempts; `None` starts fresh.
+    /// `Some` answers that message, `index` counting attempts; `None` starts fresh.
     pub reply_to: Option<(MsgRef, u32)>,
 }
 

@@ -106,7 +106,7 @@ carried out on the 2B rather than on a 60–100 K task:
 - `bench2b/sy2` hit a real capacity refusal, evicted both blocks (`cause=refusal`) and dropped
   the visible set from 22042 to 10888 — see `2026-11-23-unmasked-ctx-limit.md`.
 - The automatic recall trigger fired unasked on the real model in diff mode: django-16560
-  repeated an identical call (`call_key 1753798196373418718` at call_seq 11 and 23) and the
+  repeated an identical call (`call_key 1753798196373418718` at call_index 11 and 23) and the
   harness brought its attached reasoning back. Data:
   `.worktrees/mask-2b/.dev/verify/d6be6bdc-two-designs-real.json`.
 

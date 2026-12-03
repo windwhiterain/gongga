@@ -57,7 +57,7 @@ out = flex_attention(q, k, v, block_mask=block_mask, enable_gqa=True)
 `create_block_mask` classifies blocks as full / partial / empty and **the kernel skips empty
 blocks entirely, saving compute and HBM reads** — that is "only load the unmasked KV".
 Positions are the original `position_ids` we pass, so **`preserve` is constructed, not a mode
-flag**. No `seq_rm`, no `seq_add`, no host pool, no re-anchoring.
+flag**. No `index_rm`, no `index_add`, no host pool, no re-anchoring.
 
 Implementation route: HF weights + our own append-only tape + our own attention path calling
 `flex_attention`. First check whether transformers' `attn_implementation="flex_attention"`
@@ -164,7 +164,7 @@ Measurements: argmax / first-token agreement against A; probe recall split exact
 gist; task completion; attention mass on anchors; prefill tokens avoided; decode tok/s;
 TTFT. Do not score on solve rate alone.
 
-**The EVOKE/Leyline contradiction** (both describe `seq_rm` + `seq_add` + deferred RoPE
+**The EVOKE/Leyline contradiction** (both describe `index_rm` + `index_add` + deferred RoPE
 shift; EVOKE claims behaviour identical to reading the truncated text, Leyline §4.1
 constructs a case where full-context and re-prefill disagree on the first decoded token).
 Settled as a side effect of B vs E on our own substrate, without their code. Details and

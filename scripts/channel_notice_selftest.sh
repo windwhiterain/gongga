@@ -171,16 +171,16 @@ for line in text.splitlines():
     break
 sys.stdout.write(str(value))' "$1" "$2"
 }
-read_session() { "${cli[@]}" '{"name":"get_messages","args":{"session":"'"$1"'"}}' 2>&1; }
+read_session() { "${cli[@]}" '{"name":"get_trajectory","args":{"session":"'"$1"'"}}' 2>&1; }
 # Where a session's transcript ends, and whether a turn is running.
-seq_of() { data_field "$(read_session "$1")" last_seq; }
+index_of() { data_field "$(read_session "$1")" last_index; }
 status_of() { data_field "$(read_session "$1")" status; }
 # A turn of its own, ended: what "the session finished" looks like to the store.
 settled() {
   local session=$1 deadline=$((SECONDS + 60)) last="" now=""
   while (( SECONDS < deadline )); do
     if [[ "$(status_of "$session")" != running ]]; then
-      now=$(seq_of "$session")
+      now=$(index_of "$session")
       [[ -n "$now" && "$now" == "$last" ]] && return 0
       last="$now"
     fi
@@ -199,7 +199,7 @@ done
 #    nothing is running.
 "${cli[@]}" '{"name":"send_message","args":{"session":"'"$quiet"'","message":"first turn"}}' >/dev/null 2>&1
 settled "$quiet" || { echo "$quiet never finished its turn" >&2; exit 1; }
-quiet_idle=$(seq_of "$quiet")
+quiet_idle=$(index_of "$quiet")
 ok "a session finishes a turn before a stop" \
   "$([[ -n "$quiet_idle" && "$quiet_idle" != 0 ]] && echo 0 || echo 1)"
 
@@ -215,7 +215,7 @@ ok "the ended session has a channel it is not waiting on" \
 listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"'"$waited"'","path":""}}' 2>&1)
 ok "a call that ran out of waiting leaves its channel flagged" \
   "$(has "$listed" waited-shell && echo 0 || echo 1)"
-waited_before=$(seq_of "$waited")
+waited_before=$(index_of "$waited")
 
 # 4. SPEC's `cancel`: every channel ends with the server unless it is asked to keep them.
 "${cli[@]}" '{"name":"cancel","args":{"keep_alive":false}}' >/dev/null 2>&1
@@ -228,9 +228,9 @@ start_server
 # Two ticks of the wake, which is what turns an inbox row into a turn.
 sleep 6
 ok "the ended session is not woken by a queued notice" \
-  "$([[ "$(seq_of "$quiet")" == "$quiet_idle" ]] && echo 0 || echo 1)"
+  "$([[ "$(index_of "$quiet")" == "$quiet_idle" ]] && echo 0 || echo 1)"
 ok "the session waiting on a channel is told, and continues" \
-  "$([[ "$(seq_of "$waited")" -gt "$waited_before" ]] && echo 0 || echo 1)"
+  "$([[ "$(index_of "$waited")" -gt "$waited_before" ]] && echo 0 || echo 1)"
 settled "$waited" || true
 said=$(read_session "$waited")
 say "$said"

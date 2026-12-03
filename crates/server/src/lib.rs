@@ -489,6 +489,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         config: config.clone(),
         home: cfg.home.clone(),
         output_dir: output_dir.clone(),
+        raw_sse: Arc::new(AtomicBool::new(crate::llm::raw_sse_enabled())),
     });
     clock.step("tools");
 

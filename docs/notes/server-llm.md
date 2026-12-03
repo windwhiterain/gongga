@@ -2,12 +2,29 @@
 
 ## llm
 
-Streaming client for the OpenAI Responses API.
+Streaming client for the OpenAI Responses, Chat Completions, and Anthropic Messages APIs.
 
-The wire format is server-sent events over a POST to `{base_url}/responses`.
-We parse it by hand rather than pulling in an SSE crate: the event set we
+The wire format is server-sent events over a POST to the face's path:
+`{base_url}/responses`, `{base_url}/chat/completions`, or the Anthropic messages
+path. We parse it by hand rather than pulling in an SSE crate: the event set we
 care about is small, and owning the parser means we can surface partial
 tool-call arguments to the UI as they arrive.
+
+`Face::of` maps the roster's endpoint label once, when the client is built.
+`openai-completions` uses `chat.rs`; `anthropic-messages` uses `anthropic.rs`;
+everything else keeps the Responses shape. The face decides the URL, request
+body, stored-row conversion, usage mapping, and stream parser together.
+
+Chat Completions normally carries Step 5 reasoning in `reasoning_content` or
+`reasoning`. Some long Step 5 responses instead put reasoning in `content` and
+close it with `</think_<hash>>`. The Chat stream filters those markers while
+streaming and, at completion, moves a marked reasoning prefix into the reasoning
+item. A leading marker is only removed, so the answer after it remains text.
+
+A Chat response with `finish_reason: "length"` is incomplete. Its text is
+kept, but the agent marks the step as a resume half-step instead of a final
+answer, so the next request continues the response. A `tool_calls` finish with
+no parsed call is treated the same way rather than silently ending the turn.
 
 ## LlmClient::new
 
@@ -118,11 +135,22 @@ details such as `output_tokens_details.reasoning_tokens` therefore survive when
 the provider supplies them, while character and delta counts remain available
 when it does not. Characters are never presented as estimated tokens.
 
+## raw SSE recording
+
+`GONGGA_RECORD_RAW_SSE=1` sets the initial raw SSE recording switch at server
+start. `set_raw_sse --enabled true|false` changes it for every later model
+attempt without a restart. Files live under `<home>/raw-sse/session-<id>/`;
+the `llm_attempt` row carries `raw_sse_path`, `raw_sse_bytes`, and
+`raw_sse_error`. Recording is off by default because a raw stream can contain
+the user's prompts, tool output, and model reasoning. A write failure is
+reported on the attempt and never stops the model stream.
+
 ## LlmClient::build_head
 
-The Responses API's spelling for "how hard to think", which the roster records
-per model as `reasoning_field.responses`. It is the only surface this server
-speaks, so there is nothing to switch on.
+The face's spelling for "how hard to think": `reasoning.effort` on Responses,
+`reasoning_effort` on Chat Completions, and `output_config.effort` on Anthropic.
+The roster records the model's accepted levels; the request carries the level
+the session selected.
 
 ## extract_text
 
@@ -426,27 +454,27 @@ delta or a key that means “query the current view again”:
 ```json
 {
   "gongga_memory": {
-    "upto_seq": 1200,
+    "upto_index": 1200,
     "view_generation": 9,
     "visible": [[1, 409], [689, 1200]]
   }
 }
 ```
 
-Every stored input item also has `"gongga_seq": <seq>`; seq endpoints are inclusive and
-`visible` is the request's whole geometry: ascending, disjoint, covering every seq
-through `upto_seq`, so what is not in it is exactly what the request hides. Block
+Every stored input item also has `"gongga_index": <index>`; index endpoints are inclusive and
+`visible` is the request's whole geometry: ascending, disjoint, covering every index
+through `upto_index`, so what is not in it is exactly what the request hides. Block
 identity never travels -- a masked gap is one block, and the session holds them in the
 same ascending order, which is what a provider's per-gap measurement is attributed by.
-Head-generated cards and plan rows have no database seq and stay unannotated. Wire
-order is not seq order because one step's calls precede its outputs. `upto_seq` is the
+Head-generated cards and plan rows have no database index and stay unannotated. Wire
+order is not index order because one step's calls precede its outputs. `upto_index` is the
 tape's end, so it is the last item the request **carries**, never the last row the
 session stored: the harness's own bookkeeping (`notice`, `live_compact_request`, a
 builtin call it cannot replay) advances the event counter but has no wire form, and
 naming one of those would be a position no item holds. `store::SENDABLE_ROW` is the one
 predicate the walk and the tape's end both read. A request whose end names such a row is
-refused -- `2026-11-23`, two mask sessions: `gongga_memory requires every seq through
-upto_seq to be annotated`, because `upto_seq` was `last_seq` and the marker row sat at
+refused -- `2026-11-23`, two mask sessions: `gongga_memory requires every index through
+upto_index to be annotated`, because `upto_index` was `last_index` and the marker row sat at
 the tail. The adapter must
 map by the annotation, consume the fields out of band, and never render them as model
 text. Both fields are absent in cut mode and on ordinary Responses endpoints.

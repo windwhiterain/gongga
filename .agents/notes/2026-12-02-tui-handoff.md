@@ -16,7 +16,7 @@ fake LLM 每轮回答同一段文字；相邻两轮各一份，看起来像同�
 直接读测试 home 的 sqlite：`.dev/live-home/gongga.db`，`messages` 表。
 
 ```
-seq  kind          role
+index  kind          role
 6    text          user      {"role":"user","content":"reopen keeps cmd"}
 7    reasoning
 8    text          assistant
@@ -124,7 +124,7 @@ user 行、答案行都回来，`$ send_message ...` 与 `message accepted by ma
   （`provider fake model "stream-model" states no price`）。`e1a950a7` 之后所有 selftest 的
   roster 都是这个形状。我每次跑 L3 都临时补三行零价再还原；要不要真修（roster 加价）另说。
 - “渲染两遍”这次的 run 里又能看见（frame 110-185 两个答案），但 sqlite 说得很清楚：
-  `messages` seq 10 与 seq 13 是**同一轮的两步**（turn=1, step=0 与 step=1），文字相同只因
+  `messages` index 10 与 index 13 是**同一轮的两步**（turn=1, step=0 与 step=1），文字相同只因
   为 fake 端点每一步都答同一句。不是 client 画了两次。
 
 ## 参考

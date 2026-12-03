@@ -28,7 +28,7 @@ is owed. See `## Shape 2 verdict` at the end.
 ## Verdicts
 
 - The `Client` state machine and reconnect validation belong to `[client]`, not
-  to a front-end. A second front-end must not reimplement sequence-hole
+  to a front-end. A second front-end must not reimplement index-hole
   detection or the greeting resync.
 - `render` in `[client]`'s description means producing `Sink` events; each
   binary draws them. `crates/client/src/lib.rs:424-526` already publishes that

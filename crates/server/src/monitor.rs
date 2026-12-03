@@ -95,7 +95,7 @@ async fn sweep_errors(d: &Arc<Dispatch>, home: &Path) {
     };
     for failure in failures {
         // Reported already: the handed-over row is the whole record of that.
-        if failure.last_seq <= failure.monitor_seq {
+        if failure.last_index <= failure.monitor_index {
             continue;
         }
         // Never told about its own failure: the turn it just failed *was* a
@@ -115,7 +115,7 @@ async fn report_failure(d: &Arc<Dispatch>, home: &Path, failure: &Failure) {
             tracing::info!(session = %failure.name, "handed a failure to the monitor");
             // After, not before: a crash between the two repeats a report, which is
             // recoverable, where the other order loses one.
-            let _ = d.store.mark_monitored(failure.id, failure.last_seq);
+            let _ = d.store.mark_monitored(failure.id, failure.last_index);
         }
         Handed::Failed(why) => {
             // Waiting changes nothing here, so it is said once and recorded as
@@ -125,7 +125,7 @@ async fn report_failure(d: &Arc<Dispatch>, home: &Path, failure: &Failure) {
                 message: why,
                 session: None,
             });
-            let _ = d.store.mark_monitored(failure.id, failure.last_seq);
+            let _ = d.store.mark_monitored(failure.id, failure.last_index);
         }
         Handed::Refused(why) => {
             tracing::warn!(session = %failure.name, why, "the monitor did not take the report");
@@ -488,9 +488,9 @@ fn report(d: &Dispatch, home: &Path, failure: &Failure, mine: &str) -> anyhow::R
                 "rows",
                 &format!(
                     "{}..{} ({} rows in the transcript)",
-                    (failure.last_seq - CONTEXT_ROWS).max(0),
-                    failure.last_seq,
-                    failure.last_seq
+                    (failure.last_index - CONTEXT_ROWS).max(0),
+                    failure.last_index,
+                    failure.last_index
                 ),
             ),
             ("build", &protocol::version_line()),
@@ -553,7 +553,7 @@ fn disk_report(home: &Path, payload: &str) -> String {
         String::new()
     } else {
         format!(
-            "\nRead it back with:\n\n    gongga-cli '{{\"name\":\"get_messages\",\"args\":{{\"session\":\"{session}\",\"range\":\"-40:-1\"}}}}'\n"
+            "\nRead it back with:\n\n    gongga-cli '{{\"name\":\"get_trajectory\",\"args\":{{\"session\":\"{session}\",\"range\":\"-40:-1\"}}}}'\n"
         )
     };
     let reach = if elsewhere {
@@ -609,7 +609,7 @@ fn disk_report(home: &Path, payload: &str) -> String {
 
 /// The last thing the server recorded for a session, which is the reason.
 fn last_notice(d: &Dispatch, id: i64) -> anyhow::Result<String> {
-    let last = d.store.last_message_seq(id)?;
+    let last = d.store.last_message_index(id)?;
     let tail = d
         .store
         .messages_between(id, (last - CONTEXT_ROWS).max(0), last)?;

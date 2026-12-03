@@ -17,7 +17,7 @@ connection. Every addition was a lockstep upgrade of every client, which is why
 
 `decode_server` now falls back. When the outer tag says `event` and the payload is
 an envelope containing an `event` with its own `t`, the bytes and stream position
-are kept as `Unknown { event, seq, why }`. The client advances its cursor and
+are kept as `Unknown { event, index, why }`. The client advances its cursor and
 shows the kind instead of dying. Two shapes reach it:
 
 * a `t` this build does not know — a newer server's event;
@@ -55,17 +55,17 @@ that publishes none.
 ## ServerMessage::Event — the stream's cursor
 
 Every event the bus publishes is numbered: one counter for the whole server, one
-step per event, handed out where it is published and never changed. `seq` is that
+step per event, handed out where it is published and never changed. `index` is that
 number, and it is the answer to "which of these did a client miss" without anybody
 having to guess — an event numbered above the one after the last it applied is a
 hole, and nothing in this build invents the events inside it.
 
 `None` is a connection-local command echo or `cmd_result`, not a published event.
-Command content uses `ServerMessage::Row { id, seq, event }`: `id` identifies the
-request, and `seq` is a stored row number, or `None` for an unfinished snapshot
+Command content uses `ServerMessage::Row { id, index, event }`: `id` identifies the
+request, and `index` is a stored row number, or `None` for an unfinished snapshot
 part. Neither advances the global stream cursor.
 
-A replay result states `first_seq`, `through_seq`, `last_seq` and `as_of`. Only the
+A replay result states `first_index`, `through_index`, `last_index` and `as_of`. Only the
 returned interval becomes held; the transcript's total length does not claim
 that intermediate pages arrived. The client retains `as_of` per session so
 covered rendering events arriving after the result are not drawn twice.
@@ -85,7 +85,7 @@ by where the transcript now ends, so a client's own record of what it drew can b
 compared with the server's without either side shipping the transcript. It is a
 number about a *session*, never a line of one: no window draws it.
 
-`seq` can go backwards. A failed step's rows are truncated, and the watermark says
+`index` can go backwards. A failed step's rows are truncated, and the watermark says
 so; a window that drew them is then stale in the other direction, which is why the
 comparison is "different", not "behind".
 
@@ -100,14 +100,14 @@ three states is `client-lib.md`'s.
 
 ## SessionInfo — transcript
 
-`transcript` is the seq of the session's last stored row, read from the transcript
+`transcript` is the index of the session's last stored row, read from the transcript
 rather than counted, and it is what a greeting's session list is *for*: a client
 compares it with its own journal's stamp. Equal is in sync; behind is a gap that
 will be fetched when that window is next drawn.
 
 `created_at` sits beside it because a name the server hands out again is a different
-session whose rows start over: `seq` alone compares two unrelated transcripts
-happily, and `(created_at, seq)` does not.
+session whose rows start over: `index` alone compares two unrelated transcripts
+happily, and `(created_at, index)` does not.
 
 ## SessionInfo — ended_at
 
@@ -240,7 +240,7 @@ call is held to -- so a schema, a line and a refusal cannot disagree about a typ
 
 A sticky entry keys on the argument's *type*, never its name: SPEC's `<session>`
 is the kind `session` whether the flag spells `--name` (set_session,
-send_message) or `--session` (get_messages, set_render_session). The kinds the
+send_message) or `--session` (get_trajectory, set_render_session). The kinds the
 published catalog declares are the only entries there are -- the cmd surface
 decides the sticky vocabulary, and a value lands only where a kind names it.
 A fill reaches a *required* argument and nothing else: an argument with a default
@@ -489,7 +489,7 @@ events the row was published as while it arrived: `response` for the parts an an
 has, `tool_call` for a call the model asked for, `tool_answer` for a tool's output,
 `log` for what the harness told the reader.
 Two things follow, and both are the point: delivery is **addressed** -- it goes to the
-connection whose `get_messages` asked, the way `cmd` and `cmd_result` do, so a read
+connection whose `get_trajectory` asked, the way `cmd` and `cmd_result` do, so a read
 stays a read -- and the shape is **ordinary**, so every front-end renders it through
 the path it already has for a streamed block. A replay that arrived as a special
 envelope would be a second way to show a line, and the second way is where the two drift.
@@ -500,7 +500,7 @@ opens its own block instead of appending to the answer a running turn is writing
 the same part. It is also the only sign a front-end has that this part answers its own
 read, which is what lets the bridge tell a read-back row from a live delta.
 
-The row's `seq` stays off the wire: a reader advances by the `last_seq` the result
+The row's `index` stays off the wire: a reader advances by the `last_index` the result
 reports, and the range it asked for is what says which rows those were.
 
 ## BLOCK_SIZES
@@ -598,15 +598,15 @@ row that jumps.
 
 ## Transcript: a watermark, or a written range
 
-`Event::Transcript { session, seq, first }` is the watermark by default (`first`
-absent): every row up to `seq` is written, and a smaller `seq` is a truncation. The
+`Event::Transcript { session, index, first }` is the watermark by default (`first`
+absent): every row up to `index` is written, and a smaller `index` is a truncation. The
 transcript is not always dense, though -- a handoff cuts the head and the server
-re-stamps it on the next request, so for a moment ordinary rows stand while seqs
+re-stamps it on the next request, so for a moment ordinary rows stand while indexes
 `1..=5` are empty. A watermark cannot say "rows below the end appeared".
 
-`first` stated makes it a *range write* `first..=seq`: those rows are written below
+`first` stated makes it a *range write* `first..=index`: those rows are written below
 the end, the end does not move, and nothing is truncated. A client fetches the part
-of the interval it does not hold (one `get_messages` range, an Older page) and never
+of the interval it does not hold (one `get_trajectory` range, an Older page) and never
 infers `held` from the end or the requested range -- `held` is exactly the rows it
-drew. The head re-stamp announces `first: Some(1), seq: HEAD_SLOTS`; a fresh session
+drew. The head re-stamp announces `first: Some(1), index: HEAD_SLOTS`; a fresh session
 (`context_generation` 0) is not announced. See `docs/notes/client-refill.md`.

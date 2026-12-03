@@ -3,7 +3,11 @@
 //! See `docs/notes/server-llm.md`.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{FutureExt, StreamExt};
@@ -63,7 +67,7 @@ impl Face {
 pub struct LlmClient {
     /// Which shape this provider is spoken in.
     face: Face,
-    /// Whether this endpoint accepts `gongga_memory` and per-row `gongga_seq`.
+    /// Whether this endpoint accepts `gongga_memory` and per-row `gongga_index`.
     memory_mask: bool,
     http: reqwest::Client,
     base_url: String,
@@ -110,9 +114,30 @@ pub struct LlmClient {
     session_id_headers: Vec<String>,
     /// Tiers the roster names; the last check before a directive goes on the wire.
     cache_tiers: Vec<String>,
+    /// Where raw SSE is recorded when the operator opts in.
+    raw_sse_dir: Option<PathBuf>,
+    /// The live switch shared by every cached client for this home.
+    raw_sse: Arc<AtomicBool>,
 }
 
-/// Where a request's input comes from: one session's transcript, up to a seq pinned
+/// The initial raw SSE switch, read once when the server starts.
+pub(crate) fn raw_sse_enabled() -> bool {
+    std::env::var("GONGGA_RECORD_RAW_SSE")
+        .map(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// The raw SSE directory for one home.
+pub(crate) fn raw_sse_dir(home: &Path) -> PathBuf {
+    home.join("raw-sse")
+}
+
+/// Where a request's input comes from: one session's transcript, up to an index pinned
 /// when the request started.
 ///
 /// # Invariant
@@ -125,15 +150,15 @@ pub struct LlmClient {
 ///
 /// # Invariant
 ///
-/// `visible` is the request's whole geometry: ascending, disjoint seq ranges that
-/// cover every seq through `upto_seq`, so what is not in it is exactly what the
+/// `visible` is the request's whole geometry: ascending, disjoint index ranges that
+/// cover every index through `upto_index`, so what is not in it is exactly what the
 /// request hides. Block identity never travels: a masked gap is one block, and
 /// `blocks` names them in the same ascending order, so a provider's per-gap
 /// measurement is attributed here without an id on the wire.
 #[derive(Clone, Debug)]
 pub struct MemoryView {
     /// Where the tape ends: the last row this request carries, never the last stored.
-    pub upto_seq: i64,
+    pub upto_index: i64,
     pub view_generation: u64,
     pub visible: Vec<[i64; 2]>,
     /// The blocks behind the gaps, ascending. Never sent.
@@ -151,15 +176,15 @@ pub struct MemoryBlock {
 impl MemoryView {
     /// The masked gaps this view declares, ascending: what the provider hides.
     pub fn gaps(&self) -> Vec<[i64; 2]> {
-        complement(&self.visible, self.upto_seq)
+        complement(&self.visible, self.upto_index)
     }
 }
 
-/// The ranges `ranges` leave out of `1..=upto_seq`, ascending and disjoint.
+/// The ranges `ranges` leave out of `1..=upto_index`, ascending and disjoint.
 ///
 /// One function for both directions: a view states what it keeps, and a gap is the
 /// same subtraction read from the other side.
-pub fn complement(ranges: &[[i64; 2]], upto_seq: i64) -> Vec<[i64; 2]> {
+pub fn complement(ranges: &[[i64; 2]], upto_index: i64) -> Vec<[i64; 2]> {
     let mut sorted = ranges.to_vec();
     sorted.sort_unstable();
     let mut out = Vec::new();
@@ -170,8 +195,8 @@ pub fn complement(ranges: &[[i64; 2]], upto_seq: i64) -> Vec<[i64; 2]> {
         }
         next = next.max(end.saturating_add(1));
     }
-    if next <= upto_seq {
-        out.push([next, upto_seq]);
+    if next <= upto_index {
+        out.push([next, upto_index]);
     }
     out
 }
@@ -182,7 +207,7 @@ pub struct RequestSource {
     pub session_id: i64,
     /// The stored provider-affinity key, shared by this session and its clones.
     pub session_key: String,
-    pub upto_seq: i64,
+    pub upto_index: i64,
     /// Where the pictures are kept: owned, because the body outlives the call.
     pub store: crate::store::Store,
     /// Present only in mask mode, including an empty masked snapshot at generation 0.
@@ -200,7 +225,7 @@ impl RequestSource {
         memory_mask: bool,
     ) -> anyhow::Result<crate::body::Body> {
         let rows =
-            crate::transcript::Transcript::open(&self.db_path, self.session_id, self.upto_seq)?;
+            crate::transcript::Transcript::open(&self.db_path, self.session_id, self.upto_index)?;
         let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let files = crate::image::files::Files::new(self.store.clone(), uploader);
         let body =
@@ -297,12 +322,21 @@ impl LlmClient {
             cache_affinity: cfg.cache_affinity,
             session_id_headers: cfg.session_id_headers.clone(),
             cache_tiers: cfg.cache_tiers.keys().cloned().collect(),
+            raw_sse_dir: None,
+            raw_sse: Arc::new(AtomicBool::new(raw_sse_enabled())),
         })
     }
 
     /// Applies the provider's separate visible window after construction.
     pub fn with_unmasked_context(mut self, context: Option<u64>) -> Self {
         self.unmasked_context = context.or(self.context);
+        self
+    }
+
+    /// Sets the raw SSE directory and the live switch shared by this home's clients.
+    pub(crate) fn with_raw_sse(mut self, dir: Option<PathBuf>, enabled: Arc<AtomicBool>) -> Self {
+        self.raw_sse_dir = dir;
+        self.raw_sse = enabled;
         self
     }
 
@@ -517,6 +551,21 @@ impl LlmClient {
                     ),
                     attempt.saturating_add(1),
                 );
+                let raw_sse_path = client
+                    .raw_sse
+                    .load(Ordering::SeqCst)
+                    .then(|| {
+                        client.raw_sse_dir.as_ref().map(|dir| {
+                            dir.join(format!("session-{}", source.session_id))
+                                .join(format!(
+                                    "{}-{}-{}.sse",
+                                    crate::store::now_millis(),
+                                    attempt,
+                                    uuid::Uuid::new_v4().simple()
+                                ))
+                        })
+                    })
+                    .flatten();
                 let mut once = stream_once(
                     face,
                     &http,
@@ -529,6 +578,7 @@ impl LlmClient {
                     cancel.clone(),
                     probe,
                     session_headers.clone(),
+                    raw_sse_path,
                 )
                 .await;
                 let mut produced = false;
@@ -945,7 +995,7 @@ impl LlmClient {
         }
         if let Some(memory) = memory {
             body["gongga_memory"] = json!({
-                "upto_seq": memory.upto_seq,
+                "upto_index": memory.upto_index,
                 "view_generation": memory.view_generation,
                 "visible": memory.visible,
             });
@@ -1312,6 +1362,8 @@ pub enum LlmEvent {
         window: StreamWindow,
         /// Bytes of request body written: what a token count is checked against.
         sent_bytes: u64,
+        /// The provider stopped before the response was complete.
+        incomplete: bool,
     },
     /// Aggregated measurements for one HTTP attempt, emitted after its last event.
     Attempt {
@@ -1625,6 +1677,7 @@ async fn stream_once(
     cancel: CancellationToken,
     probe: crate::probe::AttemptProbe,
     session_headers: Vec<(String, String)>,
+    raw_sse_path: Option<PathBuf>,
 ) -> mpsc::Receiver<LlmEvent> {
     let (tx, rx) = mpsc::channel(256);
     let url = url.to_string();
@@ -1646,6 +1699,7 @@ async fn stream_once(
             &tx,
             probe,
             session_headers,
+            raw_sse_path,
         ))
         .catch_unwind()
         .await;
@@ -1677,6 +1731,7 @@ async fn read_stream(
     tx: &mpsc::Sender<LlmEvent>,
     mut probe: crate::probe::AttemptProbe,
     session_headers: Vec<(String, String)>,
+    raw_sse_path: Option<PathBuf>,
 ) {
     let outcome = AssertUnwindSafe(read_stream_inner(
         face,
@@ -1691,6 +1746,7 @@ async fn read_stream(
         tx,
         &mut probe,
         session_headers,
+        raw_sse_path,
     ))
     .catch_unwind()
     .await;
@@ -1725,6 +1781,59 @@ fn with_bearer(request: reqwest::RequestBuilder, api_key: &str) -> reqwest::Requ
     }
 }
 
+/// One opt-in raw SSE recording. A write failure never stops the model stream.
+struct RawSse {
+    file: Option<std::fs::File>,
+}
+
+impl RawSse {
+    fn start(path: Option<PathBuf>, probe: &mut crate::probe::AttemptProbe) -> Self {
+        let Some(path) = path else {
+            return Self { file: None };
+        };
+        let mut recording = Self { file: None };
+        if let Some(parent) = path.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            recording.fail(
+                probe,
+                format!("could not create {}: {error}", parent.display()),
+            );
+            return recording;
+        }
+        match std::fs::File::create(&path) {
+            Ok(file) => {
+                recording.file = Some(file);
+                probe.raw_sse_started(path.display().to_string());
+            }
+            Err(error) => {
+                recording.fail(
+                    probe,
+                    format!("could not create {}: {error}", path.display()),
+                );
+            }
+        }
+        recording
+    }
+
+    fn write(&mut self, bytes: &[u8], probe: &mut crate::probe::AttemptProbe) {
+        let Some(file) = self.file.as_mut() else {
+            return;
+        };
+        if let Err(error) = file.write_all(bytes).and_then(|_| file.flush()) {
+            self.fail(probe, format!("could not write raw SSE: {error}"));
+        } else {
+            probe.raw_sse_written(bytes.len());
+        }
+    }
+
+    fn fail(&mut self, probe: &mut crate::probe::AttemptProbe, error: String) {
+        tracing::warn!(%error, "raw SSE recording failed");
+        probe.raw_sse_failed(error);
+        self.file = None;
+    }
+}
+
 /// Reads the response while the outer attempt owns its final measurement event.
 async fn read_stream_inner(
     face: Face,
@@ -1739,6 +1848,7 @@ async fn read_stream_inner(
     tx: &mpsc::Sender<LlmEvent>,
     probe: &mut crate::probe::AttemptProbe,
     session_headers: Vec<(String, String)>,
+    raw_sse_path: Option<PathBuf>,
 ) {
     let started = Instant::now();
     tracing::info!(%url, "model request: sending");
@@ -1819,6 +1929,7 @@ async fn read_stream_inner(
         return;
     }
 
+    let mut raw_sse = RawSse::start(raw_sse_path, probe);
     let mut stream = response.bytes_stream();
     let mut buf = String::new();
     // item_id -> output item metadata, so deltas can be attributed.
@@ -1852,6 +1963,7 @@ async fn read_stream_inner(
                 let Some(chunk) = next else { break };
                 match chunk {
                     Ok(bytes) => {
+                        raw_sse.write(&bytes, probe);
                         probe.chunk(bytes.len());
                         buf.push_str(&String::from_utf8_lossy(&bytes));
                         while let Some(block) = next_sse_block(&mut buf) {
@@ -2392,6 +2504,7 @@ impl<'a> Outbox<'a> {
     pub(crate) async fn complete(
         &mut self,
         usage: Option<Usage>,
+        incomplete: bool,
     ) -> Result<(), mpsc::error::SendError<LlmEvent>> {
         let window = StreamWindow {
             first_delta_ms: self.first_delta_ms,
@@ -2402,6 +2515,7 @@ impl<'a> Outbox<'a> {
             usage,
             window,
             sent_bytes,
+            incomplete,
         })
         .await
     }
@@ -2804,7 +2918,7 @@ async fn handle(
                     }
                 }
             };
-            out.complete(usage).await?;
+            out.complete(usage, false).await?;
         }
         "response.failed" | "error" => {
             let error = event_error(d);

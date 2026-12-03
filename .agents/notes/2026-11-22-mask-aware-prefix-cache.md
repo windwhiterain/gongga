@@ -20,7 +20,7 @@ masked span**. `hash_block_tokens` already chains the parent hash, so:
   nulling optimization is off).
 
 The per-turn `cache_salt` injection in `gongga_memory.py` is **removed** (backup
-`.salt.bak`): salt = hash(upto_seq, drops, previous_salt) changed every turn and every
+`.salt.bak`): salt = hash(upto_index, drops, previous_salt) changed every turn and every
 view, which is why the prefix hit rate was 0%. The salt is still computed into the view
 JSON as provenance; nothing injects it. Frontend hashes are inactive here
 (`EngineCoreRequest.block_hashes` stays None), so the engine hasher is the single site.

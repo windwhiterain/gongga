@@ -481,12 +481,10 @@ impl Stream {
                 }
             }
             "message_stop" => {
-                out.complete(Some(usage(
-                    self.input,
-                    self.cached,
-                    self.output,
-                    self.created,
-                )))
+                out.complete(
+                    Some(usage(self.input, self.cached, self.output, self.created)),
+                    false,
+                )
                 .await?;
             }
             "error" => {

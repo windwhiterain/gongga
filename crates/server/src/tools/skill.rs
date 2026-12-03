@@ -117,7 +117,7 @@ impl Skills {
             output: report,
             ok: code == 0,
             end_turn: false,
-            result_seq: None,
+            result_index: None,
         }
     }
 }

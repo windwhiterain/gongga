@@ -1,14 +1,14 @@
 # Skill schemas + nested SessionConfig — plan & decisions
 
 Worktree: .worktrees/skill-schemas (branch feature/skill-schemas, base e1fcab59).
-Orchestrator: prompt. Design confirmed by user verbatim (mentor_2 seq 869-931).
+Orchestrator: prompt. Design confirmed by user verbatim (mentor_2 index 869-931).
 
 ## Confirmed design (user's words, mentor_2)
-- seq869: ls_skill/run_skill schema -> new ship skill "skill"; other server cmd schemas -> self-control; subagent no longer references self-control, exposes new_subagent + ask.
-- seq912: self-control provides NO convenience functions, only faithful server-cmd schema docs; subagent provides convenience (copy own config, flash/pro/sota random pick).
-- seq919: spawn AND new_session take SessionConfig; add self_config helper to GET own SessionConfig; reference model_pool; model_pool provides a ModelConfig-picking function; ask_session stays in self-control (new_subagent already subscribes).
-- seq930: 1.self_config=GET own config 2.nested=yes 3.modify community=yes.
-- seq931: dispatch subagents (model_pool MUST be a subagent).
+- index869: ls_skill/run_skill schema -> new ship skill "skill"; other server cmd schemas -> self-control; subagent no longer references self-control, exposes new_subagent + ask.
+- index912: self-control provides NO convenience functions, only faithful server-cmd schema docs; subagent provides convenience (copy own config, flash/pro/sota random pick).
+- index919: spawn AND new_session take SessionConfig; add self_config helper to GET own SessionConfig; reference model_pool; model_pool provides a ModelConfig-picking function; ask_session stays in self-control (new_subagent already subscribes).
+- index930: 1.self_config=GET own config 2.nested=yes 3.modify community=yes.
+- index931: dispatch subagents (model_pool MUST be a subagent).
 
 ## Implementation decisions (orchestrator, within confirmed design)
 - Wire: Args=BTreeMap<String,String> (flat). Nested SessionConfig travels as ONE arg

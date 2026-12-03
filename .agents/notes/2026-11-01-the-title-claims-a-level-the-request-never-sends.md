@@ -134,7 +134,7 @@
 - 请求体的 `model` 是 `model_name`（`for_entry` → `cfg.model_name = entry.model_name`），
   即 `kimi-for-coding`；标题是 `provider/model_name`，同一个模型的两种写法。
 
-「k3」的来源查到了：`polity_test` 的 seq 104 是它自己跑
+「k3」的来源查到了：`polity_test` 的 index 104 是它自己跑
 `model_pool pick --tier flash/sota/pro` 的输出，三行分别是 `stepfun/step-3.5-flash`、
 `kimi-coding/k3`、`kimi-coding/kimi-for-coding` —— 它把菜单里的 k3 记成了自己的模型。
 名单里 `kimi-coding/k3` 确实存在，只是这个会话从来没被设成它。

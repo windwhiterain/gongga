@@ -47,7 +47,7 @@ and was changed with it; `docs/notes/protocol-message.md` and `client-lib.md` qu
 new spelling.
 
 Proved in a frame: `▸ exec·bash·check the state` for
-`{"bin":"bash","args":["-lc","seq 1 3"],"description":"check the state"}` -- the
+`{"bin":"bash","args":["-lc","index 1 3"],"description":"check the state"}` -- the
 arg name is gone, the marked value sits between the name and the description.
 
 ## Verification

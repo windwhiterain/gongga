@@ -206,7 +206,7 @@ run's mode and memorize/recall counts before that number is repeated to the user
 memory blocks. The session said so itself rather than letting the number stand as mask evidence.
 
 The thrash source was its own `notice-v2.toml`: *"Make this one call now, then continue the task"*
-injected at seq 144, obeyed as five unnecessary calls. Fixed. And the era claim reversed: the model
+injected at index 144, obeyed as five unnecessary calls. Fixed. And the era claim reversed: the model
 believed Python 3.12 inside a "3.6 container" and was **right** — `exec bin="bash"` resolved the
 **host** bash (`bash/default`, `remote=whiting_main`) with pytest 9.2.0 and a genuine `ImportError`,
 while the `bash` tool used the container wrapper. The bench was leaky, not the head. Fixed at the
@@ -287,7 +287,7 @@ that ends the chasing. And the rig fact is the session's strongest finding: **ma
 thing that makes more than 23k possible on this hardware at all**, measured at 128 599.
 
 Two defects the control exposed, both fixed: the two-ceiling change double-counted the tape on a
-plain endpoint (`measured_seq` only set in mask mode); and the guard false-positived on the
+plain endpoint (`measured_index` only set in mask mode); and the guard false-positived on the
 container wrapper itself — re-validated across all seven known cases.
 
 Prodded: (1) **invert the search order** — filter on the cheap 23k-capped plain face for solvability

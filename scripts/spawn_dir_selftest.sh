@@ -212,7 +212,7 @@ if row is None:
     print("")
     sys.exit(0)
 for (display,) in c.execute(
-        "select display from messages where session_id=? and kind='tool_result' order by seq desc limit 1",
+        "select display from messages where session_id=? and kind='tool_result' order by [index] desc limit 1",
         (row[0],)):
     print(json.loads(display).get("output", ""))
 INNER

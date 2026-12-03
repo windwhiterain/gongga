@@ -35,7 +35,7 @@ A two-second probe (`.dev/probe/mask_probe.py`, no harness) found both walls bef
 spent ten minutes reaching them:
 
 1. **The tape ceiling was mask-unaware.** A 45k tape with ~5k visible
-   (`masked: [{start_seq:1, end_seq:8}]`) was refused:
+   (`masked: [{start_index:1, end_index:8}]`) was refused:
    `The input (45315 tokens) is longer than the model's context length (32768 tokens)`.
    `tokenizer_manager._validate_one_request` checks the whole input, not the visible count.
 2. **The dense extend mask OOM'd.** After raising `CTX`, the same probe killed the backend:
@@ -132,9 +132,9 @@ by reading the bench server log and by instrumenting admission (`4e9418f` on
 
 - The `unmasked input 21967 / 22455` refusals were **`@monitor/providers`** — the separate
   session the server spawns to report a failure, with its own grown tape — not `bench2b/sy2`.
-  The `visible_tokens=14465` view (`kvmask-fd3ea393…`, upto_seq 74) was sy2's **admitted**
+  The `visible_tokens=14465` view (`kvmask-fd3ea393…`, upto_index 74) was sy2's **admitted**
   resumed turn. Two different sessions, two different requests, never the same body.
-- Instrumented admission shows every masked seq **lands** (message, reasoning, function_call,
+- Instrumented admission shows every masked index **lands** (message, reasoning, function_call,
   function_call_output all render under the MiniCPM5 template), and for one request
   `unmasked_tokens` (admission) **equals** `visible_tokens` (attention): they share the same
   `drops`. There is no desync. dj1's refused resumed turn (20316, memorize=0) was a genuine
@@ -150,7 +150,7 @@ every bench run), not because the backend blocks it.
 **A real coverage leak:** a `function_call` item masks only its **name** (1 token), not its
 arguments. `_mark_item` wraps the name; `_function_span` widens to `<tool_call>…</tool_call>`
 only when those tags exist, and MiniCPM5 renders `<function name=…>` instead, so the span
-stays the name. Probe: seq 3 span `[55,56]` while its arguments sit in `[56,84)` unmasked.
+stays the name. Probe: index 3 span `[55,56]` while its arguments sit in `[56,84)` unmasked.
 A masked block of tool calls therefore under-masks, and its recall brings back less than the
 block's source span suggests. This is the coverage bug worth fixing.
 
@@ -174,7 +174,7 @@ Controlled comparison — same probe, same params, same tape, only the code chan
   position never moved (45220).
 - admission `ndrops=40`, `masked_tokens=32717`, `unmasked_tokens=12503` **==** attention
   `gongga_unmasked_input_tokens=12503` — admission and attention agree for one request.
-- every masked `function_call` (seq 3,7,…,39) now spans 25 tokens; `function_call_output`
+- every masked `function_call` (index 3,7,…,39) now spans 25 tokens; `function_call_output`
   spans (~3199–3254) were always whole and are unchanged.
 
 The leak is closed: a masked block of tool calls now hides the arguments too, so its recall
@@ -277,21 +277,21 @@ the append-only tape, hidden from the view, recallable by re-read), not a cut. B
 - The unit is a **file range** `(machine, path, start_line, end_line)`; a whole-file read is
   `end_line = -1`, an `offset/limit` read is its own line span. Ranged reads are first-class.
 - `file_ranges` + `file_reads` replace `memory_blocks`/checkpoints for this mode. Per range:
-  `base_content`, `base_seq`, `latest_seq`, `visible_order` (NULL = dropped), `token_count`.
+  `base_content`, `base_index`, `latest_index`, `visible_order` (NULL = dropped), `token_count`.
 - **Append**: a new/dropped range appends its full text and (re)bases at that row; a visible
-  re-read appends a `diff::patch` against the range's base, advances `latest_seq`, moves the
+  re-read appends a `diff::patch` against the range's base, advances `latest_index`, moves the
   range to the unmasked tail. The patch is cumulative against the base, never the last patch.
-- **Superseded rows**: a range shows only `base_seq` + `latest_seq`; intermediate patch rows and
+- **Superseded rows**: a range shows only `base_index` + `latest_index`; intermediate patch rows and
   rows below a re-base are masked. This fixes v1's flaw where cumulative patches piled up visibly.
 - **Drop**: `enforce_file_limit` masks the oldest visible ranges whole when the measured visible
   count exceeds the ceiling; a dropped range read again appends a fresh full base.
 - `diff_memory_view` projects masked spans from the ledger (one span per masked row, id
-  `file:<range>:<seq>`); `note_memory_tokens` parses that id to refine row/range token counts.
+  `file:<range>:<index>`); `note_memory_tokens` parses that id to refine row/range token counts.
   `enforce_limit`/`record_capacity_refusal` take the mode and branch to the range FIFO for diff.
 
 **Verified at L3** (`.dev/probe/diff_mode_probe.sh`, mask-capable fake `mask_fake.py`, build
 `4b491b5d`): PASS 9/9 — two ranges (whole + ranged `[0,1)`), four read rows, whole `end=-1`,
-`base_seq < latest_seq`, second/third whole reads append patches, the ranged read sends full text,
+`base_index < latest_index`, second/third whole reads append patches, the ranged read sends full text,
 and a superseded patch row is masked in the provider view. The fake needed three fixes to be a
 faithful stand-in: chunked request bodies, unique `call_id`s, and control-file arming (one process).
 
@@ -340,7 +340,7 @@ wall — and it answers the question:
 - `memory_state` for sy2: `unmasked_count = 0` (both blocks evicted), and
   `unmasked_tokens = unmasked_ctx_limit = 12468`. That scalar is the provider's **total visible
   input** at the last measurement, not the tail.
-- The unmaskable remainder is every sendable row after the last checkpoint cutoff (`seq > 47`):
+- The unmaskable remainder is every sendable row after the last checkpoint cutoff (`index > 47`):
   **reasoning 12 rows ~18280 tokens (89.5%)**, inject 4.5%, **tool_result 6 rows ~615 (3.0%)**,
   tool_call 1.7%, text 1.0%, error 0.2%. Total ~20425.
 - Token counts are char-derived from the run's own `token_ratio` (4.795 chars/token). They are
@@ -349,7 +349,7 @@ wall — and it answers the question:
   (instructions/1, tools/2, agents_md/3, index/4, info/5, `store::HEAD_SLOTS = 5`) carry NULL
   content and are re-stamped from `prompt_in_force` / `tool_set_in_force` — see `head-refill.md`.
   **Bounding the head's token cost is the open item that could reorder every lever below.**
-- The largest single `tool_result` in the whole run (~1963 tokens, seq 9) sat inside the *first
+- The largest single `tool_result` in the whole run (~1963 tokens, index 9) sat inside the *first
   masked block*, so it was already maskable and was masked. The largest reasoning rows are
   ~4325 and ~4005 tokens each: one thought outweighs the entire tail's tool output.
 - No hidden payload: `tool_calls.output` totals 14600 chars against `messages.tool_result`
@@ -363,14 +363,14 @@ wall — and it answers the question:
 **Retracted from the first version of this section.** It claimed 94.3% reasoning and *zero*
 tool-result rows, "cross-checked to within 0.8%". Both were wrong:
 
-- The span I used (`seq >= 71`) starts *after the last tool call at seq 68*. The agent made
+- The span I used (`index >= 71`) starts *after the last tool call at index 68*. The agent made
   **19 tool calls**, six call/result pairs inside the real remainder. The zero was an artifact
   of where I cut, not a fact about the run.
 - The 0.8% agreement was **circular**: I searched for a span whose char estimate equalled the
   stored 12468 and then called that span "the tail". `unmasked_tokens` is the total visible
   input, so matching it says nothing about the tail's boundary.
 - The remainder estimate (~20425) is *larger* than that scalar because the scalar was recorded
-  before seq 75/76/77 (~10.4k tokens) were appended. Different moments; no agreement is due.
+  before index 75/76/77 (~10.4k tokens) were appended. Different moments; no agreement is due.
 
 Scope: this is the sympy tail, and it is instance-dependent — across the 2B django runs
 `tool_result` is 25.9–54.2% of content, so tool-output masking is not useless in general, just
@@ -443,7 +443,7 @@ The reproduction-based preamble was tried and **reverted**: with the fix in plac
 The ~18k reasoning tokens in the remainder are not thought. Measured on the same `bench2b/sy2`
 transcript, in answer to the user's question "why he think so much?".
 
-**The row is degenerate.** seq 76 is 16235 chars, **240 lines, only 22 distinct**. Two lines
+**The row is degenerate.** index 76 is 16235 chars, **240 lines, only 22 distinct**. Two lines
 repeat **110 times each**:
 
 ```
@@ -458,13 +458,13 @@ falling back on echoing its context, not reasoning about the task.
 **The trigger is the imperative checkpoint notice** — the *bench-local override* described
 above (committed in the bench home's content checkout `0e1f4c1`, **not published**). The shipped
 notice is advisory prose the 2B reads and ignores, so it is not the thing to fix. The override
-fired three times in the last 14 rows (seq 70, 79, 81), each time identical: "STOP the task for
+fired three times in the last 14 rows (index 70, 79, 81), each time identical: "STOP the task for
 one step ... your next action must be the `gongga_cli` call below, and you must not answer, call
 another tool, or keep working in that step." Both examples it shows are placeholders — the
 literal words `summary` and `id` wrapped in angle brackets. Every alternative is forbidden and
 the example is not resolvable as written.
 
-The model says so in its own words (seq 75): "we might bypass the instruction. However the
+The model says so in its own words (index 75): "we might bypass the instruction. However the
 instruction says 'recover it: call gongga_cli with recall...' **So we should not use `read`
 again.**" It refused the cheap correct action because the notice banned it, then tried to
 reconstruct the whole conversation to work out what to recall ("Let's scroll. The conversation:
@@ -477,14 +477,14 @@ Contributing: effort is `high` (the roster offers only `none`/`high`), and `RESU
 **Ruled out — the memory IDs were NOT hidden.** This was suspected as a spec violation and is
 not one:
 
-- The ids were issued and are in the transcript: `mem:11:7` at seq 26, `mem:11:8` at seq 52.
+- The ids were issued and are in the transcript: `mem:11:7` at index 26, `mem:11:8` at index 52.
 - `transcript.rs::read_one` exempts artifact rows from every mask (`OR EXISTS (SELECT 1 FROM
   live_compact_artifacts ...)`), so a later block's span does not hide an earlier summary's
   id-bearing result. SPEC's "the summary call and its id-bearing result stay visible" holds.
-- The model resolved `mem:11:8` correctly at seq 77. It was not blind, it was stuck.
+- The model resolved `mem:11:8` correctly at index 77. It was not blind, it was stuck.
 
-**Open, not verified:** `memory_view` (`memory.rs`) declares the mask span `(source_after_seq,
-cutoff_seq]` = 22..47 to the provider *without* excluding the artifact at seq 26 that the walk
+**Open, not verified:** `memory_view` (`memory.rs`) declares the mask span `(source_after_index,
+cutoff_index]` = 22..47 to the provider *without* excluding the artifact at index 26 that the walk
 still sends. Whether the rig masks that row anyway is unmeasured. It is a question, not a
 finding.
 
@@ -498,7 +498,7 @@ above: the forceful STOP makes a weak model fixate on the protocol and lose the 
 
 1. **Never fit a boundary to a scalar.** A span was chosen because its char estimate matched a
    stored token count, then presented as "the tail" and the match as a cross-check. Circular.
-   Boundaries come from the ledger (`cutoff_seq`), not from a number being reproduced.
+   Boundaries come from the ledger (`cutoff_index`), not from a number being reproduced.
 2. **Check what a column holds before applying projection code to it.** `messages.content` is
    the *wire form*; `wire_item` runs at insert time on the raw payload. Reading the stored form
    through `wire_item` again produced a false "reasoning is never sent" conclusion.
@@ -571,13 +571,13 @@ what was missing: a *recall trigger*. A thought is no longer dropped blind — i
 the act it produced, and redoing that act brings it back.
 
 **One deviation from the literal wording, and why.** A mask span is a whole row
-(`MemoryMaskSpan{start_seq, end_seq}`), and a write's `content` lives inside `arguments` in the
-*same* row as `name` and `path`. Fields cannot be split by a seq range. So the **call row is what
+(`MemoryMaskSpan{start_index, end_index}`), and a write's `content` lives inside `arguments` in the
+*same* row as `name` and `path`. Fields cannot be split by an index range. So the **call row is what
 masks**, and the **result row is the handle** — it already carries the resolved path, bytes and
 lines. Masking drops attention, not the item, so the call is still present in the tape and its
 output is not orphaned. The effect the user asked for holds: the payload goes, the path stays.
 
-**Shape.** `call_memories` (block: `call_key`, `call_seq`, `visible_order`, `token_count`) plus
+**Shape.** `call_memories` (block: `call_key`, `call_index`, `visible_order`, `token_count`) plus
 `call_memory_rows` (its reasoning rows), mirroring `file_ranges`/`file_reads`. The key is
 `prefix_cache::digest(tool + NUL + arguments)` — the act, not the words. `enforce_diff_limit`
 (was `enforce_file_limit`) picks one FIFO head across **both** tables, so one ceiling governs
@@ -585,11 +585,11 @@ ranges and thoughts alike.
 
 **Invariant kept.** The newest call block is never an eviction head — the current round's tail
 is not evictable. The guard lives in the SQL, unconditionally, not at each call site: the first
-version passed a protected seq only from `register_call_memory`, and the read's own registration
+version passed a protected index only from `register_call_memory`, and the read's own registration
 evicted the thought it had just recalled.
 
 **A real bug the probe caught.** `note_memory_tokens` knew only `file:` ids and checkpoint public
-ids. A `call:{id}:{seq}` span fell through to `checkpoint_from_public_id`, which bailed — so the
+ids. A `call:{id}:{index}` span fell through to `checkpoint_from_public_id`, which bailed — so the
 **entire completion measurement was discarded** and `unmasked_tokens` never moved (stuck at
 999887 while the provider reported 100). The symptom was "recall does not work": the recalled
 block was evicted again in the same step. Nothing about the recall logic was wrong. Lesson: when
@@ -682,7 +682,7 @@ instances, diff mode, notice-v2, preamble unchanged so the runs compare to runs 
 the one left visible is the current round's tail, so that invariant holds on the real model.
 
 **The recall trigger fired without being asked.** `call_key 1753798196373418718` appears at
-call_seq 11 and again at 23: the model repeated an identical call and the harness attached the
+call_index 11 and again at 23: the model repeated an identical call and the harness attached the
 same block. This is the thing the design was built for, observed on the real model.
 
 **Two kinds of overflow, and only one needs masking.** The rig refuses on *input + output*:

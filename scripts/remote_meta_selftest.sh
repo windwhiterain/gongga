@@ -195,7 +195,7 @@ ok "the peer's @file reached the request ($(tr '\n' ' ' < "$work/a.txt"))" "$ver
 python - "$home" > "$work/b.txt" 2>&1 <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
-row = c.execute("select display from messages where kind='tool_result' order by seq desc limit 1").fetchone()
+row = c.execute("select display from messages where kind='tool_result' order by [index] desc limit 1").fetchone()
 print(row[0][:200] if row else "none")
 INNER
 lsout=$("${cli[@]}" '{"name":"ls_skill","args":{"session":"p","path":"peer-only"}}' 2>&1)
@@ -251,7 +251,7 @@ blob = json.dumps(rows[-1] if rows else {})
 print("image-part-in-request", '"input_image"' in blob or '"image_url"' in blob)
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
 kept = None
-for (d,) in c.execute("select display from messages order by seq desc limit 12"):
+for (d,) in c.execute("select display from messages order by [index] desc limit 12"):
     row = json.loads(d)
     if row.get("role") == "user" and row.get("images"):
         kept = row
@@ -288,7 +288,7 @@ blob = json.dumps(rows[-1] if rows else {})
 print("image-part-in-request", '"input_image"' in blob or '"image_url"' in blob)
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
 kept = None
-for (d,) in c.execute("select display from messages order by seq desc limit 12"):
+for (d,) in c.execute("select display from messages order by [index] desc limit 12"):
     row = json.loads(d)
     if row.get("role") == "user" and row.get("images"):
         kept = row

@@ -56,8 +56,8 @@ struct Shell {
     paused: tokio::sync::watch::Sender<bool>,
     stdin: Mutex<ChildStdin>,
     /// Continuity for the client: a gap in these numbers is a lost frame.
-    stdout_seq: AtomicU64,
-    stderr_seq: AtomicU64,
+    stdout_index: AtomicU64,
+    stderr_index: AtomicU64,
     /// Set before its group is signalled: later work would reach a dying shell.
     /// See `docs/notes/server-remote.md`.
     closing: AtomicBool,
@@ -66,10 +66,10 @@ struct Shell {
 }
 
 impl Shell {
-    fn next_seq(&self, stream: Stream) -> u64 {
+    fn next_index(&self, stream: Stream) -> u64 {
         let counter = match stream {
-            Stream::Stdout => &self.stdout_seq,
-            Stream::Stderr => &self.stderr_seq,
+            Stream::Stdout => &self.stdout_index,
+            Stream::Stderr => &self.stderr_index,
         };
         counter.fetch_add(1, Ordering::SeqCst)
     }
@@ -267,8 +267,8 @@ impl Runner {
             job: Some(job),
             paused: tokio::sync::watch::channel(false).0,
             stdin: Mutex::new(stdin),
-            stdout_seq: AtomicU64::new(0),
-            stderr_seq: AtomicU64::new(0),
+            stdout_index: AtomicU64::new(0),
+            stderr_index: AtomicU64::new(0),
             closing: AtomicBool::new(false),
             closer,
         });
@@ -337,7 +337,7 @@ impl Runner {
                             .emit(&Event::Out {
                                 shell,
                                 stream,
-                                seq: entry.next_seq(stream),
+                                index: entry.next_index(stream),
                                 data,
                             })
                             .await;

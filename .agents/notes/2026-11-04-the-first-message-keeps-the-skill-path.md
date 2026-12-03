@@ -13,9 +13,9 @@ looking for.
 
 Session `polity` (id 81, `~/.gongga/gongga.db`):
 
-- msg 66343 (seq 1), the stored `content`: `@skill: polity  现在已经有monitor了…` -- no
+- msg 66343 (index 1), the stored `content`: `@skill: polity  现在已经有monitor了…` -- no
   `(path)`, and no body.
-- msg 66344 (seq 2), the prompt row: `index` is 49,968 characters, and its
+- msg 66344 (index 2), the prompt row: `index` is 49,968 characters, and its
   `@skill:polity` entry is 8,710 characters byte-identical to
   `~/.agents/skills/polity/SKILL.md`; `rooted` carries `@skill:polity`.
 - that turn's step 0 `usage`: `input=18208, cached=0`. The instructions are 431

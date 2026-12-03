@@ -29,7 +29,7 @@ immutable tape**. That is not a naming difference; every other difference derive
 | axis | the proposal | Leyline | EVOKE |
 | --- | --- | --- | --- |
 | operation | view: which spans this request activates; tape untouched | edit: `(s_start, s_end, R, m)` replaces a span with `R`; the cache is changed from then on | evict/recover: cells freed, bytes moved to host RAM, spliced back |
-| positions | unchanged, by construction | reindexed by `Δ = \|R\| − (s_end − s_start)`, downstream `K_pe` rotated | `seq_add` closes the gap; recovery re-anchors to a **new** position |
+| positions | unchanged, by construction | reindexed by `Δ = \|R\| − (s_end − s_start)`, downstream `K_pe` rotated | `index_add` closes the gap; recovery re-anchors to a **new** position |
 | who decides | harness, semantically, per request | policy, per turn (signal-agnostic) | **engine-side scorer** under budget pressure; harness only supplies `evoke_priority` / `evoke_pinned` priors |
 | reversibility | flip a bit; bytes never moved, positions never changed → **exact restoration of the original view** | no recovery path in the directive; `forget` re-prefills | reversible, but the block lands at a new position, not the original view |
 | what is saved | attention bandwidth/compute ("only load unmasked") | re-prefill compute. Explicitly: **"KV-pool occupancy is not the figure of merit"** — spliced slots stay trie-pinned, peak `available_size()` does not drop | lifecycle cost 5.9–7.5× below re-prefill (Qwen2.5-7B); wall-clock is truncate-parity, explicitly **"Not a speed win"** |
@@ -99,7 +99,7 @@ decoded token: **full-context → `34` (correct), re-prefill of the stub prompt 
 Leyline splice → `34`**. bf16 weights, stock HF forward, three paths sharing model and
 tokenizer state.
 
-Both describe the same mechanism (`seq_rm` + `seq_add` + deferred RoPE shift). The
+Both describe the same mechanism (`index_rm` + `index_add` + deferred RoPE shift). The
 positional claim is true; the behavioural claim is not. **Reading**: EVOKE's sentence holds
 only when the survivors do not depend on the evicted content — its example is two unrelated
 sentences — while Leyline's is constructed for strong dependence. **Neither paper measures
@@ -165,7 +165,7 @@ hardest one to land on a production engine.
 > 我觉得他们的路线和我完全不同吧，不要再套用他们的原语了。
 
 So: no EVOKE fork, no Leyline directive, no llama.cpp substrate. Their primitives are the
-wrong shape — `seq_rm` frees cells (destructive), `seq_add` rotates (the thing the proposal
+wrong shape — `index_rm` frees cells (destructive), `index_add` rotates (the thing the proposal
 refuses), `kv_block_load` re-anchors (not a view). Building a view on mutation primitives
 would inherit their drift and placement problems. What we take from the papers is the map
 of open questions, not their code.

@@ -69,7 +69,7 @@ turns() { sql "select count(*) from events where kind = 'turn_end'"; }
 head_rows() {
   local kinds="'$2'"
   [[ "$2" == instructions ]] && kinds="'instructions','system'"
-  sql "select count(*) from messages where session_id = (select id from sessions where name = 'probe') and seq = $1 and kind in ($kinds)"
+  sql "select count(*) from messages where session_id = (select id from sessions where name = 'probe') and [index] = $1 and kind in ($kinds)"
 }
 
 port=$(free_port)
@@ -162,7 +162,7 @@ plant_null_head() {
 import json, sqlite3, sys
 c = sqlite3.connect(f"{sys.argv[1]}/gongga.db")
 sid = c.execute("select id from sessions where name = 'probe'").fetchone()[0]
-have = c.execute("select count(*) from messages where session_id = ? and seq in (1,3,4,5)", (sid,)).fetchone()[0]
+have = c.execute("select count(*) from messages where session_id = ? and [index] in (1,3,4,5)", (sid,)).fetchone()[0]
 if have:
     raise SystemExit(0)
 now = 1
@@ -174,11 +174,11 @@ rows = [
     (5, "info", {"tail": "the card", "parameters": "shared args", "cwd": "/here",
                   "model": "fake/fake-1", "remote": None}),
 ]
-for seq, kind, payload in rows:
+for index, kind, payload in rows:
     c.execute(
-        "insert into messages (session_id, seq, kind, content, display, call_id, turn, step, created_at) "
+        "insert into messages (session_id, [index], kind, content, display, call_id, turn, step, created_at) "
         "values (?, ?, ?, NULL, ?, NULL, NULL, NULL, ?)",
-        (sid, seq, kind, json.dumps(payload), now),
+        (sid, index, kind, json.dumps(payload), now),
     )
 c.commit()
 PY
@@ -191,7 +191,7 @@ say_turn() { "${cli[@]}" '{"name":"send_message","args":{"session":"probe","mess
 say_turn "first turn, say one word"
 for _ in $(seq 1 300); do [[ "$(turns)" -ge 1 ]] && break; sleep 0.2; done
 first=$(head_rows 1 instructions)
-say "after the first turn: $first instructions row(s) at seq 1"
+say "after the first turn: $first instructions row(s) at index 1"
 [[ "$first" == 1 ]]; ok "the first turn writes exactly one head" $?
 
 for n in 2 3 4 5; do
@@ -199,10 +199,10 @@ for n in 2 3 4 5; do
   for _ in $(seq 1 300); do [[ "$(turns)" -ge "$n" ]] && break; sleep 0.2; done
 done
 after=$(head_rows 1 instructions)
-say "after five turns: $after instructions row(s) at seq 1"
+say "after five turns: $after instructions row(s) at index 1"
 [[ "$after" == 1 ]]; ok "later turns add no head row" $?
 
-slots=$(sql "select count(*) from messages where session_id = (select id from sessions where name='probe') and seq in (3,4,5) and kind in ('agents_md','index','info')")
+slots=$(sql "select count(*) from messages where session_id = (select id from sessions where name='probe') and [index] in (3,4,5) and kind in ('agents_md','index','info')")
 say "head rows across slots 3, 4 and 5: $slots"
 [[ "$slots" == 3 ]]; ok "each of the other slots holds exactly one row" $?
 

@@ -28,9 +28,9 @@ DATA = 0x10
 WINDOW = 64
 
 
-def frame(flags, conn_id, seq, ack, msg_id, frag_idx, frag_cnt, payload=b""):
+def frame(flags, conn_id, index, ack, msg_id, frag_idx, frag_cnt, payload=b""):
     head = struct.pack(
-        ">HBBIIIIHHH", MAGIC, VERSION, flags, conn_id, seq, ack, msg_id,
+        ">HBBIIIIHHH", MAGIC, VERSION, flags, conn_id, index, ack, msg_id,
         frag_idx, frag_cnt, WINDOW,
     )
     return head + payload
@@ -46,9 +46,9 @@ def read_frames(sock, timeout):
                 break
             if len(data) < HEADER_LEN:
                 continue
-            (_magic, _version, flags, conn_id, seq, ack, msg_id, frag_idx,
+            (_magic, _version, flags, conn_id, index, ack, msg_id, frag_idx,
              frag_cnt, _window) = struct.unpack(">HBBIIIIHHH", data[:HEADER_LEN])
-            out.append((flags, conn_id, seq, ack, msg_id, frag_idx, frag_cnt,
+            out.append((flags, conn_id, index, ack, msg_id, frag_idx, frag_cnt,
                         data[HEADER_LEN:]))
     except socket.timeout:
         pass
@@ -65,7 +65,7 @@ def wait_for(sock, timeout, wanted):
     deadline = time.time() + timeout
     parts = {}
     while time.time() < deadline:
-        for flags, conn_id, seq, ack, msg_id, frag_idx, frag_cnt, payload in read_frames(sock, 0.5):
+        for flags, conn_id, index, ack, msg_id, frag_idx, frag_cnt, payload in read_frames(sock, 0.5):
             if not (flags & DATA):
                 continue
             piece = parts.setdefault(msg_id, {"count": frag_cnt, "chunks": {}})
@@ -87,7 +87,7 @@ def wait_for(sock, timeout, wanted):
 
 
 def event_of(message):
-    """The event a message carries: an event is `{"t": "event", "v": {"seq", "event"}}`."""
+    """The event a message carries: an event is `{"t": "event", "v": {"index", "event"}}`."""
     payload = message.get("v", {})
     return payload.get("event", payload)
 
@@ -126,7 +126,7 @@ def main():
             continue
         if len(data) < HEADER_LEN:
             continue
-        (_magic, _version, flags, cid, _seq, _ack, _msg_id, _frag_idx,
+        (_magic, _version, flags, cid, _index, _ack, _msg_id, _frag_idx,
          _frag_cnt, _window) = struct.unpack(">HBBIIIIHHH", data[:HEADER_LEN])
         if flags & SYN:
             conn_id = cid

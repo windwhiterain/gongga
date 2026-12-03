@@ -215,7 +215,7 @@ c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='probe'").fetchone()[0]
 row = c.execute(
     "select display from messages where session_id=? and kind='tool_result' \
-     order by seq desc limit 1", (sid,)).fetchone()
+     order by [index] desc limit 1", (sid,)).fetchone()
 print(json.loads(row[0]).get("output", "") if row else "")
 INNER
 }
@@ -261,7 +261,7 @@ printed_paths=$(python - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='probe'").fetchone()[0]
-for (d,) in c.execute("select display from messages where session_id=? and kind='tool_result' order by seq", (sid,)):
+for (d,) in c.execute("select display from messages where session_id=? and kind='tool_result' order by [index]", (sid,)):
     for line in json.loads(d).get("output", "").splitlines():
         line = line.strip()
         if len(line) > 3 and line[1] == ":" and line[2] in "\\/":
@@ -298,7 +298,7 @@ home, marker = sys.argv[1], sys.argv[2]
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='probe2'").fetchone()[0]
 last = [json.loads(d) for (d,) in c.execute(
-    "select display from messages where session_id=? and kind='system' order by seq desc limit 1", (sid,))][0]
+    "select display from messages where session_id=? and kind='system' order by [index] desc limit 1", (sid,))][0]
 # The rules are sent, not planned: the spelling is in the index, not in `rooted`.
 assert "@file(AGENTS.md)" in (last["index"] or ""), (last["index"] or "")[:300]
 assert marker in (last["index"] or ""), (last["index"] or "")[:300]
@@ -331,7 +331,7 @@ import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='probe'").fetchone()[0]
 last = [json.loads(d).get("output", "") for (d,) in c.execute(
-    "select display from messages where session_id=? and kind='tool_result' order by seq desc limit 1", (sid,))][0]
+    "select display from messages where session_id=? and kind='tool_result' order by [index] desc limit 1", (sid,))][0]
 assert "peer-clean" in last, last
 INNER
 ok "the peer's scratch is removed" $?

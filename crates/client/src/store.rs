@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use rusqlite::Connection;
 
 /// One endpoint's copy under this client's root.
@@ -96,11 +96,11 @@ impl Store {
         // the row is replaced, never appended beside itself. See
         // `docs/notes/client-store.md`.
         self.conn
-            .prepare_cached("DELETE FROM messages WHERE session_id = ?1 AND seq = ?2")?
+            .prepare_cached("DELETE FROM messages WHERE session_id = ?1 AND [index] = ?2")?
             .execute(rusqlite::params![session, index])?;
         let mut statement = self.conn.prepare_cached(
             "INSERT OR REPLACE INTO messages
-                 (session_id, seq, kind, content, display, call_id, turn, step, created_at)
+                 (session_id, [index], kind, content, display, call_id, turn, step, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         )?;
         statement.execute(rusqlite::params![
@@ -160,5 +160,22 @@ impl Store {
             row.updated_at,
         ])?;
         Ok(())
+    }
+
+    /// The newest row number this copy holds for `session`, or 0 for none.
+    ///
+    /// # Invariant
+    ///
+    /// The copy's own position, read from the rows themselves: a stamp kept beside
+    /// them could disagree with what is stored, and this is the number a greeting is
+    /// compared against.
+    pub fn newest(&self, session: i64) -> anyhow::Result<i64> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT COALESCE(MAX([index]), 0) FROM messages WHERE session_id = ?1",
+        )?;
+        let newest: i64 = statement
+            .query_row(rusqlite::params![session], |row| row.get(0))
+            .map_err(|e| anyhow!("reading a transcript's end: {e}"))?;
+        Ok(newest)
     }
 }

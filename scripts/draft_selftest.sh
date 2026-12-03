@@ -145,7 +145,7 @@ ok "the next start keeps it" $?
 python - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
-rows = list(c.execute("select seq, kind, display, content from messages order by seq"))
+rows = list(c.execute("select [index], kind, display, content from messages order by [index]"))
 half = [json.loads(d) for s, k, d, _ in rows if k == "reasoning" and "interrupted" in d]
 assert half, "the half thought was not kept as a reasoning row"
 assert half[0]["summary"].strip(), half[0]
@@ -207,7 +207,7 @@ assert "first half" in kept["text"], kept["text"]
 # row may still be a draft.
 kept_at = c.execute(
     "select created_at from messages where kind='text' and display like '%interrupted%'"
-    " order by seq desc limit 1").fetchone()[0]
+    " order by [index] desc limit 1").fetchone()[0]
 stale = c.execute(
     "select count(*) from drafts where updated_at < ?", (kept_at,)).fetchone()[0]
 assert stale == 0, f"{stale} draft(s) predate the row they became"

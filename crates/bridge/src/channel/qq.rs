@@ -363,12 +363,12 @@ impl OutboxTrait for Outbox {
             ChatId::Direct(id) => format!("/v2/users/{id}/messages"),
         };
         // 先试被动回复（挂在原消息下，才像聊天）；被拒就改发普通消息。
-        if let Some((reference, seq)) = &out.reply_to {
+        if let Some((reference, index)) = &out.reply_to {
             let body = json!({
                 "content": out.text,
                 "msg_type": 0,
                 "msg_id": reference.id,
-                "msg_seq": seq,
+                "msg_index": index,
             });
             match self.post(&token, &path, body).await {
                 Ok(()) => return Ok(()),

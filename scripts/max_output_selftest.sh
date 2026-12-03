@@ -213,7 +213,7 @@ out = {"chars": 0, "path": None, "notice": False}
 if row is not None:
     for (display,) in c.execute(
             "select display from messages where session_id=? and kind='tool_result' "
-            "order by seq desc limit 1", (row[0],)):
+            "order by [index] desc limit 1", (row[0],)):
         text = json.loads(display).get("output", "")
         # An over-cap answer is not the envelope any more: the cap replaces it with the
         # head, a notice, and the tail. The notice names the file; nothing else does.

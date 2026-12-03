@@ -241,7 +241,7 @@ import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 row = c.execute("""select m.display from messages m join sessions s on s.id = m.session_id
                    where s.name = '@monitor/disk' and m.kind = 'system'
-                   order by m.seq desc limit 1""").fetchone()
+                   order by m.[index] desc limit 1""").fetchone()
 assert row, "the disk monitor has no prompt row"
 prompt = json.loads(row[0])
 rooted = prompt.get("rooted") or []
@@ -256,7 +256,7 @@ import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 first = c.execute("""select m.display from messages m join sessions s on s.id = m.session_id
                      where s.name = '@monitor/disk' and m.kind = 'text'
-                     order by m.seq limit 1""").fetchone()[0]
+                     order by m.[index] limit 1""").fetchone()[0]
 text = json.loads(first).get("text", "")
 assert text.startswith("<harness>@skill(clean-disk)"), text[:120]
 assert "has less disk room left" in text, text[:400]

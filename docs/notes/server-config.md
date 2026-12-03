@@ -359,9 +359,9 @@ other. The other OpenCode Go requirement, a client-specific `User-Agent` rather 
 a generic library name, is already met by `gongga-harness/<version>`.
 
 `[model] api` (or nothing: the roster's `[[provider]] api`) names the face a request is
-sent in. It is the endpoint label the roster declares -- `anthropic-messages` is the only
-one besides the OpenAI shapes -- and it decides the URL, the body and the stream, so it is
-read once when the client is built. `max_output_tokens` comes from the roster's model
+sent in. `openai-responses`, `openai-completions`, and `anthropic-messages` each decide
+the URL, body, stored-row conversion, and stream parser, so the label is read once when
+the client is built. `max_output_tokens` comes from the roster's model
 entry when the home says nothing; the anthropic face requires it, and a request in that
 face with neither is refused rather than given a guessed length.
 

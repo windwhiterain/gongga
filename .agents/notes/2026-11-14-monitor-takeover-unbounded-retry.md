@@ -28,7 +28,7 @@ half is now done:
 - `pictures` row 121 stays. That is documented as safe: a row with no copy degrades to no
   picture rather than to a wrong one (`image/pictures.rs`, `remember`).
 - Proof, not code reading: `clone_session escape/uvpkg monitor/2/poison-check`, one message
-  asking for a single word, answer `ALIVE` at seq 121. A request carrying the old rows went
+  asking for a single word, answer `ALIVE` at index 121. A request carrying the old rows went
   through. The clone was then deleted. No source fix has to land for those transcripts to be
   usable again: `llm.rs` already degrades a picture whose bytes are gone to a sentence.
 

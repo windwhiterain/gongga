@@ -195,10 +195,10 @@ SLOW_REASONING = (os.environ.get("FAKE_LLM_SLOW_REASONING") or "").split("|") \
 
 
 def events(with_tool: bool, with_web: bool, with_image: bool, usage=(0, 0, 0)):
-    seq = iter(range(1, 100000))
+    index = iter(range(1, 100000))
 
     def ev(kind, **payload):
-        return {"event": kind, "data": {**payload, "sequence_number": next(seq)}}
+        return {"event": kind, "data": {**payload, "sequence_number": next(index)}}
 
     out = [ev("response.created", response={"id": "resp_1"})]
     if with_tool:

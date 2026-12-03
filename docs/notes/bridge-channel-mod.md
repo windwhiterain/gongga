@@ -26,7 +26,7 @@ replies), so it travels with the message rather than being looked up later.
 
 ## Outgoing::reply_to
 
-`seq` counts the attempts on it, because platforms cap how many replies one
+`index` counts the attempts on it, because platforms cap how many replies one
 message may carry (QQ: 5).
 
 ## Inbox::recv

@@ -41,7 +41,7 @@ an ordinary one.
 The trigger is `sessions.status = 'error'`, read from the database:
 
 ```
-status = 'error' AND monitor_seq < the session's newest message seq
+status = 'error' AND monitor_index < the session's newest message index
 ```
 
 A stop is not a failure. `interrupt_session` fires the request's cancel token, and every
@@ -55,9 +55,9 @@ was not running published nothing at all. The status column survives both, and i
 is the same field the window paints a session's failure from, so there is one
 answer to "did this session fail" rather than two.
 
-`monitor_seq` is the last row a monitor turn was given, and `sessions.monitor_attempts`
+`monitor_index` is the last row a monitor turn was given, and `sessions.monitor_attempts`
 is how many attempts that search has made for this failure. No new table:
-a turn writes its user row before it starts (`store::begin_turn`), so `seq` only
+a turn writes its user row before it starts (`store::begin_turn`), so `index` only
 grows, and "this transcript has been handed over" is one comparison.
 
 Two callers run the same `monitor::sweep`: start-up, before the port binds, and
@@ -242,7 +242,7 @@ of two flash models where the first is the refused one:
 | --- | --- |
 | `set_session '@mine'` | accepted: no name is reserved, and the session exists afterwards |
 | a session on the refused model | `turn end ... outcome=Failed`, `status='error'` |
-| the handover | `handed a failure to the monitor session=broken`, `@monitor/providers` created on the model `set_session` gives a session naming none, `monitor_seq` past the transcript |
+| the handover | `handed a failure to the monitor session=broken`, `@monitor/providers` created on the model `set_session` gives a session naming none, `monitor_index` past the transcript |
 | `set_session` on the monitor | accepted, and the row carries the model it named -- and it is still there after the next handover |
 | the monitor's own failure | no second report: no handover names `@monitor/providers` as the failing session |
 | six more seconds of ticks | no second report for the same failure |

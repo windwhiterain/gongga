@@ -1,7 +1,7 @@
 # A block keeps the ink it was born with (2026-11-17)
 
 The symptom was an answer drawn in the quiet gray a folded reasoning row is drawn in:
-lichen-vm's fifth-from-last output, seq 869. Five defects put it there -- four were found
+lichen-vm's fifth-from-last output, index 869. Five defects put it there -- four were found
 and fixed earlier in the day, the fifth turned up while verifying the fourth.
 
 ## What was wrong
@@ -65,9 +65,9 @@ store holds at most one `text` row and one `reasoning` row. The client names eve
 `assistant`, which the TUI paints `Color::White` (`crates/tui/src/render.rs::style_for`).
 
 The long, report-shaped paragraphs that *are* gray are stored as reasoning items: turn 1
-step 42 (seq 688) holds `reasoning_text` "Final restore confirmed: ... All four tiers
-verified in the real window: 1. root ...", and seq 689 is that step's short answer; turn 6
-step 98 (seq 441/442) repeats the shape. On `qwen4-max-preview` at `max` the model writes
+step 42 (index 688) holds `reasoning_text` "Final restore confirmed: ... All four tiers
+verified in the real window: 1. root ...", and index 689 is that step's short answer; turn 6
+step 98 (index 441/442) repeats the shape. On `qwen4-max-preview` at `max` the model writes
 its report into the thinking item, and the window draws what the provider said.
 
 So the remaining question is which block the operator means, and it is not answerable from

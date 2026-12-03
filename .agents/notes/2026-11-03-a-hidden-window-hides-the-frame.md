@@ -6,7 +6,7 @@
 ## 报告的现象
 
 `hierarchy` 会话在 16:13:25 之后"自己停下来了"：没有报错、没有输出、状态一直不变。
-服务端侧完全正常（`turn end outcome=Done`，回答完整落在 `messages` seq 659），
+服务端侧完全正常（`turn end outcome=Done`，回答完整落在 `messages` index 659），
 窗口的 journal 也在 16:13:25 之后一条转录行都没有。
 
 ## 原因

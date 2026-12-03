@@ -467,7 +467,7 @@ rather than pretend both exist.
 ## roster, Live, read_fresh
 
 Read once per file, not once per process: an edit to either `providers.toml` reaches
-the next `set_session --model` and the next `get_messages` completion list without a
+the next `set_session --model` and the next `get_trajectory` completion list without a
 restart, which is the whole reason a roster is a file rather than a build-time
 table. The stamp is taken per file, because the files change for different
 reasons: the community one when the clone is refreshed, the private one when a

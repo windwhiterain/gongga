@@ -19,7 +19,7 @@ Two faults, not one:
    path). SPEC says append the path to the mention, so the mention survived nothing and
    the spelling that keys the prompt index was thrown away. Consequence, measured on the
    same run: `@skill:late` named in a later message never reached the index
-   (`seq 11 index carries:` had no `LATE skill body`), while the row kept a description
+   (`index 11 index carries:` had no `LATE skill body`), while the row kept a description
    that goes stale the moment the skill changes. `@file:` never had this problem,
    because it is left alone.
 2. The space in front of a mention was eaten whenever the mention stood between spaces,
