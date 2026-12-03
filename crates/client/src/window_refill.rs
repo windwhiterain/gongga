@@ -93,7 +93,8 @@ pub fn declare(client: &mut crate::Client, ui: &mut dyn crate::runtime::Frontend
         .sessions()
         .iter()
         .filter_map(|session| {
-            client.stamp_of(&session.name)
+            client
+                .stamp_of(&session.name)
                 .filter(|(created, drawn)| {
                     *created != session.created_at || *drawn > session.transcript
                 })
@@ -299,7 +300,8 @@ pub async fn answer_older(
         if floor <= 1 {
             continue;
         }
-        if let Some(((created, through), first)) = client.stamp_of(&name).zip(client.floor_of(&name))
+        if let Some(((created, through), first)) =
+            client.stamp_of(&name).zip(client.floor_of(&name))
             && through >= floor - 1
             && first < floor
         {

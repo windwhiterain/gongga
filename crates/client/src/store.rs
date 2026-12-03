@@ -28,8 +28,7 @@ use rusqlite::Connection;
 /// One endpoint is one state: another server's rows are another file, never a
 /// second meaning for the same number. See `docs/notes/client-store.md`.
 pub fn state_path(root: &Path, endpoint: &str) -> PathBuf {
-    root.join(crate::frame::escaped(endpoint))
-        .join("state.db")
+    root.join(crate::frame::escaped(endpoint)).join("state.db")
 }
 
 /// Every table the server has, byte for byte: one schema, two databases.

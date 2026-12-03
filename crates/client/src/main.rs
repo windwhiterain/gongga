@@ -7,11 +7,11 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 
+use gongga_client::frame::Frame;
 use gongga_client::render_wire::{
     CursorMessage, PastRow, RenderMessage, UiIntent, WireSink, decode_intent, encode_frame,
 };
 use gongga_client::runtime::{self, Frontend, FrontendEvent, Server};
-use gongga_client::frame::Frame;
 use gongga_client::window_refill::WindowFacts;
 use gongga_client::window_roster::Roster;
 use gongga_client::window_state::State;
