@@ -23,11 +23,11 @@ pub struct Pane {
     ///
     /// An absolute row of the scrollback, never a distance from its newest one: a row
     /// arriving below cannot move what the operator is reading.
-    pub offset: usize,
+    pub offset: i64,
     /// Whether this view was at its newest row when it was last drawn.
     pub follow: bool,
     /// The scroll bound, written back by the renderer.
-    pub max_scroll: usize,
+    pub max_scroll: i64,
     /// The height and the row count the last frame drew, so the next one can hold
     /// the rows that frame was reading.
     last_height: usize,
@@ -82,7 +82,7 @@ impl Pane {
     /// offset, so a taller window or a row that arrived adds nothing to what the
     /// operator was reading and takes nothing away.
     pub fn settle(&mut self, rows: usize, height: usize, width: usize) {
-        let max = rows.saturating_sub(height);
+        let max = (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
@@ -101,7 +101,7 @@ impl Pane {
     /// so a scroll between frames stops where the last one ended. See
     /// `docs/notes/tui-panes.md`.
     pub fn scroll_by(&mut self, rows: i64) {
-        let next = (self.offset as i64 - rows).clamp(0, self.max_scroll as i64) as usize;
+        let next = (self.offset - rows).clamp(0, self.max_scroll);
         self.offset = next;
         // Pushing into the past leaves the tail, whatever the clamp did: a view with
         // nowhere to scroll is at its top *and* its bottom, and reading the clamp
@@ -120,14 +120,7 @@ impl Pane {
 
     /// Rows between this view's newest drawn row and the newest one there is.
     pub fn from_bottom(&self) -> usize {
-        self.max_scroll.saturating_sub(self.offset)
-    }
-
-    /// Holds this view's rows in place while `rows` are inserted at virtual `top`.
-    pub fn insert_above(&mut self, top: u64, rows: usize) {
-        if (top as usize) < self.offset {
-            self.offset = self.offset.saturating_add(rows);
-        }
+        (self.max_scroll - self.offset).max(0) as usize
     }
 
     /// Writes the bound this view is drawn within, keeping the offset inside it.
@@ -137,7 +130,7 @@ impl Pane {
     /// Called by the frame that draws it, because only a frame knows how tall the
     /// view is: a gesture between frames stops at this bound.
     pub fn bound(&mut self, rows: usize, height: usize) {
-        let max = rows.saturating_sub(height);
+        let max = (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
@@ -453,7 +446,7 @@ impl Panes {
         window: &str,
         width: usize,
         height: usize,
-        scroll: usize,
+        scroll: i64,
         row: usize,
         column: usize,
     ) -> Option<(BlockId, usize)> {
@@ -483,7 +476,7 @@ impl Panes {
         window: &str,
         width: usize,
         height: usize,
-        scroll: usize,
+        scroll: i64,
         row: usize,
         column: usize,
     ) -> Option<BlockId> {
@@ -551,20 +544,6 @@ impl Panes {
             .collect()
     }
 
-    /// Holds a pane's rows while a page goes in above them.
-    ///
-    /// # Invariant
-    ///
-    /// A prepend moves the newest row. Manual paging also advances the
-    /// bottom-relative offset so trim cannot delete the page before `anchor`
-    /// keeps it above the rows being read. Automatic fill keeps offset zero,
-    /// leaving a newly selected short session at its newest row.
-    pub fn hold_place(&mut self, window: &str, top: u64, rows: usize) {
-        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.name == window) {
-            pane.insert_above(top, rows);
-        }
-    }
-
     /// Caps every view's blocks, and the ones opened later too.
     pub fn set_block_size(&mut self, lines: usize) {
         self.log.set_block_size(lines);
@@ -578,11 +557,9 @@ impl Panes {
     /// moving the offset by the rows that left below the viewport -- the ones the
     /// offset was counting.
     pub fn trim_range(&mut self, window: &str, first: i64, last: i64) {
-        let (above, _) = self.log.trim_range(window, first, last);
-        if let Some(pane) = self.get_mut(window) {
-            // The rows that left were above the offset, which counted them.
-            pane.offset = pane.offset.saturating_sub(above);
-        }
+        // A trim drops blocks; it does not move the view. Positions are absolute, so
+        // subtracting the rows that left would take the reader down by that many.
+        self.log.trim_range(window, first, last);
     }
 
     /// How far a window is scrolled up from its newest row.
@@ -768,7 +745,7 @@ impl Panes {
         window: &str,
         width: usize,
         height: usize,
-        scroll: usize,
+        scroll: i64,
     ) -> Viewport<'_> {
         self.log.window(window, width, height, scroll)
     }
@@ -786,7 +763,7 @@ impl Panes {
     }
 
     /// Scrollable history and the fixed streaming reservation, measured as one pane.
-    pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: usize) -> Split<'_> {
+    pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: i64) -> Split<'_> {
         if self
             .get(window)
             .is_some_and(|pane| pane.kind == Kind::Shown)

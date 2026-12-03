@@ -146,8 +146,8 @@ struct PaneCell {
     width: usize,
     /// The rows the window shows.
     height: usize,
-    /// How far the window is scrolled up from its newest row.
-    scroll: usize,
+    /// The virtual row the window starts at: a screen row is `top - offset`.
+    scroll: i64,
     /// The cell's row inside the scrollable history.
     row: usize,
     /// The cell's row inside the streaming tail, when it is below history.
@@ -240,7 +240,7 @@ impl Screen {
     }
 
     /// Where a pane's rows come from and how far it is scrolled.
-    fn pane_at(&self, name: &str) -> Option<(String, usize)> {
+    fn pane_at(&self, name: &str) -> Option<(String, i64)> {
         let pane = self.panes.get(name)?;
         Some((pane.name.clone(), pane.offset))
     }

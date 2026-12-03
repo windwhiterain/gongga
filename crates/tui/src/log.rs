@@ -1546,7 +1546,7 @@ impl Log {
         window: &str,
         width: usize,
         height: usize,
-        scroll: usize,
+        scroll: i64,
         row: usize,
         column: usize,
     ) -> Option<BlockId> {
@@ -1567,7 +1567,7 @@ impl Log {
         window: &str,
         width: usize,
         height: usize,
-        scroll: usize,
+        scroll: i64,
         row: usize,
         column: usize,
     ) -> Option<(BlockId, usize)> {
@@ -1686,20 +1686,24 @@ impl Log {
         window: &str,
         width: usize,
         height: usize,
-        offset: usize,
+        offset: i64,
         row: usize,
         column: usize,
     ) -> Option<Hit> {
         self.lay_out(window, width);
         let ledger = self.ledger(window)?;
+        // The view is `top - offset`: a page of the past sits below zero, so every
+        // number here is signed and nothing is cast.
+        let height = height as i64;
         let total = ledger
             .blocks
             .last()
-            .map(|at| self.entries[at].top as usize + self.entries[at].rows())
+            .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
             .unwrap_or(0);
-        let offset = offset.min(total.saturating_sub(height));
-        let drawn = total.saturating_sub(offset).min(height);
+        let offset = offset.min((total - height).max(0));
+        let drawn = (total - offset).clamp(0, height);
         let pad = height - drawn;
+        let row = row as i64;
         if row < pad {
             return None;
         }
@@ -1709,11 +1713,11 @@ impl Log {
         }
         let pos = ledger
             .blocks
-            .partition_point(|at| self.entries[at].top as usize <= want)
+            .partition_point(|at| self.entries[at].top <= want)
             .checked_sub(1)?;
         let block = *ledger.blocks.get(pos)?;
         let entry = self.entries.get(&block)?;
-        let index = want.saturating_sub(entry.top as usize);
+        let index = (want - entry.top).max(0) as usize;
         if index >= entry.rows() {
             return None;
         }
@@ -2073,10 +2077,17 @@ impl Log {
     /// How many rows this window holds at `width`, laying it out first if needed.
     pub fn rows(&mut self, window: &str, width: usize) -> usize {
         self.lay_out(window, width);
-        self.ledger(window)
-            .and_then(|ledger| ledger.blocks.last())
-            .map(|at| self.entries[at].top as usize + self.entries[at].rows())
-            .unwrap_or(0)
+        let Some(ledger) = self.ledger(window) else {
+            return 0;
+        };
+        match (ledger.blocks.first(), ledger.blocks.last()) {
+            (Some(first), Some(last)) => {
+                let first = self.entries[first].top;
+                let last = self.entries[last].top + self.entries[last].rows() as i64;
+                (last - first).max(0) as usize
+            }
+            _ => 0,
+        }
     }
 
     /// The rows for one frame of one window: the last `height` rows, in order.
@@ -2085,7 +2096,7 @@ impl Log {
         window: &str,
         width: usize,
         height: usize,
-        offset: usize,
+        offset: i64,
     ) -> Viewport<'_> {
         self.lay_out(window, width);
         self.history_window(window, height, offset)
@@ -2133,7 +2144,7 @@ impl Log {
     }
 
     /// One pane as two frames: history scrolls below a fixed streaming reservation.
-    pub fn split(&mut self, window: &str, width: usize, height: usize, offset: usize) -> Split<'_> {
+    pub fn split(&mut self, window: &str, width: usize, height: usize, offset: i64) -> Split<'_> {
         self.lay_out(window, width);
         let tail_height = self.streaming_height(window, height);
         let separator = tail_height > 0 && tail_height < height;
@@ -2205,9 +2216,9 @@ impl Log {
         };
         let shown_blocks = [ShownBlock {
             block,
-            first: start,
-            top: start,
-            bottom: (start + tail_height).min(total),
+            first: start as i64,
+            top: start as i64,
+            bottom: ((start + tail_height).min(total)) as i64,
             head: start,
             shown: tail_height,
             boxed: false,
@@ -2223,7 +2234,7 @@ impl Log {
         }
     }
 
-    fn history_window(&self, window: &str, height: usize, offset: usize) -> Viewport<'_> {
+    fn history_window(&self, window: &str, height: usize, offset: i64) -> Viewport<'_> {
         let Log { entries, views, .. } = self;
         let Some(ledger) = views.get(window) else {
             return Viewport {
@@ -2231,32 +2242,35 @@ impl Log {
                 max_scroll: 0,
             };
         };
+        // Everything here is signed, because a page of the past sits below the first
+        // block: the row on screen is `top - offset`, and `top` may be negative.
         let total = ledger
             .blocks
             .last()
-            .map(|at| entries[at].top as usize + entries[at].rows())
+            .map(|at| entries[at].top + entries[at].rows() as i64)
             .unwrap_or(0);
-        let max_scroll = total.saturating_sub(height);
+        let height = height as i64;
+        let max_scroll = (total - height).max(0);
         let offset = offset.min(max_scroll);
         // The window is the pane's own height, never the rest of the log: a window
         // that ran to the end would draw rows past the area it was given, and the
         // paragraph would clip whatever follows them -- which is the streaming widget.
-        let end = offset.saturating_add(height).min(total);
+        let end = (offset + height).min(total);
         let start = offset;
 
         let mut shown_blocks: Vec<ShownBlock> = Vec::new();
         if start < end && !ledger.blocks.is_empty() {
             let mut pos = ledger
                 .blocks
-                .partition_point(|at| entries[at].top as usize <= start)
+                .partition_point(|at| entries[at].top <= start)
                 .saturating_sub(1);
             while let Some(&block) = ledger.blocks.get(pos) {
                 let Some(entry) = entries.get(&block) else {
                     break;
                 };
-                let first = entry.top as usize;
+                let first = entry.top;
                 let shown = entry.rows();
-                let next = first + shown;
+                let next = first + shown as i64;
                 let top = start.max(first);
                 let bottom = end.min(next);
                 let labelled = top == first;
@@ -2281,7 +2295,7 @@ impl Log {
         }
         Viewport {
             rows: draw_blocks(entries, &shown_blocks),
-            max_scroll,
+            max_scroll: max_scroll.max(0) as usize,
         }
     }
 
@@ -2365,7 +2379,7 @@ fn draw_blocks<'a>(
             continue;
         };
         for row in spot.top..spot.bottom {
-            let index = row - spot.first;
+            let index = (row - spot.first).max(0) as usize;
             if spot.boxed && index == 0 {
                 rows.push((entry.kind, Shown::Text(entry.label()), Rule::Top));
                 continue;
@@ -2393,9 +2407,11 @@ fn draw_blocks<'a>(
 struct ShownBlock {
     block: BlockId,
     /// The block's first row in the view, and the rows of it the view shows.
-    first: usize,
-    top: usize,
-    bottom: usize,
+    ///
+    /// Signed: a page of the past is placed below the first block.
+    first: i64,
+    top: i64,
+    bottom: i64,
     /// Rows of the block the view does not show, and how many it does.
     head: usize,
     shown: usize,
