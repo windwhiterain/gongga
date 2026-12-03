@@ -395,7 +395,7 @@ pub async fn run(
                     client.note_expected(&name, first, last);
                     // A scroll up wants rows the copy does not hold, and `behind`
                     // cannot see them: it compares prefixes. Ask for the page above.
-                    if client.wants_older(&name) {
+                    if client.sync(&name).is_some_and(|sync| sync.owes_below()) {
                         owed.push((name.clone(), 0));
                     }
                     // Only the drawing drops what the interval excludes. The copy is

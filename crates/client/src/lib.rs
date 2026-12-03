@@ -1005,7 +1005,7 @@ enum Drawn {
 /// `SessionInfo` or `Transcript` said, `drawn` is what the front-end declared.
 /// Answering "in sync" from anything but their comparison is a guess.
 #[derive(Debug)]
-struct Sync {
+pub struct Sync {
     /// Its `created_at`: a name handed out again is a different transcript.
     created: i64,
     /// The last row the server says it has written.
@@ -1175,6 +1175,19 @@ impl Actual {
 }
 
 impl Sync {
+    /// Whether rows below the copy are owed: the copy holds a middle of the
+    /// session's `[1, server]`, and the server has rows under it.
+    ///
+    /// # Invariant
+    ///
+    /// The interval comparison the design states -- the server's state against the
+    /// copy of it -- and the one `behind_one` could not express: that answers the
+    /// row above, this answers whether there is anything below.
+    pub fn owes_below(&self) -> bool {
+        let (lo, _) = self.actual.bounds();
+        lo > 1 && self.server > 0
+    }
+
     /// The oldest row the copy holds, when it holds any.
     fn held_floor(&self) -> Option<i64> {
         self.actual.held_floor()
@@ -2709,19 +2722,20 @@ impl Client {
         if sync.fill.is_some() || sync.blocked {
             return None;
         }
-        // Behind is behind: the rows below the end are owed however it got there.
-        match sync.drawn {
-            // Nothing declared: nothing owed on the front-end's behalf.
-            Drawn::Unknown => None,
-            // A reused name is another transcript entirely.
-            Drawn::At { created, .. } if created != sync.created => Some(1),
-            // Past the server's own end: rows were truncated, so the window
-            // holds rows that no longer exist.
-            Drawn::At { seq, .. } if seq > sync.server => Some(1),
-            Drawn::At { .. } if !sync.loaded => Some(1),
-            Drawn::At { seq, .. } if seq < sync.server => Some(seq + 1),
-            Drawn::At { .. } => None,
+        // The copy against the server's own interval `[1, server]`, not the row the
+        // drawing happens to end on: the copy is the server's state, and what is
+        // owed is what the two intervals do not share.
+        let (lo, hi) = sync.actual.bounds();
+        if hi == 0 {
+            return Some(1);
         }
+        if hi < sync.server {
+            return Some(hi + 1);
+        }
+        // Below the copy is owed too, but a tail fill cannot say it: the front-end
+        // asks for that page (`wants_older`), and this answers the row above only.
+        let _ = lo;
+        None
     }
 
     /// Where a window's rows end, and nothing else.
@@ -2763,18 +2777,16 @@ impl Client {
     /// 400-row transcript is current by that measure while missing everything below
     /// it. This is the interval comparison the design states: `expected` against
     /// `actual`. A scroll up is exactly this question.
-    pub fn wants_older(&self, name: &str) -> bool {
-        let Some(sync) = self.sync.get(name) else {
-            return false;
-        };
-        let (want_first, _) = sync.expected;
-        if want_first <= 0 {
-            return false;
-        }
-        match sync.held_floor() {
-            Some(held) => want_first < held,
-            None => sync.server > 0,
-        }
+    /// The client's state for one session, and nothing else.
+    ///
+    /// # Invariant
+    ///
+    /// There is one name for it: `sync`. The copy of the server's state, the rows
+    /// the window wants and the rows it holds are all fields of `Sync`, and every
+    /// question about what is owed is asked of `Sync` -- never of a helper named
+    /// after the question.
+    pub fn sync(&self, name: &str) -> Option<&Sync> {
+        self.sync.get(name)
     }
 
     pub(crate) fn expected_of(&self, name: &str) -> (i64, i64) {
