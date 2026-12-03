@@ -25,8 +25,10 @@ one-row bodies.
 Open streaming blocks stay outside history. Provider deltas for several tool
 calls may interleave, so each stream key owns one writer block and the fixed
 reservation only points at the block currently being shown. Switching that pointer
-never seals another open block; a call's structured completion seals and attaches
-its own block once. At that same completion the client opens the call's result with
+never seals another open block. Every completion seals its own key: a call's
+structured completion seals the call, a final tool verdict seals the result, and
+an assistant terminal frame seals only the assistant document. At that same
+structured completion the client opens the call's result with
 a spinner and elapsed clock on the result row; the call row never carries them.
 The reservation's height is its own expanded or folded state,
 not a cap that reflows history. An opened summary is an overlay over that

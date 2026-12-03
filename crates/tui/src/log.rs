@@ -1108,23 +1108,6 @@ impl Log {
         }
         self.share_window(at);
         let window = self.entries[&at].window.clone();
-        if self.views.get(&window).and_then(|ledger| ledger.streaming) != Some(at) {
-            let previous_open = self
-                .views
-                .get(&window)
-                .and_then(|ledger| ledger.streaming)
-                .is_some_and(|previous| {
-                    self.entries.get(&previous).is_some_and(|entry| {
-                        self.open
-                            .get(&window)
-                            .and_then(|streams| streams.get(&entry.key))
-                            == Some(&previous)
-                    })
-                });
-            if !previous_open {
-                self.seal_active(&window);
-            }
-        }
         let ledger = self.views.entry(window).or_default();
         let was_sealed = ledger.blocks.iter().any(|id| *id == at);
         ledger.blocks.retain(|id| *id != at);
@@ -1135,20 +1118,6 @@ impl Log {
         if was_sealed {
             let window = self.entries[&at].window.clone();
             self.reindex_window(&window);
-        }
-    }
-
-    /// Seals the window's active block and closes the stream key that owned it.
-    fn seal_active(&mut self, window: &str) {
-        let Some(previous) = self.views.get(window).and_then(|ledger| ledger.streaming) else {
-            return;
-        };
-        let kept = self.seal_quiet(previous);
-        if let Some(streams) = self.open.get_mut(window) {
-            streams.retain(|_, id| *id != previous);
-        }
-        if kept {
-            self.attach(previous);
         }
     }
 
@@ -1753,13 +1722,20 @@ impl Log {
         done: bool,
     ) {
         // A provider's terminal event may name a fresh row but carry no body. It
-        // closes the active answer rather than creating an empty second block.
+        // closes only that key's open block, never another stream in the window.
         if done
             && rows
                 .iter()
                 .all(|row| row.iter().all(|span| span.text.is_empty()))
         {
-            self.finish_tail(name);
+            if let Some(at) = self
+                .open
+                .get(name)
+                .and_then(|streams| streams.get(key))
+                .copied()
+            {
+                self.seal(name, key, at);
+            }
             return;
         }
         // One block per key: a body that arrives as rows fills the one its text opened.
@@ -1782,7 +1758,6 @@ impl Log {
         entry.kind = kind;
         entry.tag = tag.to_string();
         entry.document = true;
-        entry.sealed = done;
         entry.text.clear();
         entry.styled = rows
             .iter()
@@ -1793,8 +1768,7 @@ impl Log {
         }
         self.remeasure(at, before);
         if done {
-            self.close(name, key);
-            self.attach(at);
+            self.seal(name, key, at);
         } else {
             self.attach_stream(at);
             self.open
@@ -1802,11 +1776,6 @@ impl Log {
                 .or_default()
                 .insert(key.to_string(), at);
         }
-    }
-
-    /// Moves the finished answer out of the streaming region into history, once.
-    fn finish_tail(&mut self, window: &str) {
-        self.seal_active(window);
     }
 
     /// Ends a block: no later chunk may append to it.
