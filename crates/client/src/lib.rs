@@ -1903,9 +1903,44 @@ impl Client {
         // table has one order. What the window holds is `actual`, and only the window
         // states it -- a copy that added a row here would be describing a view it is
         // not looking at.
-        let _ = session;
+        // The row is also written where the rows live. The copy is the client's, so
+        // the client writes it: a front-end has no store and no business having one.
+        self.store_row(session, seq, event);
         sink.row(session, seq as u64, event);
         true
+    }
+
+    /// Writes one row of a transcript into the copy.
+    ///
+    /// # Invariant
+    ///
+    /// The row is the server's, under the key the server gave it: `(session_id, seq)`
+    /// is an upsert, so a row delivered twice is stored once, and a row the copy has no
+    /// session for is not stored at all -- the id is the server's to state.
+    fn store_row(&self, session: &str, seq: i64, event: &Event) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let Some((id, _)) = store.session_by_name(session) else {
+            return;
+        };
+        let Ok(fields) = serde_json::to_value(event) else {
+            return;
+        };
+        let display = fields.to_string();
+        let kind = fields
+            .get("t")
+            .and_then(|t| t.as_str())
+            .unwrap_or("row")
+            .to_string();
+        let call_id = fields.get("call_id").and_then(|c| c.as_str());
+        let created_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let _ = store.upsert_row(
+            id, seq, &kind, None, &display, call_id, None, None, created_at,
+        );
     }
 
     /// One event from the server, given to the front-end whatever window it names.

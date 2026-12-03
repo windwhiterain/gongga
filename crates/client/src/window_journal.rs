@@ -107,36 +107,6 @@ impl WindowJournal {
         }
     }
 
-    /// Writes down one row of a transcript: the client's copy of the server's state.
-    ///
-    /// # Invariant
-    ///
-    /// The row is the server's, under the key the server gave it: `(session_id, seq)`
-    /// is an upsert, so a row delivered twice is stored once.
-    pub fn event(&mut self, window: &str, seq: u64, session: &str, body: &protocol::Event) {
-        let Some(store) = self.store.as_ref() else {
-            return;
-        };
-        let Some((id, _)) = store.session_by_name(session) else {
-            return;
-        };
-        let Ok(fields) = serde_json::to_value(body) else {
-            return;
-        };
-        let display = fields.to_string();
-        let kind = fields
-            .get("t")
-            .and_then(|t| t.as_str())
-            .unwrap_or("row")
-            .to_string();
-        let call_id = fields.get("call_id").and_then(|c| c.as_str());
-        let created_at = now_ms();
-        let _ = store.upsert_row(
-            id, seq as i64, &kind, None, &display, call_id, None, None, created_at,
-        );
-        let _ = window;
-    }
-
     /// The rows this window holds above `before`, newest first, at most `count`.
     pub fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
         let Some(store) = self.store.as_ref() else {

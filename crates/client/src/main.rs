@@ -555,8 +555,8 @@ impl Sink for PipeSink<'_> {
         self.wire.transcript(session, created, seq);
     }
     fn row(&mut self, window: &str, seq: u64, event: &gongga_client::protocol::Event) {
-        // The copy is the client's; the number is the front-end's only coordinate.
-        self.front.journal.event(window, seq, window, event);
+        // The copy is the client's, and it wrote the row when it drew it; this half
+        // only puts the number on the wire.
         self.wire.row(window, seq, event);
     }
     fn rewind(&mut self, window: &str) {
