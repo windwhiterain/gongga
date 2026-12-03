@@ -591,10 +591,11 @@ impl Panes {
     /// The range is the client's; this only keeps the drawing consistent with it, by
     /// moving the offset by the rows that left below the viewport -- the ones the
     /// offset was counting.
-    pub fn trim_range(&mut self, window: &str, first: i64, last: i64) {
-        // A trim drops blocks; it does not move the view. Positions are absolute, so
-        // subtracting the rows that left would take the reader down by that many.
-        self.log.trim_range(window, first, last);
+    pub fn trim_range(&mut self, _window: &str, _first: i64, _last: i64) {
+        // Nothing is dropped. The interval a window states says which rows it *draws*,
+        // never which rows it keeps: a block that is dropped is a row the operator can
+        // scroll back to and find gone -- and dropping is what made the screen empty
+        // the moment the view was at the edge of the interval.
     }
 
     /// How far a window is scrolled up from its newest row.
