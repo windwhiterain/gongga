@@ -144,10 +144,10 @@ impl WindowJournal {
     /// The row is the server's, under the key the server gave it: `(session_id, seq)`
     /// is an upsert, so a row delivered twice is stored once.
     pub fn event(&mut self, window: &str, seq: u64, session: &str, body: &protocol::Event) {
-        let Some(id) = self.ids.get(session).copied() else {
+        let Some(store) = self.store.as_ref() else {
             return;
         };
-        let Some(store) = self.store.as_ref() else {
+        let Some((id, _)) = store.session_by_name(session) else {
             return;
         };
         let Ok(fields) = serde_json::to_value(body) else {
@@ -169,10 +169,10 @@ impl WindowJournal {
 
     /// The rows this window holds above `before`, newest first, at most `count`.
     pub fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
-        let Some(id) = self.ids.get(window).copied() else {
+        let Some(store) = self.store.as_ref() else {
             return Vec::new();
         };
-        let Some(store) = self.store.as_ref() else {
+        let Some((id, _)) = store.session_by_name(window) else {
             return Vec::new();
         };
         store
@@ -189,15 +189,16 @@ impl WindowJournal {
 
     /// What a window has drawn, and of which session: the rows are the authority.
     pub fn stamp_of(&self, window: &str) -> Option<(i64, i64)> {
-        let created = *self.created.get(window)?;
-        let id = self.ids.get(window).copied()?;
-        let newest = self.store.as_ref()?.newest(id).ok()?;
+        let store = self.store.as_ref()?;
+        let (id, created) = store.session_by_name(window)?;
+        let newest = store.newest(id).ok()?;
         Some((created, newest))
     }
 
     /// The oldest transcript row a window holds.
     pub fn floor_of(&self, window: &str) -> Option<i64> {
-        let id = self.ids.get(window).copied()?;
+        let store = self.store.as_ref()?;
+        let (id, _) = store.session_by_name(window)?;
         let floor = self.store.as_ref()?.oldest(id).ok()?;
         (floor > 0).then_some(floor)
     }

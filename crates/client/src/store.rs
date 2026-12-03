@@ -169,6 +169,22 @@ impl Store {
         Ok(())
     }
 
+    /// The row a name stands for: its id and when it was created.
+    ///
+    /// # Invariant
+    ///
+    /// A name is the server's, and it is unique in its table, so this is a lookup and
+    /// not a decision. Nothing here invents an id for a name the copy does not hold.
+    pub fn session_by_name(&self, name: &str) -> Option<(i64, i64)> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT id, created_at FROM sessions WHERE name = ?1")
+            .ok()?;
+        let mut rows = statement.query(rusqlite::params![name]).ok()?;
+        let row = rows.next().ok()??;
+        Some((row.get(0).ok()?, row.get(1).ok()?))
+    }
+
     /// Writes one session row the server stated: the copy keeps the same table the
     /// server does, so "which session does this window draw" is a query, not a map
     /// beside the rows. See `docs/notes/client-store.md`.
