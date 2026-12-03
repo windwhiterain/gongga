@@ -21,6 +21,15 @@ pub trait WindowFacts {
     /// where the rows are written: a restart reads them back instead of re-guessing.
     /// A front-end with no store keeps nothing, and this is a no-op for it.
     fn save_sync(&mut self, _session: &str, _row: [i64; 9]) {}
+    /// The bookkeeping this copy holds for a session, if it holds any.
+    ///
+    /// # Invariant
+    ///
+    /// The row is the state: a window that restarts reads where it was instead of
+    /// guessing. A front-end with no store has nothing to give.
+    fn loaded_sync(&self, _session: &str) -> Option<[i64; 9]> {
+        None
+    }
     /// The oldest transcript row a window's journal says it holds.
     fn floor_of(&self, window: &str) -> Option<i64>;
     /// How many rows a pane could draw, as the last frame found it.

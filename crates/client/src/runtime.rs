@@ -575,6 +575,14 @@ pub async fn run(
                         // Applying the greeting is what the server says; what
                         // this window kept is the other half of the comparison.
                         greeting.apply(&mut client, ui.sink().as_mut());
+                        // What this window read last time is the other half of the
+                        // comparison: the greeting states the server's side, the copy
+                        // states the window's.
+                        for name in client.session_names() {
+                            if let Some(row) = ui.loaded_sync(&name) {
+                                client.restore_once(&name, row);
+                            }
+                        }
                         crate::window_refill::declare(&mut client, &mut *ui);
                         link = Some(open);
                     }

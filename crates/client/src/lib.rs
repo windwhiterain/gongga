@@ -1015,6 +1015,8 @@ enum Drawn {
 pub struct SyncState {
     /// Its `created_at`: a name handed out again is a different transcript.
     created: i64,
+    /// Whether the stored bookkeeping has been read back for this session.
+    restored: bool,
     /// The last row the server says it has written.
     server: i64,
     /// What the front-end says its own journal holds.
@@ -2231,6 +2233,7 @@ impl Client {
                 created: row.created_at,
                 seq: 0,
             },
+            restored: false,
             fill: None,
             actual: Actual::default(),
             expected: (0, 0),
@@ -2820,6 +2823,30 @@ impl Client {
             sync.expected.1,
             i64::from(sync.blocked),
         ])
+    }
+
+    /// Every name this client holds a state for.
+    pub fn session_names(&self) -> Vec<String> {
+        self.sync.keys().cloned().collect()
+    }
+
+    /// Reads a stored bookkeeping row back once, and only once per session.
+    ///
+    /// # Invariant
+    ///
+    /// A restart reads where the window was instead of guessing -- and a second read
+    /// would undo everything the window has said since the first.
+    pub fn restore_once(&mut self, name: &str, row: [i64; 9]) {
+        let Some(sync) = self.sync.get(name) else {
+            return;
+        };
+        if sync.restored {
+            return;
+        }
+        self.restore_sync(name, row);
+        if let Some(sync) = self.sync.get_mut(name) {
+            sync.restored = true;
+        }
     }
 
     /// Puts a session's stored bookkeeping back into the state it was read from.
