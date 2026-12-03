@@ -63,4 +63,4 @@ some seq below its stamp. Declaring the stamp made the copy believe it was curre
 restored old rows and the newest messages vanished. The restore now declares the newest
 seq it actually drew (`held.last()`), leaving the rows above it to the ordinary tail ask.
 This path runs on a restart or a click since a joining window keeps its stamp
-(`client-window-journal.md`, 2026-11-24).
+(`client-frame.md`, 2026-11-24).

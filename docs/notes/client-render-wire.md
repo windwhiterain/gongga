@@ -111,7 +111,7 @@ Dropping a frame when a pipe is full would lose a line the operator waits for.
 ## Not done yet
 
 `gongga-client` is a real binary, `runtime::run` owns the loop and one `Client`,
-and `WindowJournal` / `Roster` hold the window's records in the client library.
+and `Frame` / `Roster` hold the window's records in the client library.
 The TUI now spawns the binary by default and the bundle carries it (steps 6 and
 7), so `encode_intent` is the UI's half of the round trip. Steps 8 (multi-client
 L3) and the in-process fallback deletion are done. A-4 remains, but its original

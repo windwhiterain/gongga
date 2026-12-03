@@ -43,13 +43,13 @@ actually reading.
 
 Which windows a frame drew, how many rows each could draw and which ones the
 operator scrolled past are not drawing facts. They belong to
-`client::window_journal::WindowJournal`, which the client process owns alone.
-Until A-4 the TUI's `Log` held a second `WindowJournal` and `Panes` forwarded
+`client::frame::Frame`, which the client process owns alone.
+Until A-4 the TUI's `Log` held a second `Frame` and `Panes` forwarded
 `begin_frame` / `mark_drawn` / `note_room` / `want` / `forget` to it. After A-4
 that copy is gone: the only fact `Panes` keeps is `wants: BTreeSet<String>`.
 `scroll_by` records a window that a wheel took past its oldest row;
 `take_wants` empties the set into `UiIntent::Older`; `forget` drops a stale
-entry for a deleted session. See `client-window-journal.md` and `DESIGN.md` §1.
+entry for a deleted session. See `client-frame.md` and `DESIGN.md` §1.
 
 A frame no longer reports `drawn` / `room`, no longer seeds from a journal and
 no longer evicts bodies: `Panes::begin_frame`, `end_frame`, `mark_drawn`,

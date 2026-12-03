@@ -4,7 +4,7 @@ A client's pipe has no replay: the frames between the child starting and a reade
 attaching are gone. That is why a page is a window in the terminal's sense -- attach
 spawns `gongga-client`, detach ends it -- and not a viewer of one long-lived child. A
 reloaded page therefore gets a fresh client, which dials the server, reads its greeting
-and refills its window from its journal on disk (`client-window-journal.md`); the
+and refills its window from its journal on disk (`client-frame.md`); the
 startup burst it would otherwise have missed is new again.
 
 One page at a time: `Slot` in `webui-server.md` refuses a second.

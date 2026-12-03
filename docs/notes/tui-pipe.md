@@ -56,7 +56,7 @@ A pipe window keeps every body in memory because there is no journal on this
 side to read one back from. After A-4 the eviction path is gone altogether:
 `keep_bodies`, `begin_frame`, `end_frame`, `mark_drawn`, `note_room`, `seed` and
 `evict` were deleted from `Panes` / `render.rs`, and `Log` no longer owns a
-`WindowJournal`. The local window facts left are `Panes.wants`, a
+`Frame`. The local window facts left are `Panes.wants`, a
 `BTreeSet<String>` that a wheel past the top fills and `take_wants` empties into
 `UiIntent::Older`, and each pane's drawn height, read by `Panes::rooms`.
 

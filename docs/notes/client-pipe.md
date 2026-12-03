@@ -31,8 +31,8 @@ UI (parent)                gongga-client (child)                  server
 `PipeSink` exists because `Frontend::sink()` returns `Box<dyn Sink + '_>` and the
 loop calls it many times per iteration. It owns a `WireSink` for exactly one call
 and drains it in `Drop`: render frames go to the writer task, cursor frames are
-consumed by `client::window_journal::WindowJournal`. Nothing in the library knows
-the pipe exists. See `client-window-journal.md`.
+consumed by `client::frame::Frame`. Nothing in the library knows
+the pipe exists. See `client-frame.md`.
 
 ## Decisions worth keeping
 
@@ -72,9 +72,9 @@ heads take the same boundary; literal bracket text without an ESC is unchanged.
 
 | gap | today | where it goes |
 | --- | --- | --- |
-| `WindowFacts` | `WindowJournal` answers from `CursorMessage`, the frame's `Layout` and the disk `Cache`; stamps and floors survive a restart | `Log::landed`'s `Record::Seal` rewrite (A-4) is not needed for a refill |
+| `WindowFacts` | `Frame` answers from `CursorMessage`, the frame's `Layout` and the disk `Cache`; stamps and floors survive a restart | `Log::landed`'s `Record::Seal` rewrite (A-4) is not needed for a refill |
 | `room_of` | the pipe front-end never calls `note_room`, so it answers 1 | a viewport report from the UI, or a client-side fold (A-4) |
-| `known_list` / `repoint` | `Roster` and `WindowJournal` are built from `client_home` + `endpoint`; `Layout` writes the list, `Forget` clears the journal and its files, `repoint` re-points both and sends `Repoint` | — |
+| `known_list` / `repoint` | `Roster` and `Frame` are built from `client_home` + `endpoint`; `Layout` writes the list, `Forget` clears the journal and its files, `repoint` re-points both and sends `Repoint` | — |
 | completion vocabulary | `Vocabulary { version }` on a real `paths_version` change; `Complete` intent is answered by `Completion` from the client's own completer | — |
 | server ownership | `Server { label, ours }` on every `set_server`, spelled from `Server::label` | — |
 | `restore_input` | `Draft { text }` puts the unsent line back in the input | — |
@@ -102,9 +102,9 @@ a single line. Machine-readable record: `.dev/verify/<sha>-pipe.json`.
 
 ## Verification after A-2 (2026-11-09)
 
-`client/window_journal.rs` and `client/window_roster.rs` each carry `#[cfg(test)]`
+`client/frame.rs` and `client/window_roster.rs` each carry `#[cfg(test)]`
 cases that write under a throwaway root, drop the value, then read the same
-numbers back in a fresh `WindowJournal` / `Roster`. `repoint` is checked to forget
+numbers back in a fresh `Frame` / `Roster`. `repoint` is checked to forget
 the old endpoint's stamp. The real-process table above was re-run after A-2 with
 the same results; an empty `Layout` writes no roster file, which is
 `Roster::know`'s intended no-op. Machine-readable record:

@@ -8,7 +8,7 @@ The scrollback, and the arithmetic that turns a scroll offset into rows.
 replay / evict chain, `Entry`'s `id` / `slot` / `cold` / `pending`, and the
 `Cache` instance are gone; the paragraphs below that describe them are kept as
 the history of the design, not as a description of the current file. The
-client's `WindowJournal` owns the disk records (see `client-window-journal.md`).
+client owns the disk records, and the database is the state (see `client-frame.md`).
 
 Why this is a structure rather than a `Vec<Line>`: a conversation grows without
 bound, and everything the renderer does happens once per frame -- which, while a
