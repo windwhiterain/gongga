@@ -1410,8 +1410,14 @@ impl Tui {
                 }
                 // What each window draws now: the copy follows the drawing at both
                 // ends, so a window trimmed below owes the rows above its newest.
+                //
+                // # Invariant
+                //
+                // Once per band, never once per pixel: a scroll that stays inside the
+                // page it started on says nothing, because nothing it says would change
+                // the interval the copy holds.
                 let landed = self.screen.panes.landed();
-                if landed != self.landed {
+                if !same_band(&self.landed, &landed, &self.rooms) {
                     self.landed = landed.clone();
                     return Some(UiEvent::Intent(UiIntent::Landed { windows: landed }));
                 }
@@ -2336,6 +2342,34 @@ fn next_completion(input: &InputLine, completer: &SharedCompleter) -> Option<Com
 /// The popup's own state is compared, not the line: a rebuild that offers the same
 /// list in the same place keeps the row the operator chose, and one that offers
 /// anything else starts over.
+/// Whether two reports of what the windows draw are the same band.
+///
+/// # Invariant
+///
+/// The rows a window holds are compared exactly; its scroll is compared in whole
+/// pages, because half a page inside one band asks the copy for the same nothing --
+/// and a message per wheel notch is a client write per wheel notch.
+fn same_band(
+    before: &[(String, i64, i64, i64)],
+    now: &[(String, i64, i64, i64)],
+    rooms: &[(String, usize)],
+) -> bool {
+    if before.len() != now.len() {
+        return false;
+    }
+    before
+        .iter()
+        .zip(now)
+        .all(|((name, first, last, scroll), (_, f, l, s))| {
+            let room = rooms
+                .iter()
+                .find(|(window, _)| window == name)
+                .map(|(_, height)| (*height).max(1))
+                .unwrap_or(1) as i64;
+            first == f && last == l && scroll / room == s / room
+        })
+}
+
 fn same_offering(old: &Completion, new: &Completion) -> bool {
     old.start == new.start
         && old.end == new.end

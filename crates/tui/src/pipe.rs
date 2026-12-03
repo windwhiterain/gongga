@@ -65,6 +65,21 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
 
     // One reader owns stdout; the loop never holds two mutable borrows of the Tui.
     let (tx, mut rx) = mpsc::unbounded_channel::<anyhow::Result<RenderMessage>>();
+    // One writer owns stdin. The window never waits for the pipe: a client that reads
+    // slowly -- a scroll asks it for a page per frame -- would otherwise stop the
+    // keyboard, the clock and the drawing with it.
+    let (out, mut intents) = mpsc::unbounded_channel::<UiIntent>();
+    let mut writer = tokio::spawn(async move {
+        while let Some(intent) = intents.recv().await {
+            if send(&mut input, &intent).await.is_err() {
+                break;
+            }
+            if matches!(intent, UiIntent::Quit) {
+                break;
+            }
+        }
+        input
+    });
     let reader = tokio::spawn(async move {
         let mut lines = BufReader::new(output).lines();
         while let Some(line) = lines
@@ -98,7 +113,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                 let Some(event) = event else { break Ok(()); };
                 if let UiEvent::Intent(intent) = event {
                     let quit = matches!(&intent, UiIntent::Quit);
-                    if send(&mut input, &intent).await.is_err() {
+                    if out.send(intent).is_err() {
                         break Ok(());
                     }
                     // The window's own intent ends the window. Waiting for the
@@ -120,7 +135,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                         Err(error) => break 'events Err(error),
                     };
                     if let Some(intent) = run::apply_frame(&mut tui, frame)
-                        && send(&mut input, &intent).await.is_err()
+                        && out.send(intent).is_err()
                     {
                         break 'events Ok(());
                     }
@@ -131,10 +146,13 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
             }
         }
     };
-    // EOF ends the child's loop, but its writer still needs stdout drained.
-    drop(input);
+    // EOF ends the child's loop, but its writer still needs stdout drained. The
+    // writer task holds stdin: dropping the queue is what closes the pipe, so the
+    // child sees the window leaving rather than a half-open pipe.
+    drop(out);
     drop(rx);
     let restored = tui.restore();
+    let _ = writer.await;
     let waited = process.wait().await.context("waiting for gongga-client");
     reader.abort();
     let read = reader.await;
