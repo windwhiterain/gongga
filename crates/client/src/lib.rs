@@ -19,7 +19,7 @@ pub mod store;
 pub mod window_command;
 pub mod window_index;
 pub mod window_input;
-pub mod window_journal;
+pub mod frame;
 pub mod window_refill;
 pub mod window_roster;
 pub mod window_select;

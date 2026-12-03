@@ -11,10 +11,6 @@ use crate::LineKind;
 /// These state what a frame drew, not requests the client sends: once the
 /// journal lives here, this trait is implemented by the client itself.
 pub trait WindowFacts {
-    /// What a window's journal says it has drawn, and of which session.
-    fn stamp_of(&self, window: &str) -> Option<(i64, i64)>;
-    /// The oldest transcript row a window's journal says it holds.
-    fn floor_of(&self, window: &str) -> Option<i64>;
     /// How many rows a pane could draw, as the last frame found it.
     fn room_of(&self, window: &str) -> usize;
     /// Records the rows a pane could draw: the only writer `room_of` has.
@@ -36,14 +32,6 @@ pub trait WindowFacts {
     fn drawn(&self) -> &[String];
     /// The vocabulary changed; `version` names the new one so a UI can dedupe.
     fn refresh_completion(&mut self, version: u64);
-    /// The rows this window's journal holds above `before`, newest first.
-    ///
-    /// # Invariant
-    ///
-    /// The client's copy of the server's state, read back by number: a page comes
-    /// from here first, and from the server only when the journal has nothing above
-    /// `before`. See `docs/notes/client-window-journal.md`.
-    fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)>;
 
     /// The lines this client drew itself, oldest first: no transcript row stands
     /// behind them.

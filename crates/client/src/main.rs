@@ -11,7 +11,7 @@ use gongga_client::render_wire::{
     CursorMessage, PastRow, RenderMessage, UiIntent, WireSink, decode_intent, encode_frame,
 };
 use gongga_client::runtime::{self, Frontend, FrontendEvent, Server};
-use gongga_client::window_journal::WindowJournal;
+use gongga_client::frame::Frame;
 use gongga_client::window_refill::WindowFacts;
 use gongga_client::window_roster::Roster;
 use gongga_client::window_state::State;
@@ -48,10 +48,10 @@ async fn main() -> anyhow::Result<()> {
 
     let lines = BufReader::new(tokio::io::stdin()).lines();
     let result = runtime::run(&args, owner_pid, |_, root, endpoint| {
-        // A row's home never depends on a greeting; the client keeps both.
-        let journal = WindowJournal::open(root, endpoint);
+        // The frame keeps nothing across endpoints, and the copy is the client's.
+        let frame = Frame::new();
         let roster = Roster::new(root, endpoint);
-        Ok(Box::new(PipeFrontend::new(lines, tx, journal, roster)) as Box<dyn Frontend>)
+        Ok(Box::new(PipeFrontend::new(lines, tx, frame, roster)) as Box<dyn Frontend>)
     })
     .await;
     // The front-end drops its sender with the loop, so the writer drains and ends.
@@ -62,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
 struct PipeFrontend {
     lines: Lines<BufReader<Stdin>>,
     out: mpsc::UnboundedSender<String>,
-    journal: WindowJournal,
+    frame: Frame,
     roster: Roster,
     server: Option<Server>,
     sticky: Option<String>,
@@ -95,13 +95,13 @@ impl PipeFrontend {
     fn new(
         lines: Lines<BufReader<Stdin>>,
         out: mpsc::UnboundedSender<String>,
-        journal: WindowJournal,
+        frame: Frame,
         roster: Roster,
     ) -> Self {
         Self {
             lines,
             out,
-            journal,
+            frame,
             roster,
             server: None,
             sticky: None,
@@ -272,13 +272,13 @@ impl PipeFrontend {
             // scrollback a restart restores from disk.
             for name in &self.shown {
                 if !layout.shown.contains(name) {
-                    self.journal.forget_held(name);
+                    self.frame.forget_held(name);
                 }
             }
             self.shown = layout.shown.clone();
-            self.journal.begin_frame();
+            self.frame.begin_frame();
             for name in &layout.shown {
-                self.journal.mark_drawn(name);
+                self.frame.mark_drawn(name);
             }
             // The list is a record of the past, written before any greeting.
             if let Err(e) = self.roster.know(&layout.listed) {
@@ -286,7 +286,7 @@ impl PipeFrontend {
             }
         }
         if let RenderMessage::Forget { window } = &message {
-            self.journal.forget(window);
+            self.frame.forget(window);
         }
         match encode_frame(&message) {
             Ok(frame) => {
@@ -298,7 +298,7 @@ impl PipeFrontend {
 
     /// Eats the cursor half: those answers are the client's, never the UI's.
     fn consume(&mut self, cursor: CursorMessage) {
-        self.journal.consume(cursor);
+        self.frame.consume(cursor);
     }
 
     fn note(&mut self, text: String) {
@@ -310,27 +310,18 @@ impl PipeFrontend {
 }
 
 impl WindowFacts for PipeFrontend {
-    fn stamp_of(&self, window: &str) -> Option<(i64, i64)> {
-        self.journal.stamp_of(window)
-    }
-    fn floor_of(&self, window: &str) -> Option<i64> {
-        self.journal.floor_of(window)
-    }
     fn room_of(&self, window: &str) -> usize {
-        self.journal.room_of(window)
+        self.frame.room_of(window)
     }
     fn note_room(&mut self, window: &str, rows: usize) {
-        self.journal.note_room(window, rows);
+        self.frame.note_room(window, rows);
     }
     // A width is this daemon's own bookkeeping: the rows it already sent are refitted.
     fn note_columns(&mut self, window: &str, columns: usize) {
         self.refit(window, columns);
     }
     fn drawn(&self) -> &[String] {
-        self.journal.drawn()
-    }
-    fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
-        self.journal.events(window, before, count)
+        self.frame.drawn()
     }
     // Only a real vocabulary change is a frame; the UI asks for candidates itself.
     fn refresh_completion(&mut self, version: u64) {
@@ -363,7 +354,7 @@ impl WindowView for PipeFrontend {
         client.refresh(&mut sink);
     }
     fn take_settled(&mut self) -> Vec<(u64, bool)> {
-        self.journal.take_settled()
+        self.frame.take_settled()
     }
 }
 
@@ -422,7 +413,6 @@ impl Frontend for PipeFrontend {
         });
     }
     fn repoint(&mut self, client_home: &Path, endpoint: &str) {
-        self.journal.repoint(client_home, endpoint);
         self.roster.repoint(client_home, endpoint);
         self.layout = None;
         self.status = None;

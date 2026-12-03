@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::Listed;
-use crate::window_journal::escaped;
+use crate::frame::escaped;
 
 /// One session the list held, as the frame drew it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

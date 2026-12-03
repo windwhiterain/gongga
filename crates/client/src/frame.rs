@@ -17,56 +17,36 @@ use crate::protocol;
 use crate::render_wire::CursorMessage;
 use crate::store::Store;
 
-/// What the client knows about the windows it has drawn, and their rows.
+/// One frame's bookkeeping: which windows it drew, how tall each pane is, which
+/// windows are owed a page above, and which commands were answered.
 ///
 /// # Invariant
 ///
-/// No terminal type and no query crosses a process boundary: a frame reports its
-/// facts, the cursor half of `Sink` is consumed here, and a refill reads the answer
-/// from this one place.
-pub struct WindowJournal {
-    /// The server's own id for each session a window names: the key its rows carry.
+/// Nothing here outlives a frame, and nothing here is state. The state is the copy
+/// (the client's database, one handle, `Client`'s); a window is a runtime thing -- a
+/// pane, a height, a scroll -- so what is remembered about it lives exactly as long as
+/// the drawing does.
+pub struct Frame {
     drawn: Vec<String>,
     room: BTreeMap<String, usize>,
     wants: BTreeSet<String>,
     settled: Vec<(u64, bool)>,
-    /// The copy itself, under this client's own root and endpoint.
-    store: Option<Store>,
-    /// Where that copy lives, so `repoint` can open the next endpoint's.
-    root: PathBuf,
 }
 
-impl Default for WindowJournal {
+impl Default for Frame {
     fn default() -> Self {
         Self {
             drawn: Vec::new(),
             room: BTreeMap::new(),
             wants: BTreeSet::new(),
             settled: Vec::new(),
-            store: None,
-            root: PathBuf::new(),
         }
     }
 }
 
-impl WindowJournal {
+impl Frame {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// The copy of one endpoint's state under this client's root.
-    ///
-    /// # Invariant
-    ///
-    /// One endpoint is one state: another server's rows are another file, never a
-    /// second meaning for the same number.
-    pub fn open(root: &Path, endpoint: &str) -> Self {
-        let mut journal = Self {
-            root: root.to_path_buf(),
-            ..Self::default()
-        };
-        journal.repoint(root, endpoint);
-        journal
     }
 
     /// Points at another endpoint: `connect_server` moved the address.
@@ -76,11 +56,6 @@ impl WindowJournal {
     /// A journal keeps nothing from another endpoint, and it opens no database: the
     /// copy is the client's, one handle, and this file only remembers what one frame
     /// is drawing.
-    pub fn repoint(&mut self, root: &Path, endpoint: &str) {
-        self.root = root.to_path_buf();
-        let _ = endpoint;
-    }
-
     /// Records which server row each named session is.
     ///
     /// # Invariant
@@ -101,61 +76,10 @@ impl WindowJournal {
             // nothing about it is kept beside the rows.
             CursorMessage::Transcript { .. } => {}
             CursorMessage::Landed { .. } => {}
-            CursorMessage::Rewind { window } => {
-                let _ = self.rewind(&window);
-            }
+            // The copy is trimmed by the client, which owns it: a frame only draws.
+            CursorMessage::Rewind { .. } => {}
             CursorMessage::Older { .. } => {}
         }
-    }
-
-    /// The rows this window holds above `before`, newest first, at most `count`.
-    pub fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, protocol::Event)> {
-        let Some(store) = self.store.as_ref() else {
-            return Vec::new();
-        };
-        let Some((id, _)) = store.session_by_name(window) else {
-            return Vec::new();
-        };
-        store
-            .rows_before(id, before as i64, count)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(seq, display)| {
-                serde_json::from_str::<protocol::Event>(&display)
-                    .ok()
-                    .map(|event| (seq as u64, event))
-            })
-            .collect()
-    }
-
-    /// What a window has drawn, and of which session: the rows are the authority.
-    pub fn stamp_of(&self, window: &str) -> Option<(i64, i64)> {
-        let store = self.store.as_ref()?;
-        let (id, created) = store.session_by_name(window)?;
-        let newest = store.newest(id).ok()?;
-        Some((created, newest))
-    }
-
-    /// The oldest transcript row a window holds.
-    pub fn floor_of(&self, window: &str) -> Option<i64> {
-        let store = self.store.as_ref()?;
-        let (id, _) = store.session_by_name(window)?;
-        let floor = self.store.as_ref()?.oldest(id).ok()?;
-        (floor > 0).then_some(floor)
-    }
-
-    /// Throws away what no stored row accounts for, and answers where to cut.
-    ///
-    /// # Invariant
-    ///
-    /// The cut is the row the window ends at: rows above it were drawn after the last
-    /// one the copy accounts for, so they are not the copy's.
-    pub fn rewind(&mut self, window: &str) -> Option<u64> {
-        let (_, seq) = self.stamp_of(window)?;
-        let store = self.store.as_ref()?;
-        let (id, _) = store.session_by_name(window)?;
-        let _ = store.trim_above(id, seq);
-        Some(seq as u64)
     }
 
     /// The windows the last frame drew.
@@ -226,15 +150,12 @@ impl WindowJournal {
     ///
     /// # Invariant
     ///
-    /// The rows go with it: the server no longer has the session, so a copy of its
-    /// transcript is a copy of nothing.
+    /// The frame drops the request it was keeping. The rows are the copy's, and the
+    /// client removes them: a frame owns no database.
     pub fn forget(&mut self, window: &str) {
-        if let Some(store) = self.store.as_ref()
-            && let Some((id, _)) = store.session_by_name(window)
-        {
-            let _ = store.remove_session(id);
-        }
         self.wants.remove(window);
+        self.room.remove(window);
+        self.drawn.retain(|held| held != window);
     }
 }
 
