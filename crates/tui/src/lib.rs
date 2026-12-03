@@ -530,13 +530,16 @@ impl Screen {
 /// earliest instant it can honestly claim. `drawn` is what the row already says, so
 /// a tick that changes nothing writes nothing. See `docs/notes/tui-lib.md`.
 struct RunClock {
-    /// The window whose row shows it: deleting that window drops its clocks.
+    /// The window whose result row shows it: deleting that window drops its clocks.
     window: String,
     /// Milliseconds since the epoch.
     started_ms: i64,
     /// The duration the block was last given.
     drawn: String,
 }
+
+/// The spinner's cycle, advanced by the same tick that updates elapsed time.
+const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// This machine's clock, in milliseconds since the epoch.
 ///
@@ -1210,7 +1213,7 @@ impl Tui {
     }
 
     /// Shows a call's name and fields as a structured section, and starts the clock
-    /// its row shows while the tool runs.
+    /// on the result row created beside it.
     ///
     /// # Invariant
     ///
@@ -1229,8 +1232,12 @@ impl Tui {
             true => started_at,
             false => wall_millis(),
         };
+        let Some(call_id) = key.strip_prefix(client::CALL_KEY) else {
+            return;
+        };
+        let result_key = format!("{}{call_id}", client::RESULT_KEY);
         self.running.insert(
-            key.to_string(),
+            result_key,
             RunClock {
                 window: name.to_string(),
                 started_ms,
@@ -1246,22 +1253,24 @@ impl Tui {
         !self.running.is_empty()
     }
 
-    /// Redraws the clock of every running call, and answers whether one moved.
+    /// Redraws the spinner and clock of every running result, and answers whether one moved.
     ///
     /// # Invariant
     ///
-    /// Only running calls are visited -- there are as many as a turn runs at once --
-    /// and a row is written only when the duration it spells changed, so the frame
-    /// this asks for is one the operator can see is different.
+    /// Only running results are visited -- there are as many as a turn runs at once --
+    /// and a row is written only when the label it spells changed, so the frame this
+    /// asks for is one the operator can see is different.
     pub fn tick(&mut self) -> bool {
         let now = wall_millis();
+        let phase = ((now / 100).rem_euclid(SPINNER.len() as i64)) as usize;
         let mut moved = false;
         for (key, clock) in &mut self.running {
             let elapsed = client::protocol::spent((now - clock.started_ms).max(0) as u64);
-            if elapsed == clock.drawn {
+            let label = format!("{} 转动中 · {elapsed}", SPINNER[phase]);
+            if label == clock.drawn {
                 continue;
             }
-            clock.drawn = elapsed;
+            clock.drawn = label;
             self.screen.panes.progress(&clock.window, key, &clock.drawn);
             moved = true;
         }
@@ -1269,20 +1278,15 @@ impl Tui {
         moved
     }
 
-    /// Stops the clock of the call whose result block `key` names, if one runs.
+    /// Stops the clock of the result block `key` names, if one runs.
     ///
     /// # Invariant
     ///
-    /// Keyed by the result because that is where the verdict arrives; the call's own
-    /// row is the one that stops. A block a window no longer holds is nothing to
-    /// stop, so a key nobody opened is not an error.
+    /// Keyed by the result because that is where the verdict arrives. A block a
+    /// window no longer holds is nothing to stop, so a key nobody opened is not an error.
     fn stop_clock(&mut self, result_key: &str) {
-        let Some(call_id) = result_key.strip_prefix(client::RESULT_KEY) else {
-            return;
-        };
-        let call_key = format!("{}{call_id}", client::CALL_KEY);
-        if let Some(clock) = self.running.remove(&call_key) {
-            self.screen.panes.progress(&clock.window, &call_key, "");
+        if let Some(clock) = self.running.remove(result_key) {
+            self.screen.panes.progress(&clock.window, result_key, "");
         }
     }
 

@@ -38,9 +38,14 @@ The stream and the transcript do not always carry a row's number together:
   its final chunk;
 * the server writes the row at completion and announces the transcript's new end,
   which also closes a streamed row when the final chunk did not arrive first;
-* operator lines and a tool's final verdict are published whole with index `0`,
-  followed by the transcript's new end. `Window::pending` holds them until that
-  announcement supplies their numbers;
+* operator lines are published whole with index `0`, followed by the transcript's
+  new end. `Window::pending` holds them until that announcement supplies their
+  numbers;
+* a tool's final verdict carries the index of its stored result row, so it joins
+  the interval directly rather than waiting for the next announcement;
+* a structured `ToolCall` ends argument streaming and immediately opens a running
+  result placeholder under the call. Output chunks grow that result; its final
+  verdict replaces the running label.
 * command answers and open-part replays may carry another unnumbered copy. Those
   copies are not drawings: the stream or the next refill is the one source.
 

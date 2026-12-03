@@ -2024,29 +2024,37 @@ impl Client {
     /// The call id pairs this block with its result; their bodies stay separate.
     fn handle_tool_call(&mut self, e: protocol::ToolCallEvent, sink: &mut dyn Sink) {
         let key = format!("{CALL_KEY}{}", e.call_id);
-        let streamed = !self.calls.insert(e.call_id.clone());
+        let first = self.calls.insert(e.call_id.clone());
+        let streamed = !first;
         sink.tool_call(&e.session, &key, &e.head, streamed, e.started_at);
+        if first {
+            // Argument streaming is over; open the running result now.
+            let result = format!("{RESULT_KEY}{}", e.call_id);
+            sink.stream(&e.session, &result, LineKind::System, "转动中", "", false);
+        }
     }
 
     /// A call's output, as one item: SPEC's `tool_result{ok, time (spent)}`.
     ///
     /// # Invariant
     ///
-    /// Call and result are separate blocks, paired by call id. Only the final
-    /// verdict supplies ✓/✕: an stderr chunk is output, not a failed call. The
-    /// label is the verdict alone, because the call's summary is the row above
-    /// and a result that repeated it would say the same tool twice.
+    /// Call and result are separate blocks, paired by call id. The structured call
+    /// opens a running result; only the final verdict supplies ✓/✕. An stderr chunk
+    /// is output, not a failed call. The label is the verdict alone, because the
+    /// call's summary is the row above and a result that repeated it would say the
+    /// same tool twice.
     fn handle_tool_answer(&self, e: ToolAnswerEvent, sink: &mut dyn Sink) {
         let key = format!("{RESULT_KEY}{}", e.call_id);
         let (kind, done) = match &e.head {
             Some(head) => (kind_of(head.kind), true),
-            // Output streams do not decide success or failure.
-            None => (LineKind::ToolOutput, false),
+            // Output chunks keep the running result's label and kind.
+            None => (LineKind::System, false),
         };
         let outcome = match &e.head {
             Some(head) => head_label(head),
-            // Nothing is known yet, so the block opens bare and output is its own.
-            None => String::new(),
+            // Keep the placeholder's label while output arrives.
+            None if self.calls.contains(&e.call_id) => String::new(),
+            None => "转动中".to_string(),
         };
         // A verdict changes the existing result's label, never its identity.
         sink.stream(&e.session, &key, kind, &outcome, &e.text, done);

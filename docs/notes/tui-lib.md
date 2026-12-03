@@ -20,8 +20,10 @@ appends, `Replace` builds a new run, and `Drop` removes whole objects from the e
 Every old object keeps its integer position.
 
 Live `Line`, `Stream`, `ToolCall`, `Relabel` and `Document` frames draw or grow one
-object. A finished tool result in a page is also a verdict: it stops the matching
-call's clock just as a live terminal stream or relabel does.
+object. A structured `ToolCall` ends argument streaming and opens its result with
+a spinner and elapsed clock on the result row. A finished tool result in a page
+is also a verdict: it stops that result's clock just as a live terminal stream or
+relabel does.
 
 ## Input and view state
 
