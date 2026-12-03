@@ -1,4 +1,4 @@
-# `crates/relay/src/exec.rs`, `crates/server/src/config.rs`
+# `crates/relay/src/exec.rs`, `crates/relay/src/relay.rs`, `crates/server/src/config.rs`
 
 ## The account a channel's program runs as
 
@@ -77,6 +77,39 @@ A channel that cannot log on fails, with the logon's error in the relay's messag
 says which program it refused to start. It never falls back to this process's own token:
 a channel running with more rights than the home stated is the one outcome this cannot
 have.
+
+## Ending the program, and the tree it started
+
+A `kill` in `in` closes the program's stdin first (`drain`: one line, one command), and
+a non-interactive bash -- what `bash --norc --noprofile` is -- reads its commands from
+that stdin, so it exits on the close. The terminate that follows lands microseconds
+later, and `TerminateProcess` on a process that has already ended answers
+`ERROR_ACCESS_DENIED`: the words say "access denied", the reason is "already dead"
+(measured 2026-12-03; the API's own remarks say the same). The relay's account child
+once answered that error by dying -- `drain`'s `?` carried it out of `run` -- and a dead
+relay is the one thing a channel cannot have: `status` keeps `exit: null` for ever,
+every `del_channel` waits out its deadline on a program that is already gone, and nobody
+is left to say what became of it. It looked like the account's fault because std's
+`Child::kill` -- the plain path -- already guards exactly this, and the hand-rolled
+account child did not. `exec::Child::kill` now answers the same way: a program that
+already ended is not an error, and a terminate refused with access-denied is read once
+more before it is an error at all.
+
+A kill that still cannot end the program is said in `relay.log` and survived: the relay
+is what the channel still has, and the loop's next look writes the program's real exit,
+whichever side of the race won.
+
+The tree is armed by the handle, not the pid. `OpenProcess` on the account's child is
+denied from this user: the ACE a seclogon child grants the caller's logon session
+(`S-1-5-5-…` -- terminate, read, query, synchronize) carries no `PROCESS_SET_QUOTA`, and
+Git's bash rewrites its own process DACL at startup to user, administrators and system
+alone, dropping even that (measured: gone within 30 ms of start, so the plain path's
+`assign(pid)` never armed an account's child either -- it failed in silence). The
+handle `CreateProcessWithLogonW` hands back keeps the rights it was opened with, so
+`AssignProcessToJobObject` on that handle joins the child to the chair job, and
+`TerminateJobObject` ends an account's member with exit 1, measured. That is the one
+handle the relay holds by construction, so both paths arm the same way: the pid a
+`status` names stays what a server reads, never what the relay opens.
 
 ## Where the account's rights live
 

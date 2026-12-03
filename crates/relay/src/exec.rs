@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Pipes::CreatePipe;
@@ -112,11 +113,36 @@ impl Child {
         Ok(Some(code as i32))
     }
 
+    /// Ends the program; one that has already ended is not an error.
+    ///
+    /// # Invariant
+    ///
+    /// `TerminateProcess` answers access denied for a process that has already
+    /// ended, and a `kill` closes the program's stdin first, so it races the
+    /// program's own exit: the look before and the look after the refusal both
+    /// answer it. std's `Child::kill` guards this the same way. Measured:
+    /// `docs/notes/server-exec.md`.
     pub fn kill(&self) -> std::io::Result<()> {
+        if matches!(self.try_wait(), Ok(Some(_))) {
+            return Ok(());
+        }
         if unsafe { TerminateProcess(self.process, 1) } == 0 {
-            return Err(std::io::Error::last_os_error());
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
+                && matches!(self.try_wait(), Ok(Some(_)))
+            {
+                return Ok(());
+            }
+            return Err(error);
         }
         Ok(())
+    }
+}
+
+/// The handle the logon handed back, which is what a job is armed with.
+impl std::os::windows::io::AsRawHandle for Child {
+    fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
+        self.process
     }
 }
 
