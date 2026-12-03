@@ -321,86 +321,62 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let now = now_millis();
-        // Every column is sent or named here; neither stops the copy.
-        // See `docs/notes/server-store.md`.
-        const PLACED: &[&str] = &[
-            // Sent as they are.
-            "session_key",
-            "model",
-            "model_name",
-            "cwd",
-            "context_limit",
-            "thinking_effort",
-            "context_tokens",
-            "tape_tokens",
-            "context_generation",
-            "cached_tokens",
-            "tps",
-            "ttft_ms",
-            "remote",
-            "monitor_seq",
-            "cache_tier",
-            "live_compact_mode",
-            "prefix_cache_plan",
-            // Sent, but decided here rather than copied.
-            "name",
-            "status",
-            "created_at",
-            "updated_at",
-            "cache_keepalive",
-            "mode",
-            "live_compact",
-            "dream_of",
-            "dreamed_checkpoint_id",
-            // Named, and deliberately not copied.
-            "id",
-            "target",
-            "ended_at",
-            "live_compact_origin_seq",
-            "live_compact_baseline_tokens",
-            "canceled",
-            "waiting_until",
-            "live_compact_interval_tokens",
-            "live_compact_interval_effective",
-            "worktree",
-            "worktree_merged",
-            "worktree_changed",
-            "mentor_of",
-            "answer_headers_ms",
-            "keepalive_handoff_at",
+        // A clone copies the schema's own column list; a column whose value is the
+        // copy's rather than the source's is named here with what it holds instead,
+        // so a later column rides along. See `docs/notes/server-store.md`.
+        const REPLACED: &[(&str, &str)] = &[
+            // The copy's own identity and times.
+            ("id", "NULL"),
+            ("name", "?2"),
+            ("status", "'idle'"),
+            ("created_at", "?3"),
+            ("updated_at", "?3"),
+            // The source's run ended where it ended; the copy has not run.
+            ("canceled", "0"),
+            ("waiting_until", "NULL"),
+            ("ended_at", "NULL"),
+            ("live_compact", "CASE WHEN ?4 IS NULL THEN NULL ELSE 0 END"),
+            ("live_compact_origin_seq", "NULL"),
+            ("live_compact_baseline_tokens", "NULL"),
+            ("live_compact_interval_tokens", "NULL"),
+            ("live_compact_interval_effective", "NULL"),
+            // A plain copy keeps the source's choices; a dream starts from the home's.
+            (
+                "cache_keepalive",
+                "CASE WHEN ?4 IS NULL THEN cache_keepalive ELSE 0 END",
+            ),
+            ("mode", "CASE WHEN ?4 IS NULL THEN mode ELSE 'work' END"),
+            // Placement and lineage belong to the source: a branch has one session.
+            ("target", "NULL"),
+            ("worktree", "NULL"),
+            ("worktree_merged", "NULL"),
+            ("worktree_changed", "NULL"),
+            ("mentor_of", "NULL"),
+            ("answer_headers_ms", "NULL"),
+            ("keepalive_handoff_at", "NULL"),
+            // The dream is this copy's, when it is one.
+            ("dream_of", "?4"),
+            ("dreamed_checkpoint_id", "?5"),
         ];
-        let unknown: Vec<String> = Self::columns_of(&tx, "sessions")?
-            .into_iter()
-            .filter(|column| !PLACED.contains(&column.as_str()))
-            .collect();
-        if !unknown.is_empty() {
-            anyhow::bail!(
-                "sessions declares {} that clone_session does not place; \
-                 send it or name it as deliberately absent",
-                unknown.join(", ")
-            );
+        let columns = Self::columns_of(&tx, "sessions")?;
+        let mut names = Vec::with_capacity(columns.len());
+        let mut values = Vec::with_capacity(columns.len());
+        for column in columns {
+            let quoted = format!("\"{column}\"");
+            let value = REPLACED
+                .iter()
+                .find(|(name, _)| *name == column.as_str())
+                .map_or_else(|| quoted.clone(), |(_, value)| (*value).to_string());
+            names.push(quoted);
+            values.push(value);
         }
-        // `status` says what the session is doing now; the copy is doing nothing.
         let copied = tx
             .execute(
-                "INSERT INTO sessions (session_key, name, status, model, model_name, cwd, created_at,
-                                       updated_at, context_limit, thinking_effort,
-                                       context_tokens, tape_tokens, context_generation, cached_tokens,
-                                       tps, ttft_ms, remote, monitor_seq,
-                                       cache_tier, cache_keepalive, mode, live_compact,
-                                       live_compact_mode,
-                                       prefix_cache_plan,
-                                       dream_of, dreamed_checkpoint_id)
-                 SELECT session_key, ?2, 'idle', model, model_name, cwd, ?3, ?3, context_limit,
-                        thinking_effort, context_tokens, tape_tokens, context_generation, cached_tokens,
-                        tps, ttft_ms, remote, monitor_seq, cache_tier,
-                        CASE WHEN ?4 IS NULL THEN cache_keepalive ELSE 0 END,
-                        CASE WHEN ?4 IS NULL THEN mode ELSE 'work' END,
-                        CASE WHEN ?4 IS NULL THEN NULL ELSE 0 END,
-                        live_compact_mode,
-                        prefix_cache_plan,
-                        ?4, ?5
-                   FROM sessions WHERE name = ?1",
+                &format!(
+                    "INSERT INTO sessions ({}) SELECT {} FROM sessions WHERE name = ?1",
+                    names.join(", "),
+                    values.join(", ")
+                ),
                 params![
                     source,
                     name,

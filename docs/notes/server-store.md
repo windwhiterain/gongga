@@ -521,14 +521,16 @@ behind, and the copy sent the same bytes in another order -- a provider's prefix
 stopped at the first parallel call, and one byte-identical dream paid for 124,962 of its
 161,058 input tokens again.
 
-A session row is a set of decisions, so its copy stays spelled out: `status` says what
-the session is doing now and the copy is doing nothing; `created_at`/`updated_at` are
-the copy's own; `waiting_until`, `canceled`, `ended_at`, the live-compact cursor,
-`worktree*`, `mentor_of`, `answer_headers_ms` and `keepalive_handoff_at` describe the
-source's own run or lineage. Every column the statement does not send is named in
-`PLACED`; a column in neither list fails the clone by name instead of arriving empty.
-`monitor_seq` travels, because it describes rows the copy also holds -- a monitor turn
-should not be handed the same rows twice.
+A session row is copied from the schema's own column list too, and the exceptions
+are one table: `REPLACED` names a column and the value the copy holds instead.
+`status` says what the session is doing now and the copy is doing nothing;
+`created_at`/`updated_at` are the copy's own; `waiting_until`, `canceled`,
+`ended_at`, the live-compact cursor, `worktree*`, `mentor_of`, `answer_headers_ms`
+and `keepalive_handoff_at` describe the source's own run or lineage. A column the
+table does not name is copied verbatim, so a column a later version adds rides
+along, and a column an older home still carries does not stop the clone by name.
+`monitor_seq` travels, because it describes rows the copy also holds -- a monitor
+turn should not be handed the same rows twice.
 
 What is not the transcript does not move: `pending_tasks` (work owed to the source),
 `drafts` (a stream in flight), `subscriptions` (what the source asked to be told),
