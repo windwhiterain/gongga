@@ -160,13 +160,18 @@ stem), and nothing there is about a tool:
 ```toml
 [channel.bash]
 spawn = ["--norc", "--noprofile"]
-write = "{{input}}; echo {{sentinel}}$?\n"
+write = "{{input}}\necho {{sentinel}}$?\n"
 until = "{{sentinel}}"
 ```
 
 `spawn` is what the program starts with when a call gives no words of its own;
 `write` and `until` are the framing, and `exit_from_marker` says the marker's tail
-carries the status. The table is named for the noun it describes, not for a category
+carries the status. The marker rides on a line of its own, never glued after the input
+with a `;`: an input that is empty, ends with a newline, or ends with an operator is
+still one script bash accepts, and a glue would turn each of those into a line bash
+refuses -- measured 2026-12-03, when every empty-input read of a session's channels
+came back as `syntax error near unexpected token ';'`. The table is named for the noun
+it describes, not for a category
 of helper: an earlier draft called it `util`, which said nothing about what it held.
 
 A name the table does not mention is raw: started with the call's own words, framed by

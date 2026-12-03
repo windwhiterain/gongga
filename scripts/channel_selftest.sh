@@ -110,6 +110,9 @@ key_env = "CHANNEL_SELFTEST_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  # A model states what it charges, and a fake one charges nothing: the price is
+  # three zeros, not an absent row.
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/channel-roster.toml"
 export CHANNEL_SELFTEST_KEY=sk-fake
@@ -143,7 +146,9 @@ for line in text.splitlines():
 sys.stdout.write(str(value))' "$1" "$2"
 }
 
-"${cli[@]}" '{"name":"set_session","args":{"id":"main","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"}}' >/dev/null 2>&1
+setup=$("${cli[@]}" '{"name":"set_session","args":{"id":"main","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}' 2>&1)
+say "$setup"
+ok "set_session speaks the config shape" "$(has "$setup" '"ok":true' && echo 0 || echo 1)"
 
 # 1. A program started as a channel, and the name it answers by.
 started=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash"}}' 2>&1)
@@ -182,6 +187,23 @@ say "aged: time=$(field "$aged" time)"
 ok "time is measured from this call's input"   "$(python -c 'import sys
 raw = sys.argv[1].rstrip("s")
 print(0 if 0 < float(raw) < 3 else 1)' "$(field "$aged" time)" 2>/dev/null || echo 1)"
+
+# 3d. A read that pokes the channel is an empty `input`, and the frame must still be a
+#     script bash accepts: the marker runs on a line of its own, never after a `;`.
+poke=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$shell_id"'","input":"","wait":5000}}' 2>&1)
+say "$poke"
+ok "an empty input still frames a reply" \
+  "$([[ "$(field "$poke" matched)" == True ]] && echo 0 || echo 1)"
+ok "the marker's tail is the status of what ran before it" "$([[ "$(field "$poke" exit)" == 0 ]] && echo 0 || echo 1)"
+ok "and nothing was refused" "$(has "$poke" 'syntax error' && echo 1 || echo 0)"
+
+# 3e. A long command is lines: input that ends with a newline is one shape of it, and
+#     the marker after it is a line of its own too.
+multi=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$shell_id"'","input":"echo multi\n","wait":5000}}' 2>&1)
+say "$multi"
+ok "an input that ends in a newline is framed, not refused" \
+  "$([[ "$(field "$multi" matched)" == True && "$(field "$multi" output | tr -d '\n')" == multi ]] && echo 0 || echo 1)"
+ok "and nothing was refused there either" "$(has "$multi" 'syntax error' && echo 1 || echo 0)"
 
 # 4. The window moves: what one call took, the next does not see.
 empty=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$shell_id"'","wait":0}}' 2>&1)
