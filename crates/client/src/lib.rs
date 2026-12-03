@@ -2773,7 +2773,6 @@ impl Client {
     pub fn behind_one(&self, name: &str) -> Option<i64> {
         self.behind_here(name)
     }
-    }
 
     fn behind_here(&self, name: &str) -> Option<i64> {
         let held = self.sync(name)?;
