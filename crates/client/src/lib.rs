@@ -2889,6 +2889,47 @@ impl Client {
         Some(SyncRow::from_values(row))
     }
 
+    /// What a window has drawn, and of which session: the rows are the authority.
+    ///
+    /// # Invariant
+    ///
+    /// Read from the copy, never kept beside it: `sessions` says which row a name is
+    /// and `messages` says where its transcript ends.
+    pub fn stamp_of(&self, window: &str) -> Option<(i64, i64)> {
+        let store = self.store.as_ref()?;
+        let (id, created) = store.session_by_name(window)?;
+        let newest = store.newest(id).ok()?;
+        Some((created, newest))
+    }
+
+    /// The oldest transcript row a window holds.
+    pub fn floor_of(&self, window: &str) -> Option<i64> {
+        let store = self.store.as_ref()?;
+        let (id, _) = store.session_by_name(window)?;
+        let floor = store.oldest(id).ok()?;
+        (floor > 0).then_some(floor)
+    }
+
+    /// The rows a window holds above `before`, newest first, at most `count`.
+    pub fn events(&self, window: &str, before: u64, count: usize) -> Vec<(u64, Event)> {
+        let Some(store) = self.store.as_ref() else {
+            return Vec::new();
+        };
+        let Some((id, _)) = store.session_by_name(window) else {
+            return Vec::new();
+        };
+        store
+            .rows_before(id, before as i64, count)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(seq, display)| {
+                serde_json::from_str::<Event>(&display)
+                    .ok()
+                    .map(|event| (seq as u64, event))
+            })
+            .collect()
+    }
+
     /// Writes one session's ledger back, as the row it is.
     ///
     /// # Invariant

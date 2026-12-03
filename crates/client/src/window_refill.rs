@@ -105,7 +105,7 @@ pub fn declare(client: &mut crate::Client, ui: &mut dyn crate::runtime::Frontend
         .sessions()
         .iter()
         .filter_map(|session| {
-            ui.stamp_of(&session.name)
+            client.stamp_of(&session.name)
                 .filter(|(created, drawn)| {
                     *created != session.created_at || *drawn > session.transcript
                 })
@@ -138,11 +138,11 @@ pub async fn answer_transcripts(
     };
     for name in ui.drawn().to_vec() {
         if client.needs_restore(&name)
-            && let Some((created, drawn)) = ui.stamp_of(&name)
+            && let Some((created, drawn)) = client.stamp_of(&name)
             && drawn >= client.visible_floor(&name, ui.room_of(&name))
         {
             let first = client.visible_floor(&name, ui.room_of(&name));
-            let mut held = ui.events(
+            let mut held = client.events(
                 &name,
                 (drawn.max(0) as u64).saturating_add(1),
                 ui.room_of(&name).max(1),
@@ -210,8 +210,8 @@ pub async fn answer_newer(
         // has, not a request. The server is asked only for what the mirror lacks --
         // the same rule the page above obeys.
         let room = ui.room_of(&name).max(1);
-        if let Some((created, _)) = ui.stamp_of(&name) {
-            let mut held = ui.events(&name, u64::MAX, room);
+        if let Some((created, _)) = client.stamp_of(&name) {
+            let mut held = client.events(&name, u64::MAX, room);
             held.retain(|(seq, _)| *seq as i64 > after);
             held.reverse();
             let start = held.first().map(|(seq, _)| *seq as i64);
@@ -311,11 +311,11 @@ pub async fn answer_older(
         if floor <= 1 {
             continue;
         }
-        if let Some(((created, through), first)) = ui.stamp_of(&name).zip(ui.floor_of(&name))
+        if let Some(((created, through), first)) = client.stamp_of(&name).zip(client.floor_of(&name))
             && through >= floor - 1
             && first < floor
         {
-            let held = ui.events(&name, floor as u64, ui.room_of(&name).max(1));
+            let held = client.events(&name, floor as u64, ui.room_of(&name).max(1));
             let mut held: Vec<_> = held
                 .into_iter()
                 .filter(|(seq, _)| *seq >= first as u64)
