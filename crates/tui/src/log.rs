@@ -1472,6 +1472,9 @@ impl Log {
         };
         if let Some(ledger) = self.views.get_mut(&window) {
             ledger.viewed = next;
+            // The widget shows what was opened, so opening it is what expands the
+            // widget -- and closing it folds it back to its one row.
+            ledger.streaming_expanded = next.is_some();
         }
         for (id, open) in [(previous, false), (next, true)] {
             let Some(id) = id else {
@@ -2051,32 +2054,21 @@ impl Log {
     /// operator opened. That is what makes opening an item free: the reservation was
     /// already that tall, so growing its content moves nothing above it.
     fn streaming_height(&self, window: &str, height: usize) -> usize {
-        let zoomed = self
+        let expanded = self
             .views
             .get(window)
             .is_some_and(|ledger| ledger.streaming_expanded);
-        if zoomed {
-            return height;
-        }
-        // As tall as what it holds, and one row when it holds nothing: this is a
-        // widget beside the history, not a block in it. A taller one clips the
-        // history's viewport and moves no block, because the history is drawn from
-        // its offset downwards. Only a view that follows the tail re-anchors, which
-        // is what following means.
-        let holds = self
-            .views
-            .get(window)
-            .is_some_and(|ledger| ledger.streaming.is_some() || ledger.viewed.is_some());
-        if !holds {
+        // Two fixed states, and never a third: folded is one row, expanded is
+        // `block_size`. It is a widget beside the history, at the same level as the
+        // scrolling one, so its height is its own and no block in the history is
+        // moved by it -- the history is drawn from its offset downwards and clipped.
+        if !expanded {
             return usize::from(height > 0);
         }
-        // `0` is "caps nothing", which says nothing about a height: SPEC's own
-        // default is what a window that stated no number gets.
-        let rows = match self.block_size {
-            0 => 8,
-            rows => rows,
-        };
-        rows.min(height)
+        match self.block_size {
+            0 => height,
+            rows => rows.min(height),
+        }
     }
 
     /// Toggles the streaming reservation, even when it holds no active block.

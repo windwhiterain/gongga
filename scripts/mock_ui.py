@@ -153,7 +153,7 @@ def main():
                 for click in gesture(word):
                     conpty.write(click)
                     time.sleep(0.08)
-                time.sleep(0.4)
+                time.sleep(0.9)
         except Exception as error:  # noqa: BLE001 - a console that closed ends the run
             # Said out loud: a gesture that never arrived looks exactly like a window
             # that ignored it, and the difference is the whole diagnosis.

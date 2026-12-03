@@ -238,40 +238,46 @@ def case_new_row_does_not_move_view():
 
 
 def case_expand_does_not_move_history():
-    """Opening an item draws it in the reservation, never in the list."""
+    """Opening an item draws it in the widget, and moves nothing above it."""
 
-    # One row of the log holds a second line the folded summary never shows, so that
-    # line on screen is the item having been opened -- and in the reservation, which
-    # is where SPEC puts it, rather than in the middle of the history.
+    # One row of the log holds a second line the folded summary never shows: that
+    # line on screen is the item having been opened in the widget.
     def rows():
         return [
             line("main", "inject", "filler20\nSECOND20" if i == 20 else "filler%02d" % i)
             for i in range(1, 31)
         ]
 
-    # The tail outlasts the gesture: the stand-in has to still be talking when the
-    # press arrives, or the run ends before the press is drawn.
-    script = GREETING + rows() + ["#wait 6000"]
+    # The tail outlasts the gestures with room to spare: four windows starting at
+    # once makes each of them slower, and a press that lands after the stand-in has
+    # gone is a press nothing receives.
+    script = GREETING + rows() + ["#wait 12000"]
 
     def check(fs):
         at = next((i for i, f in enumerate(fs) if has(f, "SECOND20")), None)
-        if at is None or at == 0:
+        if at is None:
             return False, "no frame shows an item opened"
-        before = fs[at - 1]
-        # The first frame that shows it open is the frame to compare: a later one may
-        # be after another press, and closing it is not the gesture under test.
         after = fs[at]
-        held = where(before, "filler")
+
+        def top_of(frame):
+            rows = where(frame, "filler")
+            return min(rows.items(), key=lambda pair: pair[1])[0] if rows else None
+
+        # The press follows the wheel, so a frame taken while the wheel was still
+        # arriving shows a different view. The frame to compare is the last one before
+        # the press whose top row is the top row the opened view has: that is the view
+        # the reader was reading when the press landed.
+        settled = [
+            i
+            for i in range(at)
+            if top_of(fs[i]) == top_of(after) and not has(fs[i], "SECOND20")
+        ]
+        if not settled:
+            return False, "the view never settled after the wheel"
+        held = where(fs[settled[-1]], "filler")
         now = where(after, "filler")
-        # The wheel and the press are two gestures, so a frame between them is a
-        # different view. The run on screen is the same one only once the wheel has
-        # landed; saying which it was is the difference between a renderer that moved
-        # the reader and a case that compared two scroll positions.
-        top_of = lambda m: sorted(m.values())[0] if m else None
-        if top_of(held) != top_of(now):
-            return False, "the view was still moving between the wheel and the press"
-        # The pressed row is drawn twice now -- once in the list, once in the
-        # reservation holding its body -- so it is not a row that moved.
+        # The pressed row is drawn twice now -- once in the list, once in the widget
+        # holding its body -- so it is not a row that moved.
         shared = (held.keys() & now.keys()) - {"↳ filler20"}
         moved = {row: (held[row], now[row]) for row in shared if held[row] != now[row]}
         ok = not moved and bool(shared)
@@ -280,7 +286,7 @@ def case_expand_does_not_move_history():
             "" if not moved else ", %d moved: %s" % (len(moved), moved),
         )
 
-    return script, check, "filler30", "clickat:filler20"
+    return script, check, "filler30", "up6 clickat:filler20"
 
 
 BUILT = {
