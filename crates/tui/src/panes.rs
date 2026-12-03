@@ -81,12 +81,14 @@ impl Pane {
     /// A view following the tail stays at it; a view scrolled away holds its own
     /// offset, so a taller window or a row that arrived adds nothing to what the
     /// operator was reading and takes nothing away.
-    pub fn settle(&mut self, rows: usize, height: usize, width: usize) {
-        let max = (rows as i64 - height as i64).max(0);
+    pub fn settle(&mut self, first: i64, rows: usize, height: usize, width: usize) {
+        // The bound is a position in the interval's own space, so the newest row is
+        // reachable even when a page of the past put the first one below zero.
+        let max = first + (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
-            false => self.offset.min(max),
+            false => self.offset.clamp(first, max),
         };
         self.last_height = height;
         self.last_rows = rows;
@@ -129,12 +131,12 @@ impl Pane {
     ///
     /// Called by the frame that draws it, because only a frame knows how tall the
     /// view is: a gesture between frames stops at this bound.
-    pub fn bound(&mut self, rows: usize, height: usize) {
-        let max = (rows as i64 - height as i64).max(0);
+    pub fn bound(&mut self, first: i64, rows: usize, height: usize) {
+        let max = first + (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
-            false => self.offset.min(max),
+            false => self.offset.clamp(first, max),
         };
     }
 }
@@ -735,6 +737,10 @@ impl Panes {
     }
 
     /// Rows this window holds at `width`.
+    pub fn bounds(&mut self, window: &str, width: usize) -> (i64, usize) {
+        self.log.bounds(window, width)
+    }
+
     pub fn rows(&mut self, window: &str, width: usize) -> usize {
         self.log.rows(window, width)
     }

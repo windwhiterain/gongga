@@ -634,7 +634,7 @@ fn draw_list(f: &mut Frame, s: &mut Screen, area: Rect) {
     let height = area.height as usize;
     let total = s.panes.list_rows().len();
     let Some(scroll) = s.panes.list_mut().map(|pane| {
-        pane.bound(total, height);
+        pane.bound(0, total, height);
         pane.from_bottom()
     }) else {
         return;
@@ -1085,7 +1085,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
         ..area
     };
     let history_height = history_area.height as usize;
-    let rows = s.panes.rows(name, width);
+    let (first, rows) = s.panes.bounds(name, width);
     let Some(pane) = s.panes.get_mut(name) else {
         return;
     };
@@ -1093,7 +1093,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
         // A full-pane stream must not leave an invisible history offset behind.
         pane.to_bottom();
     }
-    pane.settle(rows, history_height, width);
+    pane.settle(first, rows, history_height, width);
     let scroll = pane.offset;
     let scrolled = pane.from_bottom();
     let name = pane.name.clone();

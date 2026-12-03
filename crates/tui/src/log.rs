@@ -2076,17 +2076,28 @@ impl Log {
 
     /// How many rows this window holds at `width`, laying it out first if needed.
     pub fn rows(&mut self, window: &str, width: usize) -> usize {
+        self.bounds(window, width).1
+    }
+
+    /// Where a window's interval starts and how many rows it holds.
+    ///
+    /// # Invariant
+    ///
+    /// A position may be negative -- a page of the past is placed below the first
+    /// block -- so the two numbers a view needs are *this interval's* start and length,
+    /// never an absolute end read as if zero were the floor.
+    pub fn bounds(&mut self, window: &str, width: usize) -> (i64, usize) {
         self.lay_out(window, width);
         let Some(ledger) = self.ledger(window) else {
-            return 0;
+            return (0, 0);
         };
         match (ledger.blocks.first(), ledger.blocks.last()) {
             (Some(first), Some(last)) => {
                 let first = self.entries[first].top;
-                let last = self.entries[last].top + self.entries[last].rows() as i64;
-                (last - first).max(0) as usize
+                let end = self.entries[last].top + self.entries[last].rows() as i64;
+                (first, (end - first).max(0) as usize)
             }
-            _ => 0,
+            _ => (0, 0),
         }
     }
 
@@ -2243,15 +2254,22 @@ impl Log {
             };
         };
         // Everything here is signed, because a page of the past sits below the first
-        // block: the row on screen is `top - offset`, and `top` may be negative.
+        // block: the row on screen is `top - offset`, and `top` may be negative. The
+        // view is clamped to *this interval*, never to `0..total`.
+        let first = ledger
+            .blocks
+            .first()
+            .map(|at| entries[at].top)
+            .unwrap_or(0);
         let total = ledger
             .blocks
             .last()
             .map(|at| entries[at].top + entries[at].rows() as i64)
             .unwrap_or(0);
+        let length = (total - first).max(0);
         let height = height as i64;
-        let max_scroll = (total - height).max(0);
-        let offset = offset.min(max_scroll);
+        let max_scroll = first + (length - height).max(0);
+        let offset = offset.clamp(first, max_scroll);
         // The window is the pane's own height, never the rest of the log: a window
         // that ran to the end would draw rows past the area it was given, and the
         // paragraph would clip whatever follows them -- which is the streaming widget.
