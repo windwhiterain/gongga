@@ -1747,10 +1747,14 @@ impl Tui {
             KeyCode::PageUp => {
                 let page = self.page_height() as i64;
                 self.screen.scroll_by(page);
+                // A scroll that does not ask for a frame is a screen that does not
+                // move: the key looked dead while the offset had already changed.
+                self.dirty = true;
             }
             KeyCode::PageDown => {
                 let page = self.page_height() as i64;
                 self.screen.scroll_by(-page);
+                self.dirty = true;
             }
             _ => {}
         }
