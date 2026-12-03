@@ -2762,6 +2762,12 @@ impl Client {
             sync.loaded = false;
             sync.fill = None;
             sync.blocked = false;
+            // Nobody has stated an interval any more: a window that holds no row
+            // wants whatever the server has, and the interval of the frame before it
+            // emptied is not it. Left standing, that interval refuses every row of
+            // the refill outside it -- a restart showed a few blocks of one turn and
+            // dropped the calls, the reasoning and everything older.
+            sync.expected = (0, 0);
             return;
         }
         sync.drawn = Drawn::At { created, seq: last };
