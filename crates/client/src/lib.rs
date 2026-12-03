@@ -2754,6 +2754,29 @@ impl Client {
     }
 
     /// The interval this window's view wants, `(0, 0)` until one is stated.
+    /// Whether the interval the view wants reaches below what the copy holds.
+    ///
+    /// # Invariant
+    ///
+    /// [`Client::behind_one`] is a *prefix* comparison -- it asks whether the window
+    /// has drawn up to the server's end -- and a window that holds rows 8..11 of a
+    /// 400-row transcript is current by that measure while missing everything below
+    /// it. This is the interval comparison the design states: `expected` against
+    /// `actual`. A scroll up is exactly this question.
+    pub fn wants_older(&self, name: &str) -> bool {
+        let Some(sync) = self.sync.get(name) else {
+            return false;
+        };
+        let (want_first, _) = sync.expected;
+        if want_first <= 0 {
+            return false;
+        }
+        match sync.held_floor() {
+            Some(held) => want_first < held,
+            None => sync.server > 0,
+        }
+    }
+
     pub(crate) fn expected_of(&self, name: &str) -> (i64, i64) {
         self.sync
             .get(name)

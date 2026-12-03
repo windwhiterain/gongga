@@ -393,6 +393,11 @@ pub async fn run(
                     let first = (top - margin).max(1);
                     let last = bottom + margin;
                     client.note_expected(&name, first, last);
+                    // A scroll up wants rows the copy does not hold, and `behind`
+                    // cannot see them: it compares prefixes. Ask for the page above.
+                    if client.wants_older(&name) {
+                        owed.push((name.clone(), 0));
+                    }
                     // Both halves drop what the interval excludes, or a row outside it
                     // would be believed held and never asked for again.
                     ui.sink().trim(&name, first, last);
