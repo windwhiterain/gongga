@@ -44,7 +44,7 @@ In the isolated worktree, with real TUI processes:
 
 Data: `C:/resource/gongga/.dev/verify/f3def2242f-actual-interval.json`.
 
-## Current unresolved problem
+## Original failure (resolved by c9d043ed)
 
 After the user restarted, they report scrolling still does not work at all and
 that history messages will not scroll into view (`历史消息滚不出来`).
@@ -65,20 +65,41 @@ The passing L3 scripts explicitly clicked the session row before scrolling. The
 user's restarted window has not been observed with key/mouse tracing. Do not
 assume the bug is fixed in the user's actual window.
 
-## Next action
+## Root cause and fix
 
-1. Reproduce against the restarted main build with `scripts/tui_live.py`, but keep
-   test homes inside a worktree. The main `ship/` currently speaks protocol 19
-   while the build reads 20, so a fresh main home may refuse to start; use a
-   protocol-20 test home or the isolated worktree's prepared content, never point
-   a test at the user's live `C:/Users/17124/.gongga`.
-2. Capture whether wheel/PageUp reaches `Tui::handle_mouse` / `Screen::scroll_by`,
-   whether a sticky session exists, and whether `UiIntent::Viewport` is emitted.
-3. Compare the actual main TUI/client pair with the isolated pair. If main's
-   artifacts are mixed, rebuild main with `mbx build -j 1` after the other task's
-   Cargo lock is free; do not hand-copy binaries.
-4. Re-run the four user-visible criteria: up-scroll, no duplicates, reach newest,
-   Ctrl+Down reaches newest.
+`Log::replace` drops the window ledger, including its measured width. A refill
+that arrives before the next frame therefore inserted blocks at width zero,
+assigned one-row placeholder positions, and then rewrapped them at the real pane
+width without placing them again. The resulting overlapping positions made the
+history viewport believe there was no scroll range; a replacement could also
+leave the pane empty.
+
+`c9d043ed` defers positioning for an unmeasured run and assigns every block its
+one position after the first real-width layout. Measured pages and live blocks
+keep the existing insertion rule. The fix is merged into `main` as `a3ca01fe`.
+
+The earlier wheel evidence was invalid: `scripts/tui_live.py` aimed its wheel at
+the fixed streaming reservation, which intentionally swallows the gesture. The
+final verification aimed inside history. Before the fix, PageUp reported
+`offset == max_scroll == -18` and emitted no refill. After the fix it reported
+`offset=20, max_scroll=20`, moved to `offset=2`, emitted a new viewport, and the
+old marker appeared.
+
+Final real-TUI run: `.dev/live/20261203-174412` in the isolated worktree.
+Measured data: `.dev/verify/0735115a20cf-dirty-first-layout.json`.
+History wheel and PageUp reached `OLDHISTORYMARKER`; Ctrl+Down and wheel-down
+returned to the newest fourth-turn message; 0 post-content blank frames, 0
+duplicate marker/newest frames, no panic. Build, 10 TUI tests, 5 client tests,
+format, layout, and skill contract passed. The touched file added 0 comments
+violations. `ship.sh --check` remained red only because the isolated content
+checkout is protocol 19 while the build reads 20.
+
+## Deployment pending
+
+The user's live TUI is still the old process and maps
+`C:/resource/gongga/target/debug/gongga-tui.exe`. After the user closes that
+window, run `mbx build -j 1` in the main worktree and restart the TUI. Do not
+hand-copy the isolated binary and do not kill the user's window.
 
 ## References
 
