@@ -630,7 +630,14 @@ pub trait Sink {
         for row in rows {
             match row {
                 PastRow::Call { key, head, .. } => {
-                    self.stream(window, key, kind_of(head.kind), &head_label(head), &head.detail(), true);
+                    self.stream(
+                        window,
+                        key,
+                        kind_of(head.kind),
+                        &head_label(head),
+                        &head.detail(),
+                        true,
+                    );
                 }
                 PastRow::Line { kind, text, .. } => self.line(window, *kind, text),
                 PastRow::Block {
@@ -655,7 +662,14 @@ pub trait Sink {
         for row in rows {
             match row {
                 PastRow::Call { key, head, .. } => {
-                    self.stream(window, key, kind_of(head.kind), &head_label(head), &head.detail(), true);
+                    self.stream(
+                        window,
+                        key,
+                        kind_of(head.kind),
+                        &head_label(head),
+                        &head.detail(),
+                        true,
+                    );
                 }
                 PastRow::Line { kind, text, .. } => self.line(window, *kind, text),
                 PastRow::Block {
@@ -819,7 +833,6 @@ impl Sink for Page {
             *row_kind = kind;
         }
     }
-
 }
 
 /// The one-shot mode's sink: it prints nothing, but it remembers what went
