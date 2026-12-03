@@ -15,7 +15,6 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::LineKind;
-use client::RESULT_KEY;
 use client::protocol;
 
 /// Stable identity of one rendered block within this Log.
@@ -281,22 +280,16 @@ impl Entry {
         self.tag.trim_end().to_string()
     }
 
-    /// The result block owns the running label, even before a verdict gives it a
-    /// tool-output kind.
-    fn is_result(&self) -> bool {
-        self.key.starts_with(RESULT_KEY)
-    }
-
     /// An opened call shows everything the folded summary omitted.
     ///
     /// # Invariant
     ///
     /// SPEC's expansion shows all information and displays no summary. The body
     /// therefore carries the name, description and every field; the box's top rule
-    /// is blank. A result keeps its label above the output. See `docs/notes/tui-log.md`.
+    /// is blank. See `docs/notes/tui-log.md`.
     fn section_text(&self, width: usize) -> Option<String> {
         let Some(call) = self.call.as_ref() else {
-            if (matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError) || self.is_result())
+            if matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError)
                 && !self.tag.is_empty()
             {
                 let rows = format!("{}\n{}", self.tag, self.text);
@@ -333,8 +326,7 @@ impl Entry {
     fn body(&self) -> &str {
         match self.expanded
             && (self.call.is_some()
-                || matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError)
-                || self.is_result())
+                || matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError))
         {
             true => self.sections.as_str(),
             false => self.text.as_str(),
@@ -380,8 +372,7 @@ impl Entry {
         };
         let structured = self.expanded
             && (self.call.is_some()
-                || matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError)
-                || self.is_result());
+                || matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError));
         self.width = width;
         if self.document {
             // A row the client wrapped is a row this window draws.
@@ -438,10 +429,8 @@ impl Entry {
             self.col = wrap.col;
         }
         self.text.push_str(text);
-        if width > 0 && self.expanded && self.is_result() {
-            self.reflow(width);
-        } else if self.sealed {
-            // A sealed block is drawn folded, so its summary follows the body it grew.
+        // A sealed block is drawn folded, so its summary follows the body it grew.
+        if self.sealed {
             self.refold();
         }
     }
@@ -1976,21 +1965,6 @@ impl Log {
             // Collapsing the widget clears its overlay and reveals the stream under it.
             ledger.viewed = None;
         }
-        let active = ledger.streaming;
-        let expanded = ledger.streaming_expanded;
-        let width = ledger.width;
-        if let Some(at) = active
-            && let Some(entry) = self.entries.get_mut(&at)
-        {
-            entry.expanded = expanded;
-            entry.inner = match expanded {
-                true => 0,
-                false => usize::MAX,
-            };
-            if width > 0 {
-                entry.reflow(width);
-            }
-        }
         true
     }
 
@@ -2065,18 +2039,6 @@ impl Log {
                 max_scroll: 0,
             };
         }
-        let expanded = self
-            .views
-            .get(window)
-            .is_some_and(|ledger| ledger.streaming_expanded);
-        if !expanded && entry.is_result() {
-            rows.push((entry.kind, Shown::Text(entry.label()), Rule::Free));
-            pad_rows(&mut rows, tail_height.saturating_sub(1));
-            return Viewport {
-                rows,
-                max_scroll: 0,
-            };
-        }
         let total = entry.full_rows();
         let travel = total.saturating_sub(tail_height);
         let start = if entry.inner == usize::MAX {
@@ -2092,7 +2054,7 @@ impl Log {
             head: start,
             shown: tail_height,
             boxed: false,
-            labelled: !(entry.is_result() && entry.expanded),
+            labelled: true,
             full: true,
         }];
         rows.extend(draw_blocks(&self.entries, &shown_blocks));

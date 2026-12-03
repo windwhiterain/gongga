@@ -2030,7 +2030,7 @@ impl Client {
         if first {
             // Argument streaming is over; open the running result now.
             let result = format!("{RESULT_KEY}{}", e.call_id);
-            sink.stream(&e.session, &result, LineKind::System, "转动中", "", false);
+            sink.stream(&e.session, &result, LineKind::System, "⠋", "", false);
         }
     }
 
@@ -2054,7 +2054,7 @@ impl Client {
             Some(head) => head_label(head),
             // Keep the placeholder's label while output arrives.
             None if self.calls.contains(&e.call_id) => String::new(),
-            None => "转动中".to_string(),
+            None => "⠋".to_string(),
         };
         // A verdict changes the existing result's label, never its identity.
         sink.stream(&e.session, &key, kind, &outcome, &e.text, done);

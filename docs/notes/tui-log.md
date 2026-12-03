@@ -27,10 +27,7 @@ calls may interleave, so each stream key owns one writer block and the fixed
 reservation only points at the block currently being shown. Switching that pointer
 never seals another open block; a call's structured completion seals and attaches
 its own block once. At that same completion the client opens the call's result with
-a running label, and the result owns the spinner and elapsed clock; the call row
-never carries them. A folded running result draws only that label. Opening the
-reservation expands the active block as well, so an opened result keeps its label
-above the streamed output instead of concatenating the two.
+a spinner and elapsed clock on the result row; the call row never carries them.
 The reservation's height is its own expanded or folded state,
 not a cap that reflows history. An opened summary is an overlay over that
 reservation: a new stream stays underneath it until the overlay closes. Collapsing
