@@ -31,6 +31,12 @@
 # NOT NULL `session_key`. A skill that writes the database directly -- `handoff` does --
 # cannot serve a build whose schema says otherwise, and a protocol-20 build from before
 # that rename does. A build reading 20 installs the last commit that speaks 20.
+#
+# 22: a mode names the account a session's programs run as, so `work` and `explore` are
+# `no-del-home` and `read`, and `14-to-15.py` rewrites the rows that carry them. The
+# writing notice carries `{{mode}}` and the read notice says the mode is a jail: a
+# protocol-21 build knows neither word nor placeholder, so it keeps the last commit that
+# speaks 21.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 21
+protocol = 22
