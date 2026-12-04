@@ -5,3 +5,11 @@
 	# be edited and published, and the commit it is on says nothing about this build.
 	# Ignoring it is what keeps a shipped prose fix from becoming a commit here.
 	ignore = all
+[submodule "gongga-agents"]
+	path = gongga-agents
+	url = https://github.com/windwhiterain/gongga-agents.git
+	# The community roster is its own repository with its own life, the same way the
+	# content is: this checkout is where a skill is edited and published, and the
+	# commit it is on says nothing about this build. Ignoring it is what keeps a
+	# roster change from becoming a commit here, and what keeps `~/` a deployment.
+	ignore = all
