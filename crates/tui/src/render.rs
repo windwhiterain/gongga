@@ -1089,6 +1089,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
         ..area
     };
     let history_height = history_area.height as usize;
+    s.panes.adjust_anchor_origin(name, i64::from(area.y));
     let (first, rows) = s.panes.bounds(name, width);
     let Some(pane) = s.panes.get_mut(name) else {
         return;
@@ -1106,6 +1107,8 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     let scroll = pane.offset;
     let scrolled = pane.from_bottom();
     let name = pane.name.clone();
+    s.panes
+        .remember_anchor(&name, history_height, scroll, i64::from(area.y));
     let split = s.panes.split(&name, width, area.height as usize, scroll);
     let history_lines: Vec<Line> = split
         .history

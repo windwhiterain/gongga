@@ -41,8 +41,14 @@ pub struct Pane {
     last_rows: usize,
     /// The width the last frame laid this pane's rows out at; zero until one did.
     last_width: usize,
-    /// The block and screen row held across a resize and its document refits.
+    /// The block and viewport-relative row held across a resize and its document refits.
     resize_anchor: Option<(BlockId, i64)>,
+    /// The history viewport's screen origin when `resize_anchor` was captured.
+    resize_origin: Option<i64>,
+    /// The anchor shown by the last frame, before later refits can change the log.
+    drawn_anchor: Option<(BlockId, i64)>,
+    /// The history viewport's screen origin in that last frame.
+    drawn_origin: Option<i64>,
 }
 
 /// Which part of the window a pane is.
@@ -82,6 +88,9 @@ impl Pane {
             last_width: 0,
             first: 0,
             resize_anchor: None,
+            resize_origin: None,
+            drawn_anchor: None,
+            drawn_origin: None,
         }
     }
 
@@ -119,6 +128,7 @@ impl Pane {
     /// `docs/notes/tui-panes.md`.
     pub fn scroll_by(&mut self, rows: i64) {
         self.resize_anchor = None;
+        self.resize_origin = None;
         // The top is `first`, not zero: an older page sits below the first block, so
         // the row coordinates run negative and `0` is somewhere in the middle of a
         // window that has paged. Clamping to zero let the operator scroll into the
@@ -141,6 +151,7 @@ impl Pane {
     /// Shows the newest row and keeps following it.
     pub fn to_bottom(&mut self) {
         self.resize_anchor = None;
+        self.resize_origin = None;
         self.offset = self.max_scroll;
         self.follow = true;
     }
@@ -378,6 +389,9 @@ impl Panes {
                 pane.last_height = old.last_height;
                 pane.last_rows = old.last_rows;
                 pane.resize_anchor = old.resize_anchor;
+                pane.resize_origin = old.resize_origin;
+                pane.drawn_anchor = old.drawn_anchor;
+                pane.drawn_origin = old.drawn_origin;
             }
         }
         self.panes = panes;
@@ -570,7 +584,10 @@ impl Panes {
             if let Some(pane) = self.get_mut(name) {
                 match offset {
                     Some(offset) => pane.offset = offset,
-                    None => pane.resize_anchor = None,
+                    None => {
+                        pane.resize_anchor = None;
+                        pane.resize_origin = None;
+                    }
                 }
             }
         }
@@ -689,8 +706,9 @@ impl Panes {
     /// # Invariant
     ///
     /// This runs before any width-dependent log query. A scrolled pane adopts the
-    /// offset that preserves its middle user block; a following pane keeps its
-    /// follow flag and is moved to the newest row by `settle`.
+    /// offset captured from its last drawn viewport, not a log mutated by later
+    /// document refits; a following pane keeps its follow flag and is moved to the
+    /// newest row by `settle`.
     pub fn resize(&mut self, window: &str, width: usize) {
         let Some(pane) = self.get(window) else {
             return;
@@ -701,15 +719,48 @@ impl Panes {
         let follow = pane.follow;
         let offset = pane.offset;
         let height = pane.last_height;
-        if let Some((offset, anchor)) = self.log.resize(window, width, height, offset)
+        let drawn_anchor = pane.drawn_anchor;
+        let drawn_origin = pane.drawn_origin;
+        if let Some((offset, anchor)) = self.log.resize(window, width, height, offset, drawn_anchor)
             && let Some(pane) = self.get_mut(window)
         {
             if follow {
                 pane.resize_anchor = None;
+                pane.resize_origin = None;
             } else {
                 pane.offset = offset;
                 pane.resize_anchor = anchor;
+                pane.resize_origin = match anchor == drawn_anchor {
+                    true => drawn_origin,
+                    false => None,
+                };
             }
+        }
+    }
+
+    /// Keeps the anchored screen row fixed when the history viewport itself moves.
+    pub fn adjust_anchor_origin(&mut self, window: &str, origin: i64) {
+        if let Some(pane) = self.get_mut(window)
+            && pane.resize_anchor.is_some()
+            && let Some(previous) = pane.resize_origin
+        {
+            pane.offset += origin - previous;
+            pane.resize_origin = Some(origin);
+        }
+    }
+
+    /// Remembers the anchor the frame actually shows, before later refits can move it.
+    pub fn remember_anchor(&mut self, window: &str, height: usize, offset: i64, origin: i64) {
+        let Some(pane) = self.get(window) else {
+            return;
+        };
+        let anchor = match pane.follow {
+            true => None,
+            false => self.log.resize_anchor(window, height, offset),
+        };
+        if let Some(pane) = self.get_mut(window) {
+            pane.drawn_anchor = anchor;
+            pane.drawn_origin = anchor.map(|_| origin);
         }
     }
 
@@ -722,6 +773,7 @@ impl Panes {
             .is_some_and(|anchor| self.log.anchored_offset(anchor).is_none());
         if stale_anchor && let Some(pane) = self.get_mut(window) {
             pane.resize_anchor = None;
+            pane.resize_origin = None;
         }
         self.log.bounds(window, width)
     }

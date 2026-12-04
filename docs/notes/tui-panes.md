@@ -13,12 +13,14 @@ The operator's scroll gesture writes `offset`, and going to or keeping the botto
 writes it. A bound changing under the view does not: a page landing above, a row
 landing below or a block growing only changes the numbers around the row being
 read. A width change is the exception: after reflow, a scrolled pane adopts the
-offset that keeps its middle visible user block on the same screen row. The
-resize anchor is captured before any width-dependent log query. That offset may
-lie outside the run's normal scroll bounds; the viewport pads the exposed side so
-the anchor does not move. The anchor survives the client's asynchronous document
-refits and is reapplied after each one. The next scroll gesture clamps back into
-the run and clears it.
+offset that keeps its middle visible user block on the same screen row. Every
+frame records that anchor from the viewport it actually drew; resize uses the last
+drawn anchor rather than coordinates already mutated by an asynchronous document
+refit. The offset also compensates for a width-dependent change in the history
+viewport's screen origin. That offset may lie outside the run's normal scroll
+bounds; the viewport pads the exposed side so the anchor does not move. The anchor
+survives the client's asynchronous document refits and is reapplied after each one.
+The next scroll gesture clamps back into the run and clears it.
 
 `scroll_by` clamps within the pane's signed interval. Its lower bound is `first`,
 not zero, because an older page can place objects at negative positions. Every
