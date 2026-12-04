@@ -37,6 +37,10 @@
 # writing notice carries `{{mode}}` and the read notice says the mode is a jail: a
 # protocol-21 build knows neither word nor placeholder, so it keeps the last commit that
 # speaks 21.
+#
+# 23: the exec-setup skill makes a mode's local account, its password file and its ACLs
+# when a channel first needs them. A protocol-22 build does not call that skill, so it
+# must keep installing the last commit that speaks 22.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 22
+protocol = 23
