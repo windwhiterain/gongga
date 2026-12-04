@@ -26,23 +26,42 @@
 
 - 新场景在 `scripts/relay_account_selftest.sh`（1–5 是上一分支的账户/悬崖/生命周期场景，6–9 是本轮的）：
   6. `no-del-home` 在真实 `~` 下写探针、`rm` 被拒且文件还在；
-  7. `all` 删掉它（缺账户时 skip）；
-  8. `read` 读得到、写不进、能写自己的 channel 目录、`gongga_cli` 路由照跑（缺账户时 skip）；
+  7. `all` 删掉它；
+  8. `read` 读得到、写不进、能写自己的 channel 目录、`del_channel` 收得掉、`gongga_cli` 路由照跑；
   9. 梯子：操作者建 read 会话；会话可自收紧、不可自放宽、不可建更松的子会话；操作者可放宽。
-  结果：`PASS · 32s · 0 failures · 2 skips · a67d9fd95bef`（7、8 因本机还没有那两个账户而 skip，绝不报绿）。
+  两个账户由 `.agents/notes/2026-12-04-mode-accounts.ps1` 以管理员跑出（exit 0，transcript
+  `.dev/mode-accounts.log`）：`gongga-agent-all`（Users，`~` = `(OI)(CI)(F)`）、
+  `gongga-agent-ro`（Users，`~` = `(OI)(CI)(RX)`），`password-all`/`password-ro` 写入后锁成
+  `17124`/`SYSTEM`/`Administrators` 且关继承。结果：`PASS · 42s · 0 failures · 0 skips ·
+  492b99584c0d`。
 - `scripts/channel_selftest.sh`：`PASS · 79s`（上一轮那条"一次性输出尾部带控制台转义"的存量红这轮没出现）。
 - `scripts/handoff_selftest.sh`：FAILURES: none；`scripts/skill_contract.sh`：PASS 11 skills；`mbx build`/`mbx fmt --check`：0。
 - `scripts/ship.sh --check`：content HEAD `d8eecfba0025`，protocol 22 = 22，已推送。
 - `comments-check`：整仓本来就是红的（130 条存量，32 个文件）。对本次改过的 11 个 `crates/server` 文件按 base `daa8c0da` 逐文件比：无一新增（`config.rs` 1→0、`store.rs` 2→0，`agent.rs` 6→6 只是加了一行字段）。
 - 记录：`.dev/verify/a67d9fd9-mode-permissions.json`。
 
+## 排查中发现：`bash -c "sleep 30"` 的 `del_channel` 会等满 20 秒
+
+场景 8 最初用 `bash -c "sleep 30"` 当被持有的 channel，`del_channel` 20 秒后答
+"was told to end and did not"。把 relay 单独跑同一个目录、临时加 `GONGGA_RELAY_TRACE`
+打印后看到：`drain` 读到了 `kill\n`，`child.kill()` 也结束了 bash；但 bash fork 出来的
+`sleep` 继承了 `out`/`err` 管道，relay 写 exit 前要 `join` 两个 pump 线程，而 pump 要等管道
+EOF——于是等到 `sleep` 自己结束。`del_channel` 的 20 秒 deadline 先到。
+
+- 与模式无关：`no-del-home` 跑同样的形状一样会等；上一分支的 relay 起法本来就只
+  `TerminateProcess` 直接子进程。
+- 场景 8 因此改成 `ping -n 60`（直接子进程，和第 3 场景同形）：它测的是 read 账户和目录
+  授权，不是 relay 的 tree-kill 语义。
+- 真正的修法在 relay：Windows 上收到 `kill` 时先结束 job（整棵树）再 join pump，并确认
+  chair job 不允许 cygwin breakaway。这轮不动，留作单独的一件事。
+
 ## 已知边界：钥匙
 
 `read` 账户读得到 `<home>/server.key`，因为 `gongga_cli` 路由需要它。读到钥匙的程序可以冒充任意会话来 greet server——所以这个监狱拦的是"程序以自己身份写"，不是"程序冒充写会话"。模式守卫读的也是调用者**自称**的会话。要堵得发 per-session 凭证，这轮不做；已写进 `server-explore.md`。
 
-## 还没做（需要用户）
+## 还没做
 
-1. **建两个账户**（要管理员）：`.agents/notes/2026-12-04-mode-accounts.ps1`，幂等。它建 `gongga-agent-all` / `gongga-agent-ro`、设 `~` 的 `(OI)(CI)(F)` / `(OI)(CI)(RX)`、写 `password-all` / `password-ro`，并把三个 password 文件锁成 `17124`/`SYSTEM`/`Administrators` 且关继承（否则 `read` 能读到写账户的密码）。跑完重跑 selftest，场景 7、8 应不再 skip。
-2. **SPEC 措辞批准**：`SPEC.md` 第 279 行还写 "starts in work mode … created in explore … switches from explore to build"，应改成 `no-del-home` / `read`。没有用户许可不动 SPEC。
-3. **合并**：main checkout 还有别的 session 的未提交 WIP（`agent.rs`、`commands.rs`、`store.rs` 与本分支重叠）。要等那边提交或先 stash 桥接，再合 `feature/mode-permissions` 进 main、删分支和 worktree。
-4. **重启 live server**：当前 `~/.gongga/version` = 14，live server 还是模式之前的 build。新 build（VERSION 15）启动时会跑 `14-to-15.py`；必须确认 live home 的 content checkout fetch 到了 content main 的 `d8eecfb`（含迁移器和 protocol 22）再重启。
+1. **合并**：main checkout 还有别的 session 的未提交 WIP（`agent.rs`、`commands.rs`、`store.rs` 与本分支重叠）。要等那边提交或先 stash 桥接，再合 `feature/mode-permissions` 进 main、删分支和 worktree。
+2. **重启 live server**：当前 `~/.gongga/version` = 14，live server 还是模式之前的 build。新 build（VERSION 15）启动时会跑 `14-to-15.py`；必须确认 live home 的 content checkout fetch 到了 content main 的 `d8eecfb`（含迁移器和 protocol 22）再重启。记录时 live home 的 ship `main` 还停在 `315d852`（每小时自己 fetch）。
+
+SPEC 第 279 行已按用户批准改成 `no-del-home` / `read`（commit `ed46fe6b`）。
