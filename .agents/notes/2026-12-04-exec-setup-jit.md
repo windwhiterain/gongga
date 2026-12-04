@@ -240,3 +240,62 @@ Two UI bugs made every try leave a blue console:
 
 The live home was still on `1dcdc38` (the joined form) when the reports came; the fetch
 and TUI restart are what apply `f9245cd` + `52ba6ab` and the no-window server.
+
+## What actually blocked retry, and the second console bug (2026-12-04, later)
+
+The blue window was not decoration: the operator was closing it, and closing a console
+is `CTRL_CLOSE`, so the elevated setup died with `STATUS_CONTROL_C_EXIT` (`0xC000013A`)
+partway — usually inside `Grant-Profile`. `-WindowStyle Hidden` on
+`Start-Process -Verb RunAs` did not help (the window is created before the script runs),
+and `Start-Process -Wait -PassThru` from the windowless server reported `System error.`
+instead of the child's exit code. Content `95ececb` replaced it with `ShellExecuteEx`
+(`runas`, `SEE_MASK_NOCLOSEPROCESS`, wait on the handle); the child starts with
+`-WindowStyle Hidden` and hides its own console as its first act. Confirmed by
+`console: width=120 mainwindow=0`.
+
+Two more bugs came out of running the skill against a throwaway home:
+
+- `Copy-SshKey` did `/setowner`, then `/inheritance:r`, then `/grant:r`. After the owner
+  changed to the account and the directory ACEs were dropped, the elevated process had
+  no `WRITE_DAC`, so the grant failed and left a key with an empty DACL that neither
+  `17124` nor `icacls` could read — the `Access is denied` in
+  `~/.gongga/exec/setup-no-del-home.json.error`. Fixed by granting first, then dropping
+  inheritance (`b4aaf99`).
+- The profile grant re-propagated over the whole tree on every run. `Test-Grant` now
+  reads the ACL and skips `icacls` when the account already holds exactly those rights
+  (`93feef3`); live re-runs are 1–15 s instead of ~115 s for the root alone.
+
+## Caches left out of the grant (2026-12-04)
+
+Measured: one new account cost 201 s (root 115 s, AppData 56 s). The skill now turns
+inheritance off on other applications' caches before the grant (`icacls /inheritance:d`
+copies inherited ACEs as explicit, so the operator's own access is unchanged) and never
+hands them to the account. Build inputs are not holes: `.cargo` (28k objects),
+`.rustup` (40k), `AppData` pnpm/npm/uv/pdm/npm-cache/node-gyp/zig/pypa and
+`Local\mbx`/`Temp`. After the holes exist, a new account's first setup measured
+**55.7 s**; a live re-run 1–15 s. A machine pays the one-time conversion when it first
+runs the skill. `-Remove` leaves the holes; they are a machine fact, not account state.
+
+The property is `AreAccessRulesProtected`, not `AccessRulesProtected`: the wrong name
+returns `$null` in PowerShell and made every setup reconvert every hole (83 s per run).
+
+## The first hole list was wrong (2026-12-04)
+
+The list was wrong twice: it holed `AppData\Local\Microsoft`, `.moon`,
+`.vscode`, `.vscode-shared` and `AppData\Local\GitHubDesktop`, all of which carry
+directories on the server's `PATH` (PowerShell 7, WinGet's ripgrep/fd/ffmpeg, dotnet,
+moon, lldb-dap), so the account would have run `rg` into `Access is denied`; and it then
+holed editor and agent **configuration** (`Roaming\Code`, `Local\Zed`, `.trae-cn`,
+`.workbuddy`, `Roaming\TRAE SOLO`, `Roaming\mimocode`), which a channel may need when it
+runs those programs. Both sets were restored with `/inheritance:e` (unelevated, 35 s
+total for 28 directories).
+
+The list is now only data that no program reads: chat history (`xwechat_files`,
+`Roaming\Tencent|QQ|QQEX|qq_guild`), game and media data (`LocalLow`, `Local\Steam`,
+`Roaming\Thrive|Image-Line|NVIDIA`, `Local\NVIDIA Corporation`), and caches
+(`.thumbnails`). Rule: a hole may hold no settings, no credential, no executable, and
+nothing on `PATH` — `Set-CacheHoles` also skips a hole at runtime when a `PATH` entry
+sits under it. Measured with this list: a new account's first setup **89.3 s** (201 s
+with no holes, 55.5 s with the too-broad list), live re-runs 0.9–8 s, `-Remove` 133 s.
+Verified as both accounts: `roaming_code=yes workbuddy=yes trae=yes zed=yes` and
+`tencent=no xwechat=no localLow=no`.

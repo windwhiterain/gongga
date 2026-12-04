@@ -91,7 +91,11 @@ absent table is `create = false, ssh = none`. `copy` makes the account its own c
 `~/.ssh/id_ed25519`: the copy is owned by the account (so OpenSSH accepts it), its DACL
 is that account plus `SYSTEM`/`Administrators`, and a marked `Match User` block in
 `C:\ProgramData\ssh\ssh_config` points the account's `ssh` at it with `IdentitiesOnly
-yes`. The source key and its DACL are not touched, and the public key is the same. A
+yes`. The copy's DACL is written before inheritance is dropped: `/setowner` makes the
+account the owner, and once `/inheritance:r` has removed the directory's ACEs the
+elevated process is neither the owner nor named, so it has no `WRITE_DAC` left to add
+the account's own ACE with. Done the other way round the copy ends up with an empty
+DACL that not even the administrator's filtered token can read. The source key and its DACL are not touched, and the public key is the same. A
 machine with no `~/.ssh/id_ed25519` still gets its account: the copy is skipped and the
 stamp records `ssh_key: false`; a later `setup` after a key is added makes it. This is a
 delegation: the account can read and copy its key out — a hardlink or symlink cannot
@@ -112,11 +116,15 @@ or an explicit program), else a detected Python. The server starts it with
 the operator's desktop for every try. The skill reads
 `<home>/ship/config/config.toml` with `tomllib`, resolves `[exec]` or `[exec.read]`, and
 starts `setup.ps1` with the user, password path, home, mode and SSH policy. `setup.ps1`
-re-launches itself elevated with UAC when it is not already; the elevated child is
-started hidden, so the consent prompt is the only window this shows. The server waits. It
-creates the user if missing, generates a random password (or resets one whose file is
-gone), writes the password file, grants the mode's ACLs, writes the stamp, and is
-idempotent. `-Check` reports without changing; `-Remove` reverses the work.
+re-launches itself elevated with UAC when it is not already, through `ShellExecuteEx`
+(verb `runas`, `SEE_MASK_NOCLOSEPROCESS`) and waits on the child's handle; the child is
+started with `-WindowStyle Hidden` and hides its own console as its first act, so the
+consent prompt is the only window this shows and there is nothing for the operator to
+close. A visible console is not cosmetic: closing it is a `CTRL_CLOSE` and ends the
+setup with `STATUS_CONTROL_C_EXIT` half done. The server waits. It creates the user if
+missing, generates a random password (or resets one whose file is gone), writes the
+password file, grants the mode's ACLs, writes the stamp, and is idempotent. `-Check`
+reports without changing; `-Remove` reverses the work.
 
 The rights the skill writes are the ones this document states below: `~` receives
 `(OI)(CI)(RX,W)` for `no-del-home` or `(OI)(CI)(RX)` for `read`, `<home>` receives
@@ -124,6 +132,34 @@ The rights the skill writes are the ones this document states below: `~` receive
 grant skips `.ssh` and reparse points, so the source private key is not touched; with
 `ssh = "copy"` the account gets its own copy and config block, as above. The password
 file is last: inheritance off, the invoking user, `SYSTEM` and `Administrators` alone.
+
+An inheritable ACE on `~` makes Windows rewrite every existing child's DACL in the same
+call. Measured 2026-12-04 on this machine, one new account cost 201 s, of which
+`C:\Users\17124` was 115 s and `AppData` 56 s. Two things keep that off the common path:
+
+- **A grant already present is not repeated.** `Test-Grant` reads the object's ACL and
+  skips `icacls` when the account already holds exactly the rights the mode asks for,
+  inheritance and propagation included. So the account's own re-runs cost seconds, and
+  the `ERROR_DIRECTORY` retry above does not pay again.
+- **Other applications' data is a hole; their configuration is not.** Before the
+  profile grant, `setup.ps1` turns inheritance off (`icacls /inheritance:d`, which
+  copies the inherited ACEs as explicit, so the operator's own access is unchanged) on
+  the directories a channel never opens and that hold no settings or credentials:
+  `xwechat_files`, `AppData\LocalLow`, `AppData\Local\Tencent`, `AppData\Local\Steam`,
+  `AppData\Roaming\Tencent|QQ|QQEX|qq_guild|NVIDIA|Image-Line|Thrive`,
+  `AppData\Local\NVIDIA Corporation`, `.thumbnails` — chat history, game data, logs,
+  caches. Three rules bound the list: nothing that holds a directory on the server's
+  `PATH` (the channel inherits that `PATH`), nothing a build tool reads (`.cargo`,
+  `.rustup`, `AppData`'s pnpm/npm/uv/pdm/npm-cache/node-gyp/zig/pypa/`mbx`/Temp), and
+  nothing that is an application's settings or credentials — `Roaming\Code`,
+  `Local\Zed`, `.trae-cn`, `.workbuddy`, `Roaming\TRAE SOLO`, `Roaming\mimocode` and the
+  rest stay out, because a channel may run those programs and they must find their
+  config. A hole is skipped at runtime when a `PATH` entry sits under it, so a machine
+  that puts a bin there keeps the directory. Measured with this list: a new account's
+  first setup is 89 s (201 s with no holes); the live accounts' re-runs 0.9–8 s. The
+  grant does not enter a protected subtree, and the directory loop does not hand one
+  back. The holes are a machine-level fact, not account state: `-Remove` leaves them,
+  and any later account inherits the same exclusions.
 
 The server allows one setup per mode at a time, so two channels that meet the same
 pending account wait on one prompt. A setup that is declined or fails is the channel's

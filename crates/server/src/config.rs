@@ -124,6 +124,8 @@ pub struct Config {
     pub python: PythonConfig,
     pub scripts: ScriptConfig,
     pub agent: AgentConfig,
+    /// The mode a session starts in when it never asked. See `[session] mode`.
+    pub session: SessionDefaults,
     pub transport: TransportConfig,
     /// What a conversation with a peer may cost in silence.
     pub endpoint: EndpointConfig,
@@ -481,6 +483,19 @@ pub struct AgentConfig {
     pub context_limit_percent: u8,
 }
 
+/// What a session gets when it never asked: `[session]`.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionDefaults {
+    /// The mode a new session is born in, before any `set_session --mode`.
+    ///
+    /// # Invariant
+    ///
+    /// This is the *creation* default only. A row that stores no mode at all is an
+    /// old row and still reads as `no-del-home` (`Mode::of(None)`), so a home that
+    /// never stated a default cannot hand an old session the widest one.
+    pub mode: crate::explore::Mode,
+}
+
 /// The on-disk shape. Every field is optional so a config file can be tiny.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct FileConfig {
@@ -501,6 +516,8 @@ struct FileConfig {
     scripts: Option<FileScripts>,
     ship: Option<FileShip>,
     agent: Option<FileAgent>,
+    /// `[session]`: the mode a session starts in.
+    session: Option<FileSession>,
     transport: Option<FileTransport>,
     endpoint: Option<FileEndpoint>,
     exec: Option<FileExec>,
@@ -520,6 +537,13 @@ impl FileConfig {
             .filter(|url| !url.is_empty())
             .map(str::to_string)
     }
+}
+
+/// `[session]`, as a home states it.
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct FileSession {
+    /// `all`, `no-del-home` or `read`. Absent is the compiled default, `no-del-home`.
+    mode: Option<String>,
 }
 
 /// `[exec]`, as a home states it: the default mode's table, and `[exec.read]`'s.
@@ -1140,6 +1164,21 @@ impl Config {
         // A name with no password cannot start a channel: say it here, naming the file.
         let exec = exec_accounts(file.exec.as_ref(), &home)?;
 
+        // Absent is the compiled default, `no-del-home`; an empty word is absent,
+        // not a mode.
+        let session_mode = match file
+            .session
+            .as_ref()
+            .and_then(|session| session.mode.as_deref())
+            .map(str::trim)
+        {
+            None | Some("") => crate::explore::Mode::NoDelHome,
+            Some(word) => {
+                crate::explore::Mode::parse(word).map_err(|e| anyhow::anyhow!("[session] {e}"))?
+            }
+        };
+        let session = SessionDefaults { mode: session_mode };
+
         Ok(Self {
             read: READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
             config_path: std::path::absolute(&config_path).unwrap_or(config_path),
@@ -1152,6 +1191,7 @@ impl Config {
             python,
             scripts,
             agent,
+            session,
             transport,
             endpoint,
             disk_low,

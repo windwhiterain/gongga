@@ -1436,8 +1436,9 @@ impl SessionManager {
                 live_compact_interval_tokens: None,
                 live_compact_mode: None,
                 prefix_cache_plan: None,
-                // Born in the default mode; `set_session` moves it in the same command.
-                mode: crate::explore::Mode::NoDelHome,
+                // Born in the home's `[session] mode`, or `no-del-home` when it
+                // states none; `set_session` moves it in the same command.
+                mode: self.config.now().session.mode,
                 worktree: worktree.map(str::to_string),
                 // A worktree is made at the main line's commit and touches nothing.
                 worktree_merged: worktree.map(|_| true),

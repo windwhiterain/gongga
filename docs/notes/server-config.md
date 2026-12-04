@@ -168,6 +168,15 @@ the config is looked for when `--config` is not given. Everything downstream --
 database, logs, detached-job records, the instance lock -- already keys off this
 one field, which is why there is nothing else to override.
 
+## Config::load_with_home (`[session] mode`)
+
+A new session is born in the mode the home's `[session] mode` states -- `all`,
+`no-del-home` or `read`; absent or empty is `no-del-home`, which is also the value a
+row that stored no mode reads as. It is the creation default only: `set_session
+--mode` moves a session afterwards, and an old row keeps reading as `no-del-home`
+whatever the file says now, so a config edit cannot hand an existing session more
+rights.
+
 ## Config::load_with_home (key)
 
 Without a key anyone on the network could drive this machine's shell, so an
