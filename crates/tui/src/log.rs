@@ -962,18 +962,25 @@ impl Log {
         width: usize,
         height: usize,
         offset: i64,
-    ) -> Option<i64> {
+    ) -> Option<(i64, Option<(BlockId, i64)>)> {
         let width = width.max(1);
         if self.width_of(window) == width {
             return None;
         }
         let anchor = self.resize_anchor(window, height, offset);
         self.lay_out(window, width);
-        anchor.map(|(block, row)| {
+        let offset = anchor.map_or(offset, |(block, row)| {
             self.entries
                 .get(&block)
                 .map_or(offset, |entry| entry.top - row)
-        })
+        });
+        Some((offset, anchor))
+    }
+
+    /// The offset that keeps a captured resize anchor on its original screen row.
+    pub fn anchored_offset(&self, anchor: (BlockId, i64)) -> Option<i64> {
+        let (block, row) = anchor;
+        self.entries.get(&block).map(|entry| entry.top - row)
     }
 
     /// The visible user block nearest the viewport's middle and its screen row.
@@ -1903,27 +1910,37 @@ impl Log {
             }
             return;
         }
-        if self.is_completed(name, key) {
+        let existing = self.entry_by_key(name, key);
+        let refit = done
+            && existing.is_some_and(|at| {
+                let entry = &self.entries[&at];
+                entry.document && entry.sealed && entry.in_history
+            });
+        if self.is_completed(name, key) && !refit {
             return;
         }
-        // One block per key: a body that arrives as rows fills the one its text opened.
-        let at = match self
-            .open
-            .get(name)
-            .and_then(|streams| streams.get(key))
-            .copied()
-        {
-            Some(at) if self.entries[&at].window.as_ref() == name => at,
-            _ => {
-                let width = self.width_of(name);
-                let mut entry = Entry::with_tag(name, kind, tag, String::new(), width);
-                entry.key = key.to_string();
-                entry.document = true;
-                let at = self.allocate(entry);
-                self.attach_stream(at);
-                at
-            }
+        // A completed history document may be re-stated as a done whole-body refit.
+        let at = match existing {
+            Some(at) if refit => at,
+            _ => match self
+                .open
+                .get(name)
+                .and_then(|streams| streams.get(key))
+                .copied()
+            {
+                Some(at) if self.entries[&at].window.as_ref() == name => at,
+                _ => {
+                    let width = self.width_of(name);
+                    let mut entry = Entry::with_tag(name, kind, tag, String::new(), width);
+                    entry.key = key.to_string();
+                    entry.document = true;
+                    let at = self.allocate(entry);
+                    self.attach_stream(at);
+                    at
+                }
+            },
         };
+        let in_history = self.entries[&at].in_history;
         let before = self.entries[&at].rows();
         let was_sealed = self.entries[&at].sealed;
         let Some(entry) = self.entries.get_mut(&at) else {
@@ -1940,7 +1957,11 @@ impl Log {
         if entry.styled.is_empty() {
             entry.styled.push(Line::default());
         }
-        self.remeasure(at, before);
+        if in_history {
+            self.place_after_resize(name);
+        } else {
+            self.remeasure(at, before);
+        }
         if was_sealed && !done {
             return;
         }

@@ -16,7 +16,9 @@ read. A width change is the exception: after reflow, a scrolled pane adopts the
 offset that keeps its middle visible user block on the same screen row. The
 resize anchor is captured before any width-dependent log query. That offset may
 lie outside the run's normal scroll bounds; the viewport pads the exposed side so
-the anchor does not move, and the next scroll gesture clamps back into the run.
+the anchor does not move. The anchor survives the client's asynchronous document
+refits and is reapplied after each one. The next scroll gesture clamps back into
+the run and clears it.
 
 `scroll_by` clamps within the pane's signed interval. Its lower bound is `first`,
 not zero, because an older page can place objects at negative positions. Every

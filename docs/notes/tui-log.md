@@ -37,8 +37,10 @@ reservation only points at the block currently being shown. Switching that point
 never seals another open block. Every completion seals its own key: a call's
 structured completion seals the call, a final tool verdict seals the result, and
 an assistant terminal frame seals only the assistant document. A completed key is
-terminal: late deltas, duplicate done frames and stale progress cannot reopen or
-rewrite that generation. At that same
+terminal to late deltas and duplicate done frames, with one exception: the client
+may re-state a completed history document as a done whole-body frame after a width
+change. That refit replaces its styled rows and re-places the window's blocks.
+At that same
 structured completion the client opens the call's result with
 a spinner and elapsed clock on the result row; the call row never carries them.
 The reservation's height is its own expanded or folded state,
