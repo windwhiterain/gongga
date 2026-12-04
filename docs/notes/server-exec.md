@@ -75,7 +75,7 @@ A home may name an account before it exists. `[exec.setup]` is the permission:
 ```toml
 [exec.setup]
 create = true     # only then is a missing account or password "pending"
-ssh = "none"      # "copy" is parsed and refused until the copy exists
+ssh = "none"      # or "copy": give the account its own copy of the private key
 ```
 
 With `create = true`, a table that names a user whose password file is missing, empty or
@@ -84,9 +84,15 @@ unreadable — or whose local user no longer exists, or whose stamp
 it, every missing password file is the startup error it already was. The account name is
 still hardcoded in the table; the setup never invents one. The `password_file` key is
 still required, because it is where the setup writes; only the file it names may be
-absent. `ssh` defaults to `none`; `copy` is a later feature and the skill refuses it with
-"not implemented yet" so a home that states it fails loudly instead of getting an account
-without its key.
+absent. `ssh` defaults to `none`. `copy` makes the account its own copy of
+`~/.ssh/id_ed25519`: the copy is owned by the account (so OpenSSH accepts it), its DACL
+is that account plus `SYSTEM`/`Administrators`, and a marked `Match User` block in
+`C:\ProgramData\ssh\ssh_config` points the account's `ssh` at it with `IdentitiesOnly
+yes`. The source key and its DACL are not touched, and the public key is the same. This
+is a delegation: the account can read and copy its key out — a hardlink or symlink
+cannot work, because one file has one owner and one DACL and OpenSSH refuses a key
+another account can read. An agent/signing service is the alternative that lets the
+account sign without holding the key.
 
 When a local channel starts, `Channels::start_here` re-reads the mode's account. If it is
 pending, the server runs the content's `exec-setup` skill:
@@ -107,7 +113,8 @@ writes the password file, grants the mode's ACLs, writes the stamp, and is idemp
 The rights the skill writes are the ones this document states below: `~` receives
 `(OI)(CI)(RX,W)` for `no-del-home` or `(OI)(CI)(RX)` for `read`, `<home>` receives
 `(OI)(CI)(RX)`, and `.ssh` receives `(OI)(CI)(R)` on its directory alone. The profile
-grant skips `.ssh` and reparse points, so the private key is never touched. The password
+grant skips `.ssh` and reparse points, so the source private key is not touched; with
+`ssh = "copy"` the account gets its own copy and config block, as above. The password
 file is last: inheritance off, the invoking user, `SYSTEM` and `Administrators` alone.
 
 The server allows one setup per mode at a time, so two channels that meet the same

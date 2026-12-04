@@ -148,3 +148,36 @@ manual scenario is also written in `ship/skills/exec-setup/SKILL.md`:
 - Still manual: the UAC scenario above. The `gongga-agent-all` account cleanup (a dead
   account from before `all` became the server user) is also still pending; it is
   unrelated to this feature.
+
+## `ssh = "copy"` (2026-12-04, user asked whether a link is possible first)
+
+**Can the key be linked instead of copied?** No for a filesystem link:
+
+- A hardlink and a symlink both resolve to one file with one owner and one DACL. If the
+  DACL gives the account read, OpenSSH refuses the key for the account ("accessible by
+  others") and for `17124` too (measured on a copy: "removing permissions for user
+  gongga-agent-ro"); if the DACL stays `17124` only, the account cannot read it. The
+  owner cannot be both users.
+- An NTFS block clone (`FSCTL_DUPLICATE_EXTENTS`) shares blocks but is a separate file
+  with its own owner/DACL — that is a copy, not a link.
+- The only "use without a copy" is an agent/signing service: the key stays in a `17124`
+  process and the account asks it to sign. That is a separate feature.
+
+**Copy, as implemented** (`ship` content `d66a7fc`):
+
+- `setup.ps1` copies `~/.ssh/id_ed25519` to `~/.ssh/id_ed25519_<mode>`, runs
+  `icacls /setowner <account>`, then `/inheritance:r` and grants the account `(R)` plus
+  `SYSTEM`/`Administrators` `(F)`. The source key and its DACL are untouched; the public
+  key is unchanged (GitHub needs no new key).
+- A marked `Match User <account>` block is written to
+  `C:\ProgramData\ssh\ssh_config` with the copy's absolute `IdentityFile` and
+  `IdentitiesOnly yes`. The block is replaced as a unit on re-run and removed by
+  `-Remove`; other modes' blocks coexist. `17124`'s `ssh` ignores the Match block.
+- `-Remove` deletes the copy and the config block before removing the user.
+- The account can read and copy its key out: `copy` is a deliberate delegation, not a
+  jail. `none` is the default; `agent` remains the alternative.
+
+**Tests:** the skill's Python suite is 12 tests OK, including a real unelevated
+`setup.ps1 -Check` planning the copy and `Match User` block; the copy itself needs UAC
+and is in the manual scenario (`ship/skills/exec-setup/SKILL.md`). Content protocol stays
+23: the skill is the behavior, and the 23 build already passes `ssh` through.
