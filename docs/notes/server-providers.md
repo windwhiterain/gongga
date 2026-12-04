@@ -319,10 +319,13 @@ since 2026-11-18 (token-billed only), while the standalone `/v1/tools/search` th
 whether this capability costs anything.
 
 For this server, which always declares its own function tools, a `builtin_tools`
-entry on this provider is a capability the model mostly cannot use. The ways out are
-the face (Anthropic, where the mix is stable), the billed `web-search` skill, or the
-provider's own fix. Reported as a provider bug, not worked around: no code changed
-for it. Measurements: `.dev/verify/17999b54-deepseek-server-tools.json`.
+entry on this provider is a capability the model mostly cannot use when the
+provider-native type is sent beside function tools. The harness now projects each
+builtin into an ordinary function schema for the main agent and executes it in an
+isolated builtin-only request, so the broken mixed array is never sent. The other
+ways out remain the face (Anthropic, where the mix is stable), the billed
+`web-search` skill, or the provider's own fix. The original provider-bug
+measurements remain at `.dev/verify/17999b54-deepseek-server-tools.json`.
 
 ## Entry::key
 

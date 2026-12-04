@@ -277,6 +277,7 @@ pub struct Block {
     json: String,
     signature: String,
     part: Option<ResponsePart>,
+    native: Value,
 }
 
 /// What a stream of this face adds up to, kept between events.
@@ -285,6 +286,7 @@ pub struct Stream {
     /// The response this stream belongs to; every item it opens is named after it.
     prefix: String,
     blocks: HashMap<u64, Block>,
+    server_tools: HashMap<String, Value>,
     input: u64,
     cached: u64,
     created: u64,
@@ -334,6 +336,7 @@ impl Stream {
                 let mut open = Block {
                     id: block["id"].as_str().unwrap_or_default().to_string(),
                     name: block["name"].as_str().unwrap_or_default().to_string(),
+                    native: block.clone(),
                     ..Block::default()
                 };
                 let item_id = self.item_id(index);
@@ -351,6 +354,31 @@ impl Stream {
                             item_id,
                             text: format!("{}(", open.name),
                             field: None,
+                        })
+                        .await?;
+                    }
+                    "server_tool_use" => {
+                        open.part = Some(ResponsePart::Activity);
+                        out.send(LlmEvent::PartStart {
+                            part: ResponsePart::Activity,
+                            item_id: item_id.clone(),
+                            call_id: None,
+                        })
+                        .await?;
+                        out.send(LlmEvent::Delta {
+                            part: ResponsePart::Activity,
+                            item_id,
+                            text: format!("{} (started)", open.name),
+                            field: None,
+                        })
+                        .await?;
+                    }
+                    "web_search_tool_result" | "web_fetch_tool_result" => {
+                        open.part = Some(ResponsePart::Activity);
+                        out.send(LlmEvent::PartStart {
+                            part: ResponsePart::Activity,
+                            item_id: item_id.clone(),
+                            call_id: None,
                         })
                         .await?;
                     }
@@ -424,6 +452,97 @@ impl Stream {
                     return Ok(());
                 };
                 let item_id = self.item_id(index);
+                if block.native["type"] == "server_tool_use" {
+                    let input = if block.json.trim().is_empty() {
+                        block.native["input"].clone()
+                    } else {
+                        serde_json::from_str(&block.json)
+                            .unwrap_or_else(|_| block.native["input"].clone())
+                    };
+                    self.server_tools.insert(
+                        block.id.clone(),
+                        json!({"id": block.id, "name": block.name, "input": input}),
+                    );
+                }
+                if block.native["type"] == "web_search_tool_result" {
+                    let tool_use_id = block.native["tool_use_id"].as_str().unwrap_or_default();
+                    if let Some(server) = self.server_tools.remove(tool_use_id) {
+                        let sources = block.native["content"]
+                            .as_array()
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(|item| {
+                                        (item["type"] == "web_search_result").then(|| {
+                                            json!({
+                                                "title": item["title"],
+                                                "url": item["url"],
+                                                "snippet": item["snippet"]
+                                            })
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        let item = json!({
+                            "type": "web_search_call",
+                            "id": server["id"].as_str().unwrap_or(tool_use_id),
+                            "status": "completed",
+                            "action": {
+                                "type": "search",
+                                "query": server["input"]["query"],
+                                "sources": sources
+                            }
+                        });
+                        out.send(LlmEvent::Delta {
+                            part: ResponsePart::Activity,
+                            item_id: item_id.clone(),
+                            text: " (completed)".to_string(),
+                            field: None,
+                        })
+                        .await?;
+                        out.send(LlmEvent::BuiltinCall {
+                            item_id: item_id.clone(),
+                            item,
+                            replayable: true,
+                        })
+                        .await?;
+                    }
+                }
+                if block.native["type"] == "web_fetch_tool_result" {
+                    let tool_use_id = block.native["tool_use_id"].as_str().unwrap_or_default();
+                    if let Some(server) = self.server_tools.remove(tool_use_id) {
+                        let result = &block.native["content"];
+                        let url = result["url"]
+                            .as_str()
+                            .or_else(|| server["input"]["url"].as_str())
+                            .unwrap_or_default();
+                        let title = result["content"]["title"].as_str().unwrap_or("(untitled)");
+                        let content = result["content"]["source"]["data"]
+                            .as_str()
+                            .unwrap_or_default();
+                        let item = json!({
+                            "type": "web_fetch_call",
+                            "id": server["id"].as_str().unwrap_or(tool_use_id),
+                            "status": "completed",
+                            "action": {"type": "open_page", "url": url},
+                            "page": {"url": url, "title": title, "content": content}
+                        });
+                        out.send(LlmEvent::Delta {
+                            part: ResponsePart::Activity,
+                            item_id: item_id.clone(),
+                            text: " (completed)".to_string(),
+                            field: None,
+                        })
+                        .await?;
+                        out.send(LlmEvent::BuiltinCall {
+                            item_id: item_id.clone(),
+                            item,
+                            replayable: true,
+                        })
+                        .await?;
+                    }
+                }
                 match block.part {
                     Some(ResponsePart::ToolCall) => {
                         let arguments = if block.json.trim().is_empty() {

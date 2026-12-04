@@ -109,6 +109,16 @@ The client names the block it draws after the item id, so an id that comes back 
 previous item's block and appends to it -- a killed stream's block takes the next item's
 text and keeps the plain ink it was born with. See `docs/notes/tui-log.md`.
 
+## builtin web search
+
+The Anthropic face projects the roster's builtin search and read-url tools into
+ordinary function tools for the main agent. Search runs in an isolated Messages
+request with `web_search_20250305`; `server_tool_use` carries the query and
+`web_search_tool_result` carries the sources. Read-url uses the provider-native
+`deepseek_read_url` type and normalizes `web_fetch_tool_result` into a
+`web_fetch_call` with page content. The agent therefore receives an ordinary
+`tool_result` with URLs, snippets, or page text.
+
 ## what is not here
 
 - **No `thinking` replay.** This face returns thinking blocks and this server stores a

@@ -16,7 +16,8 @@ everything else keeps the Responses shape. The face decides the URL, request
 body, stored-row conversion, usage mapping, and stream parser together.
 
 Chat Completions normally carries Step 5 reasoning in `reasoning_content` or
-`reasoning`. Some long Step 5 responses instead put reasoning in `content` and
+`reasoning`; stored reasoning is replayed in that field with `content: null`, which
+DeepSeek's thinking mode requires. Some long Step 5 responses instead put reasoning in `content` and
 close it with `</think_<hash>>`. The Chat stream filters those markers while
 streaming and, at completion, moves a marked reasoning prefix into the reasoning
 item. A leading marker is only removed, so the answer after it remains text.
@@ -261,18 +262,26 @@ turn looks like the model said nothing.
 
 ## LlmClient::builtin_tools
 
-Provider-side tools, taken from the roster's `builtin_tools` for the model the
-session is on and sent **verbatim** as `{"type": "<name>"}`.
+Provider-side tools are taken from the roster's `builtin_tools` for the model the
+session is on. On the Responses, Anthropic, and Chat Completions faces, every
+request projects each declared type into a function schema: the model sees a
+callable `name` and `parameters`/`input_schema`, while the provider-native type is
+retained for execution. Search-like types get a `query`, read/fetch-like types
+get a `url`, and an unknown type gets a generic `input` object.
 
-No mapping table lives here on purpose. OpenAI calls it `web_search` in the
-Responses API and `web_search_preview` elsewhere, and a provider may have its own
-`web_fetch`; a table would freeze "what a provider can do" into this server,
-which cannot know what a provider it has never talked to accepts. The roster is
-where that vocabulary belongs, because the roster is the file a human edits when
-a provider changes.
+Chat normalizes `delta.server_tool_calls[].calls[]` into the same `web_search_call`
+item and reads `delta.annotations` as citations. Stored reasoning is replayed as
+`content: null` plus `reasoning_content`, which DeepSeek's thinking mode requires.
 
-Undeclared means unsent. Offering a tool a provider does not recognise is a
-plain 400 on every request of every turn, so the default has to be silence.
+No provider vocabulary table lives here. The roster still owns the provider's
+spelling; the projection only gives that declared type a shape the model can call.
+Undeclared means unprojected and unsent.
+
+A projected call is routed by the agent to `LlmClient::run_builtin`. That method
+sends an isolated request containing only the provider-native tool type, parses
+the provider's call item and sources, and fails if the response completes without
+a call item. The main agent therefore gets an ordinary `function_call` and
+`tool_result`, while the search itself still runs as the provider builtin.
 
 ### A long plan on the wire
 
@@ -294,10 +303,11 @@ no bridge.
 
 ## LlmClient::build_head — one `tools` array
 
-Local functions and provider tools share a single array: the API has one
-`tools` field, and splitting it would mean inventing a second key no provider
-reads. Nothing distinguishes them there except their own `type` -- `function`
-for ours, the tool's own name for the provider's.
+Local functions and projected builtin functions share a single `tools` array on
+Responses, Anthropic, and Chat Completions. Both are ordinary function schemas by
+the time the main request is sent. The provider-native builtin types are sent only
+in the isolated request that executes a projected call, so the main model always
+sees a function it can name and call.
 
 The key is omitted entirely when both are empty, because an empty array is not
 the same as no `tools` key to some providers.

@@ -164,14 +164,19 @@ pub fn item(stored: &Value) -> Result<Value, String> {
             "tool_call_id": stored["call_id"].as_str().unwrap_or_default(),
             "content": output_text(&stored["output"]),
         })),
-        Some("reasoning") => Ok(message("assistant", &summary_of(stored))),
-        Some("thinking") | Some("redacted_thinking") => Ok(message(
-            "assistant",
-            stored["thinking"]
+        Some("reasoning") => Ok(json!({
+            "role": "assistant",
+            "content": null,
+            "reasoning_content": summary_of(stored)
+        })),
+        Some("thinking") | Some("redacted_thinking") => Ok(json!({
+            "role": "assistant",
+            "content": null,
+            "reasoning_content": stored["thinking"]
                 .as_str()
                 .or_else(|| stored["text"].as_str())
-                .unwrap_or_default(),
-        )),
+                .unwrap_or_default()
+        })),
         Some(other) => Ok(message(
             "assistant",
             &format!(
@@ -598,6 +603,76 @@ impl Stream {
                         field: Some(Field::OutputText),
                     })
                     .await?;
+                }
+            }
+            if let Some(server_calls) = delta["server_tool_calls"].as_array() {
+                for group in server_calls {
+                    let Some(calls) = group["calls"].as_array() else {
+                        continue;
+                    };
+                    for call in calls {
+                        let item_id = self.item_id("server_tool");
+                        let name = call["type"].as_str().unwrap_or("tool");
+                        let mut action = call["action"].clone();
+                        if let Some(sources) = call.get("sources") {
+                            action["sources"] = sources.clone();
+                        }
+                        let item_type = if name.contains("search") {
+                            "web_search_call"
+                        } else if name.contains("read") || name.contains("fetch") {
+                            "web_fetch_call"
+                        } else {
+                            name
+                        };
+                        let item = json!({
+                            "type": item_type,
+                            "id": call["id"],
+                            "status": call["status"],
+                            "kind": call["kind"],
+                            "action": action
+                        });
+                        let status = call["status"].as_str().unwrap_or("completed");
+                        out.send(LlmEvent::PartStart {
+                            part: ResponsePart::Activity,
+                            item_id: item_id.clone(),
+                            call_id: None,
+                        })
+                        .await?;
+                        out.send(LlmEvent::Delta {
+                            part: ResponsePart::Activity,
+                            item_id: item_id.clone(),
+                            text: format!("{name} ({status})"),
+                            field: None,
+                        })
+                        .await?;
+                        out.send(LlmEvent::BuiltinCall {
+                            item_id: item_id.clone(),
+                            item,
+                            replayable: true,
+                        })
+                        .await?;
+                        out.send(LlmEvent::PartDone {
+                            part: ResponsePart::Activity,
+                            item_id,
+                        })
+                        .await?;
+                    }
+                }
+            }
+            if let Some(annotations) = delta["annotations"].as_array() {
+                for annotation in annotations {
+                    if annotation["type"] != "url_citation" {
+                        continue;
+                    }
+                    let citation = &annotation["url_citation"];
+                    if let Some(url) = citation["url"].as_str() {
+                        out.send(LlmEvent::Citation {
+                            item_id: self.item_id("citation"),
+                            title: citation["title"].as_str().unwrap_or_default().to_string(),
+                            url: url.to_string(),
+                        })
+                        .await?;
+                    }
                 }
             }
             let Some(tool_calls) = delta["tool_calls"].as_array() else {

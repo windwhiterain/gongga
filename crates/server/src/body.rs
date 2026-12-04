@@ -266,6 +266,11 @@ pub struct Body {
 }
 
 impl Body {
+    /// A complete request body that is not assembled from stored rows.
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self { bytes }
+    }
+
     /// How many bytes go on the wire.
     pub fn len(&self) -> usize {
         self.bytes.len()
