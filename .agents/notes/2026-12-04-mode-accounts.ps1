@@ -32,13 +32,13 @@ $modes = @(
         name        = 'gongga-agent-all'
         password    = Join-Path $exec_dir 'password-all'
         home_ace    = '(OI)(CI)(F)'
-        description = 'Gongga mode all: every right under the user home, deletion included'
+        description = 'Gongga mode all: full rights under the user home'
     },
     @{
         name        = 'gongga-agent-ro'
         password    = Join-Path $exec_dir 'password-ro'
         home_ace    = '(OI)(CI)(RX)'
-        description = 'Gongga mode read: reads and executes under the user home, writes nothing'
+        description = 'Gongga mode read: reads under ~, writes nothing'
     }
 )
 
