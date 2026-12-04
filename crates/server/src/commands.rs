@@ -1751,12 +1751,12 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "send_message" => send_message(d, args, origin).await,
         "mute_keepalive" => mute_keepalive(d, args, origin).await,
         "set_raw_sse" => set_raw_sse(d, args).await,
-        "set_session" => set_session(d, args).await,
+        "set_session" => set_session(d, args, origin.session()).await,
         // SPEC `new_session` is `set_session` that refuses a name already taken.
         "new_session" => {
             let mut owned = args.clone();
             owned.insert("must_create", true);
-            set_session(d, &owned).await
+            set_session(d, &owned, origin.session()).await
         }
         "del_session" => del_session(d, args).await,
         "list_paths" => list_paths(d, args).await,
@@ -2271,7 +2271,7 @@ async fn tuned_session(d: &Dispatch, name: &str, model: Option<&str>) -> Result<
     let mut args = Args::new();
     args.insert("id", name.to_string());
     args.insert("config", config);
-    let outcome = set_session(d, &args).await;
+    let outcome = set_session(d, &args, None).await;
     if outcome.ok {
         Ok(())
     } else {
@@ -2279,7 +2279,62 @@ async fn tuned_session(d: &Dispatch, name: &str, model: Option<&str>) -> Result<
     }
 }
 
-async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
+/// SPEC's mode guard: a session may only tighten its own mode.
+///
+/// # Invariant
+///
+/// Measured against the rows, before anything is written. A session naming
+/// itself may only climb the ladder (`all` -> `no-del-home` -> `read`); a
+/// session naming another is refused outright; and a session creating one may
+/// not grant a mode looser than its own, because a child is not a widening by
+/// another door. The operator -- the caller no session names -- is free in all
+/// three, which is what makes the refusals honest rather than absolute.
+fn guard_mode(
+    store: &crate::store::Store,
+    caller: &str,
+    target: &str,
+    asked: crate::explore::Mode,
+) -> Result<(), String> {
+    let row = store.get_session(target).ok().flatten();
+    let Some(row) = row else {
+        // Creating: the child may not hold rights its caller does not. A caller
+        // whose own row is gone reads as the default mode, which is the least
+        // this can assume about a name it cannot place.
+        let caller_mode = store
+            .get_session(caller)
+            .ok()
+            .flatten()
+            .map(|row| row.mode)
+            .unwrap_or_default();
+        return match asked.looser_than(caller_mode) {
+            false => Ok(()),
+            true => Err(format!(
+                "session {caller} is in mode {} and may not create {target} in {}: a child is \
+                 not a widening by another door. The operator can create it, or name a mode at \
+                 least as tight",
+                caller_mode.as_str(),
+                asked.as_str()
+            )),
+        };
+    };
+    if row.name == caller {
+        return match asked.looser_than(row.mode) {
+            false => Ok(()),
+            true => Err(format!(
+                "session {caller} is in mode {} and may not widen itself to {}: a session \
+                 only tightens its own mode, all -> no-del-home -> read. The operator widens",
+                row.mode.as_str(),
+                asked.as_str()
+            )),
+        };
+    }
+    Err(format!(
+        "session {caller} may not change the mode of {target}: a session changes only its own. \
+         The operator changes another session's"
+    ))
+}
+
+async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
     // Only id/config/mode/must_create cross the command boundary; flatten's flat names
     // are internal to the handler.
     for name in args.keys() {
@@ -2384,6 +2439,17 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
             Err(e) => return Outcome::err(format!("--mode: {e}")),
         },
     };
+    // SPEC's guard, before any write: a session may only tighten its own mode.
+    // The caller is whoever ran this command, and the operator is the caller it
+    // names nobody -- a client with no session of its own, or a signal. A
+    // session's own hands are both of the shapes it can reach this command in:
+    // the command layer, and the `gongga_cli` its shell runs, which greets with
+    // the session its environment names.
+    if let (Some(asked), Some(caller)) = (mode, caller) {
+        if let Err(refusal) = guard_mode(&d.store, caller, &name, asked) {
+            return Outcome::err(refusal);
+        }
+    }
     let live_enabled = match flag_of(args, "live_compact_enabled") {
         Ok(value) => value,
         Err(e) => return Outcome::err(format!("config.model_config.live_compact.enabled: {e}")),
