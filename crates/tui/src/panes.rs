@@ -41,6 +41,8 @@ pub struct Pane {
     last_rows: usize,
     /// The width the last frame laid this pane's rows out at; zero until one did.
     last_width: usize,
+    /// The block and screen row held across a resize and its document refits.
+    resize_anchor: Option<(BlockId, i64)>,
 }
 
 /// Which part of the window a pane is.
@@ -79,6 +81,7 @@ impl Pane {
             last_rows: 0,
             last_width: 0,
             first: 0,
+            resize_anchor: None,
         }
     }
 
@@ -99,7 +102,7 @@ impl Pane {
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
-            false if resized => self.offset,
+            false if resized || self.resize_anchor.is_some() => self.offset,
             false => self.offset.clamp(first, max),
         };
         self.last_height = height;
@@ -115,6 +118,7 @@ impl Pane {
     /// so a scroll between frames stops where the last one ended. See
     /// `docs/notes/tui-panes.md`.
     pub fn scroll_by(&mut self, rows: i64) {
+        self.resize_anchor = None;
         // The top is `first`, not zero: an older page sits below the first block, so
         // the row coordinates run negative and `0` is somewhere in the middle of a
         // window that has paged. Clamping to zero let the operator scroll into the
@@ -136,6 +140,7 @@ impl Pane {
 
     /// Shows the newest row and keeps following it.
     pub fn to_bottom(&mut self) {
+        self.resize_anchor = None;
         self.offset = self.max_scroll;
         self.follow = true;
     }
@@ -373,6 +378,7 @@ impl Panes {
                 // must see a resize, not a new pane.
                 pane.last_height = old.last_height;
                 pane.last_rows = old.last_rows;
+                pane.resize_anchor = old.resize_anchor;
             }
         }
         self.panes = panes;
@@ -558,7 +564,17 @@ impl Panes {
         rows: &[Vec<client::render_wire::DocumentSpan>],
         done: bool,
     ) {
+        let anchor = self.get(name).and_then(|pane| pane.resize_anchor);
         self.log.document(name, key, kind, tag, rows, done);
+        if let Some(anchor) = anchor {
+            let offset = self.log.anchored_offset(anchor);
+            if let Some(pane) = self.get_mut(name) {
+                match offset {
+                    Some(offset) => pane.offset = offset,
+                    None => pane.resize_anchor = None,
+                }
+            }
+        }
     }
 
     pub fn stream(
@@ -686,17 +702,28 @@ impl Panes {
         let follow = pane.follow;
         let offset = pane.offset;
         let height = pane.last_height;
-        if let Some(offset) = self.log.resize(window, width, height, offset)
-            && !follow
+        if let Some((offset, anchor)) = self.log.resize(window, width, height, offset)
             && let Some(pane) = self.get_mut(window)
         {
-            pane.offset = offset;
+            if follow {
+                pane.resize_anchor = None;
+            } else {
+                pane.offset = offset;
+                pane.resize_anchor = anchor;
+            }
         }
     }
 
     /// Rows this window holds at `width`.
     pub fn bounds(&mut self, window: &str, width: usize) -> (i64, usize) {
         self.resize(window, width);
+        let stale_anchor = self
+            .get(window)
+            .and_then(|pane| pane.resize_anchor)
+            .is_some_and(|anchor| self.log.anchored_offset(anchor).is_none());
+        if stale_anchor && let Some(pane) = self.get_mut(window) {
+            pane.resize_anchor = None;
+        }
         self.log.bounds(window, width)
     }
 
