@@ -354,19 +354,17 @@ impl Channels {
         match remote {
             // A program there gets that machine's environment, not this one's.
             Some(machine) => {
-                // The runner on a peer starts its relay as the connecting user
-                // and reads no account of ours: a mode whose promise is an
-                // account's rights is a promise this cannot keep there. `read`
-                // refuses rather than run a channel with every right the peer's
-                // user holds; the writing modes promise nothing narrower than
-                // that user, and keep the behaviour they always had.
-                if mode == crate::explore::Mode::Read {
-                    return Err(format!(
-                        "mode read cannot start a channel on {machine}: a peer starts its \
-                         relay as the connecting user, and no account this home names can \
-                         promise the mode's reads on that machine"
-                    ));
-                }
+                // A peer that never ran Gongga has no account this home can
+                // name, and the runner there starts the program as the
+                // connecting SSH user. That is the permission the channel runs
+                // with: no refusal, and no promise that the mode's account jail
+                // followed the link. The harness's own gates still hold here --
+                // a `read` session's write-shaped tools are refused before they
+                // are sent -- but a program on the peer can write with the SSH
+                // user's rights, and the workspace change is not reported. A
+                // peer that states its own account for the mode is the peer's
+                // provider's work; the wire carries the mode's intent, never a
+                // user or an ACL. See `docs/notes/server-explore.md`.
                 let there = crate::relay::Words {
                     env: Vec::new(),
                     ..words

@@ -129,10 +129,14 @@ added to every call would be one more thing the turn waits for, for a reminder t
 model reads a moment later either way.
 
 `remote.is_some()` is skipped and this is a real hole: a peer's workspace is not on this
-filesystem, so a remote call's writes are neither refused nor reported. Because a peer has
-no such account to run a `read` channel as, `read` refuses a remote channel outright
-instead of pretending the local belts follow it there; a writing mode keeps its prior
-behaviour across the link (`docs/notes/server-remote.md`).
+filesystem, so a remote call's writes are neither refused nor reported. A peer that never
+ran Gongga has no account this home can name, so a remote channel runs as the connecting
+SSH user with whatever rights that user holds -- `read` included. No refusal: the
+harness's write-shaped tools are still refused here, but the account jail does not follow
+the link, and the program can write with the peer user's rights. A peer that states its
+own account for the mode is the peer's provider's work; the wire carries the mode's
+intent, never this home's user or ACL. A writing mode keeps its prior behaviour across the
+link (`docs/notes/server-remote.md`).
 
 ## the pending task and its kind
 

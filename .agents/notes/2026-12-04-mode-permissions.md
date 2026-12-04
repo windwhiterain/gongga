@@ -83,6 +83,15 @@ selftest 场景 7 改成真正测热更新：同一个 server 生命周期里，
 
 换到 `917d40b3` 后第一次实测 `all` 仍失败：logon 报 `ERROR_DIRECTORY` (267)。原因是 live home 的 `<home>`（`~/.gongga`）有自己的 DACL、不从 `~` 继承，新账户到不了 `<home>/channels`——而它正是 logon 的工作目录。已在 `~/.gongga` 上给 `gongga-agent-all` `(OI)(CI)(F)`、`gongga-agent-ro` `(OI)(CI)(RX)`，建账户脚本也补了这一段。实测：`sign` 的 channel `whoami` = `gongga-agent-all`，`~` 下写、删都成功；`render` 的 channel `whoami` = `gongga-agent-ro`，`~` 下写被拒，`.ssh/config` 可读，私钥被拒。
 
+## 远端：没跑过 Gongga 的 peer 就用 SSH 权限（2026-12-04 用户裁定）
+
+远端 channel 的 ACL 是**执行机**的属性，过不了网线；网上只该传 mode，不传 user/密码/ACL。用户裁定：peer 上没有对应权限（没跑过 Gongga / 没有这个模式的账户）**不报错**，就用 SSH 连接用户自带的权限。
+
+- 代码：删掉 `channel.rs` 里 `read` 远端的一律拒绝；远端一律走 connecting SSH user，和写模式的 prior behaviour 一致。
+- `read` 的边界因此只在本地成立：harness 仍然拒绝写形状工具、仍然报本地 workspace 改动；但远端程序可以用 SSH 用户的权限写，且远端改动不报告。
+- 本地不变：空账户 → 启动 relay 时提权补（UAC）；用户取消 → 这次 channel 失败，不降级。
+- peer 若自己跑着 Gongga、有该模式的账户，要由 peer 的 provider 解析；那是后续（wire 带 mode + peer 的 AccountProvider），不是本地替 peer 建用户。
+
 ## 已知边界：钥匙
 
 `read` 账户读得到 `<home>/server.key`，因为 `gongga_cli` 路由需要它。读到钥匙的程序可以冒充任意会话来 greet server——所以这个监狱拦的是"程序以自己身份写"，不是"程序冒充写会话"。模式守卫读的也是调用者**自称**的会话。要堵得发 per-session 凭证，这轮不做；已写进 `server-explore.md`。

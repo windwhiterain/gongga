@@ -36,7 +36,9 @@ while `no-del-home` and `read` start the relay as the account their tables name
 (`[exec]`, `[exec.read]`), so the program inherits those rights instead of this user's.
 A `read` channel's directory is granted to that account before launch, because `out` and
 `status` are written there; a `read` mode whose account the home does not name refuses the
-channel. See `docs/notes/server-exec.md`.
+channel on this machine. A channel on a peer has no account of ours to resolve: it runs as
+the connecting SSH user, and the mode's jail does not follow the link (see
+`docs/notes/server-explore.md`). See `docs/notes/server-exec.md`.
 
 ### The name is not the path
 
