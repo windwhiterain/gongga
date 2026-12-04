@@ -126,9 +126,17 @@ pub enum Origin {
 
 impl Origin {
     /// The session the command was run from, when a shell ran it.
+    ///
+    /// # Invariant
+    ///
+    /// An empty name is no name: the Python client sends an unset
+    /// `GONGGA_SESSION` as `""`, and the operator -- the caller that names no
+    /// session -- is the one privilege the mode guard treats differently.
     pub fn session(&self) -> Option<&str> {
         match self {
-            Origin::Client { session, .. } => session.as_deref(),
+            Origin::Client { session, .. } => {
+                session.as_deref().filter(|name| !name.trim().is_empty())
+            }
             Origin::Tool { session, .. } => Some(session.as_str()),
             Origin::Signal { .. } => None,
         }
@@ -1483,12 +1491,14 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
 ///
 /// One shape, two readings, and the reading is the argument's: `set_session` says
 /// what changes, so a sticky entry may not fill it (it would restate the whole
-/// config); `new_session` takes a value, so a field with no default is filled.
+/// config) and the object may be absent altogether -- a selection, or a change of
+/// `--mode` alone; `new_session` takes a value, so a field with no default is
+/// filled and the object itself is required, because a new session needs a model.
 fn config_arg(remotes: &[String], update: bool) -> protocol::ArgSpec {
     let mut spec = arg(
         "config",
         "The session's settings as SPEC's SessionConfig, one JSON object: model_config (model as {provider, model}, thinking, ctx_limit like 70%, cache_tier, and the live_compact and prefix_cache_plan that belong to a model), workspace (cwd, worktree), keep_alive. Every field is optional: a set_session delta keeps what it does not name, and a new session takes the configured defaults. cache_tier takes none to clear. `workspace.cwd` says both where the session works and which machine: `remote://<name>/<absolute path>` moves it to that peer. worktree is read when the session is created and never after: it makes a branch and a worktree of that name in the repository the cwd sits in, and the session works in it.",
-        true,
+        !update,
         Some("json"),
         CompletionSource::None,
     )
@@ -2285,21 +2295,24 @@ async fn tuned_session(d: &Dispatch, name: &str, model: Option<&str>) -> Result<
 ///
 /// Measured against the rows, before anything is written. A session naming
 /// itself may only climb the ladder (`all` -> `no-del-home` -> `read`); a
-/// session naming another is refused outright; and a session creating one may
-/// not grant a mode looser than its own, because a child is not a widening by
-/// another door. The operator -- the caller no session names -- is free in all
-/// three, which is what makes the refusals honest rather than absolute.
+/// session naming another may change no mode at all; and a session creating one
+/// may not grant a mode looser than its own, whether it asked for that mode or
+/// let the default be taken -- a child is not a widening by another door. The
+/// operator -- the caller no session names -- is free in all three, which is
+/// what makes the refusals honest rather than absolute. `asked` is `None` for
+/// an ordinary re-tune, which is no mode change and nothing to guard.
 fn guard_mode(
     store: &crate::store::Store,
     caller: &str,
     target: &str,
-    asked: crate::explore::Mode,
+    asked: Option<crate::explore::Mode>,
 ) -> Result<(), String> {
     let row = store.get_session(target).ok().flatten();
     let Some(row) = row else {
         // Creating: the child may not hold rights its caller does not. A caller
         // whose own row is gone reads as the default mode, which is the least
         // this can assume about a name it cannot place.
+        let asked = asked.unwrap_or_default();
         let caller_mode = store
             .get_session(caller)
             .ok()
@@ -2316,6 +2329,9 @@ fn guard_mode(
                 asked.as_str()
             )),
         };
+    };
+    let Some(asked) = asked else {
+        return Ok(());
     };
     if row.name == caller {
         return match asked.looser_than(row.mode) {
@@ -2445,10 +2461,10 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
     // session's own hands are both of the shapes it can reach this command in:
     // the command layer, and the `gongga_cli` its shell runs, which greets with
     // the session its environment names.
-    if let (Some(asked), Some(caller)) = (mode, caller) {
-        if let Err(refusal) = guard_mode(&d.store, caller, &name, asked) {
-            return Outcome::err(refusal);
-        }
+    if let Some(caller) = caller
+        && let Err(refusal) = guard_mode(&d.store, caller, &name, mode)
+    {
+        return Outcome::err(refusal);
     }
     let live_enabled = match flag_of(args, "live_compact_enabled") {
         Ok(value) => value,
