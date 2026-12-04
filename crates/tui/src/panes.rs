@@ -228,16 +228,15 @@ impl Panes {
     ///
     /// # Invariant
     ///
-    /// `command_rows` is how many rows the command area's content needs at `width`,
-    /// asked of the log: SPEC gives that area no `(line)`, so its height is its
-    /// content's, and only the log knows what that is. The layout clamps it.
+    /// `command_rows` is one: SPEC's `last cmd | cmd_result` is a single row, not
+    /// a wrapping stack. The layout still clamps it to the window's height.
     /// `quota_rows` is asked of the block the same way: SPEC gives it one line per
     /// provider and wraps it, so its height is what its rows wrap into at `width`.
     pub fn chrome(&mut self, width: usize) -> crate::render::Chrome {
         let command = self.command().map(|pane| pane.name.clone());
         let command_rows = match &command {
-            // Read back before it is measured: this is the area's height.
-            Some(name) => self.log.rows(name, width).max(1) as u16,
+            // SPEC gives `last cmd | cmd_result` one row, never a wrapping stack.
+            Some(_) => 1,
             None => 0,
         };
         crate::render::Chrome {

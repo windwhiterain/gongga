@@ -57,13 +57,12 @@ const HELP_SEP: &str = " \u{00b7} ";
 /// Rows spent above the body: the header. The input's height is asked separately.
 pub const CHROME_ROWS: u16 = 1;
 
-/// The fewest rows `cmd` and its result are given when the client draws one.
+/// The one row SPEC gives `last cmd | cmd_result`.
 ///
 /// # Invariant
 ///
-/// A floor, not a height: SPEC dropped the `(line)` this row used to carry, so the
-/// area is as tall as what the operator asked for -- `Chrome::command_rows` -- and
-/// this is only what the prompt's own arithmetic keeps room for.
+/// A height, not a floor: the command and its result share one line and never wrap
+/// into a stack. `Chrome::command_rows` states the same one row.
 pub const COMMAND_ROWS: u16 = 1;
 
 /// The most of the window the `cmd` area may take, so the panes keep a body.

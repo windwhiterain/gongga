@@ -81,10 +81,10 @@ whole body. There is no `sync` table and no second ledger beside the database.
 ## Commands and non-row news
 
 Every command echo and answer is drawn on the one non-session command row. The
-command is visible while it runs, then its answer replaces that line: SPEC's
-`last cmd | cmd_result` is one row, not a log. A session window holds its transcript
-only, so even a read-only command never becomes a transcript row. Status is in the
-session header; an unindexed log line is a note, while an indexed session log is
-the transcript row it names.
+command name is visible while it runs, then the row becomes `name | answer`: SPEC's
+`last cmd | cmd_result` is one line, not a log or a wrapping stack. A session window
+holds its transcript only, so even a read-only command never becomes a transcript
+row. Status is in the session header; an unindexed log line is a note, while an
+indexed session log is the transcript row it names.
 
 See `client-refill.md`, `client-render-wire.md` and `client-store.md`.
