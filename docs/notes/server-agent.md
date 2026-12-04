@@ -194,12 +194,10 @@ watched six characters appear needs to know they were withdrawn.
 
 ## Agent::error
 
-Reports a failure and leaves it somewhere readable. The `Event::Log` is
-broadcast and forgotten, so the same sentence also goes into the transcript as
-a `notice` -- readable through `get_trajectory`, never sent back to the model (see
-`a_notice_is_readable_but_never_sent_back_to_the_model` in `server-store.md`).
-Without it "why did that turn fail" was unanswerable a minute later, which is
-how a refusal's reason went missing entirely.
+Reports a failure and leaves it somewhere readable. The same sentence is stored
+as an `error` row, sent to the model on the next request, and broadcast as an
+indexed `Event::Log` so the session window draws the row before its transcript
+stamp. Without it "why did that turn fail" was unanswerable a minute later.
 
 ## Agent::deliver_inbox
 
@@ -606,8 +604,8 @@ Three things have to agree for an error to be readable, and they did not:
 - **it is sent.** `wire_item` gives the row a `user` turn whose text is
   `harness_wrap`ped at write time, so a home that carries no new prompt still states
   the reason.
-- **it is drawn.** The writer publishes the `Event::Log { level: Error, session }`
-  that draws the line in that session's window, and only then the transcript stamp. A
+- **it is drawn.** The writer publishes `Event::Log { level: Error, session, index }`
+  that draws the stored row in that session's window, and only then the transcript stamp. A
   client reads a stamp as "I have drawn that row", so a row announced without an event
   is a line no window ever shows (`server-store.md`).
 - **it is attributed.** A replay draws it as a line about *that session*, not about

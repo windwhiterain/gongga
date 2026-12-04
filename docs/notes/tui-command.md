@@ -25,9 +25,8 @@ published once, by `protocol`, and both sides read that one list.
 The answers are the ones the command layer gave before it stopped owning them,
 because they are what an operator's fingers know:
 
-- the command row holds the last command and its answer: a new command replaces the
-  previous pair, and its answer is appended below it (SPEC's `last cmd | cmd_result`,
-  not a log of every command);
+- the command row holds one line: the command while it runs, then its answer
+  (SPEC's `last cmd | cmd_result`, not a log of commands and answers);
 - command rows are front-end state only, so a read-only command never enters a
   session's trajectory;
 - `set_render` with no argument is a read, not a reset;
