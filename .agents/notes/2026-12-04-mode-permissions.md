@@ -29,11 +29,11 @@
   7. `all` 删掉它；
   8. `read` 读得到、写不进、能写自己的 channel 目录、`del_channel` 收得掉、`gongga_cli` 路由照跑；
   9. 梯子：操作者建 read 会话；会话可自收紧、不可自放宽、不可建更松的子会话；操作者可放宽。
-  两个账户由 `.agents/notes/2026-12-04-mode-accounts.ps1` 以管理员跑出（exit 0，transcript
-  `.dev/mode-accounts.log`）：`gongga-agent-all`（Users，`~` = `(OI)(CI)(F)`）、
+  两个账户由 `.agents/notes/2026-12-04-mode-accounts.ps1` 以管理员跑出（exit 0；脚本幂等，
+  重跑只会打印 already exist）：`gongga-agent-all`（Users，`~` = `(OI)(CI)(F)`）、
   `gongga-agent-ro`（Users，`~` = `(OI)(CI)(RX)`），`password-all`/`password-ro` 写入后锁成
-  `17124`/`SYSTEM`/`Administrators` 且关继承。结果：`PASS · 42s · 0 failures · 0 skips ·
-  492b99584c0d`。
+  `17124`/`SYSTEM`/`Administrators` 且关继承。结果：`PASS · 43s · 0 failures · 0 skips ·
+  9b63aacafacc`。
 - `scripts/channel_selftest.sh`：`PASS · 79s`（上一轮那条"一次性输出尾部带控制台转义"的存量红这轮没出现）。
 - `scripts/handoff_selftest.sh`：FAILURES: none；`scripts/skill_contract.sh`：PASS 11 skills；`mbx build`/`mbx fmt --check`：0；`test-layout-check --config test-layout.toml`：13 packages，0 violations。
 - `scripts/ship.sh --check`：content HEAD `d8eecfba0025`，protocol 22 = 22，已推送。
@@ -59,11 +59,23 @@ EOF——于是等到 `sleep` 自己结束。`del_channel` 的 20 秒 deadline �
 
 `read` 账户读得到 `<home>/server.key`，因为 `gongga_cli` 路由需要它。读到钥匙的程序可以冒充任意会话来 greet server——所以这个监狱拦的是"程序以自己身份写"，不是"程序冒充写会话"。模式守卫读的也是调用者**自称**的会话。要堵得发 per-session 凭证，这轮不做；已写进 `server-explore.md`。
 
-## 还没做
+## 合并与生效
 
-1. **合并**：main checkout 还有别的 session 的未提交 WIP（`agent.rs`、`commands.rs`、`store.rs` 与本分支重叠）。要等那边提交或先 stash 桥接，再合 `feature/mode-permissions` 进 main、删分支和 worktree。
-2. **重启 live server**：当前 `~/.gongga/version` = 14，live server 还是模式之前的 build。新 build（VERSION 15）启动时会跑 `14-to-15.py`；必须确认 live home 的 content checkout fetch 到了含迁移器和 protocol 22 的提交再重启。
+1. **合并**：main 原样停在 `daa8c0da`，所以 `feature/mode-permissions` 是快进。另一个 session 的 WIP（11 个文件、360 insertions，含 5 个未跟踪笔记）先 `git stash push -u` 存好，快进到 `882a988d`，再 `git stash apply`：无冲突，只有行号和 index 哈希变化（`diff -u` 两份 patch 验证），随后 `stash drop`。分支已删，worktree 已移除，WIP 原样留在工作树里。
+2. **构建**：main 的全量 `mbx build` 只失败在 `failed to remove target/debug/gongga-tui.exe`——那个 TUI 正在跑（PID 31624），是文件锁，不是编译错误；`mbx build -p gongga-server -p gongga-relay` 退出 0。合并后的代码 + 另一个 session 的 WIP 能编译。
+3. **重启 live server**：当前 `~/.gongga/version` = 14，live server 还是模式之前的 build。新 build（VERSION 15）启动时会跑 `14-to-15.py`；必须确认 live home 的 content checkout fetch 到了含迁移器和 protocol 22 的提交再重启。
 
-内容的分发路径本机是 `C:/resource/gongga/ship`（live home 的 `[ship] url`），不是 GitHub。记录时它的 `main` 停在 `315d852`，而且与 GitHub 的 `main` 分叉（缺 `8e5f1ed` 的 marker 改动）。已把 `origin/main`（`d8eecfb`，含 `8e5f1ed` + `b7ef81e` + 本轮 modes）merge 进这个 checkout 的 `main`：`19491d5`，树与 `d8eecfb` 完全一致（`git diff 19491d5 d8eecfb` 为空）。live home 下一次 fetch 会 fast-forward 到 `19491d5`，再把它的 `local`（`3e6c739`，加 `[exec]`）rebase 上去。
+内容的分发路径本机是 `C:/resource/gongga/ship`（live home 的 `[ship] url`），不是 GitHub。记录时它的 `main` 停在 `315d852`，而且与 GitHub 的 `main` 分叉（缺 `8e5f1ed` 的 marker 改动）。已把 `origin/main`（`d8eecfb`，含 `8e5f1ed` + `b7ef81e` + 本轮 modes）merge 进这个 checkout 的 `main`：`19491d5`，树与 `d8eecfb` 完全一致（`git diff 19491d5 d8eecfb` 为空），并推回 GitHub（`origin/main` = `19491d5`，`scripts/ship.sh --check` 退出 0）。保留 merge 提交而不是把 main 指到 `d8eecfb`，是因为 live home 的 `main`（`315d852`）不是 `d8eecfb` 的祖先：只有第一父是 `315d852` 的 `19491d5` 能让它**快进**，而 home 的 fetch 只做快进。live home 下一次 fetch 会到 `19491d5`，再把它的 `local`（`3e6c739`，加 `[exec]`）rebase 上去。
+
+判断 live home 可以重启的两条观测：
+
+```
+git -C ~/.gongga/ship rev-parse main      # 应为 19491d5...
+Test-Path ~/.gongga/ship/migrate/14-to-15.py   # 应为 True
+```
+
+预演过它的 fetch：把 `~/.gongga/ship` 复制到 `.dev`，origin 指向 edit checkout，`main` 从
+`315d852` 快进到 `19491d5`，`local` 的两个提交 rebase 无冲突，`migrate/14-to-15.py` 在，
+`[exec]` 保留（跑完删掉副本）。
 
 SPEC 第 279 行已按用户批准改成 `no-del-home` / `read`（commit `ed46fe6b`）。
