@@ -5087,7 +5087,7 @@ fn interrupt(d: &Dispatch, name: &str, why: Stop) -> (bool, usize) {
         _ => {
             // An idle interrupt has no turn to fold the inbox in; save it to context here.
             if why == Stop::Interrupt {
-                d.agent.deliver_inbox(session.id(), name);
+                let _ = d.agent.deliver_inbox(session.id(), name);
             }
             d.store
                 .clear_pending_tasks_except(name, "inject")
@@ -5336,7 +5336,7 @@ pub fn nudge_inboxes(d: &Dispatch) -> usize {
         let owed = owes_a_turn(&tasks);
         if !owed {
             if has_context_only_inject(&tasks) && !session.busy() && !session.is_deleted() {
-                d.agent.deliver_inbox(session.id(), &name);
+                let _ = d.agent.deliver_inbox(session.id(), &name);
             }
             continue;
         }
@@ -5464,7 +5464,7 @@ pub async fn resume_pending(d: &Dispatch) -> usize {
         }
         if !owed {
             if has_context_only_inject(&kept) && !session.busy() && !session.is_deleted() {
-                d.agent.deliver_inbox(session.id(), &name);
+                let _ = d.agent.deliver_inbox(session.id(), &name);
             }
             continue;
         }

@@ -233,7 +233,11 @@ legal trailing item and the next request carries it.
 
 The row is deleted in the same breath as the transcript write (see
 `take_pending_tasks`), so a message is delivered exactly once even if the
-process dies in between.
+process dies in between. A context-only first prompt is the one exception to
+deletion: it leaves a `context_written` marker until the turn's true end. The
+boolean returned here tells the loop to end at this boundary without another
+model request; if the process died after the write, the resumed turn consumes
+that marker and ends the same way.
 
 A row with no message cannot be delivered; leaving it would block the queue
 forever, and its kind is not one this loop knows how to replay.

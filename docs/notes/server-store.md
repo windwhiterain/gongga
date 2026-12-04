@@ -601,8 +601,13 @@ advances the generation whenever a handover resets a nonzero context to zero.
 Delivery compares both fields with the session's current row. Usage writes are
 conditional on the request's generation too, so an old response cannot restore
 its high token count after a handover. A stale notice is deleted without becoming
-a user message; unmarked injections are always appended. Every row leaves the
-inbox exactly once, and the return value counts messages actually appended.
+a user message; unmarked injections are always appended. A context-only first
+prompt is appended before every other inbox row and leaves a `context_written`
+marker instead of being deleted. The return value's boolean tells the agent to
+end the current turn after that write. The marker is deleted at the turn's true
+end, or consumed by a resumed turn after a crash, so neither path makes the
+continuation request `continue=false` forbade. Other operator rows stay pending,
+and stale measurement/checkpoint asks are discarded with the handoff reset.
 
 ## Store::take_pending_tasks
 

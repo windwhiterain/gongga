@@ -2923,20 +2923,27 @@ impl Store {
     /// # Invariant
     ///
     /// Answers the operator's lines the same way `begin_turn` does, so the caller
-    /// publishes them instead of announcing a position over rows nobody drew.
+    /// publishes them instead of announcing a position over rows nobody drew. A
+    /// context-only first prompt is delivered first and ends the running turn after
+    /// its write; other operator rows stay pending and stale server asks are dropped.
     pub fn deliver_pending(
         &self,
         session_id: i64,
         session: &str,
         live_compact: bool,
         compact_mode: crate::live_compact::CompactMode,
-    ) -> anyhow::Result<(usize, i64, OperatorRows)> {
+    ) -> anyhow::Result<(usize, i64, OperatorRows, bool)> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let tasks = {
             let mut stmt = tx.prepare(
                 "SELECT id, payload, created_at FROM pending_tasks
-                 WHERE session = ?1 AND kind = 'inject' ORDER BY id",
+                 WHERE session = ?1 AND kind = 'inject'
+                 ORDER BY CASE
+                     WHEN json_extract(payload, '$.first_prompt') = 1
+                      AND json_extract(payload, '$.continue') = 0 THEN 0
+                     ELSE 1
+                 END, id",
             )?;
             let rows = stmt.query_map(params![session], |row| {
                 Ok((
@@ -2949,10 +2956,29 @@ impl Store {
         };
         let mut waited = 0;
         let mut delivered = 0;
+        let mut end_turn = false;
         // The watermark the caller announces, and the lines it publishes first.
         let mut written = OperatorRows::default();
         for (id, payload, written_at) in tasks {
             let payload: serde_json::Value = serde_json::from_str(&payload)?;
+            if payload
+                .get("context_written")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            {
+                // A live turn's finish deletes the marker; an idle sweep deletes it here.
+                let active_turn: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pending_tasks
+                                   WHERE session = ?1 AND kind = 'turn')",
+                    params![session],
+                    |row| row.get(0),
+                )?;
+                if !active_turn {
+                    tx.execute("DELETE FROM pending_tasks WHERE id = ?1", params![id])?;
+                }
+                end_turn = true;
+                break;
+            }
             if let Some(notice) = payload.get("context_notice") {
                 let limit = notice
                     .get("limit")
@@ -3055,6 +3081,10 @@ impl Store {
                 .get("first_prompt")
                 .and_then(serde_json::Value::as_bool)
                 == Some(true);
+            let continue_turn = payload
+                .get("continue")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
             let kind = if first_prompt {
                 Kind::Text
             } else {
@@ -3077,16 +3107,39 @@ impl Store {
                     &serde_json::json!({}),
                 )?;
             }
-            tx.execute("DELETE FROM pending_tasks WHERE id = ?1", params![id])?;
+            let context_only_first = first_prompt && !continue_turn;
+            if context_only_first {
+                // The marker survives a crash: the resumed turn ends without requesting.
+                let mut marker = payload.clone();
+                marker["context_written"] = serde_json::json!(true);
+                tx.execute(
+                    "UPDATE pending_tasks SET payload = ?2 WHERE id = ?1",
+                    params![id, serde_json::to_string(&marker)?],
+                )?;
+            } else {
+                tx.execute("DELETE FROM pending_tasks WHERE id = ?1", params![id])?;
+            }
             // The oldest wait is the one the operator felt.
             let age = now_millis() - written_at;
             if delivered == 0 || age > waited {
                 waited = age;
             }
             delivered += 1;
+            if context_only_first {
+                // A handoff reset makes outstanding measurements and checkpoint asks stale.
+                tx.execute(
+                    "DELETE FROM pending_tasks
+                     WHERE session = ?1 AND kind = 'inject'
+                       AND (json_extract(payload, '$.context_notice') IS NOT NULL
+                            OR json_extract(payload, '$.live_compact') IS NOT NULL)",
+                    params![session],
+                )?;
+                end_turn = true;
+                break;
+            }
         }
         tx.commit()?;
-        Ok((delivered, waited, written))
+        Ok((delivered, waited, written, end_turn))
     }
 
     /// Commits the terminal status and the fate of this turn's durable obligations together.
@@ -3131,6 +3184,13 @@ impl Store {
                     params![id, session],
                 )?;
             }
+            // A resumable cancel keeps the marker so the next start ends without a request.
+            tx.execute(
+                "DELETE FROM pending_tasks
+                 WHERE session = ?1 AND kind = 'inject'
+                   AND json_extract(payload, '$.context_written') = 1",
+                params![session],
+            )?;
         }
         tx.commit()?;
         Ok(())

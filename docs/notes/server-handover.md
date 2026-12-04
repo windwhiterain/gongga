@@ -76,9 +76,12 @@ place, `prefix_cache::plan` runs on the note exactly as it runs after `new_sessi
 and one `send_message`.
 
 `handoff(continue=false)` takes the busy-session inject path instead. The inject
-carries `first_prompt` and `continue=false`; if the running turn continues, its next
-step writes the note as the first `text` row. If no turn remains, the inbox sweep
-writes that same row without starting a continuation.
+carries `first_prompt` and `continue=false`; the next step boundary writes the note
+as the first `text` row and then ends the current turn without another model request.
+Other inbox rows stay pending for the next turn. If no turn remains, the inbox sweep
+writes that same row without starting a continuation. The written marker stays in
+`pending_tasks` until the turn's true end, so a restart cannot resume the old turn and
+make the continuation request `continue=false` forbade.
 
 The note goes back to the session through `gongga-cli`, so on the wire it is a
 `Client` origin, not a tool's. A handoff no longer writes `keepalive_handoff_at`:

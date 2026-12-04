@@ -257,7 +257,10 @@ impl Agent {
                 break (TurnOutcome::Cancelled, step, None);
             }
             // Step boundary: a user line between a call and its result is rejected, so inject here.
-            self.deliver_inbox(id, &name);
+            let (_, end_turn) = self.deliver_inbox(id, &name);
+            if end_turn {
+                break (TurnOutcome::Done, step, None);
+            }
             // Read here every step: a `set_session` landing mid-turn is meant for the
             // next request.
             let (llm, effort, budget, window, model) = match self.settings(&name, session) {
@@ -313,7 +316,11 @@ impl Agent {
                     }
                     self.count_accepted_request(session, &llm);
                     // Something may have landed while it finished; deliver it and go round again.
-                    if self.deliver_inbox(id, &name) > 0 {
+                    let (delivered, end_turn) = self.deliver_inbox(id, &name);
+                    if end_turn {
+                        break (TurnOutcome::Done, step, None);
+                    }
+                    if delivered > 0 {
                         step = step.wrapping_add(1);
                         continue;
                     }
@@ -389,7 +396,7 @@ impl Agent {
 
         // Interrupt: fold the inbox into context while the gate is held, so nudge finds nothing to wake.
         if matches!(outcome.0, TurnOutcome::Cancelled) && session.interrupted() {
-            self.deliver_inbox(id, &name);
+            let _ = self.deliver_inbox(id, &name);
         }
         tracing::info!(session = %name, outcome = ?outcome.0, elapsed = ?started.elapsed(), "turn end");
         outcome
@@ -613,8 +620,13 @@ impl Agent {
         Ok(client)
     }
 
-    /// Moves the session's inbox into the transcript in one durable transaction.
-    pub(crate) fn deliver_inbox(&self, id: i64, name: &str) -> usize {
+    /// Moves the session's inbox into the transcript.
+    ///
+    /// # Invariant
+    ///
+    /// A true result ends the turn: a context-only first prompt was written, or its
+    /// durable marker was consumed after a restart. No model request may follow.
+    pub(crate) fn deliver_inbox(&self, id: i64, name: &str) -> (usize, bool) {
         let agent = &self.config.now().agent;
         let live_compact = agent.live_compact_enabled;
         let compact_mode = agent.live_compact_mode;
@@ -624,7 +636,7 @@ impl Agent {
         {
             // `waited` is the "no answer yet" number: a message written mid-step lands
             // only here.
-            Ok((delivered, waited_ms, written)) => {
+            Ok((delivered, waited_ms, written, end_turn)) => {
                 if delivered > 0 {
                     self.announce_operator_rows(name, written);
                     tracing::info!(
@@ -640,11 +652,11 @@ impl Agent {
                         session: None,
                     });
                 }
-                delivered
+                (delivered, end_turn)
             }
             Err(e) => {
                 tracing::warn!(session = %name, error = %e, "could not deliver queued messages");
-                0
+                (0, false)
             }
         }
     }

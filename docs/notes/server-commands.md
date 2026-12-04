@@ -217,8 +217,10 @@ state.
 opening a turn. An idle session takes the row directly; a busy one takes it as an
 inbox inject, where the running turn reads it at its next step. If that turn ends
 without reading the inject, the inbox sweep writes the row but does not start another
-turn. A running turn that continues anyway is unaffected by the flag. The message
-still clears a keepalive mute.
+turn. An ordinary context-only message does not end a running turn that continues.
+The exception is a context-only *first prompt* after a handoff emptied the transcript:
+the next boundary writes that note and ends the current turn without another model
+request. The message still clears a keepalive mute.
 
 ## set_raw_sse
 
