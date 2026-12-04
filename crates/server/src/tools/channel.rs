@@ -152,23 +152,18 @@ pub struct Channels {
     /// Home whose relay is resolved on first use. When set, it wins over
     /// the constructor's placeholder `server`.
     relay_home: Option<PathBuf>,
-    /// The accounts a home's modes log their relays on as: one table per mode,
-    /// `[exec]` itself the default one. See `docs/notes/server-exec.md`.
-    exec: crate::config::Exec,
-    /// What `[channel.<name>]` says each known name is.
-    grammar: HashMap<String, spec::ChannelSpec>,
+    /// The home's config, followed: a start reads the table it needs when it starts.
+    ///
+    /// # Invariant
+    ///
+    /// SPEC's "ALL Config File Must Be Live Tracked": the exec account a mode names
+    /// and the grammar a name is read by are `Current::now`'s, not a start's
+    /// snapshot. See `docs/notes/server-config.md`.
+    config: Arc<crate::config::Current>,
     /// Where a finished channel is announced.
     notify: Notifier,
     /// The peers a call may name: this machine's remotes file, followed live.
     remotes: Arc<crate::remotes::Catalog>,
-    /// How long a stop waits on one channel's files before it moves on.
-    ///
-    /// # Invariant
-    ///
-    /// A `cancel` must not hang on a peer that never answers: the server is
-    /// stopping, and a wedged read cannot keep the port and home. Same clock as
-    /// every other peer answer -- see `docs/notes/server-channel.md`.
-    stop_timeout: std::time::Duration,
     /// One connection per peer, kept because a channel is read on every look.
     ///
     /// # Invariant
@@ -216,50 +211,24 @@ impl Channels {
         }
     }
 
-    pub fn new(
-        store: Store,
-        root: PathBuf,
-        server: PathBuf,
-        grammar: HashMap<String, spec::ChannelSpec>,
-        notify: Notifier,
-        remotes: Arc<crate::remotes::Catalog>,
-        stop_timeout: std::time::Duration,
-    ) -> Self {
-        Self::with_relay(
-            store,
-            root,
-            server,
-            None,
-            crate::config::Exec::default(),
-            grammar,
-            notify,
-            remotes,
-            stop_timeout,
-        )
-    }
-
     /// The same constructor with a home whose relay is resolved on first use.
     fn with_relay(
         store: Store,
         root: PathBuf,
         server: PathBuf,
         relay_home: Option<PathBuf>,
-        exec: crate::config::Exec,
-        grammar: HashMap<String, spec::ChannelSpec>,
+        config: Arc<crate::config::Current>,
         notify: Notifier,
         remotes: Arc<crate::remotes::Catalog>,
-        stop_timeout: std::time::Duration,
     ) -> Self {
         Self {
             store,
             root,
             server,
             relay_home,
-            exec,
-            grammar,
+            config,
             notify,
             remotes,
-            stop_timeout,
             runners: tokio::sync::Mutex::new(HashMap::new()),
             dialing: std::sync::Mutex::new(HashMap::new()),
             bringing_up: std::sync::Mutex::new(HashMap::new()),
@@ -273,41 +242,20 @@ impl Channels {
     /// # Invariant
     ///
     /// The one way a `Channels` is built, so every process that may speak to a
-    /// channel agrees on where they live and which names it knows.
-    pub fn for_home(cfg: &crate::config::Config, store: Store, notify: Notifier) -> Self {
+    /// channel agrees on where they live and which names it knows. The names and
+    /// the accounts are not taken from `cfg` here: that is one read, and a channel
+    /// started after an edit reads the edit.
+    pub fn for_home(config: Arc<crate::config::Current>, store: Store, notify: Notifier) -> Self {
+        let cfg = config.anchor();
         Self::with_relay(
             store,
             cfg.home.join("channels"),
             cfg.home.join("bin"),
             Some(cfg.home.clone()),
-            cfg.exec.clone(),
-            cfg.tools.channels.clone().into_iter().collect(),
+            config,
             notify,
             crate::remotes::Catalog::load(cfg.endpoint.answer_timeout),
-            cfg.endpoint.answer_timeout,
         )
-    }
-
-    /// A `Channels` nobody speaks to: for a context that reads one answer, writes one
-    /// row.
-    ///
-    /// # Invariant
-    ///
-    /// The same peers as the server's own: a subscription's action calls `exec` like
-    /// any other caller, and a name it cannot resolve would be a name nobody can.
-    pub fn without_words(cfg: &crate::config::Config, store: Store, root: PathBuf) -> Self {
-        // The same channels, from a home: a subscription's action starts programs too.
-        let mut channels = Self::new(
-            store,
-            root,
-            PathBuf::from("gongga-server"),
-            HashMap::new(),
-            Arc::new(|_| {}),
-            crate::remotes::Catalog::load(cfg.endpoint.answer_timeout),
-            cfg.endpoint.answer_timeout,
-        );
-        channels.exec = cfg.exec.clone();
-        channels
     }
 
     /// What the config says a program is; a program it does not mention is raw.
@@ -315,11 +263,14 @@ impl Channels {
     /// # Invariant
     ///
     /// `[channel.<name>]` is keyed by a program's name, so a path to one is read by
-    /// its stem: `C:\Program Files\Git\bin\bash.exe` is `[channel.bash]`.
+    /// its stem: `C:\Program Files\Git\bin\bash.exe` is `[channel.bash]`. Read from
+    /// the config as it is now, so a name an edit adds is known to the next start.
     fn grammar_of(&self, bin: &str) -> spec::ChannelSpec {
-        self.grammar
+        let cfg = self.config.now();
+        cfg.tools
+            .channels
             .get(bin)
-            .or_else(|| self.grammar.get(stem(bin)))
+            .or_else(|| cfg.tools.channels.get(stem(bin)))
             .cloned()
             .unwrap_or_default()
     }
@@ -561,6 +512,8 @@ impl Channels {
         words: &crate::relay::Words,
         mode: crate::explore::Mode,
     ) -> Result<(Where, u32, Option<RelayId>), String> {
+        // One read for this start: the grant and the logon name one table.
+        let account = self.config.now().exec.account(mode).cloned();
         let dir = self
             .root
             .join(format!("ch-{}", uuid::Uuid::new_v4().simple()));
@@ -571,7 +524,7 @@ impl Channels {
         // hold the home tree by their own ACLs and need no grant here.
         #[cfg(windows)]
         {
-            if let Some(account) = self.exec.account(mode)
+            if let Some(account) = &account
                 && mode == crate::explore::Mode::Read
                 && let Err(why) = self.grant_channel_dir(&dir, &account.user)
             {
@@ -588,7 +541,10 @@ impl Channels {
         std::fs::write(dir.join("in"), b"").map_err(|e| format!("could not write `in`: {e}"))?;
         let log = dir.join("relay.log");
         let place = Where::Here(dir);
-        match self.open_channel(&place, &log, words, mode).await {
+        match self
+            .open_channel(&place, &log, words, mode, account.as_ref())
+            .await
+        {
             // The relay's own id, not the program's: a successor with only the pid can see
             // it is gone but cannot find the relay.
             Ok((pid, relay)) => Ok((place, pid, Some(relay))),
@@ -615,9 +571,10 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
         mode: crate::explore::Mode,
+        account: Option<&crate::config::ExecAccount>,
     ) -> Result<(u32, RelayId), String> {
         match self
-            .launch_relay(&self.relay_program(), place, log, words, mode)
+            .launch_relay(&self.relay_program(), place, log, words, mode, account)
             .await
         {
             Ok(pid) => Ok(pid),
@@ -626,7 +583,7 @@ impl Channels {
             Err(refused) if refused.may_be_out_of_date() => {
                 match self.home().and_then(crate::shell_command::refresh_relay) {
                     Some(fresh) => self
-                        .launch_relay(&fresh, place, log, words, mode)
+                        .launch_relay(&fresh, place, log, words, mode, account)
                         .await
                         .map_err(|refused| refused.words),
                     // Nothing to update from: the words name the two protocols, and
@@ -644,8 +601,8 @@ impl Channels {
     ///
     /// The protocol travels, not the commit: a relay that reads `cmd` and `status` the
     /// way this build writes them holds the channel whatever it was built from. The
-    /// build rides along for the refusal's own words alone. The account is the mode's:
-    /// the session this channel belongs to picked it by picking the mode.
+    /// build rides along for the refusal's own words alone. The account is the mode's,
+    /// read from the config at this start rather than at a restart.
     async fn launch_relay(
         &self,
         relay: &Path,
@@ -653,8 +610,9 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
         mode: crate::explore::Mode,
+        account: Option<&crate::config::ExecAccount>,
     ) -> Result<(u32, RelayId), Refused> {
-        let (pid, started_at, held) = match self.exec.account(mode) {
+        let (pid, started_at, held) = match account {
             // The default mode with no `[exec]` table: programs run as this
             // server, which is what a home that names no account always did.
             None if mode == crate::explore::Mode::NoDelHome => {
@@ -1538,7 +1496,7 @@ impl Channels {
         let mut ended = 0;
         // One clock for the whole stop: a silent peer costs its answer timeout
         // once, however many rows it owns.
-        let deadline = tokio::time::Instant::now() + self.stop_timeout;
+        let deadline = tokio::time::Instant::now() + self.config.now().endpoint.answer_timeout;
         for row in rows {
             if row.detached {
                 continue;

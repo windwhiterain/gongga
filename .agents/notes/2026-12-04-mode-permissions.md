@@ -55,6 +55,22 @@ EOF——于是等到 `sleep` 自己结束。`del_channel` 的 20 秒 deadline �
 - 真正的修法在 relay：Windows 上收到 `kill` 时先结束 job（整棵树）再 join pump，并确认
   chair job 不允许 cygwin breakaway。这轮不动，留作单独的一件事。
 
+## 后续：`[exec]` 必须热更新（SPEC 的 ALL Config File）
+
+`Channels` 原来在 `for_home` 把 `[exec]`、`[channel.*]`、stop 的时钟快照进结构体，违反 SPEC 的 **"ALL Config File Must Be Live Tracked"**：live home 在运行中加了 `[exec.all]`，同一个 server 仍报
+
+```
+mode all names no account: this home has no [exec.all] table
+```
+
+必须重启才生效——这不是配置没写对，是代码把启动时的那一读当成了永久值。
+
+修法（branch `fix/exec-live`）：`Channels` 持 `Arc<Current>` 而不是表副本；`start_here` 每次启动读 `self.config.now().exec.account(mode)`，并且把这一次选出的 account 同时用于目录授权和 logon（一次启动一张表，避免两次 `now()` 之间落进一次编辑）；`grammar_of` 与 stop 的 deadline 同样读 `now()`。没有调用者的 `Channels::new` / `without_words` 删除。
+
+selftest 场景 7 改成真正测热更新：同一个 server 生命周期里，先断言 `all` 通道被拒（"names no account"），再向它正在读的 config append `[exec.all]`，然后同一个 session 用同一个 server 成功删除。结果 `PASS · 41s · 0 failures · 0 skips`，`channel_selftest` 也 81s PASS。
+
+`.ssh` 的错已在 main `91a60598` 修正：两个新账户拿到和 `gongga-agent` 一样的 `(OI)(CI)(R)`，私钥仍只 `17124`；不是把整个 `.ssh` 对新账户关掉。
+
 ## 已知边界：钥匙
 
 `read` 账户读得到 `<home>/server.key`，因为 `gongga_cli` 路由需要它。读到钥匙的程序可以冒充任意会话来 greet server——所以这个监狱拦的是"程序以自己身份写"，不是"程序冒充写会话"。模式守卫读的也是调用者**自称**的会话。要堵得发 per-session 凭证，这轮不做；已写进 `server-explore.md`。

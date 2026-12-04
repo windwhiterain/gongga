@@ -58,9 +58,9 @@ Two consequences worth knowing before reasoning about it:
 
 | where | what |
 | --- | --- |
-| `config.rs` | `[exec]` becomes `Config::exec` and names `no-del-home`; `[exec.all]` and `[exec.read]` name the other two. A table that names a user and no readable password is a startup error, not a quieter home |
+| `config.rs` | `[exec]` becomes `Config::exec` and names `no-del-home`; `[exec.all]` and `[exec.read]` name the other two. The tables are read at each launch (`Current::now`), so naming an account for a mode is the next channel's, not a restart's; a table that names a user and no readable password is a startup error, and an edit that does it live keeps the last good read |
 | `explore.rs` | `Mode` is the word a row keeps, and `looser_than` is the one ladder a session may not climb |
-| `tools/channel.rs` | `launch_relay` reads the session's mode, picks its account, and never puts the account on the relay's own environment; `grant_channel_dir` gives a `read` channel's directory to that account before the relay writes `status` |
+| `tools/channel.rs` | `launch_relay` reads the session's mode, picks the account the config names now, and never puts the account on the relay's own environment; `grant_channel_dir` gives a `read` channel's directory to that account before the relay writes `status` |
 | `tools/account.rs` | reads the password, logs the relay on through seclogon, and hands it the log, a NUL stdin and this server's environment block |
 | `tools/job.rs` | `arm_handle` joins the account's relay to this server's life by the handle the logon handed back — an account's process cannot be opened by pid from this user |
 | `relay/src/relay.rs` | starts the program as itself, a plain `std::process::Command`, and writes `status` in place |

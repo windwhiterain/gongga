@@ -32,7 +32,9 @@
 # rule is about, which the temporary home outside it cannot speak for:
 #
 #   6. `no-del-home` writes the probe and cannot delete it;
-#   7. `all` may delete it (skipped unless `[exec.all]`'s account and password
+#   7. `all`, whose `[exec.all]` table arrives as an edit to the config of the
+#      running server, deletes it -- the refusal before the edit and the delete
+#      after it are the same process (skipped unless that account and password
 #      are on this machine);
 #   8. `read` reads it, cannot write it, writes its own channel's directory, and
 #      runs the `gongga_cli` route (skipped unless `[exec.read]`'s account and
@@ -241,10 +243,6 @@ cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 wait_gone "$server_pid" || { echo "the first server start would not end cleanly; its log is in $log" >&2; exit 1; }
 printf '\n[exec]\nuser = "%s"\npassword_file = "exec/password"\n' "$account" \
   >> "$home/ship/config/config.toml"
-[[ "$have_all" == 1 ]] && printf '\n[exec.all]\nuser = "%s"\npassword_file = "exec/password-all"\n' "$account_all" \
-  >> "$home/ship/config/config.toml"
-[[ "$have_read" == 1 ]] && printf '\n[exec.read]\nuser = "%s"\npassword_file = "exec/password-ro"\n' "$account_read" \
-  >> "$home/ship/config/config.toml"
 
 port=$(free_port)
 start_server "$port" || { echo "the server never listened on 127.0.0.1:$port after the [exec] edit; its log is in $log" >&2; exit 1; }
@@ -423,17 +421,35 @@ say "$denied"
 ok "no-del-home cannot delete it, and the file is still there" \
   "$([[ "$(field "$denied" exit)" != 0 && -f "$probe/file" ]] && has "$(field "$denied" output)" denied && echo 0 || echo 1)"
 
-# 7. all: the same file, deleted.
+# 7. `all` and `read` arrive as an edit to the config the running server follows:
+#    SPEC's "ALL Config File Must Be Live Tracked" is what makes the next start
+#    see them. Before the edit an `all` channel is refused, with the server that
+#    has been up since scene 1 -- so the table is not one this run started with.
 if [[ "$have_all" == 0 ]]; then
   skip "mode all: no account $account_all with a readable $password_all_source"
 else
-  printf 'probe\n' > "$probe/file"
   made=$("${cli[@]}" '{"name":"set_session","args":{"id":"allmode","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"all"}}' 2>&1)
   say "$made"
   ok "the operator creates a session in mode all" "$(has "$made" '"ok":true' && echo 0 || echo 1)"
+  early=$("${cli[@]}" '{"name":"exec","args":{"session":"allmode","bin":"bash","id":"all-early","args":["-c","rm '"$probe"'/file && echo removed"],"wait":8000}}' 2>&1)
+  say "$early"
+  ok "before the edit, mode all names no account" \
+    "$(has "$early" 'names no account' && echo 0 || echo 1)"
+fi
+
+# The edit itself, made under the server that is already running.
+[[ "$have_all" == 1 ]] && printf '\n[exec.all]\nuser = "%s"\npassword_file = "exec/password-all"\n' "$account_all" \
+  >> "$home/ship/config/config.toml"
+[[ "$have_read" == 1 ]] && printf '\n[exec.read]\nuser = "%s"\npassword_file = "exec/password-ro"\n' "$account_read" \
+  >> "$home/ship/config/config.toml"
+
+if [[ "$have_all" == 0 ]]; then
+  :
+else
+  printf 'probe\n' > "$probe/file"
   gone=$("${cli[@]}" '{"name":"exec","args":{"session":"allmode","bin":"bash","id":"all-rm","args":["-c","rm '"$probe"'/file && echo removed"],"wait":8000}}' 2>&1)
   say "$gone"
-  ok "mode all deletes under ~" \
+  ok "after the edit, mode all deletes under ~ with no restart" \
     "$([[ "$(field "$gone" exit)" == 0 && ! -e "$probe/file" ]] && echo 0 || echo 1)"
 fi
 

@@ -409,7 +409,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
 
     // The channels `exec` speaks to: a table of programs, not processes.
     let channels = Arc::new(crate::tools::channel::Channels::for_home(
-        &cfg,
+        config.clone(),
         store.clone(),
         {
             let store = store.clone();
