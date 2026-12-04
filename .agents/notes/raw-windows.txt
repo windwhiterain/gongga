@@ -1,6 +1,0 @@
-watching from 09:48:17 for 25s; 250 windows already there
-task fired at 09:48:17.513
-09:48:17.627 NEW pid=25764(WindowsTerminal.exe) shown=0 class=CASCADIA_HOSTING_WINDOW_CLASS title=Windows Terminal
-09:48:17.657 NEW pid=16816(gone) shown=0 class=PseudoConsoleWindow title=
-09:48:36.444 NEW pid=9072(gone) shown=0 class=ASUS AsHotkeyExec App Class title=ASUS AsHotkeyExec App
-09:48:36.445 NEW pid=9072(gone) shown=0 class=IME title=Default IME

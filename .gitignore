@@ -11,3 +11,9 @@ __pycache__/
 # repository, not content, and a gitlink for one makes a plain `git clone` fail.
 /.worktrees/
 *.stackdump
+
+# What a machine produced for itself is not content: a build log, a one-off edit
+# script, a captured window list beside a note. The note is what is kept.
+*.log
+/.patch*.py
+/.agents/notes/*.txt
