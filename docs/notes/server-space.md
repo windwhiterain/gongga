@@ -126,3 +126,9 @@ directory only, so a `cwd` on a peer left a relative path on *this* machine --
 everywhere, so `remote://<name>/` and a relative tail are refused, and so is a `path` and
 `cwd` naming two different machines. The matching, BOM and all-or-nothing logic stays
 local and is one implementation on either machine.
+
+The file skill's `read`, `write` and `edit` state no `cwd`: they call `space_for(path=path)`,
+so a file call stands on its session's machine and directory, another machine's file is
+spelled whole, and a session placed on a peer needs no argument saying so. The session is
+the only statement a command makes about where it stands, and `space_for` keeps its `cwd`
+for the callers that do state one (`image`'s `show`).
