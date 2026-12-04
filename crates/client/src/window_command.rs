@@ -37,7 +37,7 @@ pub fn handles(name: &str) -> bool {
 /// server ran is: SPEC's row is the last command and its result, not a log. Nothing
 /// here dials, except the one command whose whole meaning is an address.
 pub fn run(
-    client: &crate::Client,
+    client: &mut crate::Client,
     state: &mut State,
     name: &str,
     args: &Args,
@@ -124,7 +124,12 @@ pub fn run(
 }
 
 /// `connect_server`: the address this window dials from now on.
-fn connect(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dyn Sink) -> Done {
+fn connect(
+    client: &mut crate::Client,
+    state: &mut State,
+    args: &Args,
+    sink: &mut dyn Sink,
+) -> Done {
     let port = args.word("port").unwrap_or_default();
     let ip = args.word("ip");
     let addr = match crate::server_address(ip, port) {
@@ -158,7 +163,7 @@ fn connect(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dy
 ///
 /// A value that does not parse saves nothing, and no argument at all is a read of
 /// the setting rather than a reset of it.
-fn render(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dyn Sink) -> Done {
+fn render(client: &mut crate::Client, state: &mut State, args: &Args, sink: &mut dyn Sink) -> Done {
     let size = args.word("block_size");
     let edge = args.word("box_edge");
     if size.is_none() && edge.is_none() {
@@ -214,7 +219,7 @@ fn render(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dyn
 }
 
 /// The session a window command names, or a refusal said: an empty name is no session.
-fn named_session(client: &crate::Client, args: &Args, sink: &mut dyn Sink) -> Option<String> {
+fn named_session(client: &mut crate::Client, args: &Args, sink: &mut dyn Sink) -> Option<String> {
     let name = args.word("session").unwrap_or_default().to_string();
     if name.is_empty() {
         client.answer(
@@ -236,7 +241,7 @@ fn named_session(client: &crate::Client, args: &Args, sink: &mut dyn Sink) -> Op
 /// follows [`set_render_session`] -- showing makes the session sticky, hiding
 /// clears it when it was sticky.
 fn client_session(
-    client: &crate::Client,
+    client: &mut crate::Client,
     state: &mut State,
     args: &Args,
     sink: &mut dyn Sink,
@@ -316,7 +321,7 @@ fn parse_client_config(value: &serde_json::Value) -> Result<(Option<bool>, Optio
 
 /// `set_render_session`: whether one session is drawn beside the list.
 fn render_session(
-    client: &crate::Client,
+    client: &mut crate::Client,
     state: &mut State,
     args: &Args,
     sink: &mut dyn Sink,
@@ -387,7 +392,7 @@ pub fn operate(
 /// beside it. Only range takes a new path, one [`State::show_set`] write for the
 /// whole span.
 fn write_selection(
-    client: &crate::Client,
+    client: &mut crate::Client,
     state: &mut State,
     selection: &mut Selection,
     target: &str,
@@ -417,7 +422,7 @@ fn write_selection(
 
 /// Writes the range's shown set in one save, with the clicked row left sticky.
 fn write_range(
-    client: &crate::Client,
+    client: &mut crate::Client,
     state: &mut State,
     picked: &[&str],
     target: &str,
@@ -460,7 +465,7 @@ fn write_range(
 
 /// Writes one sticky entry, says what it is, and forgets what followed it.
 fn write_sticky(
-    client: &crate::Client,
+    client: &mut crate::Client,
     state: &mut State,
     kind: &str,
     value: &str,
@@ -487,7 +492,7 @@ fn write_sticky(
 /// so a click and a typed line leave the same window behind. `solo` closes the
 /// other windows in the same write: a selection is one session.
 fn write_session(
-    client: &crate::Client,
+    client: &mut crate::Client,
     state: &mut State,
     name: &str,
     show: bool,
@@ -539,7 +544,7 @@ fn write_session(
 /// SPEC's `sticky to xxx` is applied where the entries live: a model's level is
 /// not carried to another model, and the reader is told rather than left to
 /// notice that a line it never typed stopped applying.
-pub fn forget(client: &crate::Client, state: &mut State, changed: &str, sink: &mut dyn Sink) {
+pub fn forget(client: &mut crate::Client, state: &mut State, changed: &str, sink: &mut dyn Sink) {
     let gone = state.forget_followers(changed, &follows(client));
     if gone.is_empty() {
         return;

@@ -876,6 +876,8 @@ pub struct Client {
     calls: HashSet<String>,
     /// Commands whose answers are still on their way.
     outstanding: HashSet<u64>,
+    /// The command currently shown on the one non-session row, before its answer.
+    last_command: Option<String>,
     /// Command lines sent and not answered yet, oldest first, by command id.
     ///
     /// # Invariant
@@ -1094,13 +1096,18 @@ impl Client {
     /// The command row is the one place a line of the client's own is written: a
     /// session's window holds its transcript and nothing else. See
     /// `docs/notes/client-lib.md`.
-    fn show(&self, sink: &mut dyn Sink, echo: &Echo<'_>, text: &str) {
+    fn show(&mut self, sink: &mut dyn Sink, echo: &Echo<'_>, text: &str) {
         let window = self.command_window();
-        // A new command replaces the previous pair; its answer is appended below it.
         sink.clear(&window);
         match echo {
-            Echo::Command => sink.line(&window, LineKind::Command, text),
-            Echo::Message(prose) => sink.line(&window, LineKind::User, prose),
+            Echo::Command => {
+                self.last_command = Some(text.to_string());
+                sink.line(&window, LineKind::Command, text);
+            }
+            Echo::Message(prose) => {
+                self.last_command = Some(prose.to_string());
+                sink.line(&window, LineKind::User, prose);
+            }
         }
     }
 
@@ -1110,21 +1117,34 @@ impl Client {
     ///
     /// SPEC's row is `last cmd | cmd_result`: a new command replaces the previous
     /// pair, while its own answer is appended by [`Client::answer`].
-    fn row(&self, sink: &mut dyn Sink, kind: LineKind, text: &str) {
+    fn row(&mut self, sink: &mut dyn Sink, kind: LineKind, text: &str) {
         let window = self.command_window();
+        self.last_command = match kind {
+            LineKind::Command => Some(text.to_string()),
+            _ => None,
+        };
         sink.clear(&window);
         sink.line(&window, kind, text);
     }
 
-    /// Writes the one non-session command row, replacing the command it answers.
+    /// Writes SPEC's one `last cmd | cmd_result` row.
     ///
     /// # Invariant
     ///
-    /// SPEC gives `last cmd | cmd_result` one row, not a log. The command is visible
-    /// while it runs; its answer replaces that line. A read-only command lives only
-    /// here and never becomes a session transcript row. See `docs/notes/client-lib.md`.
-    pub fn answer(&self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
-        self.row(sink, kind, text);
+    /// The command and its answer share one line, never a stack. A read-only command
+    /// lives only here and never becomes a session transcript row. See
+    /// `docs/notes/client-lib.md`.
+    pub fn answer(&mut self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
+        let window = self.command_window();
+        let line = match self.last_command.take() {
+            Some(command) if !text.is_empty() => {
+                let name = command.split_whitespace().next().unwrap_or(&command);
+                format!("{name} | {text}")
+            }
+            _ => text.to_string(),
+        };
+        sink.clear(&window);
+        sink.line(&window, kind, &line);
     }
 
     /// The command row, for a front-end that answered a line itself.
@@ -1133,7 +1153,7 @@ impl Client {
     ///
     /// The window naming is this layer's, because only it knows which sessions
     /// exist: an answer goes where a command's answer goes, whatever ran it.
-    pub fn say(&self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
+    pub fn say(&mut self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
         self.row(sink, kind, text);
     }
 
@@ -1143,13 +1163,13 @@ impl Client {
     ///
     /// The same window `run_client_command` would have used: the command row, where
     /// the answer to it is read.
-    pub fn echo(&self, tokens: &[String], sink: &mut dyn Sink) {
+    pub fn echo(&mut self, tokens: &[String], sink: &mut dyn Sink) {
         self.show(sink, &Echo::Command, &format!("/{}", tokens.join(" ")));
     }
 
     /// Echoes a command line already spelled out -- the JSON form -- as typed,
     /// where its answer is read.
-    pub fn echo_command(&self, text: &str, sink: &mut dyn Sink) {
+    pub fn echo_command(&mut self, text: &str, sink: &mut dyn Sink) {
         self.show(sink, &Echo::Command, text);
     }
 
@@ -1338,6 +1358,7 @@ impl Client {
             client_sessions: Vec::new(),
             outstanding: HashSet::new(),
             unconfirmed: Vec::new(),
+            last_command: None,
             calls: HashSet::new(),
             sessions: Vec::new(),
             seeded: Vec::new(),
@@ -1814,7 +1835,6 @@ impl Client {
                 // Every command is the operator's line and every answer is read on
                 // the row it was typed on: a session's window holds its transcript
                 // and nothing of the client's own.
-                let window = self.command_window();
                 // The result carries only the id.
                 self.outstanding.insert(id);
                 // No `$`: SPEC's `cmd` item carries a symbol, and the mark
@@ -1823,9 +1843,7 @@ impl Client {
                     "{name}{}",
                     render_args(&args, self.catalog.command(&name).as_ref())
                 );
-                // SPEC's row is `last cmd | cmd_result`: it replaces the one before.
-                sink.clear(&window);
-                sink.line(&window, LineKind::Command, &line);
+                self.show(sink, &Echo::Command, &line);
             }
             Event::CmdResult {
                 id,
@@ -2887,7 +2905,7 @@ impl Client {
     }
 
     /// Says a command is not one this server publishes, and what it does publish.
-    fn unknown_command(&self, head: &str, sink: &mut dyn Sink) {
+    fn unknown_command(&mut self, head: &str, sink: &mut dyn Sink) {
         let known: Vec<String> = self
             .catalog
             .commands()
