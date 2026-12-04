@@ -1317,8 +1317,8 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// The view alone: SPEC's command row shows the last `cmd` or `cmd_result`, so
-    /// the previous one leaves the screen.
+    /// The view alone: SPEC's command area shows only the current `cmd` and
+    /// `cmd_result` pair, so a new command removes the previous pair.
     pub fn clear(&mut self, window: &str) {
         self.drop_window(window);
     }

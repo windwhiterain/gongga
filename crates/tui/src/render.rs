@@ -57,12 +57,12 @@ const HELP_SEP: &str = " \u{00b7} ";
 /// Rows spent above the body: the header. The input's height is asked separately.
 pub const CHROME_ROWS: u16 = 1;
 
-/// The one row SPEC gives `last cmd | cmd_result`.
+/// The fewest rows SPEC's `last cmd | cmd_result` area is given.
 ///
 /// # Invariant
 ///
-/// A height, not a floor: the command and its result share one line and never wrap
-/// into a stack. `Chrome::command_rows` states the same one row.
+/// A floor, not a fixed height: the current command/result pair takes the rows it
+/// needs, and `Chrome::command_rows` states that height.
 pub const COMMAND_ROWS: u16 = 1;
 
 /// The most of the window the `cmd` area may take, so the panes keep a body.
@@ -1053,7 +1053,7 @@ fn draw_panes(f: &mut Frame, s: &mut Screen, area: Rect) {
     }
 }
 
-/// Draws the single line `cmd` and its result share, when the area is split.
+/// Draws the current `cmd`/`cmd_result` pair, when the area is split.
 fn draw_command(f: &mut Frame, s: &mut Screen, area: Rect) {
     let Some(name) = s.panes.command().map(|pane| pane.name.clone()) else {
         return;
@@ -1074,7 +1074,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     // too long pushed the widget off the bottom of the area and the paragraph clipped
     // it away.
 
-    // A command row has no stream, so it must not lose its only row to the reservation.
+    // A command area has no stream, so it must not lose rows to the reservation.
     let tail_height = match bottom {
         true => s.panes.streaming_rows(name, width, area.height as usize) as u16,
         false => 0,

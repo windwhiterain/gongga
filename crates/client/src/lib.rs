@@ -566,8 +566,7 @@ pub trait Sink {
     fn relabel(&mut self, _window: &str, _key: &str, _tag: &str, _kind: LineKind) {}
     /// Empties the window `window` names: the session that wrote it is deleted.
     fn forget(&mut self, _window: &str) {}
-    /// Drops what a window holds, keeping it: SPEC's command row shows the last
-    /// `cmd` or `cmd_result`, not their history.
+    /// Drops a window's contents: SPEC's command area holds only the current pair.
     fn clear(&mut self, _window: &str) {}
     /// The session the sticky `session` names: what the keys scroll and what a
     /// click sets. See `docs/notes/client-lib.md`.
@@ -876,8 +875,8 @@ pub struct Client {
     calls: HashSet<String>,
     /// Commands whose answers are still on their way.
     outstanding: HashSet<u64>,
-    /// The command currently shown on the one non-session row, before its answer.
-    last_command: Option<String>,
+    /// The command currently shown in the non-session area, before its answer.
+    last_command: Option<(LineKind, String)>,
     /// Command lines sent and not answered yet, oldest first, by command id.
     ///
     /// # Invariant
@@ -1101,11 +1100,11 @@ impl Client {
         sink.clear(&window);
         match echo {
             Echo::Command => {
-                self.last_command = Some(text.to_string());
+                self.last_command = Some((LineKind::Command, text.to_string()));
                 sink.line(&window, LineKind::Command, text);
             }
             Echo::Message(prose) => {
-                self.last_command = Some(prose.to_string());
+                self.last_command = Some((LineKind::User, prose.to_string()));
                 sink.line(&window, LineKind::User, prose);
             }
         }
@@ -1115,36 +1114,32 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// SPEC's row is `last cmd | cmd_result`: a new command replaces the previous
+    /// SPEC's `last cmd | cmd_result` is a pair: a new command replaces the previous
     /// pair, while its own answer is appended by [`Client::answer`].
     fn row(&mut self, sink: &mut dyn Sink, kind: LineKind, text: &str) {
         let window = self.command_window();
         self.last_command = match kind {
-            LineKind::Command => Some(text.to_string()),
+            LineKind::Command => Some((kind, text.to_string())),
             _ => None,
         };
         sink.clear(&window);
         sink.line(&window, kind, text);
     }
 
-    /// Writes SPEC's one `last cmd | cmd_result` row.
+    /// Writes the result below the command it answers.
     ///
     /// # Invariant
     ///
-    /// The command and its answer share one line, never a stack. A read-only command
-    /// lives only here and never becomes a session transcript row. See
+    /// The command and its result are two rows with their own marks. A read-only
+    /// command lives only here and never becomes a session transcript row. See
     /// `docs/notes/client-lib.md`.
     pub fn answer(&mut self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
         let window = self.command_window();
-        let line = match self.last_command.take() {
-            Some(command) if !text.is_empty() => {
-                let name = command.split_whitespace().next().unwrap_or(&command);
-                format!("{name} | {text}")
-            }
-            _ => text.to_string(),
-        };
         sink.clear(&window);
-        sink.line(&window, kind, &line);
+        if let Some((command_kind, command)) = self.last_command.take() {
+            sink.line(&window, command_kind, &command);
+        }
+        sink.line(&window, kind, text);
     }
 
     /// The command row, for a front-end that answered a line itself.
