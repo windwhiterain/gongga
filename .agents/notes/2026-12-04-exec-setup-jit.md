@@ -73,6 +73,12 @@ Content protocol goes **22 -> 23** in both `ship/ship.toml` and
 `crates/server/ship.toml`. A protocol-22 build does not call `exec-setup`; the walk
 back keeps it on the last 22 commit, while the build that reads 23 gets this skill.
 
+The content is already on `origin/main` at 23 (commit `89a7c4c`), while the code branch
+is not merged. Until it is, a checkout still reading 22 reports `MISMATCH` from
+`scripts/ship.sh --check`; that is the cut-over, not a broken machine: a 22 server
+walks back to the last 22 commit (`19491d5`). Merging this branch and rebuilding makes
+the two 23s agree.
+
 ## What was tested
 
 - `python ship/skills/exec-setup/test_exec_setup.py` — 11 tests, all pass: per-mode
