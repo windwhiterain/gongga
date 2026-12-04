@@ -1,4 +1,4 @@
-# `crates/relay/src/exec.rs`, `crates/relay/src/relay.rs`, `crates/server/src/config.rs`
+# `crates/server/src/tools/account.rs`, `crates/relay/src/relay.rs`, `crates/server/src/config.rs`
 
 ## The account a channel's program runs as
 
@@ -14,8 +14,10 @@ user = "gongga-agent"
 password_file = "exec/password"   # relative to the home
 ```
 
-Absent, nothing changes. Present, every channel's program is started under that account,
-and every process *it* starts inherits it.
+Absent, nothing changes. Present, the server starts the **relay** as that account, the
+relay starts the program as itself with the streams, environment and directory it was
+given, and what that program starts inherits the account — the account is the relay's
+own identity, not a second logon per channel.
 
 ## What is the boundary, and what is not
 
@@ -25,58 +27,79 @@ states it, `icacls` changes it, and nothing has to be re-taught to a program.
 
 This machine's rule is "read and write, never delete" over `~`, with three exceptions
 that must be able to clean up after themselves — `~\.cargo`, `~\AppData\Local\Temp`,
-`~\AppData\Local\mbx` — and the home itself is read-only to the account, so a channel
-cannot edit the config that names it.
+`~\AppData\Local\mbx`. The home itself sits inside the grant since 2026-12-04, when the
+user withdrew the read-only corner: the account can edit the config that names it,
+which "cannot delete ≠ cannot destroy" already allowed — the one file kept outside the
+grant is the password file, whose DACL names no account at all.
 
 Two consequences worth knowing before reasoning about it:
 
 - **Not deleting is not the same as not destroying.** A write permission can truncate or
   overwrite; the ACL stops a directory from disappearing, not a file from being emptied.
 - **A rename is a delete of the old name.** So an atomic save (write beside, rename over)
-  fails in `~`; an in-place overwrite works.
+  fails in `~`; an in-place overwrite works. The relay's `status` is written in place for
+  exactly that reason: a torn read parses as no JSON at all, and the server's reader
+  looks again.
 
 ## How it is wired
 
 | where | what |
 | --- | --- |
 | `config.rs` | `[exec]` becomes `Config::exec`; a table that names a user and no readable password is a startup error, not a quieter home |
-| `tools/channel.rs` | `launch_relay` puts `GONGGA_EXEC_USER` and `GONGGA_EXEC_PASSWORD_FILE` on the relay's own environment |
-| `relay/exec.rs` | reads them, logs on, starts the program |
+| `tools/channel.rs` | `launch_as_account` starts the relay through `tools/account.rs`, and never puts the account on the relay's own environment |
+| `tools/account.rs` | reads the password, logs the relay on through seclogon, and hands it the log, a NUL stdin and this server's environment block |
+| `tools/job.rs` | `arm_handle` joins the account's relay to this server's life by the handle the logon handed back — an account's process cannot be opened by pid from this user |
+| `relay/src/relay.rs` | starts the program as itself, a plain `std::process::Command`, and writes `status` in place |
 
 The password never travels in `Words`: the `cmd` file beside a channel is readable by
 anyone who can list `<home>/channels`, and a channel's description is no place for a
-credential. The two variables are removed from the child's environment for the same
-reason — a program that does not run as the account is not told its name.
+credential. It is read once per launch, by the server, and handed to seclogon alone; the
+relay's environment and every program's carry no trace of it.
 
-## Starting the child
+## Starting the relay
 
 `CreateProcessWithLogonW` — not `CreateProcessAsUser`, which wants
 `SE_ASSIGNPRIMARYTOKEN` and `SE_INCREASE_QUOTA` that an ordinary server does not hold, and
 not a logon by `LogonUser` for the same reason. The logon flag is `0`: no profile is
-loaded. The account is a right the program runs under, and a roaming hive per channel
+loaded. The account is a right the relay runs under, and a roaming hive per channel
 would be a second home to keep in step.
 
-Because the API takes a `STARTUPINFO` and not a `Command`, `exec.rs` owns four things
+What the logon call is asked to start is small by construction: the relay's own words —
+a program path, a directory, two numbers, ~100 characters. The call's command line is
+cut at **1023 characters** — measured 2026-12-03/04: payload 931 plus the call's own
+constant 92 starts, 1024 answers `ERROR_INVALID_PARAMETER`, and a `powershell -Command`
+of one kilobyte fell off it, as did every pcg session's long one-liners — and a launch
+this server owns can never reach that ceiling. The long command lines are the relay's
+own `CreateProcessW` ones: **32767 characters**, `std::process::Command`, because the
+program runs as the process that started it. That is the whole reason the logon moved
+here: a relay that logged its own programs on was the shape that paid the 1023 cliff on
+every channel.
+
+Because the API takes a `STARTUPINFO` and not a `Command`, `account.rs` owns three things
 `std::process::Command` used to do:
 
-- **the pipes**: three `CreatePipe`s, the child's ends inheritable, this process's ends
-  not (`HANDLE_FLAG_INHERIT` cleared) — otherwise a program holds the writing end of its
-  own stdin and the pump never sees it close;
-- **the environment block**: the relay's own, with `Words::env` on top, `NAME=VALUE\0…\0\0`
-  and `CREATE_UNICODE_ENVIRONMENT` — with `lpEnvironment = NULL` the child gets
-  `C:\Users\Default` for `USERPROFILE`, measured;
-- **the command line**: `CommandLineToArgvW`'s quoting, written out;
-- **the program**: `CreateProcess` searches `PATH` but runs no batch file, so a bare name
-  is resolved against the child's own `PATH`/`PATHEXT`, and a `.cmd`/`.bat` is handed to
-  `%ComSpec% /c`.
+- **the handles**: the relay's log, opened by this server and handed over — the account
+  writes to a handle, never to a path it would have to be granted — with a NUL stdin
+  beside it, all made inheritable, or the handles the `STARTUPINFO` names do not cross;
+- **the environment block**: this server's own, `NAME=VALUE\0…\0\0` and
+  `CREATE_UNICODE_ENVIRONMENT` — with `lpEnvironment = NULL` the child gets
+  `C:\Users\Default` for `USERPROFILE`, measured. The relay merges `Words::env` on top,
+  which is the whole environment a program sees: the account's programs run against
+  this server's world, not a stripped one;
+- **the window**: `CREATE_NO_WINDOW`, the same flag the plain relay gets — a background
+  start may not flash a console for every channel, and the relay's program inherits the
+  hidden console, so a Git bash does not allocate a window of its own.
 
-`bInheritHandles = TRUE` is what carries the three pipes across. Everything else this
-process holds is already non-inheritable (std files, job handles), so nothing else crosses.
+`bInheritHandles = TRUE` is what carries the handles across. Everything else this process
+holds is already non-inheritable, so nothing else crosses.
 
-A channel that cannot log on fails, with the logon's error in the relay's message, and
-says which program it refused to start. It never falls back to this process's own token:
-a channel running with more rights than the home stated is the one outcome this cannot
-have.
+A logon that fails fails the channel, with the logon's own words — `ERROR_LOGON_FAILURE`,
+the account disabled, the password file unreadable — and says which account it refused
+to start a relay as. It never falls back to this process's own token: a channel running
+with more rights than the home stated is the one outcome this cannot have.
+
+On a machine that is not Windows there is no logon to ask for: `[exec]` is refused by
+name, with the same never-as-this-server rule behind it.
 
 ## Ending the program, and the tree it started
 
@@ -85,46 +108,49 @@ a non-interactive bash -- what `bash --norc --noprofile` is -- reads its command
 that stdin, so it exits on the close. The terminate that follows lands microseconds
 later, and `TerminateProcess` on a process that has already ended answers
 `ERROR_ACCESS_DENIED`: the words say "access denied", the reason is "already dead"
-(measured 2026-12-03; the API's own remarks say the same). The relay's account child
-once answered that error by dying -- `drain`'s `?` carried it out of `run` -- and a dead
-relay is the one thing a channel cannot have: `status` keeps `exit: null` for ever,
-every `del_channel` waits out its deadline on a program that is already gone, and nobody
-is left to say what became of it. It looked like the account's fault because std's
-`Child::kill` -- the plain path -- already guards exactly this, and the hand-rolled
-account child did not. `exec::Child::kill` now answers the same way: a program that
-already ended is not an error, and a terminate refused with access-denied is read once
-more before it is an error at all.
+(measured 2026-12-03; the API's own remarks say the same). The hand-rolled account child
+this door once had answered that error by dying -- `drain`'s `?` carried it out of `run`
+-- and a dead relay is the one thing a channel cannot have: `status` keeps `exit: null`
+for ever, every `del_channel` waits out its deadline on a program that is already gone,
+and nobody is left to say what became of it. It looked like the account's fault because
+std's `Child::kill` already guards exactly this -- one look before the terminate, and a
+refusal answered by an already-ended process read once more -- and the hand-rolled child
+did not. The program is std's child now, on the account path as on the plain one, so the
+guard is the same by construction rather than by copy.
 
 A kill that still cannot end the program is said in `relay.log` and survived: the relay
 is what the channel still has, and the loop's next look writes the program's real exit,
 whichever side of the race won.
 
-The tree is armed by the handle, not the pid. `OpenProcess` on the account's child is
-denied from this user: the ACE a seclogon child grants the caller's logon session
-(`S-1-5-5-…` -- terminate, read, query, synchronize) carries no `PROCESS_SET_QUOTA`, and
-Git's bash rewrites its own process DACL at startup to user, administrators and system
-alone, dropping even that (measured: gone within 30 ms of start, so the plain path's
-`assign(pid)` never armed an account's child either -- it failed in silence). The
-handle `CreateProcessWithLogonW` hands back keeps the rights it was opened with, so
-`AssignProcessToJobObject` on that handle joins the child to the chair job, and
-`TerminateJobObject` ends an account's member with exit 1, measured. That is the one
-handle the relay holds by construction, so both paths arm the same way: the pid a
-`status` names stays what a server reads, never what the relay opens.
+The tree is armed by handles, never by pids, on both of its floors. `OpenProcess` on the
+account's process is denied from this user: the ACE a seclogon child grants the caller's
+logon session (`S-1-5-5-…` -- terminate, read, query, synchronize) carries no
+`PROCESS_SET_QUOTA`, and Git's bash rewrites its own process DACL at startup to user,
+administrators and system alone, dropping even that (measured: gone within 30 ms of
+start). The relay joins its program to the chair job by the handle `std::process::Command`
+owns -- a handle carries the rights it was opened with -- and `TerminateJobObject` ends
+an account's member with exit 1, measured. The server joins the account's *relay* the
+same way (`tools/job.rs arm_handle`), by the handle seclogon handed back, because a pid
+cannot be opened at all. The pid a `status` names stays what a server reads, never what
+anything opens.
 
 ## Where the account's rights live
 
-Measured on this machine (2026-12-03):
+Measured on this machine (2026-12-03, revised by the user 2026-12-04):
 
 ```powershell
 icacls 'C:\Users\17124' /grant:r 'gongga-agent:(OI)(CI)(RX,W)' /C
-icacls 'C:\Users\17124\.gongga' /inheritance:r `
-  /grant:r '17124:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' 'gongga-agent:(OI)(CI)RX' /C
+icacls '<home>' /grant:r 'gongga-agent:(OI)(CI)(RX,W)' /C   # propagated over the tree with /T
+icacls '<home>/exec/password' /remove:g gongga-agent        # the one file taken back out
 ```
 
 `W` (Write) does not include `DELETE` or `DELETE_CHILD`, so the tree is writable and not
 deletable, with no deny ACE anywhere: a later exception adds an Allow. The home's own
-directory is `RX` for the account instead of inheriting `~`'s `W`, because the config
-that names the account lives in it.
+directory once carried `RX` instead of `~`'s `W`, so a channel could not edit the config
+that named it; the 2026-12-04 revision dropped that corner and left the whole home tree
+writable — the account can now edit `config.toml`, which the user stated is accepted —
+and the password file keeps a DACL of `17124`, `SYSTEM` and `Administrators` alone, so
+the account the file logs on cannot read how.
 
 One directory is deliberately outside that grant: `~/.ssh` keeps a protected DACL of its
 own (`/inheritance:r`, then `17124`/`SYSTEM`/`Administrators`). OpenSSH refuses a `config`
@@ -133,6 +159,18 @@ refusal is not the agent's alone: it stops this server's own runner connections 
 peer. Measured 2026-12-03: after the `~` grant propagated into `.ssh`, `ssh whiting-remote`
 failed for `17124`; protecting `.ssh` restored it. Because `.ssh` has inheritance disabled,
 a later re-grant on `~` does not reach it again.
+
+## The road not taken: a logon per channel
+
+The first shape this door had kept the relay as this server and made *it* call
+`CreateProcessWithLogonW` for every program. It worked until a channel's command line
+grew past the call's own limit: **1023 characters**, measured 2026-12-03/04 (payload 931
+plus the call's constant 92 starts; 1024 answers `ERROR_INVALID_PARAMETER`, "参数错误"),
+while plain `CreateProcessW` takes 32767. A password on the relay's environment and a
+logon per channel bought nothing that the relay's own identity does not, so the logon
+moved up one floor, and with it the whole question of quoting, batch files and `PATH`
+resolution that a `STARTUPINFO`-driven spawn had to own. The relay's `exec.rs` module is
+gone; what remains of it is the environment block builder, in `tools/account.rs`.
 
 ## The road not taken: a restricted token
 

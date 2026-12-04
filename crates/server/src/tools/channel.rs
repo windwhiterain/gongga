@@ -690,8 +690,8 @@ impl Channels {
                             words.program, account.user
                         ),
                     })?;
-            // In this server's tree, so a kill takes the channel with it: only a
-            // `cancel` lets them go. Joined by the handle the logon handed back.
+            // In this server's tree, so a kill takes the channel with it: only
+            // a `cancel` lets them go.
             if !crate::tools::job::arm_handle(launched.pid, launched.process.as_raw_handle()) {
                 tracing::warn!(
                     pid = launched.pid,

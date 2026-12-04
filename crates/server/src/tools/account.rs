@@ -85,11 +85,10 @@ impl Drop for Logon {
 /// # Invariant
 ///
 /// The password is read here and travels to seclogon alone, never onto the
-/// relay's own environment: an environment a program can read is no place for
-/// a credential. The words are the pair's own few -- a program, a directory,
-/// two numbers, ~100 characters -- so the 1023-character ceiling on a logon
-/// call's command line is one this launch cannot reach; the long lines are the
-/// relay's own `CreateProcessW` ones (32767). See `docs/notes/server-exec.md`.
+/// relay's own environment: a program can read its environment, and no
+/// credential lives where one can. The relay's words are the pair's own few,
+/// ~100 characters, so the logon call's 1023-character command line ceiling is
+/// one this launch cannot reach. See `docs/notes/server-exec.md`.
 pub fn relay(
     account: &ExecAccount,
     program: &Path,
@@ -175,8 +174,8 @@ pub fn relay(
             0,
             program.as_ptr(),
             line.as_mut_ptr(),
-            // No console window: the relay writes to a log file, and a window
-            // that flashes for every channel is not something a start may show.
+            // No console window: a background start may not flash one for
+            // every channel.
             CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
             block.as_ptr() as *const core::ffi::c_void,
             directory.as_ptr(),

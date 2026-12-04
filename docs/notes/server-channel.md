@@ -15,7 +15,7 @@ directory under `<home>/channels/ch-<opaque>/`:
 | `cmd` | the server, once | the words the program was started with |
 | `out` | the relay | its stdout, and its stderr too unless `cmd` says the streams are split; append-only |
 | `err` | the relay | its stderr alone, when `cmd` says the streams are split; append-only |
-| `status` | the relay | pid, start, exit, end; rewritten whole by a rename |
+| `status` | the relay | pid, start, exit, end; written in place — a torn read parses as nothing, and the next look reads again |
 | `in` | the server | commands: `input <base64>` or `kill` |
 
 A row whose `session` is `NULL` is the harness's own. It is absent from the doors
