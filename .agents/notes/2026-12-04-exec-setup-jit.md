@@ -1,0 +1,102 @@
+# JIT setup for a mode's exec account
+
+## What this adds
+
+A home names the local account each mode's channels run as (`[exec]` for
+`no-del-home`, `[exec.read]` for `read`). Before this change, naming an account whose
+password file did not exist was a startup error, so the operator had to make the user
+and the password by hand before the first channel. Now `[exec.setup] create = true`
+makes such an account **pending**, and a local channel start makes it just in time.
+
+```toml
+[exec.setup]
+create = true
+ssh = "none"
+```
+
+## Design
+
+- **Content owns the privileged part.** `ship/skills/exec-setup/` is a Python package:
+  `__init__.py` publishes `setup`, `check`, `remove`; `__main__.py` is the entry the
+  server calls. `_setup.py` reads `<home>/ship/config/config.toml` with `tomllib`,
+  resolves the mode's table, and starts `setup.ps1` beside it with `-Mode`, `-User`,
+  `-PasswordFile`, `-GonggaHome`, `-Ssh` (plus `-Check` / `-Remove`).
+- **Windows backend.** `setup.ps1` re-launches itself with
+  `Start-Process powershell -Verb RunAs -Wait` when not elevated, exits with the
+  child's code, and writes a failure record beside the stamp
+  (`setup-<mode>.json.error`) because an elevated child's stderr never reaches the
+  parent. `-Check` never elevates.
+- **What the backend does.** Creates the user if missing (`New-LocalUser`, `net user`
+  fallback), generates a random password, resets a lost one, writes the password file,
+  grants the mode's ACLs, writes `<home>/exec/setup-<mode>.json`, and is idempotent.
+  `-Remove` reverses it. The password file is DACL'd last to the invoking user,
+  `SYSTEM` and `Administrators`, inheritance off. The profile grant skips `.ssh` and
+  reparse points; `.ssh` receives only its own directory `(OI)(CI)(R)`, so the private
+  key is never touched.
+- **Pending** means `create` is true and any of: the password file is missing, empty or
+  unreadable; the stamp is missing; the local user does not exist. The check is
+  `Channels::account_pending` in `tools/channel.rs`.
+- **Server trigger** is `Channels::start_here`, before the channel directory exists.
+  The server runs the skill through `[scripts]`'s interpreter/arguments (the shipped uv
+  project or an explicit program), else a detected Python, waits, re-reads the config,
+  and launches the relay. One setup per mode at a time (an in-process map of
+  `tokio::sync::Mutex`), so two channels see one prompt.
+- **Refusal is a failure, not a fallback.** A declined/failed setup fails the channel
+  with `permission setup declined/failed: ...`; it never runs as the server for `read`
+  or for a `create = true` `no-del-home`. A missing skill or runner is the same kind of
+  failure.
+- **One repair.** A relay launch that fails with `ERROR_DIRECTORY` (267) or
+  `ERROR_ACCESS_DENIED` (5) runs the idempotent setup once more and retries the relay
+  once. `tools/account.rs` now keeps the OS error as the `anyhow` source so the code is
+  readable; `logon_repairable` is the one place that decides.
+- **`ssh = "copy"` is not implemented.** The config parses it, and the skill refuses it
+  with "not implemented yet"; the default is `none`. No SSH key is copied.
+- **Local only.** Remote channels keep running as the SSH user; `start_there` is
+  untouched and no account is created on a peer.
+- **Non-Windows.** The package loads; `check` returns `supported: false`; `setup` and
+  `remove` refuse as `unsupported`.
+
+Decisions worth recording:
+
+- The `password_file` key stays required even with `create = true`; only the file it
+  names may be absent. The setup has nowhere to write otherwise, and a half-stated
+  table is still a config to fix.
+- User existence is asked with `net user` on each pending check (opt-in through
+  `create = true`), because "the operator deleted the user" is exactly the case JIT is
+  for and a stamp would otherwise claim readiness.
+- The stamp is the readiness record. It is written after the ACLs and the password
+  file, and its absence alone makes a `create = true` account pending again.
+
+## Protocol
+
+Content protocol goes **22 -> 23** in both `ship/ship.toml` and
+`crates/server/ship.toml`. A protocol-22 build does not call `exec-setup`; the walk
+back keeps it on the last 22 commit, while the build that reads 23 gets this skill.
+
+## What was tested
+
+- `python ship/skills/exec-setup/test_exec_setup.py` — 11 tests, all pass: per-mode
+  table resolution, `all` refusal, `create` requirement, unknown `ssh`, argv spelling,
+  `ssh = "copy"` refusal before any subprocess, the elevated failure record, the
+  non-Windows `supported: false`, a real unelevated `setup.ps1 -Check` (reports a
+  missing user/password/stamp, changes nothing), and `__main__.py --check` JSON.
+- `python python/schemas.py --check skills` — the generated `schema.json` matches.
+- `python python/gongga_skill.py` manifest — exactly `check`, `remove`, `setup`.
+- `mbx build`, `mbx fmt --check`, the Rust gates and the channel/relay selftests: see
+  the gate record in the parent report.
+
+## What is not tested (manual)
+
+The elevated path is not run in development: no UAC prompt, no real user creation. The
+manual scenario is also written in `ship/skills/exec-setup/SKILL.md`:
+
+1. In a disposable home, set `[exec.setup] create = true` and name a user that does
+   not exist in `[exec]` or `[exec.read]`, with a `password_file` path that does not
+   exist.
+2. Start a channel in that mode. A UAC prompt appears for `powershell`.
+3. Click **Yes**: the channel starts; `<home>/exec/setup-<mode>.json` and the password
+   file exist; `icacls <password_file>` names only the invoking user, `SYSTEM` and
+   `Administrators`; `~/.ssh/id_*` gained no ACE.
+4. Repeat, click **No**: the channel fails with
+   `permission setup declined/failed: ...` and does not run as the server.
+5. `remove` prompts the same way and leaves the SSH key alone.

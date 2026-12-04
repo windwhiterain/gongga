@@ -56,9 +56,9 @@ Two consequences worth knowing before reasoning about it:
 
 | where | what |
 | --- | --- |
-| `config.rs` | `[exec]` becomes `Config::exec` and names `no-del-home`; `[exec.read]` names `read`; `all` names no table and runs as this server. The tables are read at each launch (`Current::now`), so naming an account for a mode is the next channel's, not a restart's; a table that names a user and no readable password is a startup error, and an edit that does it live keeps the last good read |
+| `config.rs` | `[exec]` becomes `Config::exec` and names `no-del-home`; `[exec.read]` names `read`; `all` names no table and runs as this server. `[exec.setup]` says whether a pending account may be made. The tables are read at each launch (`Current::now`), so naming an account for a mode is the next channel's, not a restart's; without `create`, a table that names a user and no readable password is a startup error, and an edit that does it live keeps the last good read |
 | `explore.rs` | `Mode` is the word a row keeps, and `looser_than` is the one ladder a session may not climb |
-| `tools/channel.rs` | `launch_relay` reads the session's mode, picks the account the config names now, and never puts the account on the relay's own environment; `grant_channel_dir` gives a `read` channel's directory to that account before the relay writes `status` |
+| `tools/channel.rs` | `launch_relay` reads the session's mode, picks the account the config names now, and never puts the account on the relay's own environment; `start_here` makes a pending account through `exec-setup` before the channel directory exists; `grant_channel_dir` gives a `read` channel's directory to that account before the relay writes `status` |
 | `tools/account.rs` | reads the password, logs the relay on through seclogon, and hands it the log, a NUL stdin and this server's environment block |
 | `tools/job.rs` | `arm_handle` joins the account's relay to this server's life by the handle the logon handed back — an account's process cannot be opened by pid from this user |
 | `relay/src/relay.rs` | starts the program as itself, a plain `std::process::Command`, and writes `status` in place |
@@ -67,6 +67,65 @@ The password never travels in `Words`: the `cmd` file beside a channel is readab
 anyone who can list `<home>/channels`, and a channel's description is no place for a
 credential. It is read once per launch, by the server, and handed to seclogon alone; the
 relay's environment and every program's carry no trace of it.
+
+## An account the home has not made yet
+
+A home may name an account before it exists. `[exec.setup]` is the permission:
+
+```toml
+[exec.setup]
+create = true     # only then is a missing account or password "pending"
+ssh = "none"      # "copy" is parsed and refused until the copy exists
+```
+
+With `create = true`, a table that names a user whose password file is missing, empty or
+unreadable — or whose local user no longer exists, or whose stamp
+`<home>/exec/setup-<mode>.json` is missing — is **pending**, not a startup error. Without
+it, every missing password file is the startup error it already was. The account name is
+still hardcoded in the table; the setup never invents one. The `password_file` key is
+still required, because it is where the setup writes; only the file it names may be
+absent. `ssh` defaults to `none`; `copy` is a later feature and the skill refuses it with
+"not implemented yet" so a home that states it fails loudly instead of getting an account
+without its key.
+
+When a local channel starts, `Channels::start_here` re-reads the mode's account. If it is
+pending, the server runs the content's `exec-setup` skill:
+
+```
+<runner> <home>/ship/skills/exec-setup/__main__.py --mode <mode> --home <home>
+```
+
+The runner is `[scripts]`'s interpreter and its leading arguments (the shipped uv project,
+or an explicit program), else a detected Python. The skill reads
+`<home>/ship/config/config.toml` with `tomllib`, resolves `[exec]` or `[exec.read]`, and
+starts `setup.ps1` with the user, password path, home, mode and SSH policy. `setup.ps1`
+re-launches itself elevated with UAC when it is not already; the server waits. It creates
+the user if missing, generates a random password (or resets one whose file is gone),
+writes the password file, grants the mode's ACLs, writes the stamp, and is idempotent.
+`-Check` reports without changing; `-Remove` reverses the work.
+
+The rights the skill writes are the ones this document states below: `~` receives
+`(OI)(CI)(RX,W)` for `no-del-home` or `(OI)(CI)(RX)` for `read`, `<home>` receives
+`(OI)(CI)(RX)`, and `.ssh` receives `(OI)(CI)(R)` on its directory alone. The profile
+grant skips `.ssh` and reparse points, so the private key is never touched. The password
+file is last: inheritance off, the invoking user, `SYSTEM` and `Administrators` alone.
+
+The server allows one setup per mode at a time, so two channels that meet the same
+pending account wait on one prompt. A setup that is declined or fails is the channel's
+failure — it never falls back to this server's identity, for `read` or for a
+`create = true` `no-del-home`. After the setup returns, the config is re-read; a password
+file or stamp still missing is the same refusal, in the same words. A relay launch that
+fails with `ERROR_DIRECTORY` (267) or `ERROR_ACCESS_DENIED` (5) — the account cannot enter
+the home it was given — runs the idempotent setup once more and retries the relay once.
+Any other launch failure is reported as it always was. A setup whose skill is not in the
+home's content, or whose runner is missing, is also a refusal; a channel never runs with
+more rights than the home stated.
+
+JIT is local only. A channel on a peer runs as the connecting SSH user and is not set up
+here; the server never creates an account on another machine. `all` has no account to
+make. The backend is Windows-only: on Linux and macOS the package still loads, `check`
+answers `supported: false`, and `setup`/`remove` refuse as `unsupported`. The manual UAC
+scenario — including the declined prompt — is in `ship/skills/exec-setup/SKILL.md`.
 
 ## Starting the relay
 

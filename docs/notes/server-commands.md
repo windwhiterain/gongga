@@ -138,7 +138,11 @@ told in one queued message that it changed -- a mode that moved silently would b
 the agent never read. The message is a notice (`notice: "explore"`), so it owes no turn: a
 person who sets the mode on an idle session gets the setting, not a turn they did not ask
 for. A mode is also an account: the row is read at every channel launch, so a mode changed
-mid-turn lands on the next program. See `docs/notes/server-explore.md`.
+mid-turn lands on the next program. A local channel whose account is pending
+(`[exec.setup] create = true` and no local user, password file or setup stamp) runs the
+content's `exec-setup` skill before the relay; a declined setup fails that channel rather
+than running it as the server. See `docs/notes/server-explore.md` and
+`docs/notes/server-exec.md`.
 
 `set_session` is where a session's hands meet its mode. A session may tighten its own mode
 (`all` -> `no-del-home` -> `read`) and may not widen it; it may not change another
