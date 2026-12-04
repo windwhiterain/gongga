@@ -100,6 +100,15 @@ actually keeps a long run finite is the work itself ending, and what keeps it
 from spinning is a request that fails, both of which are reported instead of
 silently truncating.
 
+## Repeated tool calls
+
+A turn tracks consecutive tool calls by the same identity used for call memory:
+the tool name and its exact arguments. Every third identical call queues a
+harness notice for the next step boundary. The call itself still runs and the
+turn is not interrupted. A different call starts a new run, and the counter is
+local to one turn. The notice is context-only (`continue = false`), so if the
+turn ends before the next boundary it cannot wake an idle session.
+
 Every exit from this loop carries its own outcome, so the value the match below
 sees is always set on the way out; there is no default and no fall-through.
 

@@ -40,6 +40,9 @@ const MODERATION_PER_TURN: u32 = 3;
 /// bound, not a work budget.
 const RESUME_ROUNDS: u32 = 3;
 
+/// Identical tool calls in a row before the harness asks the model to stop repeating.
+const REPEATED_CALL_ROUNDS: u32 = 3;
+
 impl std::fmt::Display for ProviderFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -248,6 +251,7 @@ impl Agent {
         // Read once, so a turn sends one tier on every step; a set_session that
         // lands mid-turn is meant for the next one.
         let stated_tier = session.tuning().cache_tier;
+        let mut repeated_calls = RepeatedToolCalls::default();
 
         // Inspection refusals this turn has absorbed; see `docs/notes/server-llm.md`.
         let moderation = std::sync::atomic::AtomicU32::new(0);
@@ -308,7 +312,18 @@ impl Agent {
                     break (TurnOutcome::Failed, step, Some("harness"));
                 }
             };
-            match self.step(session, id, &name, turn, &cancel, &attempt).await {
+            match self
+                .step(
+                    session,
+                    id,
+                    &name,
+                    turn,
+                    &cancel,
+                    &attempt,
+                    &mut repeated_calls,
+                )
+                .await
+            {
                 Ok(StepResult::Finished) => {
                     if let Err(e) = self.store.repair_step(step_id) {
                         self.error(id, &name, "completing a step", e);
@@ -659,6 +674,41 @@ impl Agent {
                 (0, false)
             }
         }
+    }
+
+    /// Asks the model to stop after a run of identical tool calls.
+    ///
+    /// # Invariant
+    ///
+    /// The notice is context-only: the running turn reads it at the next step boundary,
+    /// but an idle session never wakes for advice about a turn that has already ended.
+    fn notice_repeated_tool_call(&self, id: i64, name: &str, tool: &str) {
+        if let Err(e) = self.store.add_pending_task(
+            name,
+            "inject",
+            &json!({
+                "session": name,
+                "message": repeated_tool_call_notice(tool),
+                "continue": false,
+                "notice": "repeated_tool_call",
+            }),
+        ) {
+            self.error(id, name, "queueing the repeated tool call notice", e);
+            return;
+        }
+        self.log_event(
+            Some(id),
+            "repeated_tool_call",
+            &json!({"tool": tool, "consecutive": REPEATED_CALL_ROUNDS}),
+        );
+        self.bus.publish(Event::Log {
+            index: None,
+            level: LogLevel::Info,
+            message: format!(
+                "{name}: repeated the same tool call {REPEATED_CALL_ROUNDS} times; asked it to stop"
+            ),
+            session: None,
+        });
     }
 
     /// Tells the session its context reached the threshold, and stops there.
@@ -1183,13 +1233,28 @@ impl Agent {
         turn: u64,
         cancel: &tokio_util::sync::CancellationToken,
         attempt: &Attempt<'_>,
+        repeated_calls: &mut RepeatedToolCalls,
     ) -> anyhow::Result<StepResult> {
         let started_at = crate::store::now_millis();
         let started = std::time::Instant::now();
         let mut phases = StepPhases::default();
         let result = self
-            .step_inner(session, id, name, turn, cancel, attempt, &mut phases)
+            .step_inner(
+                session,
+                id,
+                name,
+                turn,
+                cancel,
+                attempt,
+                &mut phases,
+                repeated_calls,
+            )
             .await;
+        if matches!(&result, Ok(StepResult::RanTools))
+            && let Some(tool) = repeated_calls.take_notice()
+        {
+            self.notice_repeated_tool_call(id, name, &tool);
+        }
         let outcome = match &result {
             Ok(StepResult::Finished) => "finished",
             Ok(StepResult::RanTools) => "ran_tools",
@@ -1228,6 +1293,7 @@ impl Agent {
         cancel: &tokio_util::sync::CancellationToken,
         attempt: &Attempt<'_>,
         phases: &mut StepPhases,
+        repeated_calls: &mut RepeatedToolCalls,
     ) -> anyhow::Result<StepResult> {
         let Attempt {
             number: step,
@@ -1530,6 +1596,7 @@ impl Agent {
                     name: tool,
                     arguments,
                 } => {
+                    repeated_calls.observe(&tool, &arguments);
                     // Its own text is the arguments, which this event stores.
                     streamed.remove(&item_id);
                     self.settle_item(session, &item_id, turn, u64::from(step));
@@ -2556,6 +2623,39 @@ struct StepPhases {
     llm_started: Option<std::time::Instant>,
 }
 
+/// The current run of identical tool calls in one turn.
+#[derive(Default)]
+struct RepeatedToolCalls {
+    last: Option<(u64, String)>,
+    count: u32,
+    notice: Option<String>,
+}
+
+impl RepeatedToolCalls {
+    /// Uses the same identity as call memory: the tool and its exact arguments.
+    fn observe(&mut self, tool: &str, arguments: &str) {
+        let key = crate::prefix_cache::digest(&format!("{tool}\u{0}{arguments}"));
+        match &self.last {
+            Some((last_key, last_tool)) if *last_key == key && last_tool == tool => {
+                self.count = self.count.saturating_add(1);
+            }
+            _ => {
+                self.last = Some((key, tool.to_string()));
+                self.count = 1;
+            }
+        }
+        if self.count == REPEATED_CALL_ROUNDS {
+            self.count = 0;
+            self.notice = Some(tool.to_string());
+        }
+    }
+
+    /// One notice per step, even when several repeated runs arrive in one response.
+    fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+}
+
 enum StepResult {
     /// The model answered without asking for tools.
     Finished,
@@ -2667,6 +2767,16 @@ fn failed_warning(
         line.push_str(&format!(" ({discarded} row(s) the attempt wrote dropped)"));
     }
     line
+}
+
+/// The message that asks a model to stop repeating the same tool call.
+fn repeated_tool_call_notice(tool: &str) -> String {
+    crate::prompts::harness_wrap(format!(
+        "You have made the same tool call (`{tool}`) {REPEATED_CALL_ROUNDS} times in a row \
+         with identical arguments. Do not repeat it again. Use the results already in \
+         the transcript to answer the user, or choose a different action that makes \
+         progress. If you are blocked, explain what blocks you."
+    ))
 }
 
 /// The message that hands the folding decision to the agent, from the templates.
