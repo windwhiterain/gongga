@@ -10,16 +10,19 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use protocol::{
-    self, ChannelError, ClientInfo, ClientMessage, Event, ServerInfo, ServerMessage, decode_client,
-    encode_server,
+    self, ChannelError, ClientInfo, ClientMessage, Event, ResponseEvent, ResponsePart, ServerInfo,
+    ServerMessage, decode_client, encode_server,
     frame::{Flags, Frame},
 };
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 
 use crate::bus::EventBus;
-use crate::commands::{Dispatch, Origin, dispatch};
+use crate::commands::{
+    Dispatch, Origin, Outcome, dispatch, trajectory_session, writes_harness_state,
+};
 use crate::config::Config;
+use crate::store::Kind;
 
 const FRAME_QUEUE: usize = 512;
 
@@ -478,6 +481,7 @@ async fn run_commands(
         // Two numbers: wait behind earlier commands on this connection, then the run.
         let ran_at = std::time::Instant::now();
         let outcome = dispatch(&d, &command.cmd, &command.origin).await;
+        persist_command(&d, &command.cmd, &command.origin, &outcome);
         tracing::info!(
             command = %command.cmd.name,
             session = command.cmd.args.word("session").unwrap_or("-"),
@@ -515,6 +519,58 @@ async fn run_commands(
         if let Err(e) = send_event(&sink, None, result).await {
             tracing::debug!(id = command.id, error = %e, "command reply connection closed");
             break;
+        }
+    }
+}
+
+/// Stores one harness-state command in its session's history and announces the row.
+///
+/// # Invariant
+///
+/// Reads never enter the trajectory. A write is audit data for the reader, not a
+/// provider item, so the stored kind has no wire item and the live event is an
+/// input line followed by the transcript stamp.
+fn persist_command(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin, outcome: &Outcome) {
+    if !writes_harness_state(&cmd.name) {
+        return;
+    }
+    let Some(session) = trajectory_session(cmd, origin.session()) else {
+        return;
+    };
+    let Some(row) = d.store.get_session(&session).ok().flatten() else {
+        return;
+    };
+    let arguments = serde_json::to_string(&cmd.args).unwrap_or_default();
+    let verdict = if outcome.ok { "→" } else { "✕" };
+    let line = if outcome.message.is_empty() {
+        format!("/{} {arguments}", cmd.name)
+    } else {
+        format!("/{} {arguments} | {verdict} {}", cmd.name, outcome.message)
+    };
+    match d
+        .store
+        .append_message(row.id, Kind::Command, &serde_json::json!({"text": line}))
+    {
+        Ok(index) => {
+            d.bus.publish(Event::Response(ResponseEvent {
+                session: session.clone(),
+                turn: protocol::REPLAY_TURN,
+                step: 0,
+                part: ResponsePart::Input,
+                text: line,
+                done: true,
+                item_id: String::new(),
+                index,
+                call_id: None,
+            }));
+            d.bus.publish(Event::Transcript {
+                session: session.to_string(),
+                index,
+                first: None,
+            });
+        }
+        Err(error) => {
+            tracing::warn!(%session, command = %cmd.name, %error, "command was not stored")
         }
     }
 }

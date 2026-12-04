@@ -4166,6 +4166,8 @@ pub(crate) enum Kind {
     Notice,
     ThinkingMark,
     Inject,
+    /// A harness-state command kept for history, never sent as a provider item.
+    Command,
     Error,
     System,
     Tools,
@@ -4191,6 +4193,7 @@ impl Kind {
             Kind::Notice => "notice",
             Kind::ThinkingMark => "thinking_mark",
             Kind::Inject => "inject",
+            Kind::Command => "command",
             Kind::Error => "error",
             Kind::System => "system",
             Kind::Tools => "tools",
@@ -4213,6 +4216,7 @@ impl Kind {
             "notice" => Some(Kind::Notice),
             "thinking_mark" => Some(Kind::ThinkingMark),
             "inject" => Some(Kind::Inject),
+            "command" => Some(Kind::Command),
             "error" => Some(Kind::Error),
             "system" => Some(Kind::System),
             "tools" => Some(Kind::Tools),
@@ -4267,9 +4271,9 @@ impl MessageRow {
                 row.elapsed_ms = value.get("elapsed_ms").and_then(|v| v.as_u64());
             }
             // The harness talking: a notice to the reader alone, an error to both.
-            Some(Kind::Notice | Kind::ThinkingMark | Kind::Inject | Kind::Error) => {
-                row.text = str_of("text").unwrap_or_default()
-            }
+            Some(
+                Kind::Notice | Kind::ThinkingMark | Kind::Inject | Kind::Command | Kind::Error,
+            ) => row.text = str_of("text").unwrap_or_default(),
             // Version 5-to-6 kept the whole prompt in one row: render it as the five
             // labelled lines an old session now reads.
             Some(Kind::System) => {
@@ -4643,7 +4647,7 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
             crate::llm::sendable_activity(item, replayable, crate::blobs::dir())
         }
         // Records a request reads rather than messages it sends: the harness.
-        Kind::Notice | Kind::LiveCompactRequest => None,
+        Kind::Notice | Kind::Command | Kind::LiveCompactRequest => None,
     }
 }
 
