@@ -57,3 +57,13 @@ The walk's `call, call, output, output` order is the Responses face's order. Cha
 Completions requires those adjacent calls to share one assistant message, so
 `body.rs` merges their `tool_calls` arrays before emitting the tool outputs. This
 changes no row and no index: it is the message grouping that the face requires.
+
+## Anthropic keeps one tool-use message per step
+
+The walk's `call, call, output, output` order is also the Responses face's order. An
+Anthropic request cannot carry each call as a separate assistant message: a tool result
+must follow the assistant message that contains its `tool_use` block, and a later assistant
+message before that result is refused. `RequestBody` therefore groups adjacent calls into
+one assistant message whose content contains every `tool_use` block from the step, then
+emits the corresponding user `tool_result` messages. The stored rows and the Responses
+face are unchanged.
