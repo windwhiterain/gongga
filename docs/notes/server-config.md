@@ -396,10 +396,10 @@ when the read changes, and the tool table is rebuilt the same way
 (`live::Derived`). Nothing compares the values themselves -- two reads that say the
 same thing still cost one build, and one read that says something else costs one.
 
-`Channels` holds the `Current`, not a copy of these tables: `[exec.all]` appended
-while the server runs is the next `all` channel's, and a `[channel.<name>]` added
+`Channels` holds the `Current`, not a copy of these tables: `[exec.read]` appended
+while the server runs is the next `read` channel's, and a `[channel.<name>]` added
 the same way is the next start's. The selftest proves the first case in one server
-lifetime (`scripts/relay_account_selftest.sh`, scene 7).
+lifetime (`scripts/relay_account_selftest.sh`, scene 8).
 
 A file that stops parsing is an edit in flight: the last good read keeps serving,
 and `Live` records the failed read's stamps so the next edit is noticed

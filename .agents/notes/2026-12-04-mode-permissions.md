@@ -55,6 +55,16 @@ EOF——于是等到 `sleep` 自己结束。`del_channel` 的 20 秒 deadline �
 - 真正的修法在 relay：Windows 上收到 `kill` 时先结束 job（整棵树）再 join pump，并确认
   chair job 不允许 cygwin breakaway。这轮不动，留作单独的一件事。
 
+## 裁定：`all` 就是用户自己的账户（2026-12-04）
+
+用户决定：`all` 不是第三个账户，直接就是 server 的身份（`17124`）。之前做成独立账户是我按“账户是边界”推的，用户否了。
+
+- 代码：`Exec` 删掉 `all` 字段；`account(All) = None`；`launch_relay` 的 `None` 分支对 `All` / `NoDelHome` 都走 `launch_as_server`，只有 `Read` 无表时拒绝。`[exec.all]` 不再读。
+- 后果（预期）：`all` 的程序能读 `~/.ssh/id_ed25519`、能 kill server、能改 harness——“无边界”模式。`no-del-home` / `read` 仍是独立账户，默认保护不变。
+- `.ssh`：两个账户仍是目录/`config` R、私钥 `17124`-only；`all` 是 `17124`，所以它读得到私钥（push 需要的正是这个）。
+- live 清理（等新二进制起来后做）：删 `gongga-agent-all`、`password-all`、它在 `~` / `<home>` / `.ssh` 上的 ACE；live config 去掉 `[exec.all]`。
+- selftest：场景 7 改成 `whoami` = `17124` + 删除成功；热更新由场景 8 证明（先拒 “names no account”，append `[exec.read]`，同一个 server 再读成功）。`PASS · 43s · 0 failures · 0 skips`。
+
 ## 后续：`[exec]` 必须热更新（SPEC 的 ALL Config File）
 
 `Channels` 原来在 `for_home` 把 `[exec]`、`[channel.*]`、stop 的时钟快照进结构体，违反 SPEC 的 **"ALL Config File Must Be Live Tracked"**：live home 在运行中加了 `[exec.all]`，同一个 server 仍报

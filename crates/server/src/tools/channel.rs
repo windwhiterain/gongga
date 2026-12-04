@@ -613,15 +613,14 @@ impl Channels {
         account: Option<&crate::config::ExecAccount>,
     ) -> Result<(u32, RelayId), Refused> {
         let (pid, started_at, held) = match account {
-            // The default mode with no `[exec]` table: programs run as this
-            // server, which is what a home that names no account always did.
-            None if mode == crate::explore::Mode::NoDelHome => {
+            Some(account) => self.launch_as_account(account, relay, place, log, words)?,
+            // `all` is this server and the default mode with no `[exec]` table has
+            // no other identity: both run the relay as this process, with exactly
+            // this user's rights. A `read` channel with no table is the one refusal:
+            // it promised a jail and has no account to hold it.
+            None if mode != crate::explore::Mode::Read => {
                 self.launch_as_server(relay, place, log, words)?
             }
-            // A mode whose promise is an account, on a home that names none for
-            // it: refuse rather than run a channel whose rights the mode
-            // refuses. A channel as this server is the one outcome this cannot
-            // have.
             None => {
                 return Err(Refused {
                     code: None,

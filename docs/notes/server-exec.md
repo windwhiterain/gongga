@@ -7,16 +7,13 @@ that process was this server's child and therefore this *user's* process: everyt
 shell could do, the agent could do, including deleting the home it was pointed at.
 
 `[exec]` names the account a session's **default** mode (`no-del-home`) runs its programs
-as; `[exec.all]` and `[exec.read]` name the other two modes:
+as; `[exec.read]` names the `read` account. `all` names no table: it is this server, so a
+program under it is this user's own process, with every right that implies:
 
 ```toml
 [exec]
 user = "gongga-agent"                 # no-del-home: read and write, never delete
 password_file = "exec/password"       # relative to the home
-
-[exec.all]
-user = "gongga-agent-all"             # every right, deletion included
-password_file = "exec/password-all"
 
 [exec.read]
 user = "gongga-agent-ro"              # reads; a channel's own directory is its one write
@@ -26,11 +23,12 @@ password_file = "exec/password-ro"
 Absent, nothing changes for `no-del-home`. Present, the server starts the **relay** as
 that account, the relay starts the program as itself with the streams, environment and
 directory it was given, and what that program starts inherits the account — the account
-is the relay's own identity, not a second logon per channel. A mode whose table the home
-does not state refuses its channels: `all` and `read` never fall back to this server,
-because a channel with more rights than the mode names is the one outcome they cannot
-have. A mode and its account are one fact, read from the session's row at every launch,
-so a mode changed mid-turn lands on the next channel, not the running one.
+is the relay's own identity, not a second logon per channel. A `read` channel whose table
+the home does not state is refused: it promised a jail and has no account to hold it.
+`all` does not use this machinery; it starts the relay as this server, which is what every
+channel did before the accounts existed. The account is read from the config when the
+channel starts, and the mode from the session's row, so a mode changed mid-turn lands on
+the next channel, not the running one.
 
 ## What is the boundary, and what is not
 
@@ -58,7 +56,7 @@ Two consequences worth knowing before reasoning about it:
 
 | where | what |
 | --- | --- |
-| `config.rs` | `[exec]` becomes `Config::exec` and names `no-del-home`; `[exec.all]` and `[exec.read]` name the other two. The tables are read at each launch (`Current::now`), so naming an account for a mode is the next channel's, not a restart's; a table that names a user and no readable password is a startup error, and an edit that does it live keeps the last good read |
+| `config.rs` | `[exec]` becomes `Config::exec` and names `no-del-home`; `[exec.read]` names `read`; `all` names no table and runs as this server. The tables are read at each launch (`Current::now`), so naming an account for a mode is the next channel's, not a restart's; a table that names a user and no readable password is a startup error, and an edit that does it live keeps the last good read |
 | `explore.rs` | `Mode` is the word a row keeps, and `looser_than` is the one ladder a session may not climb |
 | `tools/channel.rs` | `launch_relay` reads the session's mode, picks the account the config names now, and never puts the account on the relay's own environment; `grant_channel_dir` gives a `read` channel's directory to that account before the relay writes `status` |
 | `tools/account.rs` | reads the password, logs the relay on through seclogon, and hands it the log, a NUL stdin and this server's environment block |
@@ -166,28 +164,26 @@ writable — the account can now edit `config.toml`, which the user stated is ac
 and the password file keeps a DACL of `17124`, `SYSTEM` and `Administrators` alone, so
 the account the file logs on cannot read how.
 
-The three modes are three accounts, and each one's ACL is the mode: `gongga-agent` above
-for `no-del-home`; `gongga-agent-all` with `F` over `~` for `all`; and `gongga-agent-ro`
-with `RX` and the one `(OI)(CI)(RX,W)` grant its own channel's directory takes at launch
-for `read`. The home directory `<home>` carries its own DACL and does not inherit from
-`~`, so every account is granted there too -- `all` `F`, the other two `RX` -- or a
-channel start fails before it begins: the logon's working directory is
-`<home>/channels`, and an account that cannot reach it is answered with
-`ERROR_DIRECTORY` (267), measured on the live home 2026-12-04. All three keep `.ssh`'s
-own DACL: its inheritance is off, and each account holds the same `(OI)(CI)(R)` the
+The two account modes are two accounts, and each one's ACL is the mode: `gongga-agent`
+above for `no-del-home`; and `gongga-agent-ro` with `RX` and the one `(OI)(CI)(RX,W)`
+grant its own channel's directory takes at launch for `read`. `all` is not an account: it
+is `17124`, this server, and holds the user's own rights with no ACL to state. The home
+directory `<home>` carries its own DACL and does not inherit from `~`, so both accounts
+are granted there too -- `RX` -- or a channel start fails before it begins: the logon's
+working directory is `<home>/channels`, and an account that cannot reach it is answered
+with `ERROR_DIRECTORY` (267), measured on the live home 2026-12-04. Both accounts keep
+`.ssh`'s own DACL: its inheritance is off, and each holds the same `(OI)(CI)(R)` the
 default account had, so the directory and `config` are readable while a private key --
-its own DACL, `17124:(R)` alone -- stays that even for `all`. `all` can delete
-`exec/password` through the parent's `FILE_DELETE_CHILD` even though the file names no
-account, which is accepted: `all` is full rights by definition, and the account it would
-expose is the one it already runs as.
+its own DACL, `17124:(R)` alone -- stays that. `all` is `17124`, so it is the one mode
+that can read the key; that is the escape hatch, not an accident.
 
-One directory is deliberately outside that grant: `~/.ssh` keeps a protected DACL of its
-own (`/inheritance:r`, then `17124`/`SYSTEM`/`Administrators`). OpenSSH refuses a `config`
-or a private key that another account can read — `Bad owner or permissions` — and that
-refusal is not the agent's alone: it stops this server's own runner connections to every
-peer. Measured 2026-12-03: after the `~` grant propagated into `.ssh`, `ssh whiting-remote`
-failed for `17124`; protecting `.ssh` restored it. Because `.ssh` has inheritance disabled,
-a later re-grant on `~` does not reach it again.
+One directory is deliberately protected rather than opened: `~/.ssh` keeps a DACL of its
+own (`/inheritance:r`, then `17124`/`SYSTEM`/`Administrators`, plus the accounts' `R`).
+OpenSSH refuses a `config` or a private key that another account can read — `Bad owner or
+permissions` — and that refusal is not the agent's alone: it stops this server's own
+runner connections to every peer. Measured 2026-12-03: after the `~` grant propagated into
+`.ssh`, `ssh whiting-remote` failed for `17124`; protecting `.ssh` restored it. Because
+`.ssh` has inheritance disabled, a later re-grant on `~` does not reach it again.
 
 ## The road not taken: a logon per channel
 

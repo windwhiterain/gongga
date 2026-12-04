@@ -32,13 +32,12 @@
 # rule is about, which the temporary home outside it cannot speak for:
 #
 #   6. `no-del-home` writes the probe and cannot delete it;
-#   7. `all`, whose `[exec.all]` table arrives as an edit to the config of the
-#      running server, deletes it -- the refusal before the edit and the delete
-#      after it are the same process (skipped unless that account and password
-#      are on this machine);
-#   8. `read` reads it, cannot write it, writes its own channel's directory, and
-#      runs the `gongga_cli` route (skipped unless `[exec.read]`'s account and
-#      password are on this machine);
+#   7. `all` is this server itself: `whoami` is this user, and it deletes the probe
+#      (no account and no `[exec.all]` table exist);
+#   8. `read` first refuses (its table arrives as an edit to the config of the
+#      running server), then reads the probe, cannot write it, writes its own
+#      channel's directory, and runs the `gongga_cli` route (skipped unless
+#      `[exec.read]`'s account and password are on this machine);
 #   9. the ladder: a session tightens its own mode, may not widen it and may not
 #      create a looser child, and the operator may do both.
 #
@@ -89,17 +88,12 @@ password_source="${GONGGA_EXEC_PASSWORD_FILE:-$(native "$HOME")/.gongga/exec/pas
   exit 1
 }
 
-# The other two modes are other accounts. A machine that has not been given one
-# (or its password) runs the scenes that do not need it and prints the rest as
-# skips.
-account_all="${GONGGA_ACCOUNT_ALL:-gongga-agent-all}"
+# `read` is another account. A machine that has not been given one (or its
+# password) runs the scenes that do not need it and prints that one as a skip.
 account_read="${GONGGA_ACCOUNT_READ:-gongga-agent-ro}"
-password_all_source="${GONGGA_EXEC_PASSWORD_ALL:-$(native "$HOME")/.gongga/exec/password-all}"
 password_read_source="${GONGGA_EXEC_PASSWORD_READ:-$(native "$HOME")/.gongga/exec/password-ro}"
 have_account() { net user "$1" >/dev/null 2>&1; }
-have_all=0
 have_read=0
-[[ -r "$password_all_source" ]] && have_account "$account_all" && have_all=1
 [[ -r "$password_read_source" ]] && have_account "$account_read" && have_read=1
 
 free_port() {
@@ -173,7 +167,6 @@ fi
 
 rm -rf "$work"; mkdir -p "$work" "$home/exec"
 cp "$password_source" "$home/exec/password"
-[[ "$have_all" == 1 ]] && cp "$password_all_source" "$home/exec/password-all"
 [[ "$have_read" == 1 ]] && cp "$password_read_source" "$home/exec/password-ro"
 : > "$log"
 
@@ -421,40 +414,25 @@ say "$denied"
 ok "no-del-home cannot delete it, and the file is still there" \
   "$([[ "$(field "$denied" exit)" != 0 && -f "$probe/file" ]] && has "$(field "$denied" output)" denied && echo 0 || echo 1)"
 
-# 7. `all` and `read` arrive as an edit to the config the running server follows:
-#    SPEC's "ALL Config File Must Be Live Tracked" is what makes the next start
-#    see them. Before the edit an `all` channel is refused, with the server that
-#    has been up since scene 1 -- so the table is not one this run started with.
-if [[ "$have_all" == 0 ]]; then
-  skip "mode all: no account $account_all with a readable $password_all_source"
-else
-  made=$("${cli[@]}" '{"name":"set_session","args":{"id":"allmode","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"all"}}' 2>&1)
-  say "$made"
-  ok "the operator creates a session in mode all" "$(has "$made" '"ok":true' && echo 0 || echo 1)"
-  early=$("${cli[@]}" '{"name":"exec","args":{"session":"allmode","bin":"bash","id":"all-early","args":["-c","rm '"$probe"'/file && echo removed"],"wait":8000}}' 2>&1)
-  say "$early"
-  ok "before the edit, mode all names no account" \
-    "$(has "$early" 'names no account' && echo 0 || echo 1)"
-fi
+# 7. `all` is this server itself: no account, no `[exec.all]` table. A channel
+#    under it is this user's own process, so it has every right including delete.
+made=$("${cli[@]}" '{"name":"set_session","args":{"id":"allmode","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"all"}}' 2>&1)
+say "$made"
+ok "the operator creates a session in mode all" "$(has "$made" '"ok":true' && echo 0 || echo 1)"
+who=$("${cli[@]}" '{"name":"exec","args":{"session":"allmode","bin":"bash","id":"all-who","args":["-c","whoami"],"wait":8000}}' 2>&1)
+say "$who"
+ok "mode all runs as this user" "$(has "$(field "$who" output)" 17124 && echo 0 || echo 1)"
+printf 'probe\n' > "$probe/file"
+gone=$("${cli[@]}" '{"name":"exec","args":{"session":"allmode","bin":"bash","id":"all-rm","args":["-c","rm '"$probe"'/file && echo removed"],"wait":8000}}' 2>&1)
+say "$gone"
+ok "mode all deletes under ~" \
+  "$([[ "$(field "$gone" exit)" == 0 && ! -e "$probe/file" ]] && echo 0 || echo 1)"
 
-# The edit itself, made under the server that is already running.
-[[ "$have_all" == 1 ]] && printf '\n[exec.all]\nuser = "%s"\npassword_file = "exec/password-all"\n' "$account_all" \
-  >> "$home/ship/config/config.toml"
-[[ "$have_read" == 1 ]] && printf '\n[exec.read]\nuser = "%s"\npassword_file = "exec/password-ro"\n' "$account_read" \
-  >> "$home/ship/config/config.toml"
-
-if [[ "$have_all" == 0 ]]; then
-  :
-else
-  printf 'probe\n' > "$probe/file"
-  gone=$("${cli[@]}" '{"name":"exec","args":{"session":"allmode","bin":"bash","id":"all-rm","args":["-c","rm '"$probe"'/file && echo removed"],"wait":8000}}' 2>&1)
-  say "$gone"
-  ok "after the edit, mode all deletes under ~ with no restart" \
-    "$([[ "$(field "$gone" exit)" == 0 && ! -e "$probe/file" ]] && echo 0 || echo 1)"
-fi
-
-# 8. read: the file is readable and not writable; the channel's own directory is
-#    the one writable face, and the `gongga_cli` route still runs beside the home.
+# 8. read: its table arrives as an edit to the config the running server follows
+#    (SPEC's "ALL Config File Must Be Live Tracked"); before the edit the mode
+#    refuses, with the server that has been up since scene 1. Then the file is
+#    readable and not writable; the channel's own directory is the one writable
+#    face, and the `gongga_cli` route still runs beside the home.
 if [[ "$have_read" == 0 ]]; then
   skip "mode read: no account $account_read with a readable $password_read_source"
 else
@@ -462,9 +440,16 @@ else
   made=$("${cli[@]}" '{"name":"set_session","args":{"id":"readmode","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"read"}}' 2>&1)
   say "$made"
   ok "the operator creates a session in mode read" "$(has "$made" '"ok":true' && echo 0 || echo 1)"
+  early=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-early","args":["-c","cat '"$probe"'/file"],"wait":8000}}' 2>&1)
+  say "$early"
+  ok "before the edit, mode read names no account" \
+    "$(has "$early" 'names no account' && echo 0 || echo 1)"
+  # The edit itself, made under the server that is already running.
+  printf '\n[exec.read]\nuser = "%s"\npassword_file = "exec/password-ro"\n' "$account_read" \
+    >> "$home/ship/config/config.toml"
   read_out=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-cat","args":["-c","cat '"$probe"'/file"],"wait":8000}}' 2>&1)
   say "$read_out"
-  ok "mode read reads under ~" \
+  ok "after the edit, mode read reads under ~ with no restart" \
     "$([[ "$(field "$read_out" exit)" == 0 && "$(field "$read_out" output)" == *probe* ]] && echo 0 || echo 1)"
   write_out=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-write","args":["-c","printf nope >> '"$probe"'/file && echo wrote"],"wait":8000}}' 2>&1)
   say "$write_out"

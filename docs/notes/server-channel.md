@@ -31,11 +31,12 @@ machine spelled it; only that machine can say whether it exists. And because `ex
 back to the session's directory, `exec` refuses an unusable one *itself*, by name, before
 anything is started: a directory is never reported as a program that could not run.
 
-Whose process it is depends on the session's mode: the server starts the relay as the
-account that mode names (`[exec]`, `[exec.all]`, `[exec.read]`), so the program inherits
-those rights instead of this server's. A `read` channel's directory is granted to that
-account before launch, because `out` and `status` are written there; a mode whose account
-the home does not name refuses the channel. See `docs/notes/server-exec.md`.
+Whose process it is depends on the session's mode: `all` is this server's own process,
+while `no-del-home` and `read` start the relay as the account their tables name
+(`[exec]`, `[exec.read]`), so the program inherits those rights instead of this user's.
+A `read` channel's directory is granted to that account before launch, because `out` and
+`status` are written there; a `read` mode whose account the home does not name refuses the
+channel. See `docs/notes/server-exec.md`.
 
 ### The name is not the path
 

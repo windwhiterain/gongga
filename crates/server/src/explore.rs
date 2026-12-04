@@ -24,8 +24,8 @@ use crate::tools::ToolContext;
 /// them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// Every right the home can grant its programs, deletion included: the
-    /// account `[exec.all]` names.
+    /// Every right this user has, deletion included: a program under `all` runs as
+    /// this server, not as a second account.
     All,
     /// The mode of a session that never asked: the account `[exec]` names,
     /// read and write, never delete.

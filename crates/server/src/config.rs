@@ -145,18 +145,17 @@ pub struct Config {
 /// # Invariant
 ///
 /// `[exec]` is the `no-del-home` table, which is the one a home that predates the
-/// modes had: such a home keeps its behaviour with no edit. A mode whose table
-/// names no user has no account, and what that means is the mode's own -- the
-/// default mode runs programs as this server, the way it always did, while `all`
-/// and `read` refuse their channels rather than run with rights they refuse.
+/// modes had: such a home keeps its behaviour with no edit. `[exec.read]` is the
+/// `read` account. `all` names no table: it *is* this server, and a program under it
+/// runs with this user's own rights, the way every channel did before the modes.
+/// A mode whose table names no user has no account, and what that means is the
+/// mode's own -- the default mode runs programs as this server, while `read` refuses
+/// its channels rather than run with rights it refuses.
 /// See [`SPEC`](SPEC.md), "Exec Account", and `docs/notes/server-exec.md`.
 #[derive(Debug, Clone, Default)]
 pub struct Exec {
     /// The account mode `no-del-home` uses; `None` runs programs as this server.
     pub no_del_home: Option<ExecAccount>,
-    /// The account mode `all` uses, with every right including delete; `None`
-    /// refuses the mode's channels.
-    pub all: Option<ExecAccount>,
     /// The account mode `read` uses, whose only writable face is a channel's own
     /// directory; `None` refuses the mode's channels.
     pub read: Option<ExecAccount>,
@@ -164,21 +163,28 @@ pub struct Exec {
 
 impl Exec {
     /// The account `mode` logs a relay on as, when this home names one.
+    ///
+    /// # Invariant
+    ///
+    /// `all` has no account: it is the server's own identity, so the programs it
+    /// starts hold exactly this user's rights. See `docs/notes/server-explore.md`.
     pub fn account(&self, mode: crate::explore::Mode) -> Option<&ExecAccount> {
         match mode {
-            crate::explore::Mode::All => self.all.as_ref(),
+            crate::explore::Mode::All => None,
             crate::explore::Mode::NoDelHome => self.no_del_home.as_ref(),
             crate::explore::Mode::Read => self.read.as_ref(),
         }
     }
 
     /// The table that names a mode's account: `[exec]` for the mode that predates
-    /// the sub-tables, `[exec.<mode>]` for the rest.
+    /// the sub-table, `[exec.read]` for `read`. `all` is this server and names none.
     pub fn table_of(mode: crate::explore::Mode) -> &'static str {
         match mode {
             crate::explore::Mode::NoDelHome => "[exec]",
-            crate::explore::Mode::All => "[exec.all]",
             crate::explore::Mode::Read => "[exec.read]",
+            // Only the refusal for an accountless mode reads this, and `all` is
+            // never accountless: it is the server.
+            crate::explore::Mode::All => "",
         }
     }
 }
@@ -187,10 +193,10 @@ impl Exec {
 ///
 /// # Invariant
 ///
-/// Named once, at startup, in the mode's own table: a home that states an account
-/// states it for every channel of a session in that mode, and a channel that
-/// could not log on as it is a channel that fails. See
-/// [`SPEC`](SPEC.md), "Exec Account".
+/// Named in the mode's own table: a home that states an account states it for every
+/// channel of a session in that mode, and a channel that could not log on as it is a
+/// channel that fails. Read when a channel starts (`Current::now`), so an edit is the
+/// next channel's. See [`SPEC`](SPEC.md), "Exec Account".
 #[derive(Debug, Clone)]
 pub struct ExecAccount {
     pub user: String,
@@ -492,8 +498,7 @@ impl FileConfig {
     }
 }
 
-/// `[exec]`, as a home states it: one table per mode, `[exec]` itself the one
-/// the default mode uses.
+/// `[exec]`, as a home states it: the default mode's table, and `[exec.read]`'s.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct FileExec {
     /// A local account's name for the default mode. Absent is no account:
@@ -501,8 +506,6 @@ struct FileExec {
     user: Option<String>,
     /// The file holding that account's password; a relative path is inside the home.
     password_file: Option<PathBuf>,
-    /// `[exec.all]`: the account with every right, deletion included.
-    all: Option<FileExecAccount>,
     /// `[exec.read]`: the account that reads.
     read: Option<FileExecAccount>,
 }
@@ -516,7 +519,7 @@ struct FileExecAccount {
     password_file: Option<PathBuf>,
 }
 
-/// `[exec]` and its sub-tables, as the accounts a home's modes use.
+/// `[exec]` and its `read` sub-table, as the accounts a home's modes use.
 ///
 /// # Invariant
 ///
@@ -535,7 +538,6 @@ fn exec_accounts(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Exec> {
     };
     Ok(Exec {
         no_del_home: exec_account("[exec]", Some(&base), home)?,
-        all: exec_account("[exec.all]", file.all.as_ref(), home)?,
         read: exec_account("[exec.read]", file.read.as_ref(), home)?,
     })
 }

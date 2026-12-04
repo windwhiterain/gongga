@@ -1,11 +1,11 @@
 #Requires -RunAsAdministrator
-# Creates the two accounts the modes `all` and `read` name on this machine.
+# Creates the account the `read` mode names on this machine.
 #
 # The default mode (`no-del-home`) already has its account and password: `gongga-agent`
-# and `~/.gongga/exec/password`. This adds the two the other modes need, their ACLs on
-# the user home, and their password files:
+# and `~/.gongga/exec/password`. `all` is not an account: it runs as this user, the
+# server itself, and needs no creating. This adds the one account `read` needs, its
+# ACLs on the user home, and its password file:
 #
-#   gongga-agent-all  (OI)(CI)(F)   every right under ~, deletion included
 #   gongga-agent-ro   (OI)(CI)(RX)  reads and executes under ~, writes nothing
 #
 # Idempotent: a user and its password file that already exist are left alone, so
@@ -15,7 +15,7 @@
 # Run it in an elevated PowerShell:
 #     powershell -NoProfile -ExecutionPolicy Bypass -File .agents\notes\2026-12-04-mode-accounts.ps1
 #
-# The password files are then locked to this user, SYSTEM and Administrators with
+# The password file is then locked to this user, SYSTEM and Administrators with
 # inheritance off: the (OI)(CI) grant on ~ would otherwise let the read account read a
 # writing account's password and log on as it.
 
@@ -28,12 +28,6 @@ $system    = 'NT AUTHORITY\SYSTEM'
 $admins    = 'BUILTIN\Administrators'
 
 $modes = @(
-    @{
-        name        = 'gongga-agent-all'
-        password    = Join-Path $exec_dir 'password-all'
-        home_ace    = '(OI)(CI)(F)'
-        description = 'Gongga mode all: full rights under the user home'
-    },
     @{
         name        = 'gongga-agent-ro'
         password    = Join-Path $exec_dir 'password-ro'

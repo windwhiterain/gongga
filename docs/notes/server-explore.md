@@ -11,17 +11,18 @@ home has not named.
 
 Three words, tightest last:
 
-| mode | account | `~` |
+| mode | runs as | `~` |
 | --- | --- | --- |
-| `all` | `[exec.all]` | every right, deletion included |
-| `no-del-home` (default) | `[exec]` | read and write, never delete |
-| `read` | `[exec.read]` | read and execute; a channel's own directory is the one writable face |
+| `all` | this server, this user | every right, deletion included |
+| `no-del-home` (default) | `[exec]`'s account | read and write, never delete |
+| `read` | `[exec.read]`'s account | read and execute; a channel's own directory is the one writable face |
 
 `no-del-home` is what `work` was, and `[exec]` is the table a home that predates the
-modes already had, so an upgraded home keeps its behaviour with no edit. `all` and `read`
-name their own tables; a home that names neither has no account for those modes, and
-their channels are refused rather than run as this server. A mode and its account are one
-fact, so a session cannot be in `read` and start a program as `all`.
+modes already had, so an upgraded home keeps its behaviour with no edit. `read` names its
+own table; a home that does not name it has no account for that mode, and its channels
+are refused rather than run as this server. `all` is not an account at all: a program
+under it is this server's own process, with this user's rights — the key, the server's
+process, everything — which is what the mode is for.
 
 A read session is a jail in the directions the machine's ACLs cover: `~` is read-only to
 it (the channel's own directory excepted, because that is where the relay writes `out`
@@ -29,7 +30,9 @@ and `status`), and its programs inherit that. What it may write outside `~` is i
 account's ACLs — the workspace's `Authenticated Users: Modify` on this machine, for one —
 which is why the harness still refuses the write-shaped tools outright and still reports
 a program that wrote anyway. Neither belt is undone: reverting would delete work that is
-the operator's.
+the operator's. Both accounts read `.ssh`'s directory and `config`; the private key stays
+`17124`'s alone, because OpenSSH refuses a key another user can read. `all` is `17124`,
+so it is the one mode that holds the key — that is the escape hatch, not a hole.
 
 The home's key is readable to a reading account, because the `gongga_cli` route needs it,
 and a program that reads the key can greet the server as any session. So the jail stops a
@@ -37,9 +40,10 @@ program writing as itself; it does not stop one that impersonates a writing sess
 the mode guard reads the session a caller *claims*. A per-session credential is the fix
 this build does not make.
 
-The two writing modes differ by one right, deletion, and nothing else. `all` is for work
-that must clean up after itself; `no-del-home` is the default because it is the careful
-one. `read` is for looking.
+`all` and `no-del-home` differ by more than deletion: `all` is this user, so it can also
+terminate the server, read every key, and rewrite the harness. `no-del-home` deletes
+nothing under `~` and is not this user; `read` only looks. The ladder is `all` ->
+`no-del-home` -> `read` because each step gives up an identity, not just a right.
 
 ## The ladder, and who may move a session
 

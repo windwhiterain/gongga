@@ -1649,7 +1649,7 @@ fn session_config_args(remotes: &[String], update: bool) -> Vec<protocol::ArgSpe
         config_arg(remotes, update),
         kind_arg(
             "mode",
-            "What this session's programs run as. no-del-home (the default) runs them as the account [exec] names: read and write, never delete. all runs them as [exec.all] names, with every right the account holds including delete. read runs them as [exec.read] names: reads only, the channel's own directory the one writable face, the write-shaped tools refused outright, and a program that writes anyway is still reported. A session may only tighten its own mode (all -> no-del-home -> read): widening it, or changing another session's, is the operator's.",
+            "What this session's programs run as. no-del-home (the default) runs them as the account [exec] names: read and write, never delete. all runs them as this server, with every right this user has including delete. read runs them as the account [exec.read] names: reads only, the channel's own directory the one writable face, the write-shaped tools refused outright, and a program that writes anyway is still reported. A session may only tighten its own mode (all -> no-del-home -> read): widening it, or changing another session's, is the operator's.",
             false,
             "mode",
             Some("all|no-del-home|read"),
