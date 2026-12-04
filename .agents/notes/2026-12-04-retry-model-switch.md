@@ -46,9 +46,10 @@ The ladder is per `stream` call, so "the exponent resets" needs no state to rese
 
 ## Left open
 
-- Not merged into `main`: the main checkout holds someone else's uncommitted work
-  (agent.rs, commands.rs, meta.rs, space.rs, store.rs, docs, SPEC/AGENTS), and a
-  merge there would land on their tree.
+- Merged as `cb119fda` (first parent `54eaa67c`). The main checkout held another
+  session's uncommitted work in `agent.rs` and `docs/notes/server-agent.md`, so the
+  merge was made with that work stashed and popped back: the pop was clean, and the
+  merged tree plus that work builds (`mbx build -p gongga-server`, `Finished`).
 - `docs/notes/server-agent.md`, `server-llm.md`, `server-session.md` describe the
   behaviour.
 - A request whose model is switched to one that *shares* the old client (same
