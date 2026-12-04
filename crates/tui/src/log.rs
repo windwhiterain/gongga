@@ -952,22 +952,26 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// Before reflow, the user block nearest the middle of the current history
-    /// viewport is captured together with its screen row. After reflow, the
-    /// returned offset puts that same block back on that row. A following pane
-    /// ignores the returned offset and settles at the newest row as usual.
+    /// The pane supplies the anchor captured from its last drawn viewport, so a
+    /// later document refit cannot change which block the operator was reading.
+    /// If that anchor is gone, the current visible middle is the fallback. After
+    /// reflow, the returned offset puts the same block back on that row. A following
+    /// pane ignores the returned offset and settles at the newest row as usual.
     pub fn resize(
         &mut self,
         window: &str,
         width: usize,
         height: usize,
         offset: i64,
+        drawn_anchor: Option<(BlockId, i64)>,
     ) -> Option<(i64, Option<(BlockId, i64)>)> {
         let width = width.max(1);
         if self.width_of(window) == width {
             return None;
         }
-        let anchor = self.resize_anchor(window, height, offset);
+        let anchor = drawn_anchor
+            .filter(|(block, _)| self.entries.contains_key(block))
+            .or_else(|| self.resize_anchor(window, height, offset));
         self.lay_out(window, width);
         let offset = anchor.map_or(offset, |(block, row)| {
             self.entries
@@ -984,7 +988,12 @@ impl Log {
     }
 
     /// The visible user block nearest the viewport's middle and its screen row.
-    fn resize_anchor(&self, window: &str, height: usize, offset: i64) -> Option<(BlockId, i64)> {
+    pub(crate) fn resize_anchor(
+        &self,
+        window: &str,
+        height: usize,
+        offset: i64,
+    ) -> Option<(BlockId, i64)> {
         if height == 0 {
             return None;
         }

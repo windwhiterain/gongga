@@ -24,12 +24,15 @@ the placeholder width is not allowed to keep positions computed from unwrapped
 one-row bodies.
 
 On a later width change every history block is re-wrapped and the run is placed
-again from its existing first position. Before that reflow, the pane captures the
-visible user block nearest the middle of its history viewport and the block's
-screen row. The pane's new offset restores that same screen row. A following pane
-keeps following the newest row instead. If preserving that row needs padding
-outside the run, the history viewport draws the padding on the exposed side; the
-next scroll gesture returns the pane to its normal bounds.
+again from its existing first position. Each drawn frame records the visible user
+block nearest the middle of its history viewport and the block's viewport-relative
+row. The next width change uses that last drawn anchor, so an asynchronous document
+refit cannot silently change which block the operator was reading. The pane's new
+offset restores the same absolute screen row, including any change in the history
+viewport's own origin. A following pane keeps following the newest row instead. If
+preserving that row needs padding outside the run, the history viewport draws the
+padding on the exposed side; the next scroll gesture returns the pane to its normal
+bounds.
 
 Open streaming blocks stay outside history. Provider deltas for several tool
 calls may interleave, so each stream key owns one writer block and the fixed
