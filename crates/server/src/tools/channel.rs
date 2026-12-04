@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use protocol::{ToolAnswerEvent, ToolStream};
@@ -194,7 +195,7 @@ pub struct Channels {
     attached: std::sync::Mutex<HashSet<i64>>,
     /// One setup per mode, so two starts that meet a pending account wait on the
     /// same UAC prompt instead of asking twice.
-    setups: std::sync::Mutex<HashMap<&'static str, Arc<tokio::sync::Mutex<()>>>>,
+    setups: std::sync::Mutex<HashMap<&'static str, Arc<SetupGate>>>,
 }
 
 impl Channels {
@@ -845,13 +846,24 @@ impl Channels {
     /// Two channels that meet the same pending account wait on one prompt, and a
     /// setup that says it finished but left the account unusable is a failure.
     async fn ensure_setup(&self, mode: crate::explore::Mode, force: bool) -> Result<(), String> {
-        let lock = {
+        let gate = {
             let mut held = self.setups.lock().unwrap_or_else(|e| e.into_inner());
             held.entry(mode.as_str())
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .or_insert_with(|| Arc::new(SetupGate::default()))
                 .clone()
         };
-        let _held = lock.lock().await;
+        // A setup that fails while this start waits is this start's failure too.
+        let seen = gate.attempts.load(Ordering::SeqCst);
+        let _held = gate.lock.lock().await;
+        if let Some((attempt, why)) = gate
+            .failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && *attempt > seen
+        {
+            return Err(why.clone());
+        }
         let account = self
             .config
             .now()
@@ -870,7 +882,13 @@ impl Channels {
         let home = self.home().ok_or_else(|| {
             "permission setup declined/failed: this server has no home".to_string()
         })?;
-        self.run_setup(mode, home).await?;
+        if let Err(why) = self.run_setup(mode, home).await {
+            let attempt = gate.attempts.fetch_add(1, Ordering::SeqCst) + 1;
+            *gate.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some((attempt, why.clone()));
+            return Err(why);
+        }
+        gate.attempts.fetch_add(1, Ordering::SeqCst);
+        *gate.failure.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let after = self
             .config
             .now()
@@ -2024,6 +2042,15 @@ impl Drop for Attached<'_> {
             .unwrap_or_else(|e| e.into_inner())
             .remove(&self.id);
     }
+}
+
+/// One mode's setup turn and its last failure.
+#[derive(Default)]
+struct SetupGate {
+    lock: tokio::sync::Mutex<()>,
+    /// Completed attempts: a waiter inherits a later failure.
+    attempts: AtomicU64,
+    failure: std::sync::Mutex<Option<(u64, String)>>,
 }
 
 /// A relay that did not hold a channel: how it ended, and what it said.
