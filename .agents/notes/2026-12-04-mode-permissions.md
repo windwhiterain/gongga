@@ -65,7 +65,7 @@ mode all names no account: this home has no [exec.all] table
 
 必须重启才生效——这不是配置没写对，是代码把启动时的那一读当成了永久值。
 
-修法（branch `fix/exec-live`）：`Channels` 持 `Arc<Current>` 而不是表副本；`start_here` 每次启动读 `self.config.now().exec.account(mode)`，并且把这一次选出的 account 同时用于目录授权和 logon（一次启动一张表，避免两次 `now()` 之间落进一次编辑）；`grammar_of` 与 stop 的 deadline 同样读 `now()`。没有调用者的 `Channels::new` / `without_words` 删除。
+修法（已合入 main `917d40b3`）：`Channels` 持 `Arc<Current>` 而不是表副本；`start_here` 每次启动读 `self.config.now().exec.account(mode)`，并且把这一次选出的 account 同时用于目录授权和 logon（一次启动一张表，避免两次 `now()` 之间落进一次编辑）；`grammar_of` 与 stop 的 deadline 同样读 `now()`。没有调用者的 `Channels::new` / `without_words` 删除。
 
 selftest 场景 7 改成真正测热更新：同一个 server 生命周期里，先断言 `all` 通道被拒（"names no account"），再向它正在读的 config append `[exec.all]`，然后同一个 session 用同一个 server 成功删除。结果 `PASS · 41s · 0 failures · 0 skips`，`channel_selftest` 也 81s PASS。
 
@@ -77,21 +77,14 @@ selftest 场景 7 改成真正测热更新：同一个 server 生命周期里，
 
 ## 合并与生效
 
-1. **合并**：main 原样停在 `daa8c0da`，所以 `feature/mode-permissions` 是快进。另一个 session 的 WIP（11 个文件、360 insertions，含 5 个未跟踪笔记）先 `git stash push -u` 存好，快进到 `882a988d`，再 `git stash apply`：无冲突，只有行号和 index 哈希变化（`diff -u` 两份 patch 验证），随后 `stash drop`。分支已删，worktree 已移除，WIP 原样留在工作树里。
-2. **构建**：main 的全量 `mbx build` 只失败在 `failed to remove target/debug/gongga-tui.exe`——那个 TUI 正在跑（PID 31624），是文件锁，不是编译错误；`mbx build -p gongga-server -p gongga-relay` 退出 0。合并后的代码 + 另一个 session 的 WIP 能编译。
-3. **重启 live server**：当前 `~/.gongga/version` = 14，live server 还是模式之前的 build。新 build（VERSION 15）启动时会跑 `14-to-15.py`；必须确认 live home 的 content checkout fetch 到了含迁移器和 protocol 22 的提交再重启。
+1. **合并**：main 原样停在 `daa8c0da`，所以 `feature/mode-permissions` 是快进。另一个 session 的 WIP（11 个文件、360 insertions，含 5 个未跟踪笔记）先 `git stash push -u` 存好，快进到 `882a988d`，再 `git stash apply`：无冲突，只有行号和 index 哈希变化（`diff -u` 两份 patch 验证），随后 `stash drop`。分支已删，worktree 已移除，WIP 原样留在工作树里。后续 `fix/exec-live`（热更新）也快进到 `917d40b3`；它只改 `channel.rs`、`lib.rs`、docs、selftest 和这份笔记，与那个 session 的 WIP 不重叠，所以没有再用 stash。
+2. **构建与当前卡点**：合并后的代码 + 另一个 session 的 WIP 编译通过（`mbx build -p gongga-server -p gongga-relay` 退出 0）。现在 live server（PID 45364，15:11 起）和它的 TUI（PID 55288）还跑着旧二进制并锁住 `target/debug/gongga-server.exe` / `gongga-tui.exe`，所以 `mbx build` 只失败在 `failed to remove file`——文件锁，不是编译错误。关掉 TUI → `mbx build` → 重开。
+3. **live home 现状**：`~/.gongga/version` = 15，`14-to-15.py` 已跑；ship `main` = `19491d5`，`local` = `0ebfb4f`（三张 exec 表都在）。剩下的只是重启到 `917d40b3`：重启后 `[exec.all]` / `[exec.read]` 可用，并且以后改 `[exec]` / `[channel.*]` 不再需要重启。当前运行的仍是快照 build，所以现在改表仍然要重启——这正是这个 follow-up 修掉的东西。
 
 内容的分发路径本机是 `C:/resource/gongga/ship`（live home 的 `[ship] url`），不是 GitHub。记录时它的 `main` 停在 `315d852`，而且与 GitHub 的 `main` 分叉（缺 `8e5f1ed` 的 marker 改动）。已把 `origin/main`（`d8eecfb`，含 `8e5f1ed` + `b7ef81e` + 本轮 modes）merge 进这个 checkout 的 `main`：`19491d5`，树与 `d8eecfb` 完全一致（`git diff 19491d5 d8eecfb` 为空），并推回 GitHub（`origin/main` = `19491d5`，`scripts/ship.sh --check` 退出 0）。保留 merge 提交而不是把 main 指到 `d8eecfb`，是因为 live home 的 `main`（`315d852`）不是 `d8eecfb` 的祖先：只有第一父是 `315d852` 的 `19491d5` 能让它**快进**，而 home 的 fetch 只做快进。live home 下一次 fetch 会到 `19491d5`，再把它的 `local`（`3e6c739`，加 `[exec]`）rebase 上去。
 
-判断 live home 可以重启的两条观测：
-
-```
-git -C ~/.gongga/ship rev-parse main      # 应为 19491d5...
-Test-Path ~/.gongga/ship/migrate/14-to-15.py   # 应为 True
-```
-
-预演过它的 fetch：把 `~/.gongga/ship` 复制到 `.dev`，origin 指向 edit checkout，`main` 从
-`315d852` 快进到 `19491d5`，`local` 的两个提交 rebase 无冲突，`migrate/14-to-15.py` 在，
-`[exec]` 保留（跑完删掉副本）。
+这两条观测已经满足：`git -C ~/.gongga/ship rev-parse main` = `19491d5`，
+`migrate/14-to-15.py` 在，home 的 `version` 也已经是 15（迁移已跑过）。剩下的只是把
+二进制重启到 `917d40b3`。
 
 SPEC 第 279 行已按用户批准改成 `no-del-home` / `read`（commit `ed46fe6b`）。
