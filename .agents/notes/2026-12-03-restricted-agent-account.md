@@ -122,3 +122,21 @@ Remove-LocalUser gongga-agent
 
 `C:\$Recycle.Bin\<SID>` 上保留 `Everyone` deny（Write/Delete/ChangePermissions/TakeOwnership），
 所有删除都变永久删除，回收站不再堆积。
+
+## 2026-12-04 — 规则收敛（用户裁定）
+
+**只保留两条限制：~ 下不能删、`.ssh` 特例。** home 的定点 RX 撤销。
+
+- `<home>` 全树（1721 个对象，`icacls /T`）传播 `gongga-agent:(OI)(CI)(RX,W)`——账户在 home 子树
+  **可写不可删**。`config.toml` 从此对账户可改（可改不可删，用户明示接受此语义——"不能删 ≠ 不能破坏"
+  本节开头就写了）；`gongga.db`、`ship` 内容检出同理。
+- 密码文件保持独立 DACL：`/T` 传播会把账户 ACE 显式写回它，传播后 `/remove:g gongga-agent`
+  摘回——它仍然只有 `17124/SYSTEM/Administrators:F`。
+- `~\.cargo` / `~\AppData\Local\Temp` / `~\AppData\Local\mbx` 三个 `(M)` 删除例外保留：它们是
+  "不能删"的实现洞（工具要清理自己的缓存），不是额外限制。
+- `.ssh` 特例的现行形状（`4a0d1f30` 已提交）：目录与 `config` 对账户可读（远端渠道要 ssh config），
+  `id_ed25519` 等密钥文件只有 `17124:(R)`——OpenSSH 拒绝别人可读的密钥。
+- 实测（真 relay + 真 gongga-agent 的 `cmd /c`，2026-12-04）：`channels/` 下写文件 OK、
+  `del` → Access denied、`type ~\.ssh\config` 可读（按现行特例预期）。
+- **动机**：撤掉 relay 必须留在 17124 的假前提，让 relay 直接以账户身份跑（server 用 seclogon
+  起它，命令行本来就短），从而把账户子进程的命令行上限从 1023 提到 32767。
