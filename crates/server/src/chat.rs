@@ -452,6 +452,41 @@ impl Stream {
         format!("{}:{kind}:{}", self.id, self.serial)
     }
 
+    /// Closes an explicit reasoning part before the answer's first row is reserved.
+    async fn close_reasoning(
+        &mut self,
+        out: &mut Outbox<'_>,
+    ) -> Result<(), tokio::sync::mpsc::error::SendError<LlmEvent>> {
+        let Some(part) = self.reasoning.take() else {
+            return Ok(());
+        };
+        Self::send_reasoning(part, out).await
+    }
+
+    async fn send_reasoning(
+        part: Part,
+        out: &mut Outbox<'_>,
+    ) -> Result<(), tokio::sync::mpsc::error::SendError<LlmEvent>> {
+        let item = json!({
+            "type": "reasoning",
+            "summary": [],
+            "content": [{"type": "reasoning_text", "text": part.text}],
+            "encrypted_content": null,
+            "status": "completed",
+        });
+        out.send(LlmEvent::Reasoning {
+            item_id: part.id.clone(),
+            item,
+            summary: part.text.clone(),
+        })
+        .await?;
+        out.send(LlmEvent::PartDone {
+            part: ResponsePart::Reasoning,
+            item_id: part.id,
+        })
+        .await
+    }
+
     /// Feeds one event and hands back what the rest of the server should hear.
     pub async fn handle(
         &mut self,
@@ -528,6 +563,12 @@ impl Stream {
             }
             let content = delta["content"].as_str().unwrap_or_default();
             if !content.is_empty() {
+                // Chat completions has no reasoning-item done event. The first answer
+                // delta is that boundary, and the next transcript row cannot stream
+                // until this reasoning row has been written and announced.
+                if self.output_raw.is_empty() {
+                    self.close_reasoning(out).await?;
+                }
                 self.output_raw.push_str(content);
                 let content = self.content.push(content);
                 if !content.is_empty() {
@@ -634,6 +675,7 @@ impl Stream {
             return Ok(());
         }
         self.completed = true;
+        self.close_reasoning(out).await?;
         let tail = self.content.finish();
         if !tail.is_empty() {
             if let Some(part) = self.output.as_mut() {
@@ -679,24 +721,7 @@ impl Stream {
             });
         }
         if let Some(part) = reasoning {
-            let item = json!({
-                "type": "reasoning",
-                "summary": [],
-                "content": [{"type": "reasoning_text", "text": part.text}],
-                "encrypted_content": null,
-                "status": "completed",
-            });
-            out.send(LlmEvent::Reasoning {
-                item_id: part.id.clone(),
-                item,
-                summary: part.text.clone(),
-            })
-            .await?;
-            out.send(LlmEvent::PartDone {
-                part: ResponsePart::Reasoning,
-                item_id: part.id,
-            })
-            .await?;
+            Self::send_reasoning(part, out).await?;
         }
         if let Some(part) = output {
             out.send(LlmEvent::Output {
