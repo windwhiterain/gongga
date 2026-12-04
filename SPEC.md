@@ -107,8 +107,9 @@ a channel's program is the one process a session can make, so the home may say w
 runs as.
 - `[exec] user` names a local account and `[exec] password_file` the file holding its password;
   a home that names neither runs programs as this server, which is what every home did before.
-- the relay logs that account on and starts the program under it with the streams, environment
-  and directory it was given; what that program starts inherits the account.
+- the server starts the relay as that account, and the relay starts the program as itself with
+  the streams, environment and directory it was given; what that program starts inherits the
+  account.
 - a logon that fails fails the channel, with the logon's own words. It never runs the program as
   this server instead: a channel with more rights than the home stated is the one outcome this
   cannot have.
