@@ -124,3 +124,27 @@ manual scenario is also written in `ship/skills/exec-setup/SKILL.md`:
 4. Repeat, click **No**: the channel fails with
    `permission setup declined/failed: ...` and does not run as the server.
 5. `remove` prompts the same way and leaves the SSH key alone.
+
+## Parent merge and content reconcile (2026-12-04)
+
+- Code: `fix/exec-setup` merged into main as `e149aa8e` (a merge, not a fast-forward: main
+  had the TUI merges on top of the branch's base). The other session's WIP was stashed
+  and applied with no conflicts; its files are untouched.
+- Content: the main checkout's ship had a local `b30f6bf` ("all: the trajectory, not the
+  transcript") on 19491d5, and the skill had been pushed on origin/main on the same base.
+  Merged them as `23f0192`, then added `5fabc56` which removes `/T` from the profile and
+  home grants: the first script walked the whole tree explicitly, and the last manual
+  `icacls /T` on this home ran for hours. Inheritance carries the tree; the top-level
+  children get one explicit inheritable ACE and descendants inherit it. Pushed to
+  origin/main; the live home will fast-forward on its next fetch.
+- Gates on main after the merge: `mbx build -p gongga-server -p gongga-relay` 0,
+  `mbx fmt --check` 0, `relay_account_selftest.sh` PASS 40s 0/0, `skill_contract.sh`
+  PASS 12, `ship.sh --check` 0 (content 23 = build 23). The branch's
+  `channel_selftest.sh` red is the known console-escape tail (reproduced outside the
+  harness); the branch's test-layout and per-file comments checks were 0.
+- The live server still runs the 19:17 build; the new binary is in `target/debug`. The
+  JIT path is not live until the next restart, and the live home already has its
+  accounts, so it would not trigger there anyway.
+- Still manual: the UAC scenario above. The `gongga-agent-all` account cleanup (a dead
+  account from before `all` became the server user) is also still pending; it is
+  unrelated to this feature.
