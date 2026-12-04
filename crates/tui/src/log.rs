@@ -6,7 +6,7 @@
 //! rows a reflow of the whole line would. See `docs/notes/tui-log.md`.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -740,6 +740,9 @@ pub struct Log {
     views: HashMap<Arc<str>, Ledger>,
     /// Open streams by window, then key; values are stable block identities.
     open: HashMap<Arc<str>, HashMap<String, BlockId>>,
+    /// Keys whose terminal frame has already been consumed. A late frame may not
+    /// reopen or rewrite a finished generation, even after its block leaves the run.
+    completed: HashMap<Arc<str>, HashSet<String>>,
     /// How many rows one block may fill. See [`Log::set_block_size`].
     block_size: usize,
     /// Rows a renderer keeps above or below what its pane draws.
@@ -755,6 +758,7 @@ impl Default for Log {
             next_id: 0,
             views: HashMap::new(),
             open: HashMap::new(),
+            completed: HashMap::new(),
             // SPEC's `RenderConfig.block_size`: the reservation's height. A window
             // that never hears a configuration still reserves something.
             block_size: 8,
@@ -860,6 +864,7 @@ impl Log {
 
     /// Takes one window's blocks and ledger out of memory.
     fn drop_window(&mut self, window: &str) {
+        self.completed.remove(window);
         if let Some(streams) = self.open.remove(window) {
             for at in streams.values() {
                 self.entries.remove(at);
@@ -964,6 +969,15 @@ impl Log {
         let mut ids = Vec::with_capacity(rows.len());
         for row in rows {
             ids.push(self.allocate(Self::page_entry(name, row, width)));
+        }
+        for row in rows {
+            let key = match row {
+                PastRow::Call { key, .. } | PastRow::Block { key, .. } => Some(key),
+                PastRow::Line { .. } => None,
+            };
+            if let Some(key) = key {
+                self.complete_key(name, key);
+            }
         }
         let ledger = self.views.entry(Arc::from(name)).or_default();
         let at = at.min(ledger.blocks.len());
@@ -1170,6 +1184,30 @@ impl Log {
         })
     }
 
+    /// Whether this key's terminal frame has already been consumed.
+    fn is_completed(&self, window: &str, key: &str) -> bool {
+        self.completed
+            .get(window)
+            .is_some_and(|keys| keys.contains(key))
+    }
+
+    /// Marks one key finished and removes any unfinished duplicate for it.
+    fn complete_key(&mut self, window: &str, key: &str) {
+        self.completed
+            .entry(Arc::from(window))
+            .or_default()
+            .insert(key.to_string());
+        let open = self
+            .open
+            .get_mut(window)
+            .and_then(|streams| streams.remove(key));
+        if let Some(at) = open
+            && self.entries.get(&at).is_some_and(|entry| !entry.in_history)
+        {
+            self.drop_blocks(vec![at]);
+        }
+    }
+
     /// Finds the open block for a key, else the newest block with that key.
     fn entry_by_key(&self, window: &str, key: &str) -> Option<BlockId> {
         if let Some(at) = self.open.get(window).and_then(|streams| streams.get(key)) {
@@ -1204,7 +1242,12 @@ impl Log {
     /// append would be wrong and a rewrite is the only honest thing. Its window's
     /// row sum moves by the difference in rows, as it does for a fold.
     pub fn rewrite(&mut self, window: &str, key: &str, text: &str) {
-        let Some(at) = self.entry_by_key(window, key) else {
+        let Some(at) = self
+            .open
+            .get(window)
+            .and_then(|streams| streams.get(key))
+            .copied()
+        else {
             return;
         };
         let before = self.entries[&at].rows();
@@ -1552,6 +1595,9 @@ impl Log {
     /// clearing a `String` keeps the allocation that text needed.
     /// See `docs/notes/tui-log.md`.
     pub fn describe(&mut self, name: &str, key: &str, head: &client::protocol::Head) {
+        if self.is_completed(name, key) {
+            return;
+        }
         let at = match self.entry_by_key(name, key) {
             Some(at) => at,
             None => {
@@ -1591,6 +1637,7 @@ impl Log {
         if was_open || self.is_streaming(at) {
             self.attach(at);
         }
+        self.complete_key(name, key);
     }
 
     /// Replaces the label of the block `key` names, once its outcome is known.
@@ -1628,7 +1675,12 @@ impl Log {
     /// The label is the running state, so it is replaced rather than appended to a
     /// call-derived summary. Empty stops the clock; a key no block answers shows nothing.
     pub fn progress(&mut self, window: &str, key: &str, elapsed: &str) {
-        let Some(at) = self.entry_by_key(window, key) else {
+        let Some(at) = self
+            .open
+            .get(window)
+            .and_then(|streams| streams.get(key))
+            .copied()
+        else {
             return;
         };
         if self.entries[&at].tag == elapsed {
@@ -1651,8 +1703,8 @@ impl Log {
     ///
     /// A block is one label's text: a chunk wearing another label opens a new
     /// block, because gluing two events onto one row reads as a word that was never
-    /// typed. `done` seals the block and forgets the key, so a later chunk under the
-    /// same key opens a new block rather than appending to the closed one. An empty
+    /// typed. `done` seals the block and retires the key, so a late chunk or duplicate
+    /// terminal frame cannot reopen or rewrite that finished generation. An empty
     /// first chunk still opens the block, so a slow token keeps its label.
     pub fn stream(
         &mut self,
@@ -1663,6 +1715,9 @@ impl Log {
         text: &str,
         done: bool,
     ) {
+        if self.is_completed(name, key) {
+            return;
+        }
         let open = self
             .open
             .get(name)
@@ -1676,6 +1731,7 @@ impl Log {
                 self.relabel(name, key, tag, kind);
             } else {
                 self.seal(name, key, at);
+                return;
             }
         }
         let open = self
@@ -1758,8 +1814,16 @@ impl Log {
             }
             return;
         }
+        if self.is_completed(name, key) {
+            return;
+        }
         // One block per key: a body that arrives as rows fills the one its text opened.
-        let at = match self.entry_by_key(name, key) {
+        let at = match self
+            .open
+            .get(name)
+            .and_then(|streams| streams.get(key))
+            .copied()
+        {
             Some(at) if self.entries[&at].window.as_ref() == name => at,
             _ => {
                 let width = self.width_of(name);
@@ -1805,7 +1869,9 @@ impl Log {
     /// Ends a block: no later chunk may append to it.
     fn seal(&mut self, name: &str, key: &str, at: BlockId) {
         self.close(name, key);
-        if self.seal_quiet(at) {
+        let sealed = self.seal_quiet(at);
+        self.complete_key(name, key);
+        if sealed {
             self.attach(at);
         }
     }
@@ -1877,7 +1943,7 @@ impl Log {
 
     /// Appends to block `at`; a missing block is ignored rather than panicked on.
     pub fn append(&mut self, at: BlockId, text: &str) {
-        if !self.entries.contains_key(&at) {
+        if !self.entries.get(&at).is_some_and(|entry| !entry.sealed) {
             return;
         }
         let width = self.width_of(&self.entries[&at].window);

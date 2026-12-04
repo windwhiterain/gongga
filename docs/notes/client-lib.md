@@ -43,6 +43,8 @@ The stream and the transcript do not always carry a row's number together:
   numbers;
 * a tool's final verdict carries the index of its stored result row, so it joins
   the interval directly rather than waiting for the next announcement;
+* an empty terminal response still reaches the front-end after its row joins the
+  interval, so the streaming object can seal without drawing the row twice;
 * a structured `ToolCall` ends argument streaming and immediately opens a running
   result placeholder under the call. Output chunks grow that result; its final
   verdict replaces the running label.

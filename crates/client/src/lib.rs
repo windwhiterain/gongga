@@ -1713,8 +1713,16 @@ impl Client {
         // A row already in the interval has already been handed over whole. Its
         // number is reserved before its first chunk and it joins on its last, so a
         // later event for the same number is the stream's or a command answer's
-        // second copy, not another object to append.
+        // second copy, not another object to append. An empty terminal response is
+        // the exception: it closes the streaming object for that row without
+        // drawing the row a second time.
         if window.held.contains(row) {
+            if matches!(&event, Event::Response(e)
+                if e.done && e.text.is_empty()
+                    && !matches!(e.part, ResponsePart::Input | ResponsePart::Inject))
+            {
+                self.handle_event(event, sink);
+            }
             return;
         }
         let joining = row == window.held.hi + 1;
@@ -1999,7 +2007,9 @@ impl Client {
             // later rebuilds it must name the same row the same way, or one row is
             // two blocks. See `docs/notes/client-lib.md`.
             _ if e.index > 0 => format!("row:{}", e.index),
-            _ if !e.item_id.is_empty() => format!("item:{}", e.item_id),
+            _ if !e.item_id.is_empty() => {
+                format!("item:{}:{}:{}", e.turn, e.step, e.item_id)
+            }
             _ => format!("{}:{}:{:?}", e.turn, e.step, e.part),
         };
         let (kind, label) = match e.part {

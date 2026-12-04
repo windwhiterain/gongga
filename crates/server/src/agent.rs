@@ -1317,6 +1317,7 @@ impl Agent {
         let mut incomplete = false;
         // A provider-side tool ran inside this step: its usage sums the passes.
         let mut provider_tool = false;
+        let mut citation_serial = 0usize;
 
         while let Some(event) = rx.recv().await {
             match event {
@@ -1415,7 +1416,9 @@ impl Agent {
                                          "turn": turn, "step": step});
                     said.insert(item_id.clone());
                     streamed.remove(&item_id);
-                    let at = reserved.remove(&item_id);
+                    // Keep the reservation until the step ends: the following
+                    // `PartDone` must name the same row as the streamed deltas.
+                    let at = reserved.get(&item_id).copied();
                     self.settle_item(session, &item_id, turn, u64::from(step));
                     self.announce_row(name, self.write_row_at(id, at, Kind::Reasoning, &payload));
                 }
@@ -1443,6 +1446,7 @@ impl Agent {
                 LlmEvent::Citation { title, url, .. } => {
                     // One line per source: a search without its sources is unverifiable.
                     let text = format!("cited {title:?} — {url}");
+                    citation_serial += 1;
                     self.bus.publish(Event::Response(ResponseEvent {
                         session: name.to_string(),
                         turn,
@@ -1450,7 +1454,7 @@ impl Agent {
                         part: ResponsePart::Activity,
                         text: text.clone(),
                         done: true,
-                        item_id: String::new(),
+                        item_id: format!("citation:{turn}:{step}:{citation_serial}"),
                         index: 0,
                         call_id: None,
                     }));
@@ -1463,7 +1467,9 @@ impl Agent {
                 }
                 LlmEvent::Output { item_id, text } => {
                     streamed.remove(&item_id);
-                    let at = reserved.remove(&item_id);
+                    // The terminal frame keeps this row key even after the row
+                    // announcement has advanced the client's interval.
+                    let at = reserved.get(&item_id).copied();
                     self.settle_item(session, &item_id, turn, u64::from(step));
                     if !text.trim().is_empty() {
                         produced_text = true;
