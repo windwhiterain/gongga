@@ -333,7 +333,7 @@ continuation can read back what the copy came from.
       by side and wrap at the window's width. `k` is the client's own number.
     - each endpoint is asked at most once per `quota_interval_secs` (`0` asks every step end);
       in between the row keeps the numbers it last read.
-  - last cmd | cmd_result (non session related)
+  - last cmd and its cmd_result (non session related)
   - cmd_input: perfix select, auto complete (match candidates in any char position).
     - `/<cmd>`
     - `<pure text>` expand to `/send_message --message "<pure text>"`: need escape.

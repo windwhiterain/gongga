@@ -19,8 +19,6 @@
 - 每个 session 在自己的 worktree 里干活，默认 `./.worktrees`；一件 feature 一个分支。
 - 每个检查点把 feature 分支合回 main；最终合并后删掉 feature 分支，子 session 的 worktree 由 parent 删。
 
-## Disk low：立刻 Wait，等 Monitor 清理
-
 ## Verification
 
 **每一道门都要有一个真实的执行，证据是退出码。**
