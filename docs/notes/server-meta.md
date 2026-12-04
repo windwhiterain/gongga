@@ -47,6 +47,12 @@ the `skill_arguments` template. So the model reads one API once -- what a functi
 for, and what its arguments are -- and no `SKILL.md` keeps a second copy of the second
 half.
 
+Each planned file is capped at the home's `[tools] max_output_chars`, the same default
+answer size the `read` tool uses. The reader gets the first that many characters and a
+truncation notice; the rest stays on disk for an explicit `read`. The cap is per file,
+not per plan, and the rules file remains verbatim. This keeps a large evidence artifact
+from turning a handoff note's reference list into an unsendable request body.
+
 ## the rules file is sent, not planned
 
 `AGENTS.md` in the session's own directory opens the plan on every request, verbatim and

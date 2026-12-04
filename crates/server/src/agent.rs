@@ -1086,7 +1086,13 @@ impl Agent {
         texts.extend(self.store.queued_texts(name).unwrap_or_default());
         let borrowed: Vec<&str> = texts.iter().map(String::as_str).collect();
         let rules = crate::meta::rules(machines, home).await;
-        let roots = crate::meta::roots(machines, home, &borrowed).await;
+        let roots = crate::meta::roots(
+            machines,
+            home,
+            &borrowed,
+            self.config.now().tools.max_output_chars,
+        )
+        .await;
         if rules.is_none() && roots.is_empty() {
             return None;
         }

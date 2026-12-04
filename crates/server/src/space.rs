@@ -393,6 +393,42 @@ impl Space {
         }
     }
 
+    /// At most `max_bytes` from one file, without reading the rest into memory.
+    ///
+    /// # Invariant
+    ///
+    /// The same missing-file rule as [`Self::read_bytes`] holds: an unreadable path is
+    /// `None`. A peer is read only until the prefix is full, so a huge file cannot turn
+    /// reference expansion into a whole-file transfer.
+    pub async fn read_bytes_up_to(&self, path: &str, max_bytes: usize) -> Option<Vec<u8>> {
+        match self.is_local() {
+            true => {
+                use std::io::Read;
+                let file = std::fs::File::open(path).ok()?;
+                let mut bytes = Vec::new();
+                file.take(max_bytes as u64).read_to_end(&mut bytes).ok()?;
+                Some(bytes)
+            }
+            false => {
+                let mut bytes = Vec::new();
+                let mut offset = 0u64;
+                while bytes.len() < max_bytes {
+                    let chunk = self.link().await.ok()?.read(path, offset).await.ok()?;
+                    let take = chunk.data.len().min(max_bytes - bytes.len());
+                    bytes.extend_from_slice(&chunk.data[..take]);
+                    if chunk.eof || chunk.data.is_empty() {
+                        break;
+                    }
+                    if chunk.next <= offset {
+                        return None;
+                    }
+                    offset = chunk.next;
+                }
+                Some(bytes)
+            }
+        }
+    }
+
     /// The names in one directory here, and the directory that was read, both by a
     /// spelling [`Space::spell`] gave the path.
     ///

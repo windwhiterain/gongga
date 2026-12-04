@@ -177,19 +177,24 @@ pub fn rules_spelling() -> String {
 /// so no plan can reorder it, patch it, or let it expire, and the model reads the rules
 /// that are on disk rather than the ones a provider was holding.
 pub async fn rules(machines: &Machines<'_>, home: &Path) -> Option<String> {
-    content(machines, home, &rules_spelling(), None, RULES).await
+    content(machines, home, &rules_spelling(), None, RULES, 0).await
 }
 
 /// Every reference the rules name, every reference `texts` name, and their own.
 ///
 /// # Invariant
 ///
-/// Everything is read in `home`, the session's own directory, never in the directory
-/// its shell happens to stand in: a request already sent is never rewritten, so its map
-/// must not follow a `cd`. The rules file is no entry, only what it names; breadth-first
-/// by first-seen order, and what cannot be read is left out.
+/// Everything is read in `home`, not the shell's directory: a sent request is never
+/// rewritten, so its map must not follow a `cd`. The rules file is no entry, only what
+/// it names; breadth-first by first-seen order, and unreadable entries are left out.
+/// Each planned file is capped at `max_chars`.
 /// See `docs/notes/server-meta.md`.
-pub async fn roots(machines: &Machines<'_>, home: &Path, texts: &[&str]) -> Vec<Root> {
+pub async fn roots(
+    machines: &Machines<'_>,
+    home: &Path,
+    texts: &[&str],
+    max_chars: usize,
+) -> Vec<Root> {
     // Named by a message or met by the walk, the rules file is never an entry.
     let mut seen: Vec<String> = vec![rules_spelling()];
     let mut queue: Vec<(String, Option<String>, String)> = Vec::new();
@@ -219,7 +224,9 @@ pub async fn roots(machines: &Machines<'_>, home: &Path, texts: &[&str]) -> Vec<
     while index < queue.len() {
         let (named, remote, value) = queue[index].clone();
         index += 1;
-        let Some(body) = content(machines, home, &named, remote.as_deref(), &value).await else {
+        let Some(body) =
+            content(machines, home, &named, remote.as_deref(), &value, max_chars).await
+        else {
             continue;
         };
         for mention in mentions(&body) {
@@ -307,17 +314,50 @@ async fn content(
     spelling: &str,
     remote: Option<&str>,
     value: &str,
+    max_chars: usize,
 ) -> Option<String> {
     let kind = Reference::of_prefix(spelling)?;
     let space = machines.in_space(remote);
     match kind {
         Reference::Image => None,
-        Reference::File => {
-            let path = space.spell(home, value);
-            String::from_utf8(space.read_bytes(&path).await?).ok()
-        }
-        Reference::Skill => skill_body(&space, home, value).await,
+        Reference::File => read_text(&space, &space.spell(home, value), max_chars).await,
+        Reference::Skill => skill_body(&space, home, value, max_chars).await,
     }
+}
+
+async fn read_text(space: &crate::space::Space, path: &str, max_chars: usize) -> Option<String> {
+    let mut bytes = if max_chars == 0 {
+        space.read_bytes(path).await?
+    } else {
+        let limit = max_chars.saturating_mul(4);
+        space
+            .read_bytes_up_to(path, limit.saturating_add(1))
+            .await?
+    };
+    let truncated = max_chars != 0 && bytes.len() > max_chars.saturating_mul(4);
+    if truncated {
+        bytes.truncate(max_chars.saturating_mul(4));
+    }
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text.to_string(),
+        Err(error) if truncated && error.error_len().is_none() => {
+            String::from_utf8(bytes[..error.valid_up_to()].to_vec()).ok()?
+        }
+        Err(_) => return None,
+    };
+    Some(limit_text(text, max_chars))
+}
+
+/// The read tool's default answer size, in characters, for one planned file.
+fn limit_text(text: String, max_chars: usize) -> String {
+    if max_chars == 0 || text.chars().count() <= max_chars {
+        return text;
+    }
+    let mut limited: String = text.chars().take(max_chars).collect();
+    limited.push_str(&format!(
+        "\n[truncated to {max_chars} characters; use read for the rest]"
+    ));
+    limited
 }
 
 /// A skill's `SKILL.md` as written, with what its publisher generated beside it.
@@ -328,7 +368,12 @@ async fn content(
 /// arguments are the generated document's bytes, trusted rather than read out of the
 /// package again. `SKILL.md` states no second copy of them. A skill found on a peer is
 /// read through that peer's own space, so a project's skill there is a skill here.
-async fn skill_body(space: &crate::space::Space, home: &Path, name: &str) -> Option<String> {
+async fn skill_body(
+    space: &crate::space::Space,
+    home: &Path,
+    name: &str,
+    max_chars: usize,
+) -> Option<String> {
     let found = crate::tools::skill::find(space, home, name).await?;
     // The path says which machine holds it; its prefix is the spelling, not the path.
     let here = crate::space::Space::local();
@@ -337,21 +382,19 @@ async fn skill_body(space: &crate::space::Space, home: &Path, name: &str) -> Opt
         Some((Some(_), plain)) => (plain.to_string(), space),
         None => (found.path.clone(), space),
     };
-    let mut body = String::from_utf8(space.read_bytes(&path).await?).ok()?;
+    let mut body = read_text(space, &path, max_chars).await?;
     let prompts = crate::prompts::shared();
     if let Some(template) = prompts.text(crate::prompts::SKILL_ARGUMENTS) {
         let beside = format!("{}/schema.json", found.dir.trim_end_matches('/'));
-        if let Some(arguments) = space.read_bytes(&beside).await {
-            if let Ok(arguments) = String::from_utf8(arguments) {
-                body.push_str("\n\n");
-                body.push_str(&crate::prompts::substitute(
-                    &template,
-                    &[("arguments", arguments.trim())],
-                ));
-            }
+        if let Some(arguments) = read_text(space, &beside, max_chars).await {
+            body.push_str("\n\n");
+            body.push_str(&crate::prompts::substitute(
+                &template,
+                &[("arguments", arguments.trim())],
+            ));
         }
     }
-    Some(body)
+    Some(limit_text(body, max_chars))
 }
 
 /// Which machine a reference is read on, resolved once per mention.
@@ -440,6 +483,7 @@ pub async fn embed(machines: &Machines<'_>, home: &Path, text: &str) -> String {
             &spelling(&mention),
             mention.remote.as_deref(),
             &mention.value,
+            0,
         )
         .await
         else {
@@ -495,6 +539,7 @@ pub async fn expand(
                     &spelling(&mention),
                     mention.remote.as_deref(),
                     &mention.value,
+                    0,
                 )
                 .await
                 else {
