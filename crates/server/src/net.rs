@@ -307,6 +307,7 @@ async fn handle_connection(
         &sink,
         &ServerMessage::Hello {
             protocol: protocol::PROTOCOL_VERSION,
+            ship: crate::ship::link().protocol,
             server: ServerInfo {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 build: protocol::BUILD.to_string(),

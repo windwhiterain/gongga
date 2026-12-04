@@ -41,6 +41,17 @@ relays messages, and an event it cannot read is not one of them.
 The server answers with `ServerMessage::Hello`, or `ServerMessage::Denied` when
 `key` does not match the one the server was started with.
 
+## ServerMessage::Hello — the ship protocol
+
+`ship` is the content protocol this build reads (`crates/server/ship.toml`), stated by
+the server so a client can tell whether the shape of the copy it keeps is the shape
+this server stores. It is not the wire's `protocol`: one says whether these two
+programs can read each other, the other says what is written down between them.
+
+`#[serde(default)]`, so a greeting from a build without the field reads as `0`, which
+is compared as a number like any other: a client takes the copy it holds to be of a
+shape nothing vouches for, and clears it. See `docs/notes/client-store.md`.
+
 ## ServerMessage::Hello — models
 
 The greeting carries the models a request could run on here: names, and nothing else.

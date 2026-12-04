@@ -264,6 +264,18 @@ pub enum ServerMessage {
     /// Greeting plus the command catalog the CLI should complete against.
     Hello {
         protocol: u32,
+        /// The ship protocol this server reads: the shape of the state a client's
+        /// copy of it may keep.
+        ///
+        /// # Invariant
+        ///
+        /// A copy is a copy: a client whose home was stamped with another number
+        /// deletes its copies and takes the greeting again, because two shapes have
+        /// no row in common. `0` is a server that states none -- one that predates
+        /// this field -- and is compared as a number like any other.
+        /// See `docs/notes/client-store.md`.
+        #[serde(default)]
+        ship: u32,
         server: ServerInfo,
         commands: Vec<CommandSpec>,
         /// Every session the server holds, each carrying its sync stamp.
