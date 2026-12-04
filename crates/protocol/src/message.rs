@@ -920,6 +920,9 @@ pub fn spent(millis: u64) -> String {
     }
 }
 
+/// The call-id prefix that joins a session command to its result.
+pub const COMMAND_CALL_PREFIX: &str = "cmd:";
+
 /// Which kind of row a [`Head`] introduces, in SPEC's vocabulary.
 ///
 /// # Invariant

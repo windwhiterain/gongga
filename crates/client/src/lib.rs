@@ -309,27 +309,25 @@ fn head_label(head: &protocol::Head) -> String {
     }
 }
 
-/// Which line kind a server-named [`protocol::HeadKind`] is drawn as.
-///
-/// # Invariant
-///
-/// The mapping is a *style* decision, so it lives here and not on the wire: the
-/// server says a call failed, and this crate decides that reads as a tool error
-/// rather than as an error of the harness. A new kind is one arm here and one
-/// look in the renderer, with no protocol change.
-fn kind_of(kind: protocol::HeadKind) -> LineKind {
-    match kind {
-        protocol::HeadKind::Call => LineKind::ToolCall,
-        protocol::HeadKind::Ok => LineKind::ToolOutput,
-        protocol::HeadKind::Failed => LineKind::ToolError,
-        protocol::HeadKind::Reasoning => LineKind::Reasoning,
-        protocol::HeadKind::Output => LineKind::Assistant,
-        protocol::HeadKind::Cmd => LineKind::Command,
-        protocol::HeadKind::Error => LineKind::Error,
-    }
-}
-
 impl LineKind {
+    /// The look of a server-named head kind.
+    ///
+    /// # Invariant
+    ///
+    /// The mapping is a style decision, so it lives here and not on the wire: the
+    /// server says what a row is, and this crate decides how that reads.
+    pub fn from_head(kind: protocol::HeadKind) -> Self {
+        match kind {
+            protocol::HeadKind::Call => LineKind::ToolCall,
+            protocol::HeadKind::Ok => LineKind::ToolOutput,
+            protocol::HeadKind::Failed => LineKind::ToolError,
+            protocol::HeadKind::Reasoning => LineKind::Reasoning,
+            protocol::HeadKind::Output => LineKind::Assistant,
+            protocol::HeadKind::Cmd => LineKind::Command,
+            protocol::HeadKind::Error => LineKind::Error,
+        }
+    }
+
     /// The one column an item of this kind is marked with.
     ///
     /// # Invariant
@@ -544,12 +542,17 @@ pub trait Sink {
         let _ = started_at;
         if streamed {
             self.rewrite(window, key, &head.detail());
-            self.relabel(window, key, &head_label(head), kind_of(head.kind));
+            self.relabel(
+                window,
+                key,
+                &head_label(head),
+                LineKind::from_head(head.kind),
+            );
         } else {
             self.stream(
                 window,
                 key,
-                kind_of(head.kind),
+                LineKind::from_head(head.kind),
                 &head_label(head),
                 &head.detail(),
                 true,
@@ -597,7 +600,7 @@ pub trait Sink {
                     self.stream(
                         window,
                         key,
-                        kind_of(head.kind),
+                        LineKind::from_head(head.kind),
                         &head_label(head),
                         &head.detail(),
                         true,
@@ -629,7 +632,7 @@ pub trait Sink {
                     self.stream(
                         window,
                         key,
-                        kind_of(head.kind),
+                        LineKind::from_head(head.kind),
                         &head_label(head),
                         &head.detail(),
                         true,
@@ -876,7 +879,7 @@ pub struct Client {
     /// Commands whose answers are still on their way.
     outstanding: HashSet<u64>,
     /// The command currently shown in the non-session area, before its answer.
-    last_command: Option<(LineKind, String)>,
+    last_command: Option<String>,
     /// Command lines sent and not answered yet, oldest first, by command id.
     ///
     /// # Invariant
@@ -1091,8 +1094,7 @@ struct Window {
 enum Echo<'a> {
     /// A `/command`, echoed as typed.
     Command,
-    /// Prose, echoed as prose -- and coloured as the user's turn, so a reply
-    /// has the question above it.
+    /// Prose, echoed as the command it expands to.
     Message(&'a str),
 }
 
@@ -1110,12 +1112,12 @@ impl Client {
         sink.clear(&window);
         match echo {
             Echo::Command => {
-                self.last_command = Some((LineKind::Command, text.to_string()));
+                self.last_command = Some(text.to_string());
                 sink.line(&window, LineKind::Command, text);
             }
             Echo::Message(prose) => {
-                self.last_command = Some((LineKind::User, prose.to_string()));
-                sink.line(&window, LineKind::User, prose);
+                self.last_command = Some(prose.to_string());
+                sink.line(&window, LineKind::Command, prose);
             }
         }
     }
@@ -1129,7 +1131,7 @@ impl Client {
     fn row(&mut self, sink: &mut dyn Sink, kind: LineKind, text: &str) {
         let window = self.command_window();
         self.last_command = match kind {
-            LineKind::Command => Some((kind, text.to_string())),
+            LineKind::Command => Some(text.to_string()),
             _ => None,
         };
         sink.clear(&window);
@@ -1146,8 +1148,8 @@ impl Client {
     pub fn answer(&mut self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
         let window = self.command_window();
         sink.clear(&window);
-        if let Some((command_kind, command)) = self.last_command.take() {
-            sink.line(&window, command_kind, &command);
+        if let Some(command) = self.last_command.take() {
+            sink.line(&window, LineKind::Command, &command);
         }
         sink.line(&window, kind, text);
     }
@@ -2153,7 +2155,15 @@ impl Client {
     fn handle_tool_answer(&self, e: ToolAnswerEvent, sink: &mut dyn Sink) {
         let key = format!("{RESULT_KEY}{}", e.call_id);
         let (kind, done) = match &e.head {
-            Some(head) => (kind_of(head.kind), true),
+            Some(head) if e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX) => {
+                let kind = match head.kind {
+                    protocol::HeadKind::Ok => LineKind::Result,
+                    protocol::HeadKind::Failed => LineKind::Error,
+                    _ => LineKind::from_head(head.kind),
+                };
+                (kind, true)
+            }
+            Some(head) => (LineKind::from_head(head.kind), true),
             // Output chunks keep the running result's label and kind.
             None => (LineKind::System, false),
         };

@@ -23,11 +23,13 @@ seeds its own catalog with `protocol::client_commands` (`docs/notes/tui-command.
 reads that field; so does the CLI. A command nobody implemented is not
 "unknown" but a catalog entry with no handler, which the answer says outright.
 
-Native commands that write harness state are stored after dispatch as `command`
-rows in the session they act on, then published before the connection's answer.
-Reads, name minting, tool commands and skill commands do not enter that history.
-The stored row has no provider wire item: it is audit data for the operator, not a
-second instruction to the model.
+Native commands that write harness state are stored after dispatch as a
+`command` summary row and a `command_result` row in the session they act on, then
+published before the connection's answer. Reads, name minting, tool commands and
+skill commands do not enter that history. Neither stored row has a provider wire
+item: they are audit data for the operator, not a second instruction to the model.
+The command's JSON fields are summary data except `send_message.message`, which is
+expanded detail only.
 
 The catalog also decides the sticky vocabulary: an argument's `kind` is the
 entry that fills it (`session`, `model`, `thinking`, `ctx_limit`, `remote`,

@@ -272,7 +272,7 @@ impl Entry {
     /// Only a folding kind has a summary to make, and only a width says how many rows
     /// it becomes: an unmeasured block keeps none and owes the frame one placeholder.
     fn refold(&mut self) {
-        self.fold = match self.kind.folds() && self.width > 0 {
+        self.fold = match (self.kind.folds() || self.call.is_some()) && self.width > 0 {
             true => self.summary_rows(),
             false => Vec::new(),
         };
@@ -1139,7 +1139,7 @@ impl Log {
             PastRow::Call { key, head, .. } => {
                 let mut entry = Entry::with_tag(
                     name,
-                    crate::LineKind::ToolCall,
+                    crate::LineKind::from_head(head.kind),
                     &head.name,
                     String::new(),
                     0,
@@ -1450,7 +1450,7 @@ impl Log {
         }
         let window = self.entries[&at].window.clone();
         let streaming = self.is_streaming(at);
-        if !self.entries[&at].kind.folds() && !streaming {
+        if !self.entries[&at].kind.folds() && self.entries[&at].call.is_none() && !streaming {
             return false;
         }
         if streaming {
@@ -1731,7 +1731,7 @@ impl Log {
             return;
         };
         entry.text = String::new();
-        entry.kind = crate::LineKind::ToolCall;
+        entry.kind = crate::LineKind::from_head(head.kind);
         entry.call = Some(head.clone());
         // A call's structure is complete independently of its result stream.
         entry.sealed = true;
@@ -2004,8 +2004,13 @@ impl Log {
     /// Seals a block's rows without touching a journal.
     fn seal_quiet(&mut self, at: BlockId) -> bool {
         if self.entries.get(&at).is_some_and(|entry| {
+            let command_result = entry
+                .key
+                .strip_prefix(RESULT_KEY)
+                .is_some_and(|call_id| call_id.starts_with(protocol::COMMAND_CALL_PREFIX));
             entry.key.starts_with(RESULT_KEY)
                 && !matches!(entry.kind, LineKind::ToolOutput | LineKind::ToolError)
+                && !command_result
         }) {
             // A result without its verdict is still running state, never history.
             self.drop_blocks(vec![at]);

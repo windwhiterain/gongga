@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use protocol::{
-    self, ChannelError, ClientInfo, ClientMessage, Event, ResponseEvent, ResponsePart, ServerInfo,
-    ServerMessage, decode_client, encode_server,
+    self, ChannelError, ClientInfo, ClientMessage, Event, ServerInfo, ServerMessage,
+    ToolAnswerEvent, ToolStream, decode_client, encode_server,
     frame::{Flags, Frame},
 };
 use tokio::net::UdpSocket;
@@ -482,7 +482,7 @@ async fn run_commands(
         // Two numbers: wait behind earlier commands on this connection, then the run.
         let ran_at = std::time::Instant::now();
         let outcome = dispatch(&d, &command.cmd, &command.origin).await;
-        persist_command(&d, &command.cmd, &command.origin, &outcome);
+        persist_command(&d, command.id, &command.cmd, &command.origin, &outcome);
         tracing::info!(
             command = %command.cmd.name,
             session = command.cmd.args.word("session").unwrap_or("-"),
@@ -524,14 +524,20 @@ async fn run_commands(
     }
 }
 
-/// Stores one harness-state command in its session's history and announces the row.
+/// Stores one harness-state command and its result as summary blocks.
 ///
 /// # Invariant
 ///
 /// Reads never enter the trajectory. A write is audit data for the reader, not a
-/// provider item, so the stored kind has no wire item and the live event is an
-/// input line followed by the transcript stamp.
-fn persist_command(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin, outcome: &Outcome) {
+/// provider item, so neither stored kind has a wire item. The command and result
+/// share a call id, and each row is announced with the structured head it keeps.
+fn persist_command(
+    d: &Dispatch,
+    command_id: u64,
+    cmd: &protocol::Cmd,
+    origin: &Origin,
+    outcome: &Outcome,
+) {
     if !writes_harness_state(&cmd.name) {
         return;
     }
@@ -541,28 +547,62 @@ fn persist_command(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin, outcome: 
     let Some(row) = d.store.get_session(&session).ok().flatten() else {
         return;
     };
-    let arguments = serde_json::to_string(&cmd.args).unwrap_or_default();
-    let verdict = if outcome.ok { "→" } else { "✕" };
-    let line = if outcome.message.is_empty() {
-        format!("/{} {arguments}", cmd.name)
-    } else {
-        format!("/{} {arguments} | {verdict} {}", cmd.name, outcome.message)
+    let call_id = format!("{}{}", protocol::COMMAND_CALL_PREFIX, command_id);
+    let head = crate::commands::command_head(cmd);
+    let command_index = match d.store.append_message(
+        row.id,
+        Kind::Command,
+        &serde_json::json!({
+            "text": head.summary(),
+            "head": head,
+            "call_id": call_id,
+        }),
+    ) {
+        Ok(index) => index,
+        Err(error) => {
+            tracing::warn!(%session, command = %cmd.name, %error, "command was not stored");
+            return;
+        }
     };
-    match d
-        .store
-        .append_message(row.id, Kind::Command, &serde_json::json!({"text": line}))
-    {
+    d.bus.publish(Event::ToolCall(protocol::ToolCallEvent {
+        session: session.clone(),
+        call_id: call_id.clone(),
+        index: command_index,
+        head,
+        started_at: 0,
+    }));
+    d.bus.publish(Event::Transcript {
+        session: session.to_string(),
+        index: command_index,
+        first: None,
+    });
+
+    let kind = if outcome.ok {
+        protocol::HeadKind::Ok
+    } else {
+        protocol::HeadKind::Failed
+    };
+    let head = protocol::Head::new(kind, outcome.message.clone());
+    match d.store.append_message(
+        row.id,
+        Kind::CommandResult,
+        &serde_json::json!({
+            "text": outcome.message,
+            "head": head,
+            "call_id": call_id,
+            "ok": outcome.ok,
+        }),
+    ) {
         Ok(index) => {
-            d.bus.publish(Event::Response(ResponseEvent {
+            d.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
                 session: session.clone(),
-                turn: protocol::REPLAY_TURN,
-                step: 0,
-                part: ResponsePart::Input,
-                text: line,
-                done: true,
-                item_id: String::new(),
+                call_id,
                 index,
-                call_id: None,
+                tool: String::new(),
+                stream: ToolStream::Stdout,
+                text: String::new(),
+                done: true,
+                head: Some(head),
             }));
             d.bus.publish(Event::Transcript {
                 session: session.to_string(),
@@ -571,7 +611,7 @@ fn persist_command(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin, outcome: 
             });
         }
         Err(error) => {
-            tracing::warn!(%session, command = %cmd.name, %error, "command was not stored")
+            tracing::warn!(%session, command = %cmd.name, %error, "result was not stored")
         }
     }
 }
