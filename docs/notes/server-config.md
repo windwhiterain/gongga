@@ -387,7 +387,7 @@ things come out of it, and they are not the same kind:
 
 | what | when it is read | why |
 | --- | --- | --- |
-| the model, the timeouts, the retries, the shell, the tool rows, the `[exec]` accounts, the `[channel.*]` names, the agent numbers, the disk threshold | at the moment they are used (`Current::now`) | an edit is meant to change the next request or channel, not to need a restart |
+| the model, the timeouts, the retries, the shell, the tool rows, the `[exec]` accounts and `[exec.setup]`, the `[channel.*]` names, the agent numbers, the disk threshold | at the moment they are used (`Current::now`) | an edit is meant to change the next request or channel, not to need a restart |
 | `home`, `db_path`, `bind`, `key` | once, at startup (`Current::anchor`) | a database and a listening socket do not move |
 
 The values built *from* the file are keyed on the read that built them
@@ -400,6 +400,15 @@ same thing still cost one build, and one read that says something else costs one
 while the server runs is the next `read` channel's, and a `[channel.<name>]` added
 the same way is the next start's. The selftest proves the first case in one server
 lifetime (`scripts/relay_account_selftest.sh`, scene 8).
+
+`[exec.setup]` is read by the same rule. With `create = true`, an `[exec]` or
+`[exec.read]` table whose user, password file, local account or
+`<home>/exec/setup-<mode>.json` stamp is missing is *pending*: the config loads, and
+the channel start runs the content's `exec-setup` skill before it launches anything.
+Without `create`, a named user and an absent password file remain the startup error
+they were. The account name itself is never generated: `[exec.setup]` permits making
+the user a table already names. `ssh` is `none` today; `copy` loads but the skill
+refuses it. See `docs/notes/server-exec.md`.
 
 A file that stops parsing is an edit in flight: the last good read keeps serving,
 and `Live` records the failed read's stamps so the next edit is noticed

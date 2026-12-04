@@ -24,6 +24,13 @@ are refused rather than run as this server. `all` is not an account at all: a pr
 under it is this server's own process, with this user's rights — the key, the server's
 process, everything — which is what the mode is for.
 
+An account the home permits the server to make is made when the first local channel in
+that mode starts: `[exec.setup] create = true` plus a missing local user, password file
+or setup stamp is **pending**, and the `exec-setup` skill runs before the relay. That is
+local only. A channel on a peer still runs as the connecting SSH user, and the server
+never creates an account on another machine; the mode's account jail does not follow the
+link in either direction (see `docs/notes/server-exec.md`).
+
 A read session is a jail in the directions the machine's ACLs cover: `~` is read-only to
 it (the channel's own directory excepted, because that is where the relay writes `out`
 and `status`), and its programs inherit that. What it may write outside `~` is its own

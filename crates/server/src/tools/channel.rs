@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use protocol::{ToolAnswerEvent, ToolStream};
@@ -192,6 +193,9 @@ pub struct Channels {
     /// for. Both would be one end told twice, so the watcher skips what a call holds.
     /// In memory, because a call is only ever in this process.
     attached: std::sync::Mutex<HashSet<i64>>,
+    /// One setup per mode, so two starts that meet a pending account wait on the
+    /// same UAC prompt instead of asking twice.
+    setups: std::sync::Mutex<HashMap<&'static str, Arc<SetupGate>>>,
 }
 
 impl Channels {
@@ -233,6 +237,7 @@ impl Channels {
             dialing: std::sync::Mutex::new(HashMap::new()),
             bringing_up: std::sync::Mutex::new(HashMap::new()),
             attached: std::sync::Mutex::new(HashSet::new()),
+            setups: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -511,7 +516,14 @@ impl Channels {
         mode: crate::explore::Mode,
     ) -> Result<(Where, u32, Option<RelayId>), String> {
         // One read for this start: the grant and the logon name one table.
-        let account = self.config.now().exec.account(mode).cloned();
+        let mut account = self.config.now().exec.account(mode).cloned();
+        // Make the account before the directory: a declined setup fails this channel.
+        if let Some(named) = &account
+            && self.account_pending(mode, named)
+        {
+            self.ensure_setup(mode, false).await?;
+            account = self.config.now().exec.account(mode).cloned();
+        }
         let dir = self
             .root
             .join(format!("ch-{}", uuid::Uuid::new_v4().simple()));
@@ -539,18 +551,28 @@ impl Channels {
         std::fs::write(dir.join("in"), b"").map_err(|e| format!("could not write `in`: {e}"))?;
         let log = dir.join("relay.log");
         let place = Where::Here(dir);
-        match self
+        let mut opened = self
             .open_channel(&place, &log, words, mode, account.as_ref())
-            .await
+            .await;
+        // A missing ACL is repaired once, then the relay is retried once.
+        if matches!(&opened, Err(refused) if refused.repair)
+            && account.as_ref().is_some_and(|account| account.create)
         {
+            self.ensure_setup(mode, true).await?;
+            account = self.config.now().exec.account(mode).cloned();
+            opened = self
+                .open_channel(&place, &log, words, mode, account.as_ref())
+                .await;
+        }
+        match opened {
             // The relay's own id, not the program's: a successor with only the pid can see
             // it is gone but cannot find the relay.
             Ok((pid, relay)) => Ok((place, pid, Some(relay))),
-            Err(why) => {
+            Err(refused) => {
                 if let Where::Here(dir) = &place {
                     let _ = std::fs::remove_dir_all(dir);
                 }
-                Err(why)
+                Err(refused.words)
             }
         }
     }
@@ -570,7 +592,7 @@ impl Channels {
         words: &crate::relay::Words,
         mode: crate::explore::Mode,
         account: Option<&crate::config::ExecAccount>,
-    ) -> Result<(u32, RelayId), String> {
+    ) -> Result<(u32, RelayId), Refused> {
         match self
             .launch_relay(&self.relay_program(), place, log, words, mode, account)
             .await
@@ -580,16 +602,16 @@ impl Channels {
             // is already the answer.
             Err(refused) if refused.may_be_out_of_date() => {
                 match self.home().and_then(crate::shell_command::refresh_relay) {
-                    Some(fresh) => self
-                        .launch_relay(&fresh, place, log, words, mode, account)
-                        .await
-                        .map_err(|refused| refused.words),
+                    Some(fresh) => {
+                        self.launch_relay(&fresh, place, log, words, mode, account)
+                            .await
+                    }
                     // Nothing to update from: the words name the two protocols, and
                     // that is what this start can say.
-                    None => Err(refused.words),
+                    None => Err(refused),
                 }
             }
-            Err(refused) => Err(refused.words),
+            Err(refused) => Err(refused),
         }
     }
 
@@ -622,6 +644,7 @@ impl Channels {
             None => {
                 return Err(Refused {
                     code: None,
+                    repair: false,
                     words: format!(
                         "mode {} names no account: this home has no {} table, and a channel \
                          running as this server would hold rights the mode refuses -- name \
@@ -665,6 +688,7 @@ impl Channels {
         )
         .map_err(|e| Refused {
             code: None,
+            repair: false,
             words: format!(
                 "could not start a relay for {:?} with {}: {e}",
                 words.program,
@@ -705,8 +729,9 @@ impl Channels {
                 crate::tools::account::relay(account, relay, &place.dir(), &self.root, log)
                     .map_err(|e| Refused {
                         code: None,
+                        repair: logon_repairable(&e),
                         words: format!(
-                            "could not start a relay for {:?} as {}: {e}",
+                            "could not start a relay for {:?} as {}: {e:#}",
                             words.program, account.user
                         ),
                     })?;
@@ -730,6 +755,7 @@ impl Channels {
             let _ = (relay, place, log, words);
             Err(Refused {
                 code: None,
+                repair: false,
                 words: format!(
                     "{} names user = {:?}: an account is a Windows logon, and this \
                      machine is not Windows, so no channel here can run as it",
@@ -785,6 +811,159 @@ impl Channels {
     fn home(&self) -> Option<&Path> {
         let home = self.root.parent()?;
         (self.root.file_name()? == "channels").then_some(home)
+    }
+
+    /// The stamp a completed setup leaves, when this server has a home.
+    fn setup_stamp(&self, mode: crate::explore::Mode) -> Option<PathBuf> {
+        self.home().map(|home| {
+            home.join("exec")
+                .join(format!("setup-{}.json", mode.as_str()))
+        })
+    }
+
+    /// Whether the account a mode names still has to be made.
+    ///
+    /// # Invariant
+    ///
+    /// `create` is the home's permission; without it a missing password is the
+    /// startup error it always was. The stamp is the setup's own word that the
+    /// account and its ACLs are done.
+    fn account_pending(
+        &self,
+        mode: crate::explore::Mode,
+        account: &crate::config::ExecAccount,
+    ) -> bool {
+        account.create
+            && (!password_usable(&account.password_file)
+                || !self.setup_stamp(mode).is_some_and(|stamp| stamp.is_file())
+                || !user_exists(&account.user))
+    }
+
+    /// Runs the setup skill for one mode, once per mode at a time.
+    ///
+    /// # Invariant
+    ///
+    /// Two channels that meet the same pending account wait on one prompt, and a
+    /// setup that says it finished but left the account unusable is a failure.
+    async fn ensure_setup(&self, mode: crate::explore::Mode, force: bool) -> Result<(), String> {
+        let gate = {
+            let mut held = self.setups.lock().unwrap_or_else(|e| e.into_inner());
+            held.entry(mode.as_str())
+                .or_insert_with(|| Arc::new(SetupGate::default()))
+                .clone()
+        };
+        // A setup that fails while this start waits is this start's failure too.
+        let seen = gate.attempts.load(Ordering::SeqCst);
+        let _held = gate.lock.lock().await;
+        if let Some((attempt, why)) = gate
+            .failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && *attempt > seen
+        {
+            return Err(why.clone());
+        }
+        let account = self
+            .config
+            .now()
+            .exec
+            .account(mode)
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "permission setup declined/failed: {} no longer names an account",
+                    crate::config::Exec::table_of(mode)
+                )
+            })?;
+        if !force && !self.account_pending(mode, &account) {
+            return Ok(());
+        }
+        let home = self.home().ok_or_else(|| {
+            "permission setup declined/failed: this server has no home".to_string()
+        })?;
+        if let Err(why) = self.run_setup(mode, home).await {
+            let attempt = gate.attempts.fetch_add(1, Ordering::SeqCst) + 1;
+            *gate.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some((attempt, why.clone()));
+            return Err(why);
+        }
+        gate.attempts.fetch_add(1, Ordering::SeqCst);
+        *gate.failure.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let after = self
+            .config
+            .now()
+            .exec
+            .account(mode)
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "permission setup declined/failed: {} no longer names an account",
+                    crate::config::Exec::table_of(mode)
+                )
+            })?;
+        if self.account_pending(mode, &after) {
+            return Err(format!(
+                "permission setup declined/failed: {} is still missing after the setup skill \
+                 ran (it needs {}, and a stamp)",
+                after.user,
+                after.password_file.display()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Runs one mode's setup through the content's skill, and says what it said.
+    async fn run_setup(&self, mode: crate::explore::Mode, home: &Path) -> Result<(), String> {
+        let script = crate::ship::skills(home)
+            .join("exec-setup")
+            .join("__main__.py");
+        if !script.is_file() {
+            return Err(format!(
+                "permission setup declined/failed: the exec-setup skill is not in this home's \
+                 content at {}: update the content and start the server again",
+                script.display()
+            ));
+        }
+        let cfg = self.config.now();
+        let Some((program, mut args)) = setup_runner(&cfg) else {
+            return Err(
+                "permission setup declined/failed: no Python or uv is configured to run the \
+                 exec-setup skill"
+                    .to_string(),
+            );
+        };
+        args.push(script.display().to_string());
+        args.push("--mode".to_string());
+        args.push(mode.as_str().to_string());
+        args.push("--home".to_string());
+        args.push(home.display().to_string());
+        tracing::info!(
+            mode = mode.as_str(),
+            program = %program.display(),
+            "an exec account is pending; running its setup"
+        );
+        let said = tokio::process::Command::new(&program)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .await
+            .map_err(|e| {
+                format!(
+                    "permission setup declined/failed: could not run {}: {e}",
+                    program.display()
+                )
+            })?;
+        if said.status.success() {
+            return Ok(());
+        }
+        let mut words = String::from_utf8_lossy(&said.stderr).trim().to_string();
+        if words.is_empty() {
+            words = String::from_utf8_lossy(&said.stdout).trim().to_string();
+        }
+        if words.is_empty() {
+            words = format!("the setup process ended with {}", said.status);
+        }
+        Err(format!("permission setup declined/failed: {words}"))
     }
 
     /// A channel on a peer: it places its own directory, and its relay outlives us.
@@ -1047,12 +1226,14 @@ impl Channels {
                 }
                 return Err(Refused {
                     code,
+                    repair: false,
                     words: words_in(log),
                 });
             }
             if Instant::now() >= deadline {
                 return Err(Refused {
                     code: None,
+                    repair: false,
                     words: format!(
                         "a relay started but never said who it started; its own words are in {log}"
                     ),
@@ -1863,6 +2044,15 @@ impl Drop for Attached<'_> {
     }
 }
 
+/// One mode's setup turn and its last failure.
+#[derive(Default)]
+struct SetupGate {
+    lock: tokio::sync::Mutex<()>,
+    /// Completed attempts: a waiter inherits a later failure.
+    attempts: AtomicU64,
+    failure: std::sync::Mutex<Option<(u64, String)>>,
+}
+
 /// A relay that did not hold a channel: how it ended, and what it said.
 ///
 /// # Invariant
@@ -1874,6 +2064,8 @@ impl Drop for Attached<'_> {
 struct Refused {
     /// `None` when it never started, or never ended: the two cases a code cannot tell.
     code: Option<i32>,
+    /// Whether the setup skill may repair an account the relay could not enter.
+    repair: bool,
     words: String,
 }
 
@@ -1938,6 +2130,49 @@ fn words_in(log: &str) -> String {
     } else {
         format!("the relay ended: {text}")
     }
+}
+
+/// Whether a failed logon is one an idempotent setup can repair.
+fn logon_repairable(e: &anyhow::Error) -> bool {
+    matches!(
+        e.downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::raw_os_error),
+        // ERROR_ACCESS_DENIED, ERROR_DIRECTORY.
+        Some(5) | Some(267)
+    )
+}
+
+/// The interpreter and its leading arguments for the setup skill.
+fn setup_runner(cfg: &crate::config::Config) -> Option<(PathBuf, Vec<String>)> {
+    cfg.scripts
+        .interpreter()
+        .map(|program| (program, cfg.scripts.args.clone()))
+        .or_else(|| crate::config::detect_python().map(|python| (python, Vec::new())))
+}
+
+/// Whether a password file holds something a logon can use.
+fn password_usable(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .map(|text| !text.trim_end_matches(['\r', '\n']).is_empty())
+        .unwrap_or(false)
+}
+
+/// Whether a local account exists, asked only when `[exec.setup]` permits creation.
+#[cfg(windows)]
+fn user_exists(user: &str) -> bool {
+    std::process::Command::new("net")
+        .args(["user", user])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn user_exists(_user: &str) -> bool {
+    true
 }
 
 /// How long a directory is given to be named by a row before a sweep may take it.

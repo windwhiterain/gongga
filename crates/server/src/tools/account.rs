@@ -14,6 +14,8 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle as _;
 use std::path::Path;
 
+use anyhow::Context as _;
+
 use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
@@ -184,11 +186,9 @@ pub fn relay(
         )
     };
     if started == 0 {
-        return Err(anyhow::anyhow!(
-            "logging on as {} to start a relay: {}",
-            account.user,
-            std::io::Error::last_os_error()
-        ));
+        // Keep the io error as the source: a repair reads its code, not a sentence.
+        return Err(anyhow::Error::new(std::io::Error::last_os_error())
+            .context(format!("logging on as {} to start a relay", account.user)));
     }
     unsafe {
         CloseHandle(info.hThread);

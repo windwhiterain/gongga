@@ -159,6 +159,28 @@ pub struct Exec {
     /// The account mode `read` uses, whose only writable face is a channel's own
     /// directory; `None` refuses the mode's channels.
     pub read: Option<ExecAccount>,
+    /// `[exec.setup]`: whether a pending account may be made when a channel needs it.
+    pub setup: ExecSetup,
+}
+
+/// What `[exec.setup]` permits: just-in-time account creation, and the SSH policy.
+#[derive(Debug, Clone, Default)]
+pub struct ExecSetup {
+    /// A named user whose account or password is missing is pending, not a startup
+    /// error. See `docs/notes/server-exec.md`.
+    pub create: bool,
+    /// The SSH policy: `none` today; `copy` is refused when a setup would run.
+    pub ssh: SshMode,
+}
+
+/// The SSH policy a home states for a JIT account.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SshMode {
+    /// Never touch the key.
+    #[default]
+    None,
+    /// Named by the home; the setup skill refuses it until the copy exists.
+    Copy,
 }
 
 impl Exec {
@@ -205,6 +227,8 @@ pub struct ExecAccount {
     /// The config table this account was named in, so a refusal or a failure on
     /// its behalf says where the home stated it.
     pub table: &'static str,
+    /// Whether `[exec.setup] create = true` lets a channel make this account.
+    pub create: bool,
 }
 
 /// The model the server talks to by default: which provider serves it, and how.
@@ -508,6 +532,17 @@ struct FileExec {
     password_file: Option<PathBuf>,
     /// `[exec.read]`: the account that reads.
     read: Option<FileExecAccount>,
+    /// `[exec.setup]`: the permission to make a pending account.
+    setup: Option<FileExecSetup>,
+}
+
+/// `[exec.setup]`, as a home states it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+struct FileExecSetup {
+    /// A named user with a missing account or password is pending, not an error.
+    create: Option<bool>,
+    /// `none` (today's only implemented value) or `copy` (refused for now).
+    ssh: Option<String>,
 }
 
 /// One of `[exec]`'s account tables, as a home states it.
@@ -530,6 +565,7 @@ fn exec_accounts(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Exec> {
     let Some(file) = file else {
         return Ok(Exec::default());
     };
+    let setup = exec_setup(file.setup.as_ref())?;
     // `[exec]`'s own pair is the default mode's table, read by the same rule as
     // the sub-tables below.
     let base = FileExecAccount {
@@ -537,8 +573,28 @@ fn exec_accounts(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Exec> {
         password_file: file.password_file.clone(),
     };
     Ok(Exec {
-        no_del_home: exec_account("[exec]", Some(&base), home)?,
-        read: exec_account("[exec.read]", file.read.as_ref(), home)?,
+        no_del_home: exec_account("[exec]", Some(&base), home, setup.create)?,
+        read: exec_account("[exec.read]", file.read.as_ref(), home, setup.create)?,
+        setup,
+    })
+}
+
+/// `[exec.setup]`, read once for both account tables.
+fn exec_setup(file: Option<&FileExecSetup>) -> anyhow::Result<ExecSetup> {
+    let Some(file) = file else {
+        return Ok(ExecSetup::default());
+    };
+    let ssh = match file.ssh.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("none") => SshMode::None,
+        Some("copy") => SshMode::Copy,
+        Some(other) => anyhow::bail!(
+            "[exec.setup] ssh = {other:?}: say \"none\", the only value this build \
+             implements (\"copy\" is a later feature)"
+        ),
+    };
+    Ok(ExecSetup {
+        create: file.create.unwrap_or(false),
+        ssh,
     })
 }
 
@@ -554,6 +610,7 @@ fn exec_account(
     table: &'static str,
     file: Option<&FileExecAccount>,
     home: &Path,
+    create: bool,
 ) -> anyhow::Result<Option<ExecAccount>> {
     let Some(file) = file else {
         return Ok(None);
@@ -578,7 +635,8 @@ fn exec_account(
         home.join(password_file)
     };
     let password_file = std::path::absolute(&password_file).unwrap_or(password_file);
-    if !password_file.is_file() {
+    // With create, the setup writes this file; without it, a missing file is fatal.
+    if !password_file.is_file() && !create {
         anyhow::bail!(
             "{table} password_file {} is not a file: a channel could not log on as {user:?}",
             password_file.display()
@@ -588,6 +646,7 @@ fn exec_account(
         user: user.to_string(),
         password_file,
         table,
+        create,
     }))
 }
 
