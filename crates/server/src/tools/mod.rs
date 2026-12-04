@@ -17,6 +17,8 @@ use tokio_util::sync::CancellationToken;
 use crate::session::{Machine, Workspace};
 use crate::store::Store;
 
+#[cfg(windows)]
+pub mod account;
 pub mod channel;
 pub mod detached;
 pub mod exec;

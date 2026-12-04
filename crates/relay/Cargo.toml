@@ -27,11 +27,9 @@ tracing = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
-    "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
-    # The pipes a channel's program is read through, when the home names an account.
-    "Win32_System_Pipes",
+    # `resume_main` opens the one thread a suspended process starts with.
     "Win32_System_Threading",
 ] }
 
