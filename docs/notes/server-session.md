@@ -78,6 +78,25 @@ free-for-all: whoever asks first goes first.
 Behind a lock rather than atomics because it is read as a pair and written as a
 pair: a turn must not see a new model paired with the old budget.
 
+## SessionInner::model_change, SessionHandle::model_in_force
+
+The count of how often the model changed rides the same lock as the tuning, and
+is published on a `tokio::sync::watch` channel. That is what makes a request able
+to say "the session sends on another model now" instead of finishing its retry
+ladder against a provider the operator has just replaced:
+
+- `model_in_force` returns the tuning *and* a [`ModelWatch`] stamped with the
+  count, read under one lock, so the number a request carries is the model its
+  client was built from;
+- `set_tuning` raises the count only when the model string differs -- a
+  `set_session` that names the model already in force cuts no retry;
+- the watch's receiver marks itself seen when it is subscribed, so a change
+  landing after the request was built is one `changed()` sees, and the retry
+  wait is one `select!` arm away from ending.
+
+A watch whose sender is gone waits instead of returning at once: a retry loop
+selecting on it would otherwise spin.
+
 ## SessionInner::deleted
 
 A turn that was queued behind a `del_session` finds this when its turn comes and

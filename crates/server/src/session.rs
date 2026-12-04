@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::OwnedMutexGuard;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::remote::endpoint::Endpoint;
@@ -241,6 +242,52 @@ pub struct Tuning {
     pub prefix_cache_plan: Option<bool>,
 }
 
+/// The tuning in force, and the count of how often its model changed.
+///
+/// # Invariant
+///
+/// One lock for both: a reader takes the pair together, so the epoch it stamps a
+/// request with is the model that request's client was built from.
+struct TuningInForce {
+    tuning: Tuning,
+    epoch: u64,
+}
+
+/// A retrying request's watch: the model-change count it was built under,
+/// and the channel that count moves on.
+///
+/// # Invariant
+///
+/// A request is ended and re-sent when the count moves, never when the model merely
+/// differs: only `set_tuning` raises it, and only for a model string that changed.
+#[derive(Clone)]
+pub struct ModelWatch {
+    seen: u64,
+    changes: watch::Receiver<u64>,
+}
+
+impl ModelWatch {
+    /// Whether the model changed since this request was built.
+    pub fn changed(&self) -> bool {
+        *self.changes.borrow() != self.seen
+    }
+
+    /// Resolves when the count moves.
+    ///
+    /// # Invariant
+    ///
+    /// A channel whose sender is gone waits rather than returning at once: a retry
+    /// loop selecting on this would otherwise spin.
+    pub async fn wait(&mut self) {
+        if self.changed() {
+            return;
+        }
+        if self.changes.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 /// A live session. Cheap to clone; the heavy parts are shared.
 #[derive(Clone)]
 pub struct SessionHandle {
@@ -275,8 +322,16 @@ struct SessionInner {
     /// What every operation that reshapes this session queues behind, FIFO.
     gate: Arc<AsyncMutex<()>>,
     turns: AtomicU64,
-    /// The tuning this session was given, behind a lock because it is read as a pair.
-    tuning: Mutex<Tuning>,
+    /// The tuning in force, and its model-change count, behind one lock.
+    tuning: Mutex<TuningInForce>,
+    /// The same count, published so a request in its retry wait ends there.
+    ///
+    /// # Invariant
+    ///
+    /// Carries exactly the number `TuningInForce::epoch` holds, written under that
+    /// lock: a reader that took the tuning and the watch together can never see one
+    /// from before a change and the other from after.
+    model_change: watch::Sender<u64>,
     /// The mode in force, and the watch a reading session carries with it.
     ///
     /// # Invariant
@@ -481,13 +536,40 @@ impl SessionHandle {
             .tuning
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .tuning
             .clone()
+    }
+
+    /// The tuning in force, and the watch a request built from it carries.
+    ///
+    /// # Invariant
+    ///
+    /// One lock for both, so the epoch a request is stamped with is the model its
+    /// client was built from: a change landing between the two reads would otherwise
+    /// leave a request sent on the old model that no watch would ever end.
+    pub fn model_in_force(&self) -> (Tuning, ModelWatch) {
+        let in_force = self.inner.tuning.lock().unwrap_or_else(|e| e.into_inner());
+        let watch = ModelWatch {
+            seen: in_force.epoch,
+            changes: self.inner.model_change.subscribe(),
+        };
+        (in_force.tuning.clone(), watch)
     }
 
     /// Replaces the tuning. The caller has already written it down; this is the
     /// copy turns read.
+    ///
+    /// # Invariant
+    ///
+    /// The count moves only when the model string differs, so a `set_session` that
+    /// names the model already in force cuts no retry.
     pub fn set_tuning(&self, tuning: Tuning) {
-        *self.inner.tuning.lock().unwrap_or_else(|e| e.into_inner()) = tuning;
+        let mut in_force = self.inner.tuning.lock().unwrap_or_else(|e| e.into_inner());
+        if in_force.tuning.model != tuning.model {
+            in_force.epoch = in_force.epoch.wrapping_add(1);
+            self.inner.model_change.send_replace(in_force.epoch);
+        }
+        in_force.tuning = tuning;
     }
 
     /// What this session's programs run as. Read at the start of every tool call.
@@ -1643,23 +1725,27 @@ impl SessionManager {
                 context_asked: AtomicU64::new(0),
                 gate: Arc::new(AsyncMutex::new(())),
                 turns: AtomicU64::new(0),
-                tuning: Mutex::new(Tuning {
-                    // The row's own spelling first; a row that only knows the name
-                    // still finds its provider through the roster.
-                    model: Some(
-                        crate::providers::roster()
-                            .place(&row.model)
-                            .map(|e| e.model)
-                            .unwrap_or_else(|| row.model.clone()),
-                    ),
-                    context_limit: row.context_limit,
-                    thinking_effort: row.thinking_effort,
-                    cache_tier: row.cache_tier,
-                    cache_keepalive: row.cache_keepalive,
-                    live_compact_enabled: row.live_compact_enabled,
-                    live_compact_interval_tokens: row.live_compact_interval_tokens,
-                    live_compact_mode: row.live_compact_mode,
-                    prefix_cache_plan: row.prefix_cache_plan,
+                model_change: watch::Sender::new(0),
+                tuning: Mutex::new(TuningInForce {
+                    epoch: 0,
+                    tuning: Tuning {
+                        // The row's own spelling first; a row that only knows the name
+                        // still finds its provider through the roster.
+                        model: Some(
+                            crate::providers::roster()
+                                .place(&row.model)
+                                .map(|e| e.model)
+                                .unwrap_or_else(|| row.model.clone()),
+                        ),
+                        context_limit: row.context_limit,
+                        thinking_effort: row.thinking_effort,
+                        cache_tier: row.cache_tier,
+                        cache_keepalive: row.cache_keepalive,
+                        live_compact_enabled: row.live_compact_enabled,
+                        live_compact_interval_tokens: row.live_compact_interval_tokens,
+                        live_compact_mode: row.live_compact_mode,
+                        prefix_cache_plan: row.prefix_cache_plan,
+                    },
                 }),
                 mode: Mutex::new(crate::session::InForce {
                     mode: row.mode,

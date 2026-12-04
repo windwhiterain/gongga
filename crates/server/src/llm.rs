@@ -436,6 +436,7 @@ impl LlmClient {
         cache_tier: Option<&str>,
         answer_budget: u32,
         cancel: CancellationToken,
+        model: crate::session::ModelWatch,
     ) -> mpsc::Receiver<LlmEvent> {
         // SPEC's `active_quota` is ordered by a provider's last request, so the
         // stamp belongs here.
@@ -499,6 +500,7 @@ impl LlmClient {
         tokio::spawn(async move {
             let mut head = head;
             let mut attempt: u32 = 0;
+            let mut model = model;
             // One corrected resend per request: the named input is exact for this body.
             let mut output_corrected = false;
             // What this request asks for, and how far a refusal has lowered it so far.
@@ -509,6 +511,11 @@ impl LlmClient {
             // Counted on its own: a moderation verdict is retried under a small budget.
             let mut moderation_retries: u32 = 0;
             loop {
+                // The body belongs to the model it was built for: never sent again.
+                if model.changed() {
+                    let _ = tx.send(LlmEvent::ModelChanged).await;
+                    return;
+                }
                 // Opened again for every attempt: a body is read once, and a retry
                 // has to send what the attempt before it sent.
                 let open_started = Instant::now();
@@ -779,15 +786,17 @@ impl LlmClient {
                         reason,
                     })
                     .await;
-                // Waiting out the delay, but not past a cancel: an
-                // `interrupt_session` has to stay responsive while a retry is
-                // pending.
+                // The wait ends on a cancel or a model change: both are the operator's.
                 tokio::select! {
                     _ = cancel.cancelled() => {
                         let _ = tx.send(LlmEvent::Cancelled).await;
                         return;
                     }
                     _ = protocol::retry::sleep(delay) => {}
+                    _ = model.wait() => {
+                        let _ = tx.send(LlmEvent::ModelChanged).await;
+                        return;
+                    }
                 }
             }
         });
@@ -1735,6 +1744,13 @@ pub enum LlmEvent {
         retryable: bool,
     },
     Cancelled,
+    /// The session's model changed: it ends here, and the request is sent again.
+    ///
+    /// # Invariant
+    ///
+    /// Nothing this request wrote is kept, and the next request's retry ladder
+    /// starts at its first rung: a model change is a new request, not a later attempt.
+    ModelChanged,
     /// The previous attempt gave nothing usable; another follows after `delay`.
     Retrying {
         attempt: u32,

@@ -39,6 +39,9 @@ Knobs, all environment variables:
 - `FAKE_LLM_IMAGE_GEN=1`: emit an `image_generation_call` carrying a base64
   `result`, which is what a provider-side image generation looks like -- and the
   one kind of item whose payload must not reach the transcript.
+- `FAKE_LLM_STATUS=<code>`: answer that HTTP status to every request, with an
+error body. A 5xx is what a provider's bad minute looks like, so the harness
+retries it -- the way to watch a retry ladder instead of avoiding one.
 - `FAKE_LLM_FAIL_MODEL=<model id>`: answer `400` to any request whose `model`
   names it, and serve everything else. A 4xx is what a provider says about a
   request rather than a minute, so the harness does not retry it -- which makes
@@ -66,6 +69,9 @@ TOOL_ARGS = os.environ.get("FAKE_LLM_TOOL_ARGS") or (
 WEB = os.environ.get("FAKE_LLM_WEB") == "1"
 # A model id this endpoint refuses, which is how a failed turn is produced fast.
 FAIL_MODEL = os.environ.get("FAKE_LLM_FAIL_MODEL") or ""
+# The status this endpoint answers instead of serving, which is how a retryable
+# failure is produced: a 5xx is a bad minute, not a refusal of the request.
+STATUS = int(os.environ.get("FAKE_LLM_STATUS") or 0)
 # What the fake claims the request cost, so a threshold can be crossed on purpose.
 INPUT_TOKENS = int(os.environ.get("FAKE_LLM_INPUT_TOKENS") or 0)
 
@@ -414,6 +420,21 @@ class Handler(BaseHTTPRequestHandler):
                 }
             ).encode()
             self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if STATUS:
+            body = json.dumps(
+                {
+                    "error": {
+                        "message": f"this endpoint is answering {STATUS} on purpose",
+                        "type": "server_error",
+                    }
+                }
+            ).encode()
+            self.send_response(STATUS)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
