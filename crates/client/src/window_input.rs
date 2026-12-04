@@ -67,7 +67,7 @@ pub fn submission(
                         Submission::Local
                     }
                     Err(e) => {
-                        client.say(LineKind::Error, &e.to_string(), sink);
+                        client.answer(LineKind::Error, &e.to_string(), sink);
                         Submission::Rejected
                     }
                 };

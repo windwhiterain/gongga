@@ -33,9 +33,9 @@ pub fn handles(name: &str) -> bool {
 ///
 /// # Invariant
 ///
-/// Every answer replaces the command row, the way an answer to a line the server
-/// ran does: SPEC's row is the last thing asked or told, not a log. Nothing here
-/// dials, except the one command whose whole meaning is an address.
+/// Every answer is appended below its command, the way an answer to a line the
+/// server ran is: SPEC's row is the last command and its result, not a log. Nothing
+/// here dials, except the one command whose whole meaning is an address.
 pub fn run(
     client: &crate::Client,
     state: &mut State,
@@ -48,7 +48,7 @@ pub fn run(
         // The process is the server: a window cannot draw it, so say where to
         // type it.
         "serve" => {
-            client.say(
+            client.answer(
                 LineKind::Error,
                 &format!(
                     "serve takes over the process; run it in a shell: `{} serve <port>`",
@@ -64,7 +64,7 @@ pub fn run(
         "set_sticky" => {
             let kind = args.word("type").unwrap_or_default().to_string();
             let Some(value) = args.word("value").map(str::to_string) else {
-                client.say(
+                client.answer(
                     LineKind::Error,
                     &format!(
                         "set_sticky is missing required argument(s): value; it takes {}",
@@ -78,7 +78,7 @@ pub fn run(
             // no catalog has arrived to prove it wrong.
             let kinds = crate::commands::sticky_kinds(&client.commands());
             if !kinds.is_empty() && !kinds.contains(&kind) {
-                client.say(
+                client.answer(
                     LineKind::Error,
                     &format!(
                         "{kind:?} is not a type any published argument declares, so no \
@@ -96,21 +96,21 @@ pub fn run(
             let kind = args.word("type").unwrap_or_default().to_string();
             match state.del_sticky(&kind) {
                 Ok(true) => {
-                    client.say(LineKind::Result, &format!("sticky {kind} cleared"), sink);
+                    client.answer(LineKind::Result, &format!("sticky {kind} cleared"), sink);
                     forget(client, state, &kind, sink);
                 }
-                Ok(false) => client.say(
+                Ok(false) => client.answer(
                     LineKind::Error,
                     &format!("no sticky argument named {kind:?}"),
                     sink,
                 ),
-                Err(e) => client.say(LineKind::Error, &format!("could not save: {e}"), sink),
+                Err(e) => client.answer(LineKind::Error, &format!("could not save: {e}"), sink),
             }
             Done::Local
         }
         // Published as a client command this build cannot run: say so.
         other => {
-            client.say(
+            client.answer(
                 LineKind::Error,
                 &format!(
                     "{other:?} is a client command, but this window has no handler for it: \
@@ -130,7 +130,7 @@ fn connect(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dy
     let addr = match crate::server_address(ip, port) {
         Ok(addr) => addr,
         Err(e) => {
-            client.say(LineKind::Error, &format!("{e}"), sink);
+            client.answer(LineKind::Error, &format!("{e}"), sink);
             return Done::Local;
         }
     };
@@ -138,7 +138,7 @@ fn connect(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dy
     // address rather than the old one.
     match state.remember(addr) {
         Ok(()) => {
-            client.say(
+            client.answer(
                 LineKind::Result,
                 &format!("server is {addr}; reconnecting"),
                 sink,
@@ -146,7 +146,7 @@ fn connect(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dy
             Done::Moved(addr)
         }
         Err(e) => {
-            client.say(LineKind::Error, &format!("could not save: {e}"), sink);
+            client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
             Done::Local
         }
     }
@@ -162,7 +162,7 @@ fn render(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dyn
     let size = args.word("block_size");
     let edge = args.word("box_edge");
     if size.is_none() && edge.is_none() {
-        client.say(
+        client.answer(
             LineKind::Result,
             &format!(
                 "render block_size = {}, box_edge = {}",
@@ -178,30 +178,30 @@ fn render(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dyn
     let size = match size.map(|raw| BlockSize::parse(raw)).transpose() {
         Ok(size) => size,
         Err(e) => {
-            client.say(LineKind::Error, &e, sink);
+            client.answer(LineKind::Error, &e, sink);
             return Done::Local;
         }
     };
     let edge = match edge.map(|raw| BoxEdge::parse(raw)).transpose() {
         Ok(edge) => edge,
         Err(e) => {
-            client.say(LineKind::Error, &e, sink);
+            client.answer(LineKind::Error, &e, sink);
             return Done::Local;
         }
     };
     if let Some(size) = size
         && let Err(e) = state.set_block_size(size)
     {
-        client.say(LineKind::Error, &format!("could not save: {e}"), sink);
+        client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
         return Done::Local;
     }
     if let Some(edge) = edge
         && let Err(e) = state.set_box_edge(edge)
     {
-        client.say(LineKind::Error, &format!("could not save: {e}"), sink);
+        client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
         return Done::Local;
     }
-    client.say(
+    client.answer(
         LineKind::Result,
         &format!(
             "render block_size = {}, box_edge = {}",
@@ -217,7 +217,7 @@ fn render(client: &crate::Client, state: &mut State, args: &Args, sink: &mut dyn
 fn named_session(client: &crate::Client, args: &Args, sink: &mut dyn Sink) -> Option<String> {
     let name = args.word("session").unwrap_or_default().to_string();
     if name.is_empty() {
-        client.say(
+        client.answer(
             LineKind::Error,
             "name a session, or set a sticky session first",
             sink,
@@ -249,20 +249,20 @@ fn client_session(
         Some(value) => match parse_client_config(value) {
             Ok(parsed) => parsed,
             Err(e) => {
-                client.say(LineKind::Error, &e, sink);
+                client.answer(LineKind::Error, &e, sink);
                 return Done::Local;
             }
         },
     };
     if let Some(mark) = client_mark {
         if let Err(e) = state.set_client(&name, mark) {
-            client.say(LineKind::Error, &format!("could not save: {e}"), sink);
+            client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
             return Done::Local;
         }
     }
     if let Some(visible) = show {
         if let Err(e) = state.set_shown(&name, visible) {
-            client.say(LineKind::Error, &format!("could not save: {e}"), sink);
+            client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
             return Done::Local;
         }
         let saved = if visible {
@@ -273,7 +273,7 @@ fn client_session(
             Ok(())
         };
         if let Err(e) = saved {
-            client.say(LineKind::Error, &format!("could not save: {e}"), sink);
+            client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
             return Done::Local;
         }
     }
@@ -282,7 +282,7 @@ fn client_session(
         state.is_client(&name),
         state.is_shown(&name)
     );
-    client.say(LineKind::Result, &body, sink);
+    client.answer(LineKind::Result, &body, sink);
     Done::Local
 }
 
@@ -326,12 +326,12 @@ fn render_session(
     };
     let Some(raw) = args.word("show") else {
         let show = state.is_shown(&name);
-        client.say(LineKind::Result, &format!("render {name} = {show}"), sink);
+        client.answer(LineKind::Result, &format!("render {name} = {show}"), sink);
         return Done::Local;
     };
     match state::parse_show(raw) {
         Ok(show) => write_session(client, state, &name, show, false, sink),
-        Err(e) => client.say(LineKind::Error, &e, sink),
+        Err(e) => client.answer(LineKind::Error, &e, sink),
     }
     Done::Local
 }
@@ -424,7 +424,7 @@ fn write_range(
     sink: &mut dyn Sink,
 ) {
     if picked.is_empty() {
-        client.say(
+        client.answer(
             LineKind::Error,
             "no visible session row was named, so nothing was selected",
             sink,
@@ -438,20 +438,20 @@ fn write_range(
     let closed = match state.show_set(picked, |held| live.contains(&held)) {
         Ok(closed) => closed,
         Err(error) => {
-            client.say(LineKind::Error, &format!("could not save: {error}"), sink);
+            client.answer(LineKind::Error, &format!("could not save: {error}"), sink);
             return;
         }
     };
     // The clicked row carries the input: the same move write_session makes when
     // a plain click shows a session.
     if let Err(error) = state.set_sticky("session", target) {
-        client.say(LineKind::Error, &format!("could not save: {error}"), sink);
+        client.answer(LineKind::Error, &format!("could not save: {error}"), sink);
     }
     let others = match closed {
         0 => String::new(),
         closed => format!(", {closed} other session(s) hidden"),
     };
-    client.say(
+    client.answer(
         LineKind::Result,
         &format!("render {} = true{others}", picked.join(", ")),
         sink,
@@ -468,12 +468,12 @@ fn write_sticky(
 ) {
     match state.change_sticky(kind, value) {
         Ok(changed) => {
-            client.say(LineKind::Result, &format!("sticky {kind} = {value}"), sink);
+            client.answer(LineKind::Result, &format!("sticky {kind} = {value}"), sink);
             if changed {
                 forget(client, state, kind, sink);
             }
         }
-        Err(e) => client.say(LineKind::Error, &format!("could not save: {e}"), sink),
+        Err(e) => client.answer(LineKind::Error, &format!("could not save: {e}"), sink),
     }
 }
 
@@ -506,7 +506,7 @@ fn write_session(
     let closed = match written {
         Ok(closed) => closed,
         Err(e) => {
-            client.say(LineKind::Error, &format!("could not save: {e}"), sink);
+            client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
             return;
         }
     };
@@ -518,14 +518,14 @@ fn write_session(
         Ok(())
     };
     if let Err(e) = saved {
-        client.say(LineKind::Error, &format!("could not save: {e}"), sink);
+        client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
     }
     // One line: what the operator asked for, and what else it closed.
     let others = match closed {
         0 => String::new(),
         closed => format!(", {closed} other session(s) hidden"),
     };
-    client.say(
+    client.answer(
         LineKind::Result,
         &format!("render {name} = {show}{others}"),
         sink,
@@ -550,7 +550,7 @@ pub fn forget(client: &crate::Client, state: &mut State, changed: &str, sink: &m
     } else {
         ("sticky entries".to_string(), "they follow")
     };
-    client.say(
+    client.answer(
         LineKind::System,
         &format!("{what} {} cleared: {verb} {changed}", gone.join(", ")),
         sink,

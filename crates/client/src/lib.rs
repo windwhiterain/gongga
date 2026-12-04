@@ -1096,6 +1096,8 @@ impl Client {
     /// `docs/notes/client-lib.md`.
     fn show(&self, sink: &mut dyn Sink, echo: &Echo<'_>, text: &str) {
         let window = self.command_window();
+        // A new command replaces the previous pair; its answer is appended below it.
+        sink.clear(&window);
         match echo {
             Echo::Command => sink.line(&window, LineKind::Command, text),
             Echo::Message(prose) => sink.line(&window, LineKind::User, prose),
@@ -1106,12 +1108,23 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// SPEC's row is `last cmd | cmd_result`: it shows the last thing the operator
-    /// asked or was told, not a log. So every client-side answer replaces the one
-    /// before it -- a `set_render` twice is one row, not two.
+    /// SPEC's row is `last cmd | cmd_result`: a new command replaces the previous
+    /// pair, while its own answer is appended by [`Client::answer`].
     fn row(&self, sink: &mut dyn Sink, kind: LineKind, text: &str) {
         let window = self.command_window();
         sink.clear(&window);
+        sink.line(&window, kind, text);
+    }
+
+    /// Appends one answer below the command that is already on the command row.
+    ///
+    /// # Invariant
+    ///
+    /// The command and its result are one pair, not two competing uses of one row.
+    /// A read-only command lives only here; it never becomes a session transcript
+    /// row. See `docs/notes/client-lib.md`.
+    pub fn answer(&self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
+        let window = self.command_window();
         sink.line(&window, kind, text);
     }
 
@@ -1847,17 +1860,14 @@ impl Client {
                 }
                 self.outstanding.remove(&id);
                 // The rows a read answered with arrived as events before this;
-                // what is left to say is the sentence about them, on the row that
-                // asked -- the last of the two, not both stacked.
-                let window = self.command_window();
+                // its sentence answers the command already drawn on the command row.
                 if !message.is_empty() {
                     let kind = if ok {
                         LineKind::Result
                     } else {
                         LineKind::Error
                     };
-                    sink.clear(&window);
-                    sink.line(&window, kind, &message);
+                    self.answer(kind, &message, sink);
                 }
             }
             Event::Response(e) => self.handle_response(e, sink),
@@ -2822,14 +2832,14 @@ impl Client {
                 .find(|a| a.kind.as_deref() == Some("session"))
                 .and_then(|a| args.word(&a.name));
             self.show(sink, &echo, &typed);
-            self.row(
-                sink,
+            self.answer(
                 LineKind::Error,
                 &format!(
                     "{head} is missing required argument(s): {}; it takes {}",
                     missing.join(", "),
                     crate::commands::signature(Some(&spec)),
                 ),
+                sink,
             );
             return Submission::Rejected;
         }

@@ -80,8 +80,10 @@ whole body. There is no `sync` table and no second ledger beside the database.
 
 ## Commands and non-row news
 
-Every command echo and answer is drawn on the command row. A session window holds
-its transcript only. Status is in the session header; a status detail or log line
-is a note, not a transcript object.
+Every command echo and answer is drawn on the command row: a new command replaces
+the previous pair, and its answer is appended below it. A session window holds its
+transcript only, so even a read-only command never becomes a transcript row. Status
+is in the session header; a status detail or log line is a note, not a transcript
+object.
 
 See `client-refill.md`, `client-render-wire.md` and `client-store.md`.
