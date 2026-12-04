@@ -704,7 +704,9 @@ every later turn. The transcript closes the call on the way out instead.
 A notice records what the harness did. It belongs in the transcript the operator reads
 and must not leak into the request the model sees, or the model ends up replying to the
 harness instead of the user. A *failure* is not a notice: it is an `error` row, which is
-sent on purpose -- see `server-agent.md`.
+sent on purpose -- see `server-agent.md`. A `command` row is the same kind of audit
+data for a harness-state write: `get_trajectory` and the live window draw it, but
+`wire_item` returns `None`, so the model never replies to the command audit itself.
 
 ## the_report_reads_the_schema_so_a_tool_does_not
 

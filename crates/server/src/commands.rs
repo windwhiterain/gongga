@@ -1934,6 +1934,55 @@ pub(crate) fn session_of(args: &Args, caller: Option<&str>) -> Option<String> {
     named.or_else(|| caller.map(path_of).filter(|name| !name.is_empty()))
 }
 
+/// Whether a native command changes harness state and therefore belongs in history.
+///
+/// # Invariant
+///
+/// This is not a tool's workspace `writes` flag. Reads and name minting stay out of
+/// the trajectory; state-changing commands are stored for the session they act on.
+pub(crate) fn writes_harness_state(name: &str) -> bool {
+    matches!(
+        name,
+        "send_message"
+            | "mute_keepalive"
+            | "set_raw_sse"
+            | "new_session"
+            | "set_session"
+            | "del_session"
+            | "interrupt_session"
+            | "set_goal"
+            | "del_goal"
+            | "cancel"
+            | "subscribe"
+            | "del_subscription"
+            | "set_schedule"
+            | "del_schedule"
+            | "trigger_event"
+            | "new_channel"
+            | "input_channel"
+            | "del_channel"
+            | "rename_channel"
+            | "clone_session"
+            | "sync_session"
+            | "live_compact"
+            | "memorize"
+            | "recall"
+    )
+}
+
+/// The session whose history records a harness-state command.
+pub(crate) fn trajectory_session(cmd: &protocol::Cmd, caller: Option<&str>) -> Option<String> {
+    if let Some(session) = session_of(&cmd.args, caller) {
+        return Some(session);
+    }
+    let named = match cmd.name.as_str() {
+        "set_session" | "new_session" | "interrupt_session" | "sync_session" => cmd.args.word("id"),
+        "clone_session" => cmd.args.word("new_id"),
+        _ => None,
+    };
+    named.map(path_of).filter(|name| !name.is_empty())
+}
+
 /// The session a command acts on, or the sentence a call that has none gets.
 ///
 /// # Invariant
@@ -4651,8 +4700,10 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
         }),
         Some(Kind::Reasoning) => said(ResponsePart::Reasoning, None),
         Some(Kind::BuiltinCall) => said(ResponsePart::Activity, None),
-        // The operator's own message: a line, exactly where the echo put it.
+        // The operator's own message and harness-state command: a line, exactly
+        // where the echo put it.
         Some(Kind::Text) if row.role.as_deref() == Some("user") => said(ResponsePart::Input, None),
+        Some(Kind::Command) => said(ResponsePart::Input, None),
         Some(Kind::Text) => said(ResponsePart::Output, row.call_id.clone()),
         // The harness's own words, drawn as the harness, not as the operator.
         Some(

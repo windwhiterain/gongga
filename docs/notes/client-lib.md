@@ -83,8 +83,10 @@ whole body. There is no `sync` table and no second ledger beside the database.
 Every command echo and answer is drawn on the one non-session command row. The
 command name is visible while it runs, then the row becomes `name | answer`: SPEC's
 `last cmd | cmd_result` is one line, not a log or a wrapping stack. A session window
-holds its transcript only, so even a read-only command never becomes a transcript
-row. Status is in the session header; an unindexed log line is a note, while an
-indexed session log is the transcript row it names.
+holds its transcript only. Native commands that write harness state are stored as
+`command` rows in the session they act on and render both live and after refill;
+read-only commands and workspace tool writes do not enter that history. Status is
+in the session header; an unindexed log line is a note, while an indexed session
+log is the transcript row it names.
 
 See `client-refill.md`, `client-render-wire.md` and `client-store.md`.
