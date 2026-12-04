@@ -35,7 +35,7 @@
   `17124`/`SYSTEM`/`Administrators` 且关继承。结果：`PASS · 42s · 0 failures · 0 skips ·
   492b99584c0d`。
 - `scripts/channel_selftest.sh`：`PASS · 79s`（上一轮那条"一次性输出尾部带控制台转义"的存量红这轮没出现）。
-- `scripts/handoff_selftest.sh`：FAILURES: none；`scripts/skill_contract.sh`：PASS 11 skills；`mbx build`/`mbx fmt --check`：0。
+- `scripts/handoff_selftest.sh`：FAILURES: none；`scripts/skill_contract.sh`：PASS 11 skills；`mbx build`/`mbx fmt --check`：0；`test-layout-check --config test-layout.toml`：13 packages，0 violations。
 - `scripts/ship.sh --check`：content HEAD `d8eecfba0025`，protocol 22 = 22，已推送。
 - `comments-check`：整仓本来就是红的（130 条存量，32 个文件）。对本次改过的 11 个 `crates/server` 文件按 base `daa8c0da` 逐文件比：无一新增（`config.rs` 1→0、`store.rs` 2→0，`agent.rs` 6→6 只是加了一行字段）。
 - 记录：`.dev/verify/a67d9fd9-mode-permissions.json`。
@@ -62,6 +62,8 @@ EOF——于是等到 `sleep` 自己结束。`del_channel` 的 20 秒 deadline �
 ## 还没做
 
 1. **合并**：main checkout 还有别的 session 的未提交 WIP（`agent.rs`、`commands.rs`、`store.rs` 与本分支重叠）。要等那边提交或先 stash 桥接，再合 `feature/mode-permissions` 进 main、删分支和 worktree。
-2. **重启 live server**：当前 `~/.gongga/version` = 14，live server 还是模式之前的 build。新 build（VERSION 15）启动时会跑 `14-to-15.py`；必须确认 live home 的 content checkout fetch 到了 content main 的 `d8eecfb`（含迁移器和 protocol 22）再重启。记录时 live home 的 ship `main` 还停在 `315d852`（每小时自己 fetch）。
+2. **重启 live server**：当前 `~/.gongga/version` = 14，live server 还是模式之前的 build。新 build（VERSION 15）启动时会跑 `14-to-15.py`；必须确认 live home 的 content checkout fetch 到了含迁移器和 protocol 22 的提交再重启。
+
+内容的分发路径本机是 `C:/resource/gongga/ship`（live home 的 `[ship] url`），不是 GitHub。记录时它的 `main` 停在 `315d852`，而且与 GitHub 的 `main` 分叉（缺 `8e5f1ed` 的 marker 改动）。已把 `origin/main`（`d8eecfb`，含 `8e5f1ed` + `b7ef81e` + 本轮 modes）merge 进这个 checkout 的 `main`：`19491d5`，树与 `d8eecfb` 完全一致（`git diff 19491d5 d8eecfb` 为空）。live home 下一次 fetch 会 fast-forward 到 `19491d5`，再把它的 `local`（`3e6c739`，加 `[exec]`）rebase 上去。
 
 SPEC 第 279 行已按用户批准改成 `no-del-home` / `read`（commit `ed46fe6b`）。
