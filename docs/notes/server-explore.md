@@ -31,6 +31,12 @@ which is why the harness still refuses the write-shaped tools outright and still
 a program that wrote anyway. Neither belt is undone: reverting would delete work that is
 the operator's.
 
+The home's key is readable to a reading account, because the `gongga_cli` route needs it,
+and a program that reads the key can greet the server as any session. So the jail stops a
+program writing as itself; it does not stop one that impersonates a writing session, and
+the mode guard reads the session a caller *claims*. A per-session credential is the fix
+this build does not make.
+
 The two writing modes differ by one right, deletion, and nothing else. `all` is for work
 that must clean up after itself; `no-del-home` is the default because it is the careful
 one. `read` is for looking.
