@@ -43,14 +43,14 @@ pub struct RequestBody {
     /// of the transcript a provider has already been sent -- so the newest is always
     /// held until another arrives, or until the body ends.
     held: Option<String>,
-    /// Adjacent Chat Completions calls, held until their tool outputs arrive.
+    /// Adjacent calls held until their tool outputs arrive.
     ///
     /// # Invariant
     ///
-    /// One assistant turn carries all of a step's calls in one `tool_calls` array;
-    /// separate assistant messages would put the second call before the first one's
-    /// tool output, which the provider refuses.
-    chat_calls: Option<Value>,
+    /// One assistant turn carries all of a step's calls: Chat Completions in one
+    /// `tool_calls` array, Anthropic in one content array. Separate assistant messages
+    /// would put a later call before an earlier call's tool output.
+    calls: Option<Value>,
 }
 
 impl RequestBody {
@@ -73,7 +73,7 @@ impl RequestBody {
             wrote: false,
             counter,
             held: None,
-            chat_calls: None,
+            calls: None,
         }
     }
 
@@ -103,20 +103,10 @@ impl RequestBody {
                     .map_err(|e| IoError::other(format!("a stored row is not JSON: {e}")))?;
                 let message = crate::chat::item(&stored).map_err(IoError::other)?;
                 if stored.get("type").and_then(Value::as_str) == Some("function_call") {
-                    if let Some(calls) = self
-                        .chat_calls
-                        .as_mut()
-                        .and_then(|held| held["tool_calls"].as_array_mut())
-                    {
-                        if let Some(incoming) = message["tool_calls"].as_array() {
-                            calls.extend(incoming.iter().cloned());
-                        }
-                    } else {
-                        self.chat_calls = Some(message);
-                    }
+                    self.group_call(message, "tool_calls");
                     return Ok(());
                 }
-                if let Some(calls) = self.chat_calls.take() {
+                if let Some(calls) = self.calls.take() {
                     self.emit(calls.to_string());
                 }
                 self.emit(message.to_string());
@@ -125,11 +115,17 @@ impl RequestBody {
                 let stored = serde_json::from_str::<Value>(&item)
                     .map_err(|e| IoError::other(format!("a stored row is not JSON: {e}")))?;
                 let message = crate::anthropic::item(&stored).map_err(IoError::other)?;
-                if let Some(previous) = self.held.replace(message.to_string())
-                    && let Ok(mut previous) = serde_json::from_str::<Value>(&previous)
-                {
-                    crate::anthropic::breakpoint(&mut previous);
-                    self.emit(previous.to_string());
+                if stored.get("type").and_then(Value::as_str) == Some("function_call") {
+                    self.group_call(message, "content");
+                    return Ok(());
+                }
+                for message in self.calls.take().into_iter().chain(Some(message)) {
+                    if let Some(previous) = self.held.replace(message.to_string())
+                        && let Ok(mut previous) = serde_json::from_str::<Value>(&previous)
+                    {
+                        crate::anthropic::breakpoint(&mut previous);
+                        self.emit(previous.to_string());
+                    }
                 }
             }
         }
@@ -141,8 +137,23 @@ impl RequestBody {
         if let Some(held) = self.held.take() {
             self.emit(held);
         }
-        if let Some(calls) = self.chat_calls.take() {
+        if let Some(calls) = self.calls.take() {
             self.emit(calls.to_string());
+        }
+    }
+
+    /// Adds one call to the assistant message being grouped for this face.
+    fn group_call(&mut self, message: Value, content: &str) {
+        if let Some(calls) = self
+            .calls
+            .as_mut()
+            .and_then(|held| held[content].as_array_mut())
+        {
+            if let Some(incoming) = message[content].as_array() {
+                calls.extend(incoming.iter().cloned());
+            }
+        } else {
+            self.calls = Some(message);
         }
     }
 

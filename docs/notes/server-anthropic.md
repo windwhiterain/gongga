@@ -38,7 +38,7 @@ face per request, chosen by the roster (below).
 | `max_tokens` | **required**; the ceiling is 524,288 for both models this roster lists (`>524288` answers 400, code 2013) |
 | `system` | a block list; `cache_control: {"type": "ephemeral"}` marks the end of the cacheable prefix |
 | `tools` | `{name, description, input_schema}` |
-| tool result | a `user` message carrying a `tool_result` block with `tool_use_id` |
+| tool calls and results | one assistant message carrying every `tool_use` block of a step, followed by user messages carrying the corresponding `tool_result` blocks |
 | consecutive `user` messages | accepted, so a row needs no merging pass |
 | `output_config.effort` | accepted, and it is the spelling the roster records for this face |
 | images | `{type:"image", source:{type:"base64", media_type, data}}` |
@@ -55,9 +55,11 @@ sent.
 A row keeps the shape it was appended in — the transcript is append-only and a
 provider's protocol is not a reason to rewrite one. So the stored Responses item is
 **converted on the way out**: `function_call` becomes `assistant`/`tool_use`,
-`function_call_output` becomes `user`/`tool_result`, a text row becomes a `text` block,
-and a row this face cannot send (a reasoning item, a provider-side tool item) is left out
-of the request and stays in the transcript.
+`function_call_output` becomes `user`/`tool_result`, and a text row becomes a `text`
+block. The transcript has already put every call of a step before its results; the body
+groups those calls into one assistant message with multiple `tool_use` blocks before it
+emits the result messages. A reasoning item or provider-side tool item this face cannot
+send is rendered as prose and stays in the transcript.
 
 That is the one place `body.rs`'s "a row is copied as stored" no longer holds, and it
 holds per face rather than per row: the Responses face still copies.
