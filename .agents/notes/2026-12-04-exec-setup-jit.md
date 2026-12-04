@@ -84,6 +84,23 @@ back keeps it on the last 22 commit, while the build that reads 23 gets this ski
 - `python python/gongga_skill.py` manifest — exactly `check`, `remove`, `setup`.
 - `mbx build`, `mbx fmt --check`, the Rust gates and the channel/relay selftests: see
   the gate record in the parent report.
+- `gongga-server --check-config` on a throwaway home: `create = true` with a missing
+  password file parses (exit 0); flipping it to `false` fails with the old
+  "password_file ... is not a file" (exit 2); `ssh = "copy"` parses (exit 0); an unknown
+  `ssh` value fails (exit 2).
+- `scripts/relay_account_selftest.sh`: PASS, 0 failures, 0 skips.
+- `scripts/channel_selftest.sh`: every check passes except "a one-shot channel reports
+  its own exit". That check compares the output to `done`, and this machine's login
+  shell appends the terminal reset `ESC[H ESC[2J ESC[3J` to `bash -lc 'echo done'`
+  (reproduced directly, outside the harness). The extra bytes are not this change's:
+  the test home has no `[exec]`, so no JIT path runs there.
+
+## Commits
+
+- Code (`fix/exec-setup`): `ebc804ec` server JIT + protocol 23; `f7f02072` docs and
+  this note.
+- Content `origin/main`: `0ba2c98` skill, test, schema and protocol 23;
+  `89a7c4c` lenient profile traversal in `setup.ps1`.
 
 ## What is not tested (manual)
 
