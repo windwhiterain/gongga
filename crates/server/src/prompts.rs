@@ -67,18 +67,21 @@ pub const MONITOR_PROVIDERS: &str = "monitor_error";
 /// What a cleaner session is handed when a disk is under this machine's floor.
 pub const MONITOR_DISK: &str = "monitor_disk";
 
-/// What a session is told when its mode becomes explore: a reminder, not a jail.
+/// What a session is told when its mode becomes read: a jail, with the harness's
+/// own refusal as a second belt.
 pub const EXPLORE_NOTICE: &str = "explore_notice";
 
-/// The same when the mode becomes work: it may write, and nothing is reported.
+/// The same when the mode becomes a writing one: it may write, and nothing is
+/// reported. `{{mode}}` says which of the two took force.
 pub const WORK_NOTICE: &str = "work_notice";
 
-/// What a workspace a program's call changed is reported with.
+/// What a workspace a program's call changed is reported with, while the session
+/// reads.
 ///
 /// Placeholders: `{{tool}}` and `{{changed}}`.
 pub const EXPLORE_CHANGED: &str = "explore_changed";
 
-/// Why a write-shaped call was refused while the session explores. `{{tool}}`.
+/// Why a write-shaped call was refused while the session reads. `{{tool}}`.
 pub const EXPLORE_REFUSAL: &str = "explore_refusal";
 
 /// How a finished job is announced. Placeholders: `{{job}}`, `{{tool}}`, `{{spent}}`.

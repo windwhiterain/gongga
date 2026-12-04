@@ -1,11 +1,15 @@
-//! SPEC's `set_session --mode`: what a session may change while it reads.
+//! SPEC's `set_session --mode`: which account a session's programs run as.
 //!
 //! # Invariant
 //!
-//! `Mode::Explore` is a reminder, not a jail: a shell writes whatever the system lets
-//! it, so this refuses the tools whose identity is the write and reports the workspace
-//! a program changed when its job ends. Nothing is undone -- reverting would delete
-//! work that is the operator's. See `docs/notes/server-explore.md`.
+//! A mode is what it says, at the account level: the home names one account per
+//! mode, the server logs the relay on as it, and the rights that account holds
+//! are the rights a program has. `read` is a jail, not a reminder -- the harness's
+//! own parts are a second belt, not the wall: the write-shaped tools are refused
+//! outright, and a program's change is still reported, because a directory the
+//! account may write sits outside no account's reach (a workspace on `C:\resource`
+//! is not `~`). Nothing is undone -- reverting would delete work that is the
+//! operator's. See `docs/notes/server-explore.md` and `docs/notes/server-exec.md`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,42 +20,63 @@ use serde_json::json;
 use crate::store::Store;
 use crate::tools::ToolContext;
 
-/// Whether a session may change what it reads.
+/// The rights a session's programs run with, as the account of that name holds
+/// them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// The mode of a session that never asked: it may write.
+    /// Every right the home can grant its programs, deletion included: the
+    /// account `[exec.all]` names.
+    All,
+    /// The mode of a session that never asked: the account `[exec]` names,
+    /// read and write, never delete.
     #[default]
-    Work,
-    /// It reads: the write-shaped tools are refused and a program's change is reported.
-    Explore,
+    NoDelHome,
+    /// It reads: the account `[exec.read]` names, whose only writable surface
+    /// is a channel's own directory. The write-shaped tools are refused and a
+    /// program's change is reported.
+    Read,
 }
 
 impl Mode {
     /// The word a row keeps and a command says.
-    pub const WORK: &'static str = "work";
-    /// The word that puts the reminder in force.
-    pub const EXPLORE: &'static str = "explore";
+    pub const ALL: &'static str = "all";
+    /// The word of the default mode, which is the old one under its own name.
+    pub const NO_DEL_HOME: &'static str = "no-del-home";
+    /// The word that puts the jail in force.
+    pub const READ: &'static str = "read";
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Mode::Work => Self::WORK,
-            Mode::Explore => Self::EXPLORE,
+            Mode::All => Self::ALL,
+            Mode::NoDelHome => Self::NO_DEL_HOME,
+            Mode::Read => Self::READ,
         }
     }
 
     /// Reads a command argument: an unknown word is refused, not guessed at.
+    ///
+    /// # Invariant
+    ///
+    /// `work` and `explore`, the words a row this build never writes, are not
+    /// read back either: a row that old is a row the migrator rewrites before
+    /// this build opens the database, so meeting one here means a home skipped
+    /// its own migration.
     pub fn parse(word: &str) -> Result<Mode, String> {
         let word = word.trim();
-        if word.is_empty() || word.eq_ignore_ascii_case(Self::WORK) {
-            return Ok(Mode::Work);
+        if word.is_empty() || word.eq_ignore_ascii_case(Self::NO_DEL_HOME) {
+            return Ok(Mode::NoDelHome);
         }
-        if word.eq_ignore_ascii_case(Self::EXPLORE) {
-            return Ok(Mode::Explore);
+        if word.eq_ignore_ascii_case(Self::ALL) {
+            return Ok(Mode::All);
+        }
+        if word.eq_ignore_ascii_case(Self::READ) {
+            return Ok(Mode::Read);
         }
         Err(format!(
-            "unknown mode {word:?}: say `{}` or `{}`",
-            Self::WORK,
-            Self::EXPLORE
+            "unknown mode {word:?}: say `{}`, `{}` or `{}`",
+            Self::ALL,
+            Self::NO_DEL_HOME,
+            Self::READ
         ))
     }
 
@@ -59,8 +84,18 @@ impl Mode {
     pub fn of(column: Option<&str>) -> Mode {
         match column {
             Some(word) => Self::parse(word).unwrap_or_default(),
-            None => Mode::Work,
+            None => Mode::NoDelHome,
         }
+    }
+
+    /// Whether `self` holds rights `other` does not: the direction a session
+    /// may not move its own mode in. `read` is the top of the ladder, `all` the
+    /// floor.
+    pub fn looser_than(self, other: Mode) -> bool {
+        matches!(
+            (self, other),
+            (Mode::All, Mode::NoDelHome | Mode::Read) | (Mode::NoDelHome, Mode::Read)
+        )
     }
 }
 
@@ -285,14 +320,21 @@ pub fn changed_notice(prompts: &crate::prompts::Prompts, tool: &str, changed: &[
 }
 
 /// What to tell a session when the mode changes under it.
+///
+/// # Invariant
+///
+/// One template per shape the notice has: `read` stands alone, and the two
+/// writing modes share one text that names which of them took force, because
+/// what differs between them is one right -- deletion -- and a session keeps the
+/// bytes it already sent.
 pub fn mode_notice(prompts: &crate::prompts::Prompts, mode: Mode) -> String {
     match mode {
-        Mode::Work => {
-            crate::prompts::harness_wrap(prompts.render(crate::prompts::WORK_NOTICE, &[]))
-        }
-        Mode::Explore => {
+        Mode::Read => {
             crate::prompts::harness_wrap(prompts.render(crate::prompts::EXPLORE_NOTICE, &[]))
         }
+        Mode::All | Mode::NoDelHome => crate::prompts::harness_wrap(
+            prompts.render(crate::prompts::WORK_NOTICE, &[("mode", mode.as_str())]),
+        ),
     }
 }
 
@@ -355,10 +397,10 @@ fn tell(store: &Store, session: &str, message: &str) -> anyhow::Result<i64> {
     )
 }
 
-/// The watch a session reads with, when it may not write.
+/// The watch a session reads with, when every write is someone else's.
 pub fn watch_of(mode: Mode) -> Option<std::sync::Arc<Watch>> {
     match mode {
-        Mode::Work => None,
-        Mode::Explore => Some(std::sync::Arc::new(Watch::default())),
+        Mode::All | Mode::NoDelHome => None,
+        Mode::Read => Some(std::sync::Arc::new(Watch::default())),
     }
 }

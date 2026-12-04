@@ -103,13 +103,23 @@ pub struct ToolContext {
     /// Room left below which a finished call reports, as the config states it now;
     /// 0 is off. See `crate::disk`.
     pub disk_low: u64,
-    /// The look this session takes after a program call, when it reads. `None` is work.
+    /// The mode this call runs under: which account its programs run as, and the
+    /// refusals and reports that come with it.
     ///
     /// # Invariant
     ///
-    /// One field for both facts, because they are one fact: a session that may not
-    /// change its workspace is a session that looks, and `is_some` is the whole test
-    /// a tool is refused or a look is taken by. See `docs/notes/server-explore.md`.
+    /// Read from the session at the call's start and held for the call, so a
+    /// `set_session --mode` that lands mid-call changes the next one, not this
+    /// one. The watch is the mode's second belt and `is_some` says `read` and
+    /// nothing else. See `docs/notes/server-explore.md`.
+    pub mode: crate::explore::Mode,
+    /// The look this session takes after a program call, when it reads.
+    ///
+    /// # Invariant
+    ///
+    /// `None` for every mode but `read`: a session that may write has nothing to
+    /// compare a workspace against, and a reading one is the one the look is
+    /// for. See `docs/notes/server-explore.md`.
     pub explore: Option<std::sync::Arc<crate::explore::Watch>>,
 }
 
@@ -869,8 +879,9 @@ impl ToolRegistry {
         named.tool = name.to_string();
         let ctx = &named;
         // Before the arguments are read: a refused call must not reach the tool at all,
-        // so nothing is spawned for it.
-        if tool.writes() && ctx.explore.is_some() {
+        // so nothing is spawned for it. The account is the wall; this refusal is the
+        // second belt, so the tool's own words never run.
+        if tool.writes() && ctx.mode == crate::explore::Mode::Read {
             return ToolOutcome::err(crate::explore::refusal(crate::prompts::shared(), name));
         }
         if let Some(message) = argument_error(tool.as_ref(), &args) {

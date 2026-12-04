@@ -344,7 +344,10 @@ impl Store {
                 "cache_keepalive",
                 "CASE WHEN ?4 IS NULL THEN cache_keepalive ELSE 0 END",
             ),
-            ("mode", "CASE WHEN ?4 IS NULL THEN mode ELSE 'work' END"),
+            (
+                "mode",
+                "CASE WHEN ?4 IS NULL THEN mode ELSE 'no-del-home' END",
+            ),
             // Placement and lineage belong to the source: a branch has one session.
             ("target", "NULL"),
             ("worktree", "NULL"),
@@ -943,7 +946,8 @@ impl Store {
         Ok(())
     }
 
-    /// What this session is for, in `explore`'s spelling, as a named command set it.
+    /// What this session's programs run as, in the mode's own spelling, as a named
+    /// command set it.
     pub fn set_session_mode(&self, id: i64, mode: &str) -> anyhow::Result<()> {
         self.lock().execute(
             "UPDATE sessions SET mode = ?1, updated_at = ?2 WHERE id = ?3",
@@ -4063,7 +4067,7 @@ pub struct SessionRow {
     pub goal: Option<crate::goal::State>,
 }
 
-/// A dream clone: keep_alive off, live compact explicitly off, mode `work`.
+/// A dream clone: keep_alive off, live compact explicitly off, the default mode.
 /// See `docs/notes/server-dream.md`.
 #[derive(Debug, Clone, Copy)]
 pub struct Dream {

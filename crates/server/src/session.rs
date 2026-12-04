@@ -247,6 +247,14 @@ pub struct SessionHandle {
     inner: Arc<SessionInner>,
 }
 
+/// The mode a session runs under right now, and the watch it carries when it
+/// reads.
+#[derive(Debug)]
+struct InForce {
+    mode: crate::explore::Mode,
+    watch: Option<Arc<crate::explore::Watch>>,
+}
+
 struct SessionInner {
     id: i64,
     name: String,
@@ -269,16 +277,16 @@ struct SessionInner {
     turns: AtomicU64,
     /// The tuning this session was given, behind a lock because it is read as a pair.
     tuning: Mutex<Tuning>,
-    /// The workspace look this session takes after each program call, when what it
-    /// is for is a read. `None` is work mode.
+    /// The mode in force, and the watch a reading session carries with it.
     ///
     /// # Invariant
     ///
-    /// Behind a lock because `set_session --mode` may land while a turn runs, and one
-    /// value for both facts -- the mode in force is `is_some`. Every tool call reads
-    /// it again, so the mode a call runs under is the one in force when it was made.
+    /// Behind a lock because `set_session --mode` may land while a turn runs. One
+    /// value for both facts, because they are one fact: the watch exists exactly
+    /// while the mode is `read`. Every tool call reads it again, so the mode a
+    /// call runs under is the one in force when it was made.
     /// See `docs/notes/server-explore.md`.
-    explore: Mutex<Option<Arc<crate::explore::Watch>>>,
+    mode: Mutex<InForce>,
     /// The session this row is a dream of, fixed at birth; `None` is ordinary.
     dream_of: Option<i64>,
     /// The session this row is an archive of, fixed at birth; `None` is ordinary.
@@ -482,13 +490,13 @@ impl SessionHandle {
         *self.inner.tuning.lock().unwrap_or_else(|e| e.into_inner()) = tuning;
     }
 
-    /// What this session is for. Read at the start of every tool call.
+    /// What this session's programs run as. Read at the start of every tool call.
     pub fn mode(&self) -> crate::explore::Mode {
-        if self.explore().is_some() {
-            crate::explore::Mode::Explore
-        } else {
-            crate::explore::Mode::Work
-        }
+        self.inner
+            .mode
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mode
     }
 
     /// The session this one is a disposable dream of, if it is one. Fixed at
@@ -505,9 +513,10 @@ impl SessionHandle {
     /// The look a program call of this session takes when it ends, if it takes one.
     pub fn explore(&self) -> Option<Arc<crate::explore::Watch>> {
         self.inner
-            .explore
+            .mode
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .watch
             .clone()
     }
 
@@ -519,11 +528,14 @@ impl SessionHandle {
     /// The look survives a mode that stays a read, so a change of some other setting
     /// does not throw away what the next call is compared against.
     pub fn set_mode(&self, mode: crate::explore::Mode) {
-        let mut held = self.inner.explore.lock().unwrap_or_else(|e| e.into_inner());
-        *held = match mode {
-            crate::explore::Mode::Explore => held.take().or_else(|| crate::explore::watch_of(mode)),
-            crate::explore::Mode::Work => None,
+        let mut held = self.inner.mode.lock().unwrap_or_else(|e| e.into_inner());
+        held.watch = match mode {
+            crate::explore::Mode::Read => {
+                held.watch.take().or_else(|| crate::explore::watch_of(mode))
+            }
+            crate::explore::Mode::All | crate::explore::Mode::NoDelHome => None,
         };
+        held.mode = mode;
     }
 
     /// Records that a message landed which no running turn can read yet.
@@ -1342,8 +1354,8 @@ impl SessionManager {
                 live_compact_interval_tokens: None,
                 live_compact_mode: None,
                 prefix_cache_plan: None,
-                // Born working; `set_session` moves it in the same command.
-                mode: crate::explore::Mode::Work,
+                // Born in the default mode; `set_session` moves it in the same command.
+                mode: crate::explore::Mode::NoDelHome,
                 worktree: worktree.map(str::to_string),
                 // A worktree is made at the main line's commit and touches nothing.
                 worktree_merged: worktree.map(|_| true),
@@ -1649,7 +1661,10 @@ impl SessionManager {
                     live_compact_mode: row.live_compact_mode,
                     prefix_cache_plan: row.prefix_cache_plan,
                 }),
-                explore: Mutex::new(crate::explore::watch_of(row.mode)),
+                mode: Mutex::new(crate::session::InForce {
+                    mode: row.mode,
+                    watch: crate::explore::watch_of(row.mode),
+                }),
                 dream_of: row.dream_of,
                 mentor_of: row.mentor_of,
                 deleted: AtomicBool::new(false),

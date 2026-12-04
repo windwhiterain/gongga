@@ -1981,6 +1981,7 @@ impl Agent {
             closing: session.closing_signal(),
             // The threshold the config states now, not the one this process started with.
             disk_low: self.config.now().disk_low,
+            mode: session.mode(),
             explore: session.explore(),
         };
         let run_started = std::time::Instant::now();

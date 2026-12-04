@@ -75,6 +75,7 @@ pub fn context(
         stop: handle.stop_signal(),
         closing: handle.closing_signal(),
         disk_low: agent.config.now().disk_low,
+        mode: handle.mode(),
         explore: handle.explore(),
     })
 }

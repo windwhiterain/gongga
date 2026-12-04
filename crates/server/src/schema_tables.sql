@@ -66,9 +66,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- Whether a periodic time notice keeps this session's prefix warm. Off by
     -- default: a session that never asked starts no timer of its own.
     cache_keepalive INTEGER NOT NULL DEFAULT 0,
-    -- What this session is for, in `explore`'s spelling. NULL is `work`, so a row
-    -- written before this column existed reads what a session that never asked
-    -- reads. See `docs/notes/server-explore.md`.
+    -- Which account this session's programs run as, in the mode's own spelling
+    -- (`all`, `no-del-home`, `read`). NULL is `no-del-home`, so a row written
+    -- before this column existed reads what a session that never asked reads.
+    -- See `docs/notes/server-explore.md`.
     mode TEXT,
     -- Whether the server asks this session to fold its own context, and how far its
     -- context may grow between checkpoints. NULL follows the home's `[agent]`

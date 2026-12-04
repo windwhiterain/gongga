@@ -1637,11 +1637,11 @@ fn session_config_args(remotes: &[String], update: bool) -> Vec<protocol::ArgSpe
         config_arg(remotes, update),
         kind_arg(
             "mode",
-            "What this session may do to the workspace. work (the default) writes as it likes; explore refuses write_file and replace outright and tells the session which paths a bash, exec, python or skill call changed when it ended. Not a jail: a program that writes is told, not stopped, so read the changed paths and put them back before answering.",
+            "What this session's programs run as. no-del-home (the default) runs them as the account [exec] names: read and write, never delete. all runs them as [exec.all] names, with every right the account holds including delete. read runs them as [exec.read] names: reads only, the channel's own directory the one writable face, the write-shaped tools refused outright, and a program that writes anyway is still reported. A session may only tighten its own mode (all -> no-del-home -> read): widening it, or changing another session's, is the operator's.",
             false,
             "mode",
-            Some("work|explore"),
-            CompletionSource::Static(vec!["work".into(), "explore".into()]),
+            Some("all|no-del-home|read"),
+            CompletionSource::Static(vec!["all".into(), "no-del-home".into(), "read".into()]),
         ),
         arg(
             "must_create",
@@ -2155,8 +2155,9 @@ pub(crate) async fn deliver(
             Err(e) => Outcome::err(format!("could not record the pending message: {e}")),
         };
     }
-    // SPEC: a work session opens its checkpoint before its first message; a dream opens none.
-    if session.mode() == crate::explore::Mode::Work
+    // SPEC: a writing session opens its checkpoint before its first message; a
+    // dream opens none.
+    if session.mode() != crate::explore::Mode::Read
         && session.dream_of().is_none()
         && let Err(e) = d.store.start_live_compact(session.id())
     {
@@ -2747,9 +2748,9 @@ async fn set_session(d: &Dispatch, args: &Args) -> Outcome {
     }
     // A mode that changed says so: the agent hears it at the next step boundary.
     if let Some(mode) = mode.filter(|mode| *mode != session.mode()) {
-        // Plan finish (explore -> work) opens the starting checkpoint.
-        if mode == crate::explore::Mode::Work
-            && session.mode() == crate::explore::Mode::Explore
+        // Plan finish (read -> a writing mode) opens the starting checkpoint.
+        if mode != crate::explore::Mode::Read
+            && session.mode() == crate::explore::Mode::Read
             && let Err(e) = d.store.start_live_compact(session.id())
         {
             return Outcome::err(format!("could not open the live compact checkpoint: {e:#}"));
