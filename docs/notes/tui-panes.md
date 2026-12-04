@@ -11,8 +11,12 @@ height, row count and width.
 
 The operator's scroll gesture writes `offset`, and going to or keeping the bottom
 writes it. A bound changing under the view does not: a page landing above, a row
-landing below, a block growing or a width changing only changes the numbers around
-the row being read.
+landing below or a block growing only changes the numbers around the row being
+read. A width change is the exception: after reflow, a scrolled pane adopts the
+offset that keeps its middle visible user block on the same screen row. The
+resize anchor is captured before any width-dependent log query. That offset may
+lie outside the run's normal scroll bounds; the viewport pads the exposed side so
+the anchor does not move, and the next scroll gesture clamps back into the run.
 
 `scroll_by` clamps within the pane's signed interval. Its lower bound is `first`,
 not zero, because an older page can place objects at negative positions. Every

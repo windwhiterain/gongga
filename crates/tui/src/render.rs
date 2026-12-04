@@ -1107,7 +1107,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     let scrolled = pane.from_bottom();
     let name = pane.name.clone();
     let split = s.panes.split(&name, width, area.height as usize, scroll);
-    let mut history_lines: Vec<Line> = split
+    let history_lines: Vec<Line> = split
         .history
         .rows
         .iter()
@@ -1120,12 +1120,6 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
         .map(|(kind, shown, rule)| shown_row(*kind, shown, *rule, width as u16))
         .collect();
     drop(split);
-    if bottom && history_lines.len() < history_height {
-        let mut padded = Vec::with_capacity(history_height);
-        padded.resize(history_height - history_lines.len(), Line::default());
-        padded.extend(history_lines);
-        history_lines = padded;
-    }
     f.render_widget(Paragraph::new(history_lines), history_area);
     if widget_area.height > 0 {
         f.render_widget(Paragraph::new(tail_lines), widget_area);

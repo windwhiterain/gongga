@@ -88,15 +88,18 @@ impl Pane {
     ///
     /// A view following the tail stays at it; a view scrolled away holds its own
     /// offset, so a taller window or a row that arrived adds nothing to what the
-    /// operator was reading and takes nothing away.
+    /// operator was reading and takes nothing away. A resize keeps the anchor's
+    /// offset even outside the run's bounds; the next scroll gesture clamps it.
     pub fn settle(&mut self, first: i64, rows: usize, height: usize, width: usize) {
         // The bound is a position in the interval's own space, so the newest row is
         // reachable even when a page of the past put the first one below zero.
         let max = first + (rows as i64 - height as i64).max(0);
+        let resized = self.last_width != 0 && self.last_width != width;
         self.first = first;
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
+            false if resized => self.offset,
             false => self.offset.clamp(first, max),
         };
         self.last_height = height;
@@ -666,12 +669,39 @@ impl Panes {
             .collect()
     }
 
+    /// Reflows a window at a new width while holding its reader in place.
+    ///
+    /// # Invariant
+    ///
+    /// This runs before any width-dependent log query. A scrolled pane adopts the
+    /// offset that preserves its middle user block; a following pane keeps its
+    /// follow flag and is moved to the newest row by `settle`.
+    pub fn resize(&mut self, window: &str, width: usize) {
+        let Some(pane) = self.get(window) else {
+            return;
+        };
+        if pane.last_width == width.max(1) {
+            return;
+        }
+        let follow = pane.follow;
+        let offset = pane.offset;
+        let height = pane.last_height;
+        if let Some(offset) = self.log.resize(window, width, height, offset)
+            && !follow
+            && let Some(pane) = self.get_mut(window)
+        {
+            pane.offset = offset;
+        }
+    }
+
     /// Rows this window holds at `width`.
     pub fn bounds(&mut self, window: &str, width: usize) -> (i64, usize) {
+        self.resize(window, width);
         self.log.bounds(window, width)
     }
 
     pub fn rows(&mut self, window: &str, width: usize) -> usize {
+        self.resize(window, width);
         self.log.rows(window, width)
     }
 
@@ -683,11 +713,13 @@ impl Panes {
         height: usize,
         scroll: i64,
     ) -> Viewport<'_> {
+        self.resize(window, width);
         self.log.window(window, width, height, scroll)
     }
 
     /// Fixed rows reserved for streaming in a shown session pane.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
+        self.resize(window, width);
         if self
             .get(window)
             .is_some_and(|pane| pane.kind == Kind::Shown)
@@ -700,6 +732,8 @@ impl Panes {
 
     /// Scrollable history and the fixed streaming reservation, measured as one pane.
     pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: i64) -> Split<'_> {
+        self.resize(window, width);
+        let scroll = self.get(window).map_or(scroll, |pane| pane.offset);
         if self
             .get(window)
             .is_some_and(|pane| pane.kind == Kind::Shown)
