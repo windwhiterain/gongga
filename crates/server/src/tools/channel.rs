@@ -1853,7 +1853,10 @@ fn ended(held: &mut Held) -> Option<Option<i32>> {
             Some(status.code())
         }
         #[cfg(windows)]
-        Held::Logon(process) => Some(process.try_wait().ok()?),
+        Held::Logon(process) => match process.try_wait() {
+            Ok(Some(code)) => Some(Some(code)),
+            _ => None,
+        },
     }
 }
 
