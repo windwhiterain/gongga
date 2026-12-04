@@ -1934,6 +1934,33 @@ pub(crate) fn session_of(args: &Args, caller: Option<&str>) -> Option<String> {
     named.or_else(|| caller.map(path_of).filter(|name| !name.is_empty()))
 }
 
+/// The structured summary of one session command.
+///
+/// # Invariant
+///
+/// Arguments are JSON values, never command-line flags. A message body is detail,
+/// not a summary argument; the remaining values may identify the command on its
+/// folded row.
+pub(crate) fn command_head(cmd: &protocol::Cmd) -> protocol::Head {
+    protocol::Head {
+        kind: protocol::HeadKind::Cmd,
+        name: cmd.name.clone(),
+        description: String::new(),
+        fields: cmd
+            .args
+            .iter()
+            .map(|(label, value)| protocol::Field {
+                label: label.clone(),
+                value: match value {
+                    serde_json::Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                },
+                summary: label != "message",
+            })
+            .collect(),
+    }
+}
+
 /// Whether a native command changes harness state and therefore belongs in history.
 ///
 /// # Invariant
@@ -4700,10 +4727,40 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
         }),
         Some(Kind::Reasoning) => said(ResponsePart::Reasoning, None),
         Some(Kind::BuiltinCall) => said(ResponsePart::Activity, None),
-        // The operator's own message and harness-state command: a line, exactly
-        // where the echo put it.
+        Some(Kind::Command) => match row.head.clone() {
+            Some(head) => Event::ToolCall(protocol::ToolCallEvent {
+                session: name.to_string(),
+                call_id: row
+                    .call_id
+                    .clone()
+                    .unwrap_or_else(|| format!("{}{}", protocol::COMMAND_CALL_PREFIX, row.index)),
+                index: row.index,
+                head,
+                started_at: 0,
+            }),
+            None => said(ResponsePart::Input, None),
+        },
+        Some(Kind::CommandResult) => Event::ToolAnswer(ToolAnswerEvent {
+            session: name.to_string(),
+            call_id: row
+                .call_id
+                .clone()
+                .unwrap_or_else(|| format!("{}{}", protocol::COMMAND_CALL_PREFIX, row.index)),
+            index: row.index,
+            tool: String::new(),
+            stream: ToolStream::Stdout,
+            text: String::new(),
+            done: true,
+            head: Some(row.head.clone().unwrap_or_else(|| {
+                let kind = if row.ok.unwrap_or(true) {
+                    protocol::HeadKind::Ok
+                } else {
+                    protocol::HeadKind::Failed
+                };
+                protocol::Head::new(kind, row.text.clone())
+            })),
+        }),
         Some(Kind::Text) if row.role.as_deref() == Some("user") => said(ResponsePart::Input, None),
-        Some(Kind::Command) => said(ResponsePart::Input, None),
         Some(Kind::Text) => said(ResponsePart::Output, row.call_id.clone()),
         // The harness's own words, drawn as the harness, not as the operator.
         Some(

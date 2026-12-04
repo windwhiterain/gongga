@@ -25,8 +25,9 @@ published once, by `protocol`, and both sides read that one list.
 The answers are the ones the command layer gave before it stopped owning them,
 because they are what an operator's fingers know:
 
-- the command row holds one line: the command name while it runs, then
-  `name | answer` (SPEC's `last cmd | cmd_result`, not a log or wrapping stack);
+- a session command is a summary block: its folded row carries the command
+  name and summary arguments, and its result is a separate row with the result
+  mark; `send_message.message` is expanded detail, never a summary argument;
 - command rows are front-end state only, so a read-only command never enters a
   session's trajectory;
 - `set_render` with no argument is a read, not a reset;

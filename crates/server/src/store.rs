@@ -4150,6 +4150,9 @@ pub struct MessageRow {
     /// The provider's item this row was, when the row kept it: what names its block.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
+    /// The structured summary of a command or its result, when the row kept one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<protocol::Head>,
 }
 
 /// What one row of the transcript is, as a closed set.
@@ -4168,6 +4171,8 @@ pub(crate) enum Kind {
     Inject,
     /// A harness-state command kept for history, never sent as a provider item.
     Command,
+    /// The result of a stored harness-state command, never sent as a provider item.
+    CommandResult,
     Error,
     System,
     Tools,
@@ -4194,6 +4199,7 @@ impl Kind {
             Kind::ThinkingMark => "thinking_mark",
             Kind::Inject => "inject",
             Kind::Command => "command",
+            Kind::CommandResult => "command_result",
             Kind::Error => "error",
             Kind::System => "system",
             Kind::Tools => "tools",
@@ -4217,6 +4223,7 @@ impl Kind {
             "thinking_mark" => Some(Kind::ThinkingMark),
             "inject" => Some(Kind::Inject),
             "command" => Some(Kind::Command),
+            "command_result" => Some(Kind::CommandResult),
             "error" => Some(Kind::Error),
             "system" => Some(Kind::System),
             "tools" => Some(Kind::Tools),
@@ -4249,6 +4256,10 @@ impl MessageRow {
             elapsed_ms: None,
             started_at: None,
             item_id: str_of("item_id"),
+            head: value
+                .get("head")
+                .cloned()
+                .and_then(|head| serde_json::from_value(head).ok()),
         };
         match Kind::parse(kind) {
             Some(Kind::Text) => {
@@ -4271,9 +4282,14 @@ impl MessageRow {
                 row.elapsed_ms = value.get("elapsed_ms").and_then(|v| v.as_u64());
             }
             // The harness talking: a notice to the reader alone, an error to both.
-            Some(
-                Kind::Notice | Kind::ThinkingMark | Kind::Inject | Kind::Command | Kind::Error,
-            ) => row.text = str_of("text").unwrap_or_default(),
+            Some(Kind::Notice | Kind::ThinkingMark | Kind::Inject | Kind::Error) => {
+                row.text = str_of("text").unwrap_or_default()
+            }
+            Some(Kind::Command | Kind::CommandResult) => {
+                row.call_id = str_of("call_id");
+                row.text = str_of("text").unwrap_or_default();
+                row.ok = value.get("ok").and_then(|v| v.as_bool());
+            }
             // Version 5-to-6 kept the whole prompt in one row: render it as the five
             // labelled lines an old session now reads.
             Some(Kind::System) => {
@@ -4647,7 +4663,7 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
             crate::llm::sendable_activity(item, replayable, crate::blobs::dir())
         }
         // Records a request reads rather than messages it sends: the harness.
-        Kind::Notice | Kind::Command | Kind::LiveCompactRequest => None,
+        Kind::Notice | Kind::Command | Kind::CommandResult | Kind::LiveCompactRequest => None,
     }
 }
 
