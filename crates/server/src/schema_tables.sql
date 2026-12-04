@@ -171,8 +171,8 @@ CREATE TABLE IF NOT EXISTS messages (
     [index]        INTEGER NOT NULL,
     kind       TEXT NOT NULL,
     -- The entry as the LLM API takes it: one standard Responses input item, sent verbatim.
-    -- NULL is the marker for a row no request is built from -- a notice, the prompt in force,
-    -- an item whose binary payload was gone before it could be replayed.
+    -- NULL is the marker for a row no request is built from -- a notice, an error,
+    -- the prompt in force, an item whose binary payload was gone before it could be replayed.
     content    TEXT,
     -- What the reader needs: the payload as it was written, never sent.
     display    TEXT NOT NULL,

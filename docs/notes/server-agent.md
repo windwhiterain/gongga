@@ -218,9 +218,10 @@ watched six characters appear needs to know they were withdrawn.
 ## Agent::error
 
 Reports a failure and leaves it somewhere readable. The same sentence is stored
-as an `error` row, sent to the model on the next request, and broadcast as an
-indexed `Event::Log` so the session window draws the row before its transcript
-stamp. Without it "why did that turn fail" was unanswerable a minute later.
+as an `error` row in the trajectory and broadcast as an indexed `Event::Log` so
+the session window draws the row before its transcript stamp. The row is audit
+data for the operator and later readers, never context for the model's next
+request. Without it "why did that turn fail" was unanswerable a minute later.
 
 ## Agent::deliver_inbox
 
@@ -608,25 +609,18 @@ which is a failure, and a failure still ends the turn.
 
 ## a_failure_is_a_row_of_its_own
 
-A failed turn writes one row, of kind `error`: the sentence a reader sees and the
-turn the model is sent next.
+A failed turn writes one row, of kind `error`: the sentence belongs to the
+trajectory a reader sees, never to the context the model is sent next.
 
-A notice left the reason outside the context, because no request is built from one.
-The session's next step resumed as if nothing had happened -- a provider that refused
-the answer it was generating, a key at its limit, a stream that never finished -- so
-it could neither avoid the cause nor say what went wrong. The parent of a subagent
-has the same problem one level up: it drives the child by sending a message, and a
-child whose context never learned why its last turn died answers as though the work
-had been going on. An injection was bolted onto one of the failure sites instead;
-this kind replaces it, because an injection says "the harness is talking" and an
-error says "something went wrong", and the reader, the renderer and a replay all
-have to tell those apart.
+A notice and an error are both audit data, but they answer different reader needs.
+A notice records something the harness did; an error records why a turn failed. The
+distinction stays in the row kind so the live window, a replay and `get_trajectory`
+can draw them differently without either becoming a message the model must answer.
 
-Three things have to agree for an error to be readable, and they did not:
+Three things have to agree for an error to be readable:
 
-- **it is sent.** `wire_item` gives the row a `user` turn whose text is
-  `harness_wrap`ped at write time, so a home that carries no new prompt still states
-  the reason.
+- **it is stored only in the trajectory.** `wire_item` returns `None`, so the row's
+  `content` is `NULL`; `SENDABLE_ROW` also excludes legacy `error` rows.
 - **it is drawn.** The writer publishes `Event::Log { level: Error, session, index }`
   that draws the stored row in that session's window, and only then the transcript stamp. A
   client reads a stamp as "I have drawn that row", so a row announced without an event
@@ -637,8 +631,8 @@ Three things have to agree for an error to be readable, and they did not:
   and named no session at all.
 
 One string, measured once: `Agent::error` formats it and `Agent::write_error` both
-stores and publishes it, so the reader and the model cannot drift apart. A panic in a
-turn goes through the same door; it used to leave a broadcast and no row.
+stores and publishes it, so every trajectory reader sees the same reason. A panic in
+a turn goes through the same door; it used to leave a broadcast and no row.
 
 ## a_request_records_what_it_cost_and_how_long
 

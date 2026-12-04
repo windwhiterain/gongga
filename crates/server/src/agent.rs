@@ -2493,9 +2493,9 @@ impl Agent {
     ///
     /// # Invariant
     ///
-    /// One row, of kind `error`: the sentence is context the next request carries and
-    /// the line a window draws red. A notice would be neither (nothing is sent from
-    /// one), and a line no event drew is a row no window ever shows.
+    /// One row, of kind `error`: the sentence belongs to the trajectory and the line
+    /// a window draws red, never to the next request's context. A notice would not
+    /// draw the failure, and a line no event drew is a row no window ever shows.
     fn error(&self, id: i64, session: &str, what: &str, e: anyhow::Error) {
         tracing::error!(session = %session, "failed to {what}: {e}");
         self.write_error(id, session, &format!("{session}: failed to {what}: {e}"));
