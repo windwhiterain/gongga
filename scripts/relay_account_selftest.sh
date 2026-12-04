@@ -454,15 +454,20 @@ else
   say "$write_out"
   ok "mode read cannot write under ~, and the file is unchanged" \
     "$([[ "$(field "$write_out" exit)" != 0 && "$(field "$write_out" output)" != *wrote* ]] && has "$(field "$write_out" output)" denied && echo 0 || echo 1)"
-  held=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-hold","args":["-c","sleep 30"],"wait":600}}' 2>&1)
+  held=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"ping","id":"read-hold","args":["-n","60","127.0.0.1"],"wait":600}}' 2>&1)
   listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"readmode","path":""}}' 2>&1)
   rdir=$(row "$listed" read-hold dir)
   ok "the read account holds a running channel" "$([[ -n "$rdir" ]] && echo 0 || echo 1)"
-  own=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-own","args":["-c","printf own > '"$rdir"'/own && cat '"$rdir"'/own"],"wait":8000}}' 2>&1)
+  # The argv is JSON, so the row's Windows path goes in with slashes: a backslash
+  # would be an escape and the call would be refused before it ran.
+  rdir_native=""
+  [[ -n "$rdir" ]] && rdir_native=$(native "$rdir")
+  own=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-own","args":["-c","printf own > '"$rdir_native"'/own && cat '"$rdir_native"'/own"],"wait":8000}}' 2>&1)
   say "$own"
   ok "mode read writes its own channel directory" \
     "$([[ "$(field "$own" exit)" == 0 && "$(field "$own" output)" == *own* ]] && echo 0 || echo 1)"
   ended=$("${cli[@]}" '{"name":"del_channel","args":{"session":"readmode","id":"read-hold"}}' 2>&1)
+  say "$ended"
   ok "the held read channel ends on ask" "$(has "$ended" 'ended channel' && echo 0 || echo 1)"
   cli_out=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"gongga_cli","id":"read-cli","args":["{\"name\":\"ls_session\",\"args\":{}}"],"wait":12000}}' 2>&1)
   say "$cli_out"
