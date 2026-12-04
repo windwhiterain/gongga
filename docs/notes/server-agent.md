@@ -185,6 +185,29 @@ The parts the attempt streamed are closed on the front-end at the same moment
 (`done: true` with no text), because a block is a partial answer by definition
 and the failure is the end of that answer.
 
+## a model change ends the retry wait, and the ladder with it
+
+`llm.stream` waits out the doubling delay between attempts, and that wait is where
+a turn used to sit longest: a provider answering `500` for an hour holds the request
+for delays that grow past minutes, and a `set_session` naming another model only
+reached the *next* step. The operator answering the failure was the one signal the
+wait ignored.
+
+So the request carries the model it was built from (`SessionHandle::model_in_force`),
+and the wait is a `select!` arm on that count as well. When it moves, `stream` ends
+with `LlmEvent::ModelChanged` instead of making another attempt: the body in flight
+belongs to the model it was built for and is never sent again. `step_inner` closes
+the parts it streamed (`done: true`), drops their drafts, and truncates back to
+`window` -- the same clean-up a failed attempt gets -- and returns
+`StepResult::ModelChanged`.
+
+The turn loop then asks the *same* step number again: `settings` builds the client
+for the model in force, and the new `llm.stream` counts its attempts from the first
+rung. "The exponential resets" therefore needs no state to reset: the ladder belongs
+to one call, and a model change is a new call. That is also why nothing of the old
+attempt is kept -- the next request replays the window it was pinned to, and a row
+past it would be text the new model never wrote.
+
 ## failed_warning
 
 One line for the operator when nothing more will be tried, in the voice

@@ -72,6 +72,13 @@ is down for a day is waited out rather than quietly given up on, and with
 `max_retries == 0` the cancel is the only end. The wait is spent where the cancel can
 still reach it, so `interrupt_session` answers at once even inside a very long delay.
 
+One second thing reaches that wait: the model the session sends on. The request holds
+the watch `SessionHandle::model_in_force` gave it, and a session that names another
+model ends the stream with `LlmEvent::ModelChanged` rather than making another attempt.
+The body belongs to the model it was built for, so it is not sent again; the caller
+re-sends the request on a client for the model in force, and that call's own ladder
+starts at the first rung. See `docs/notes/server-agent.md`.
+
 An empty completion is worth asking for again: the provider acknowledged the
 request and then said nothing, which is what an overloaded or truncated
 response looks like. So is a stream that stopped without completing.

@@ -260,7 +260,7 @@ impl Agent {
             self.deliver_inbox(id, &name);
             // Read here every step: a `set_session` landing mid-turn is meant for the
             // next request.
-            let (llm, effort, budget, window) = match self.settings(&name, session) {
+            let (llm, effort, budget, window, model) = match self.settings(&name, session) {
                 Ok(settings) => settings,
                 Err(e) => {
                     // A model that is not in the roster or has no key is the roster's
@@ -296,6 +296,7 @@ impl Agent {
                 cwd: &cwd,
                 tier: stated_tier.as_deref(),
                 moderation: &moderation,
+                model: &model,
             };
             let step_id = match self.store.begin_step(id, turn, step) {
                 Ok(step_id) => step_id,
@@ -346,6 +347,14 @@ impl Agent {
                     let _ = self.store.repair_step(step_id);
                     break (TurnOutcome::Cancelled, step, None);
                 }
+                Ok(StepResult::ModelChanged) => {
+                    if let Err(e) = self.store.repair_step(step_id) {
+                        self.error(id, &name, "completing a superseded step", e);
+                        break (TurnOutcome::Failed, step, Some("harness"));
+                    }
+                    // The same step, not the next: the ladder resets by construction.
+                    continue;
+                }
                 Err(e) => {
                     if let Err(repair) = self.store.repair_step(step_id) {
                         self.error(id, &name, "repairing an interrupted step", repair);
@@ -386,16 +395,21 @@ impl Agent {
         outcome
     }
 
-    /// Where the next request sends: the model, the level and the notice budget, all
-    /// read from the session as it is now.
+    /// Where the next request sends: the model in force, as `session` states it now.
     fn settings(
         &self,
         name: &str,
         session: &SessionHandle,
-    ) -> anyhow::Result<(Arc<LlmClient>, Option<String>, u64, Option<u64>)> {
-        let tuning = session.tuning();
+    ) -> anyhow::Result<(
+        Arc<LlmClient>,
+        Option<String>,
+        u64,
+        Option<u64>,
+        crate::session::ModelWatch,
+    )> {
+        let (tuning, model) = session.model_in_force();
         let (llm, budget, window) = self.route(name, &tuning)?;
-        Ok((llm, tuning.thinking_effort, budget, window))
+        Ok((llm, tuning.thinking_effort, budget, window, model))
     }
 
     /// Where this turn sends, and how many input tokens it may carry before it is worth a notice.
@@ -1163,6 +1177,7 @@ impl Agent {
             Ok(StepResult::RanTools) => "ran_tools",
             Ok(StepResult::Resumed) => "resumed",
             Ok(StepResult::Stopped) => "stopped",
+            Ok(StepResult::ModelChanged) => "model_changed",
             Err(_) => "failed",
         };
         let llm_ms = phases
@@ -1203,6 +1218,7 @@ impl Agent {
             cwd,
             tier,
             moderation,
+            model,
         } = *attempt;
         let tuning = session.tuning();
         let current = self.config.now();
@@ -1291,6 +1307,7 @@ impl Agent {
                 llm.output_reserve(None)
             },
             cancel.clone(),
+            model.clone(),
         );
 
         // Which call each streamed item is, so its chunks are addressed by call id.
@@ -1754,6 +1771,56 @@ impl Agent {
                         &mut reserved,
                     );
                     return Ok(StepResult::Stopped);
+                }
+                // A request the session is about to send again: none of it is kept.
+                LlmEvent::ModelChanged => {
+                    for (item_id, part) in began {
+                        let call_id = calls.get(&item_id).cloned();
+                        self.bus.publish(Event::Response(ResponseEvent {
+                            session: name.to_string(),
+                            turn,
+                            step: u64::from(step),
+                            part,
+                            text: String::new(),
+                            done: true,
+                            item_id: item_id.clone(),
+                            index: reserved.get(&item_id).copied().unwrap_or(0),
+                            call_id,
+                        }));
+                    }
+                    // A draft is a row no completion event ever settled, so it is not
+                    // what `truncate_after` reaches.
+                    for item_id in streamed.keys() {
+                        if let Err(e) = self.store.drop_draft(id, item_id, turn, u64::from(step)) {
+                            tracing::warn!(session = %name, step, error = %e, "a draft outlived its model");
+                        }
+                    }
+                    let discarded = match self.store.truncate_after(id, window) {
+                        Ok(count) => count,
+                        Err(e) => {
+                            tracing::warn!(session = %name, step, error = %e, "a superseded attempt's rows stayed");
+                            0
+                        }
+                    };
+                    let now = session
+                        .tuning()
+                        .model
+                        .unwrap_or_else(|| "the server's own".to_string());
+                    tracing::info!(
+                        session = %name,
+                        step,
+                        left = %llm.model(),
+                        now = %now,
+                        discarded,
+                        "the model changed while the request retried; it is sent again now"
+                    );
+                    self.bus.publish(Event::Log {
+                        index: None,
+                        level: LogLevel::Info,
+                        message: model_changed_notice(&name, &llm.model(), &now, discarded),
+                        session: Some(name.to_string()),
+                    });
+                    return Ok(StepResult::ModelChanged);
                 }
             }
         }
@@ -2480,6 +2547,8 @@ enum StepResult {
     RanTools,
     /// Cancellation or an aborted stream.
     Stopped,
+    /// The model changed under a retrying request: none of it is kept.
+    ModelChanged,
 }
 
 /// What one call leaves the step to do.
@@ -2505,6 +2574,9 @@ struct Attempt<'a> {
     effort: Option<&'a str>,
     /// Where the session's shell stands, which the row records so a move is seen.
     cwd: &'a std::path::Path,
+    /// The model this request is built on, and the count that ends it when the
+    /// session sends on another one.
+    model: &'a crate::session::ModelWatch,
 }
 
 /// What a panicking task carries, as text.
@@ -2532,6 +2604,27 @@ fn retry_warning(attempt: u32, max: u32, delay: std::time::Duration, reason: &st
         format!("of {max}")
     };
     format!("model request failed ({reason}); retry {attempt} {of} in {delay:?}")
+}
+
+/// The operator-facing line for a request the session's own model change ended.
+///
+/// # Invariant
+///
+/// Says both models and that the retry delay starts over: a request that went to a
+/// provider the operator replaced is one a reader would otherwise see retrying the
+/// model it just left, at a delay that kept its rung. See
+/// `docs/notes/server-agent.md`.
+fn model_changed_notice(session: &str, left: &str, now: &str, discarded: usize) -> String {
+    let mut line = format!(
+        "{session}: the session moved from {left} to {now} while the request retried; it is \
+         sent again now, and the retry delay starts over"
+    );
+    if discarded > 0 {
+        line.push_str(&format!(
+            "; {discarded} row(s) the old model's attempt wrote were dropped"
+        ));
+    }
+    line
 }
 
 /// The operator-facing line for a request no further attempt can fix.
