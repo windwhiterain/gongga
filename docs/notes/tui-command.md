@@ -25,9 +25,11 @@ published once, by `protocol`, and both sides read that one list.
 The answers are the ones the command layer gave before it stopped owning them,
 because they are what an operator's fingers know:
 
-- every answer replaces the command row (SPEC's row is the last thing asked or told,
-  so stacking one row per cleared entry would leave only the last readable -- hence
-  one row naming *all* the entries a change forgot);
+- the command row holds the last command and its answer: a new command replaces the
+  previous pair, and its answer is appended below it (SPEC's `last cmd | cmd_result`,
+  not a log of every command);
+- command rows are front-end state only, so a read-only command never enters a
+  session's trajectory;
 - `set_render` with no argument is a read, not a reset;
 - `set_sticky` refuses a type no published argument declares, while a window with no
   greeting still stores one: an empty catalog cannot prove a name wrong;

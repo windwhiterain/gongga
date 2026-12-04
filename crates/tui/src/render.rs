@@ -1074,7 +1074,12 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     // reach the widget -- with one paragraph holding both, a history window one row
     // too long pushed the widget off the bottom of the area and the paragraph clipped
     // it away.
-    let tail_height = s.panes.streaming_rows(name, width, area.height as usize) as u16;
+
+    // A command row has no stream, so it must not lose its only row to the reservation.
+    let tail_height = match bottom {
+        true => s.panes.streaming_rows(name, width, area.height as usize) as u16,
+        false => 0,
+    };
     let history_area = Rect {
         height: area.height - tail_height,
         ..area
