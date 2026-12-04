@@ -6,18 +6,31 @@ A session's `exec` is the only way an agent makes a process. Until this door exi
 that process was this server's child and therefore this *user's* process: everything a
 shell could do, the agent could do, including deleting the home it was pointed at.
 
-`[exec]` names a local account for exactly that process:
+`[exec]` names the account a session's **default** mode (`no-del-home`) runs its programs
+as; `[exec.all]` and `[exec.read]` name the other two modes:
 
 ```toml
 [exec]
-user = "gongga-agent"
-password_file = "exec/password"   # relative to the home
+user = "gongga-agent"                 # no-del-home: read and write, never delete
+password_file = "exec/password"       # relative to the home
+
+[exec.all]
+user = "gongga-agent-all"             # every right, deletion included
+password_file = "exec/password-all"
+
+[exec.read]
+user = "gongga-agent-ro"              # reads; a channel's own directory is its one write
+password_file = "exec/password-ro"
 ```
 
-Absent, nothing changes. Present, the server starts the **relay** as that account, the
-relay starts the program as itself with the streams, environment and directory it was
-given, and what that program starts inherits the account — the account is the relay's
-own identity, not a second logon per channel.
+Absent, nothing changes for `no-del-home`. Present, the server starts the **relay** as
+that account, the relay starts the program as itself with the streams, environment and
+directory it was given, and what that program starts inherits the account — the account
+is the relay's own identity, not a second logon per channel. A mode whose table the home
+does not state refuses its channels: `all` and `read` never fall back to this server,
+because a channel with more rights than the mode names is the one outcome they cannot
+have. A mode and its account are one fact, read from the session's row at every launch,
+so a mode changed mid-turn lands on the next channel, not the running one.
 
 ## What is the boundary, and what is not
 
@@ -45,8 +58,9 @@ Two consequences worth knowing before reasoning about it:
 
 | where | what |
 | --- | --- |
-| `config.rs` | `[exec]` becomes `Config::exec`; a table that names a user and no readable password is a startup error, not a quieter home |
-| `tools/channel.rs` | `launch_as_account` starts the relay through `tools/account.rs`, and never puts the account on the relay's own environment |
+| `config.rs` | `[exec]` becomes `Config::exec` and names `no-del-home`; `[exec.all]` and `[exec.read]` name the other two. A table that names a user and no readable password is a startup error, not a quieter home |
+| `explore.rs` | `Mode` is the word a row keeps, and `looser_than` is the one ladder a session may not climb |
+| `tools/channel.rs` | `launch_relay` reads the session's mode, picks its account, and never puts the account on the relay's own environment; `grant_channel_dir` gives a `read` channel's directory to that account before the relay writes `status` |
 | `tools/account.rs` | reads the password, logs the relay on through seclogon, and hands it the log, a NUL stdin and this server's environment block |
 | `tools/job.rs` | `arm_handle` joins the account's relay to this server's life by the handle the logon handed back — an account's process cannot be opened by pid from this user |
 | `relay/src/relay.rs` | starts the program as itself, a plain `std::process::Command`, and writes `status` in place |
@@ -151,6 +165,13 @@ that named it; the 2026-12-04 revision dropped that corner and left the whole ho
 writable — the account can now edit `config.toml`, which the user stated is accepted —
 and the password file keeps a DACL of `17124`, `SYSTEM` and `Administrators` alone, so
 the account the file logs on cannot read how.
+
+The three modes are three accounts, and each one's ACL is the mode: `gongga-agent` above
+for `no-del-home`; `gongga-agent-all` with `F` over `~` for `all`; and `gongga-agent-ro`
+with `RX` and the one `(OI)(CI)(RX,W)` grant its own channel's directory takes at launch
+for `read`. `all` can delete `exec/password` through the parent's `FILE_DELETE_CHILD` even
+though the file names no account, which is accepted: `all` is full rights by definition,
+and the account it would expose is the one it already runs as.
 
 One directory is deliberately outside that grant: `~/.ssh` keeps a protected DACL of its
 own (`/inheritance:r`, then `17124`/`SYSTEM`/`Administrators`). OpenSSH refuses a `config`

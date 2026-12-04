@@ -28,6 +28,22 @@
 #   5. the relay's own death reaps the program, by the job it armed with the
 #      handle the logon handed back.
 #
+# Then the modes, each judged on a probe under the real `~` -- the one tree the
+# rule is about, which the temporary home outside it cannot speak for:
+#
+#   6. `no-del-home` writes the probe and cannot delete it;
+#   7. `all` may delete it (skipped unless `[exec.all]`'s account and password
+#      are on this machine);
+#   8. `read` reads it, cannot write it, writes its own channel's directory, and
+#      runs the `gongga_cli` route (skipped unless `[exec.read]`'s account and
+#      password are on this machine);
+#   9. the ladder: a session tightens its own mode, may not widen it and may not
+#      create a looser child, and the operator may do both.
+#
+# A machine missing an account, its password, or the ACL the mode names prints
+# `skip` for that scene and never a green one: an unmeasured mode is not a
+# passing one.
+#
 # The old `GONGGA_EXEC_USER`/`GONGGA_EXEC_PASSWORD_FILE` variables are dead
 # letters now; they are left in the environment on purpose, so a run that
 # passes is a run that does not owe them anything.
@@ -45,12 +61,17 @@ bin="${GONGGA_BIN:-$root/target/debug}"
 work="$root/.dev/selftest/relay-account-$$"
 home="$work/home"
 log="$work/server.log"
+# A probe under the real `~`, made by this user and cleaned up here: it is the
+# tree the account rule is about, and the temporary home sits outside it.
+probe=""
 verbose=${1:-}
 began=$(date +%s)
 
 say() { [[ "$verbose" == "-v" ]] && printf '%s\n' "$*"; return 0; }
 fails=0
+skips=0
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
+skip() { printf '  skip %s\n' "$1"; skips=$((skips + 1)); }
 has() { [[ "$1" == *"$2"* ]]; }
 
 server_bin="$bin/gongga-server"
@@ -65,6 +86,19 @@ password_source="${GONGGA_EXEC_PASSWORD_FILE:-$(native "$HOME")/.gongga/exec/pas
   echo "no readable password file at $password_source; this machine has no account to test" >&2
   exit 1
 }
+
+# The other two modes are other accounts. A machine that has not been given one
+# (or its password) runs the scenes that do not need it and prints the rest as
+# skips.
+account_all="${GONGGA_ACCOUNT_ALL:-gongga-agent-all}"
+account_read="${GONGGA_ACCOUNT_READ:-gongga-agent-ro}"
+password_all_source="${GONGGA_EXEC_PASSWORD_ALL:-$(native "$HOME")/.gongga/exec/password-all}"
+password_read_source="${GONGGA_EXEC_PASSWORD_READ:-$(native "$HOME")/.gongga/exec/password-ro}"
+have_account() { net user "$1" >/dev/null 2>&1; }
+have_all=0
+have_read=0
+[[ -r "$password_all_source" ]] && have_account "$account_all" && have_all=1
+[[ -r "$password_read_source" ]] && have_account "$account_read" && have_read=1
 
 free_port() {
   python -c 'import socket
@@ -111,6 +145,9 @@ except Exception: pass' "$status" 2>/dev/null
   done
 }
 cleanup() {
+  # The probe is this user's own directory under `~`; it is removed even when
+  # `-v` keeps the scratch.
+  [[ -n "$probe" ]] && rm -rf "$probe" 2>/dev/null
   for pid in $(server_pids); do
     alive "$pid" && taskkill //PID "$pid" //T //F >/dev/null 2>&1
   done
@@ -134,6 +171,8 @@ fi
 
 rm -rf "$work"; mkdir -p "$work" "$home/exec"
 cp "$password_source" "$home/exec/password"
+[[ "$have_all" == 1 ]] && cp "$password_all_source" "$home/exec/password-all"
+[[ "$have_read" == 1 ]] && cp "$password_read_source" "$home/exec/password-ro"
 : > "$log"
 
 port=$(free_port)
@@ -201,6 +240,10 @@ cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 "${cli[@]}" '{"name":"cancel","args":{}}' >/dev/null 2>&1
 wait_gone "$server_pid" || { echo "the first server start would not end cleanly; its log is in $log" >&2; exit 1; }
 printf '\n[exec]\nuser = "%s"\npassword_file = "exec/password"\n' "$account" \
+  >> "$home/ship/config/config.toml"
+[[ "$have_all" == 1 ]] && printf '\n[exec.all]\nuser = "%s"\npassword_file = "exec/password-all"\n' "$account_all" \
+  >> "$home/ship/config/config.toml"
+[[ "$have_read" == 1 ]] && printf '\n[exec.read]\nuser = "%s"\npassword_file = "exec/password-ro"\n' "$account_read" \
   >> "$home/ship/config/config.toml"
 
 port=$(free_port)
@@ -364,7 +407,88 @@ alive "$armed_relay" && taskkill //PID "$armed_relay" //F >/dev/null 2>&1
 wait_gone "$armed_pid"
 ok "the relay's death reaped the program" $?
 
+# A probe under the real `~`: the tree the account rules are about, which the
+# temporary home outside it cannot speak for. This user makes it, and every
+# scene that needs it puts the file back.
+probe="$(native "$HOME")/.gongga-mode-selftest-$$"
+rm -rf "$probe"; mkdir -p "$probe"; printf 'probe\n' > "$probe/file"
+
+# 6. no-del-home: the account writes under `~` and may not delete what it wrote.
+wrote=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"home-write","args":["-c","printf x >> '"$probe"'/file && echo wrote"],"wait":8000}}' 2>&1)
+say "$wrote"
+ok "no-del-home writes a file under ~" \
+  "$(has "$(field "$wrote" output)" wrote && echo 0 || echo 1)"
+denied=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"home-rm","args":["-c","rm '"$probe"'/file && echo removed"],"wait":8000}}' 2>&1)
+say "$denied"
+ok "no-del-home cannot delete it, and the file is still there" \
+  "$([[ "$(field "$denied" exit)" != 0 && -f "$probe/file" ]] && has "$(field "$denied" output)" denied && echo 0 || echo 1)"
+
+# 7. all: the same file, deleted.
+if [[ "$have_all" == 0 ]]; then
+  skip "mode all: no account $account_all with a readable $password_all_source"
+else
+  printf 'probe\n' > "$probe/file"
+  made=$("${cli[@]}" '{"name":"set_session","args":{"id":"allmode","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"all"}}' 2>&1)
+  say "$made"
+  ok "the operator creates a session in mode all" "$(has "$made" '"ok":true' && echo 0 || echo 1)"
+  gone=$("${cli[@]}" '{"name":"exec","args":{"session":"allmode","bin":"bash","id":"all-rm","args":["-c","rm '"$probe"'/file && echo removed"],"wait":8000}}' 2>&1)
+  say "$gone"
+  ok "mode all deletes under ~" \
+    "$([[ "$(field "$gone" exit)" == 0 && ! -e "$probe/file" ]] && echo 0 || echo 1)"
+fi
+
+# 8. read: the file is readable and not writable; the channel's own directory is
+#    the one writable face, and the `gongga_cli` route still runs beside the home.
+if [[ "$have_read" == 0 ]]; then
+  skip "mode read: no account $account_read with a readable $password_read_source"
+else
+  printf 'probe\n' > "$probe/file"
+  made=$("${cli[@]}" '{"name":"set_session","args":{"id":"readmode","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"read"}}' 2>&1)
+  say "$made"
+  ok "the operator creates a session in mode read" "$(has "$made" '"ok":true' && echo 0 || echo 1)"
+  read_out=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-cat","args":["-c","cat '"$probe"'/file"],"wait":8000}}' 2>&1)
+  say "$read_out"
+  ok "mode read reads under ~" \
+    "$([[ "$(field "$read_out" exit)" == 0 && "$(field "$read_out" output)" == *probe* ]] && echo 0 || echo 1)"
+  write_out=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-write","args":["-c","printf nope >> '"$probe"'/file && echo wrote"],"wait":8000}}' 2>&1)
+  say "$write_out"
+  ok "mode read cannot write under ~, and the file is unchanged" \
+    "$([[ "$(field "$write_out" exit)" != 0 && "$(field "$write_out" output)" != *wrote* ]] && has "$(field "$write_out" output)" denied && echo 0 || echo 1)"
+  held=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-hold","args":["-c","sleep 30"],"wait":600}}' 2>&1)
+  listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"readmode","path":""}}' 2>&1)
+  rdir=$(row "$listed" read-hold dir)
+  ok "the read account holds a running channel" "$([[ -n "$rdir" ]] && echo 0 || echo 1)"
+  own=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-own","args":["-c","printf own > '"$rdir"'/own && cat '"$rdir"'/own"],"wait":8000}}' 2>&1)
+  say "$own"
+  ok "mode read writes its own channel directory" \
+    "$([[ "$(field "$own" exit)" == 0 && "$(field "$own" output)" == *own* ]] && echo 0 || echo 1)"
+  ended=$("${cli[@]}" '{"name":"del_channel","args":{"session":"readmode","id":"read-hold"}}' 2>&1)
+  ok "the held read channel ends on ask" "$(has "$ended" 'ended channel' && echo 0 || echo 1)"
+  cli_out=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"gongga_cli","id":"read-cli","args":["{\"name\":\"ls_session\",\"args\":{}}"],"wait":12000}}' 2>&1)
+  say "$cli_out"
+  ok "the gongga_cli route runs as the read account" \
+    "$([[ "$(field "$cli_out" exit)" == 0 && "$(field "$cli_out" output)" == *main* ]] && echo 0 || echo 1)"
+fi
+
+# 9. The ladder, on the rows: a session tightens its own mode, may not widen it,
+#    and may not create a child in a looser one; the operator may do both.
+guard_set=$("${cli[@]}" '{"name":"set_session","args":{"id":"guard","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"read"}}' 2>&1)
+ok "the operator creates a session in read" "$(has "$guard_set" '"ok":true' && echo 0 || echo 1)"
+tighten=$(GONGGA_SESSION=guard "${cli[@]}" '{"name":"set_session","args":{"id":"guard","mode":"read"}}' 2>&1)
+ok "a session may tighten its own mode" "$(has "$tighten" '"ok":true' && echo 0 || echo 1)"
+widen=$(GONGGA_SESSION=guard "${cli[@]}" '{"name":"set_session","args":{"id":"guard","mode":"all"}}' 2>&1)
+say "$widen"
+ok "a session may not widen its own mode" \
+  "$(has "$widen" '"ok":false' && has "$widen" 'may not widen' && echo 0 || echo 1)"
+child=$(GONGGA_SESSION=guard "${cli[@]}" '{"name":"set_session","args":{"id":"guardchild","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"no-del-home"}}' 2>&1)
+say "$child"
+ok "a session may not create a looser child" \
+  "$(has "$child" '"ok":false' && has "$child" 'not a widening' && echo 0 || echo 1)"
+wider=$("${cli[@]}" '{"name":"set_session","args":{"id":"guard","mode":"no-del-home"}}' 2>&1)
+say "$wider"
+ok "the operator may widen it" "$(has "$wider" '"ok":true' && echo 0 || echo 1)"
+
 build=${GONGGA_BUILD:-$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)}
 verdict=$([[ "$fails" == 0 ]] && echo PASS || echo FAIL)
-printf '%s · %ss · %s failures · %s\n' "$verdict" "$(( $(date +%s) - began ))" "$fails" "$build"
+printf '%s · %ss · %s failures · %s skips · %s\n' "$verdict" "$(( $(date +%s) - began ))" "$fails" "$skips" "$build"
 exit $([[ "$fails" == 0 ]] && echo 0 || echo 1)

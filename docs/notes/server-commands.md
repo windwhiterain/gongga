@@ -127,11 +127,19 @@ checkout to make the branch in, and resolving that here -- rather than at the ne
 ## set_session — must_create
 ## set_session — mode
 
-`--mode explore` is stored in the session's row and applied before the answer, and the
-session is told in one queued message that it changed -- a mode that moved silently
-would be a rule the agent never read. The message is a notice (`notice: "explore"`), so
-it owes no turn: a person who sets the mode on an idle session gets the setting, not a
-turn they did not ask for. See `docs/notes/server-explore.md`.
+`--mode` is stored in the session's row and applied before the answer, and the session is
+told in one queued message that it changed -- a mode that moved silently would be a rule
+the agent never read. The message is a notice (`notice: "explore"`), so it owes no turn: a
+person who sets the mode on an idle session gets the setting, not a turn they did not ask
+for. A mode is also an account: the row is read at every channel launch, so a mode changed
+mid-turn lands on the next program. See `docs/notes/server-explore.md`.
+
+`set_session` is where a session's hands meet its mode. A session may tighten its own mode
+(`all` -> `no-del-home` -> `read`) and may not widen it; it may not change another
+session's mode at all; and it may not create a session in a looser mode than its own,
+including by leaving the mode out and taking the default. The operator -- the caller that
+names no session -- is free in all three. `guard_mode` is the one comparison, and it runs
+before anything is written. See `docs/notes/server-explore.md`.
 
 
 `--must_create true` refuses the command when the session already exists, and it is

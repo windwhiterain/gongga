@@ -1,42 +1,65 @@
 # `crates/server/src/explore.rs`
 
-## explore -- a mode that reminds, and says so
+## A mode is the account a session's programs run as
 
-`--mode explore` on `set_session` asks a session not to change the workspace. It is
-called a mode and not a sandbox on purpose: a name is a promise, and this one cannot
-promise that nothing is written. What it promises is that a session cannot write by the
-two tools whose arguments *are* the write, and that a program which wrote anyway hears
-about it before it answers.
+`--mode` on `set_session` picks, per session, the account the home names for its
+programs. The mode is a permission, not a sentence: the server logs the relay on as that
+mode's account, and the rights that account holds are the rights a program has. The
+harness's own refusals are a second belt, for the one surface no account on this machine
+is stopped from writing — a workspace outside `~` — and for a mode whose account the
+home has not named.
 
-The distinction is the whole design. `bash`, `exec` and `python` take text, and whether
-that text writes is a question about behaviour: `git status` writes `.git/index`,
-`cargo metadata` writes `Cargo.lock`, `python - <<EOF` hides anything at all, and
-`grep -rn "rm -rf" docs/` writes nothing while reading like it might. A guess about the
-text is therefore wrong in both directions, and the wrong-in-the-useful-direction
-result -- refusing `git log 2>/dev/null | head` -- is what teaches an agent to ignore
-the mode. The two questions are asked where an answer exists instead:
+Three words, tightest last:
 
-- *can this be refused exactly?* The identity layer: `Tool::writes` is true only where
-  the arguments are a path and its new contents. There is no text to classify, so the
-  refusal cannot be wrong.
-- *what did the workspace do?* The effect layer: after a program call ends, one
-  `git status --porcelain` says which paths differ from the last look. A program cannot
-  write without the filesystem recording it, so this needs no opinion about the command.
+| mode | account | `~` |
+| --- | --- | --- |
+| `all` | `[exec.all]` | every right, deletion included |
+| `no-del-home` (default) | `[exec]` | read and write, never delete |
+| `read` | `[exec.read]` | read and execute; a channel's own directory is the one writable face |
+
+`no-del-home` is what `work` was, and `[exec]` is the table a home that predates the
+modes already had, so an upgraded home keeps its behaviour with no edit. `all` and `read`
+name their own tables; a home that names neither has no account for those modes, and
+their channels are refused rather than run as this server. A mode and its account are one
+fact, so a session cannot be in `read` and start a program as `all`.
+
+A read session is a jail in the directions the machine's ACLs cover: `~` is read-only to
+it (the channel's own directory excepted, because that is where the relay writes `out`
+and `status`), and its programs inherit that. What it may write outside `~` is its own
+account's ACLs — the workspace's `Authenticated Users: Modify` on this machine, for one —
+which is why the harness still refuses the write-shaped tools outright and still reports
+a program that wrote anyway. Neither belt is undone: reverting would delete work that is
+the operator's.
+
+The two writing modes differ by one right, deletion, and nothing else. `all` is for work
+that must clean up after itself; `no-del-home` is the default because it is the careful
+one. `read` is for looking.
+
+## The ladder, and who may move a session
+
+`read` is the top of the ladder, `all` the floor. A session may tighten its own mode
+(`all` -> `no-del-home` -> `read`) and may not widen it; it may not change another
+session's mode at all; and it may not create a session in a looser mode than its own,
+including by omitting the mode and taking the default. The operator — the caller that
+names no session — is free in all three. `Mode::looser_than` is the one comparison, so a
+ladder added later is added there.
 
 ## Mode
 
-Two words, `work` and `explore`, and `work` is what an absent word means. A value this
-build cannot read is `work` rather than an error: a session is judged by the row that
-holds it, and a row written by a newer build must not make an older one refuse to
-serve it. `Mode::parse` is the only place a word becomes a mode, so the compiler is
-asked for the refusals rather than a list being kept beside them.
+Three words, `all`, `no-del-home` and `read`, and `no-del-home` is what an absent word
+means. `Mode::parse` refuses `work` and `explore`: the version 14 -> 15 migrator rewrites
+the rows that carry them, so meeting one means a home skipped its own migration. A value
+this build cannot read is the default rather than an error: a session is judged by the
+row that holds it, and a row written by a newer build must not make an older one refuse
+to serve it. The compiler is asked for the refusals rather than a list being kept beside
+them.
 
 ## Watch
 
 One snapshot per session, kept here rather than in the store: a snapshot is not state a
 restart must restore. Missing a change across a restart means one reminder not sent, and
-a restarted server has no session that was mid-explore with a memory worth keeping --
-the next look starts the chain again.
+a restarted server has no session that was mid-read with a memory worth keeping -- the
+next look starts the chain again.
 
 The probe is `git`, not a walk of the tree. Walking the workspace measured 76 seconds on
 this repository (a `.dev` directory of 3.3 GB and a build `target/`), while
@@ -65,7 +88,7 @@ to compare against must not read as "nothing happened".
 The chain has one end that must not be left loose. `First` is silent, so the first change
 after the mode went on would *be* the baseline and would never be reported -- and that
 first change is the common case, not the corner: an operator switches a session to
-explore and the agent's next `bash` writes. So the baseline is taken when the mode goes
+read and the agent's next `bash` writes. So the baseline is taken when the mode goes
 on (`set_session`) and when a session that was reading materialises after a restart.
 Both take it on a task of their own and drop the answer: a primer that reported would
 report the whole tree it had just met.
@@ -96,19 +119,21 @@ added to every call would be one more thing the turn waits for, for a reminder t
 model reads a moment later either way.
 
 `remote.is_some()` is skipped and this is a real hole: a peer's workspace is not on this
-filesystem, so a remote call's writes are neither refused nor reported. `docs/notes/`
-until the mode is carried across the link, the honest statement is that explore mode is
-about this machine.
+filesystem, so a remote call's writes are neither refused nor reported. Because a peer has
+no such account to run a `read` channel as, `read` refuses a remote channel outright
+instead of pretending the local belts follow it there; a writing mode keeps its prior
+behaviour across the link (`docs/notes/server-remote.md`).
 
 ## the pending task and its kind
 
 The reminder is a `pending_tasks` row of kind `inject` carrying `notice: "explore"`.
-That value is what marks it as advice for the turn that is running: `owes_a_turn` is
-false for it, so a row that arrives when the session is idle waits for the next real
-turn instead of spending one, and `claim_recovery` has nothing to reclaim. Every other
-notice value owes a turn -- news about work that ended is news an idle session has
-nobody else to read. The text is still a message: the step boundary delivers it into
-the transcript, and the next request is built from it.
+That value is a row's own kind, not a mode word, and it stays as the rows a restart
+replays already spell it: it is what marks the row as advice for the turn that is
+running. `owes_a_turn` is false for it, so a row that arrives when the session is idle
+waits for the next real turn instead of spending one, and `claim_recovery` has nothing
+to reclaim. Every other notice value owes a turn -- news about work that ended is news
+an idle session has nobody else to read. The text is still a message: the step boundary
+delivers it into the transcript, and the next request is built from it.
 
 The kind is not `background`. `resume_pending` rewrites a `background` notice into a
 real message that owes a turn, because a job the stopped server never reported is news;
@@ -120,12 +145,13 @@ not touch, and it keeps its own kind so the pass leaves it alone.
 None of what this module says is written here any more. The mode change is
 `explore_notice` or `work_notice` -- two templates rather than one with a conditional,
 because a session keeps the bytes it already sent and a prompt with two shapes is two
-templates -- the late report is `explore_changed` (`{{tool}}` and `{{changed}}`), and the
-refusal is `explore_refusal` (`{{tool}}`). They live in the home's `config.toml` over the
-pinned content, they are all in `prompts::REQUIRED`, and each function takes the
-`&Prompts` its caller holds, so a missing template is a refusal to start rather than an
-empty sentence. What the code still builds is the indentation of the changed paths: two
-spaces and a line break, which is layout, not prose.
+templates; the writing modes share `work_notice`, which takes `{{mode}}` so the session
+is told which of them took force -- the late report is `explore_changed` (`{{tool}}` and
+`{{changed}}`), and the refusal is `explore_refusal` (`{{tool}}`). They live in the
+home's `config.toml` over the pinned content, they are all in `prompts::REQUIRED`, and
+each function takes the `&Prompts` its caller holds, so a missing template is a refusal
+to start rather than an empty sentence. What the code still builds is the indentation of
+the changed paths: two spaces and a line break, which is layout, not prose.
 
 ## What is not covered
 
