@@ -71,6 +71,8 @@ selftest 场景 7 改成真正测热更新：同一个 server 生命周期里，
 
 `.ssh` 的错已在 main `91a60598` 修正：两个新账户拿到和 `gongga-agent` 一样的 `(OI)(CI)(R)`，私钥仍只 `17124`；不是把整个 `.ssh` 对新账户关掉。
 
+换到 `917d40b3` 后第一次实测 `all` 仍失败：logon 报 `ERROR_DIRECTORY` (267)。原因是 live home 的 `<home>`（`~/.gongga`）有自己的 DACL、不从 `~` 继承，新账户到不了 `<home>/channels`——而它正是 logon 的工作目录。已在 `~/.gongga` 上给 `gongga-agent-all` `(OI)(CI)(F)`、`gongga-agent-ro` `(OI)(CI)(RX)`，建账户脚本也补了这一段。实测：`sign` 的 channel `whoami` = `gongga-agent-all`，`~` 下写、删都成功；`render` 的 channel `whoami` = `gongga-agent-ro`，`~` 下写被拒，`.ssh/config` 可读，私钥被拒。
+
 ## 已知边界：钥匙
 
 `read` 账户读得到 `<home>/server.key`，因为 `gongga_cli` 路由需要它。读到钥匙的程序可以冒充任意会话来 greet server——所以这个监狱拦的是"程序以自己身份写"，不是"程序冒充写会话"。模式守卫读的也是调用者**自称**的会话。要堵得发 per-session 凭证，这轮不做；已写进 `server-explore.md`。

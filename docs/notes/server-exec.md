@@ -169,12 +169,17 @@ the account the file logs on cannot read how.
 The three modes are three accounts, and each one's ACL is the mode: `gongga-agent` above
 for `no-del-home`; `gongga-agent-all` with `F` over `~` for `all`; and `gongga-agent-ro`
 with `RX` and the one `(OI)(CI)(RX,W)` grant its own channel's directory takes at launch
-for `read`. All three keep `.ssh`'s own DACL: its inheritance is off, and each account
-holds the same `(OI)(CI)(R)` the default account had, so the directory and `config` are
-readable while a private key -- its own DACL, `17124:(R)` alone -- stays that even for
-`all`. `all` can delete `exec/password` through the parent's `FILE_DELETE_CHILD` even
-though the file names no account, which is accepted: `all` is full rights by definition,
-and the account it would expose is the one it already runs as.
+for `read`. The home directory `<home>` carries its own DACL and does not inherit from
+`~`, so every account is granted there too -- `all` `F`, the other two `RX` -- or a
+channel start fails before it begins: the logon's working directory is
+`<home>/channels`, and an account that cannot reach it is answered with
+`ERROR_DIRECTORY` (267), measured on the live home 2026-12-04. All three keep `.ssh`'s
+own DACL: its inheritance is off, and each account holds the same `(OI)(CI)(R)` the
+default account had, so the directory and `config` are readable while a private key --
+its own DACL, `17124:(R)` alone -- stays that even for `all`. `all` can delete
+`exec/password` through the parent's `FILE_DELETE_CHILD` even though the file names no
+account, which is accepted: `all` is full rights by definition, and the account it would
+expose is the one it already runs as.
 
 One directory is deliberately outside that grant: `~/.ssh` keeps a protected DACL of its
 own (`/inheritance:r`, then `17124`/`SYSTEM`/`Administrators`). OpenSSH refuses a `config`

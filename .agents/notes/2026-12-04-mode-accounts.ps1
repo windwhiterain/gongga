@@ -77,6 +77,21 @@ foreach ($m in $modes) {
     if ($LASTEXITCODE -ne 0) { throw "icacls failed granting $($m.name) on $home_dir" }
 }
 
+# The Gongga home's own DACL does not inherit from `~` (it names the standard
+# accounts and `gongga-agent` explicitly). A grant on `~` alone therefore leaves a
+# new account unable to reach `<home>/channels` or `<home>/bin`, and a channel
+# start fails with ERROR_DIRECTORY from the logon's working directory. The home is
+# granted the same shape as `~`: `all` full, `read` read-and-execute (its own
+# channel directory takes the `(RX,W)` grant at launch).
+$gongga_home = Join-Path $home_dir '.gongga'
+if (Test-Path $gongga_home) {
+    foreach ($m in $modes) {
+        & icacls $gongga_home /grant:r "$($m.name):$($m.home_ace)" /C | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "icacls failed granting $($m.name) on $gongga_home" }
+    }
+    Write-Host "granted the home tree $gongga_home"
+}
+
 # `.ssh` keeps its own DACL (inheritance is off there, because OpenSSH refuses a
 # config with a broader owner). It is the exception, not a hole in it: every
 # account that runs a program gets the same read-only ACE the default account
