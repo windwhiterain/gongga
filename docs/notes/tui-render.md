@@ -439,9 +439,9 @@ publishes no reader.
 
 The rows that exist only when something is drawn in them -- the command line and the
 quota block -- as one value, because SPEC's rows are positional and two bare numbers
-next to each other is a call that swaps them silently. `command_rows` is always one:
-SPEC's `last cmd | cmd_result` is a single line. `quota_rows` is what the block wraps
-into. The layout gives each exactly that.
+next to each other is a call that swaps them silently. `command_rows` is the height of
+the current command/result pair. `quota_rows` is what the block wraps into. The layout
+gives each exactly that.
 
 ## areas
 

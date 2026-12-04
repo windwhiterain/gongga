@@ -52,7 +52,7 @@ pub enum Kind {
     List,
     /// A session drawn as a header and its own events.
     Shown,
-    /// The single line `cmd` and its result share.
+    /// The current `cmd`/`cmd_result` pair.
     Command,
 }
 
@@ -236,15 +236,14 @@ impl Panes {
     ///
     /// # Invariant
     ///
-    /// `command_rows` is one: SPEC's `last cmd | cmd_result` is a single row, not
-    /// a wrapping stack. The layout still clamps it to the window's height.
-    /// `quota_rows` is asked of the block the same way: SPEC gives it one line per
-    /// provider and wraps it, so its height is what its rows wrap into at `width`.
+    /// `command_rows` is the height of the current command/result pair. The layout
+    /// still clamps it to the window's height. `quota_rows` is asked of the block the
+    /// same way: SPEC gives it one line per provider and wraps it, so its height is
+    /// what its rows wrap into at `width`.
     pub fn chrome(&mut self, width: usize) -> crate::render::Chrome {
         let command = self.command().map(|pane| pane.name.clone());
         let command_rows = match &command {
-            // SPEC gives `last cmd | cmd_result` one row, never a wrapping stack.
-            Some(_) => 1,
+            Some(name) => self.rows(name, width).max(1) as u16,
             None => 0,
         };
         crate::render::Chrome {
@@ -406,7 +405,7 @@ impl Panes {
         self.panes.iter().filter(|pane| pane.kind.is_events())
     }
 
-    /// The single line `cmd` and its result are drawn on.
+    /// The area the current `cmd`/`cmd_result` pair is drawn on.
     pub fn command(&self) -> Option<&Pane> {
         self.panes.iter().find(|pane| pane.kind == Kind::Command)
     }
