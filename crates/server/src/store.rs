@@ -4554,8 +4554,8 @@ fn draft_row(
 ///
 /// A request sends what is stored rather than re-deriving it, so the shape a provider
 /// takes is computed on the way in. `None` is the row's own answer to "is any request
-/// built from you": a notice, the prompt in force, a reasoning entry with no encrypted
-/// blob, a provider item whose payload was stripped.
+/// built from you": a notice, an error, the prompt in force, a reasoning entry with
+/// no encrypted blob, a provider item whose payload was stripped.
 /// The item an interrupted thought is sent back as.
 ///
 /// # Invariant
@@ -4610,12 +4610,11 @@ fn user_row(expanded: &crate::meta::Expanded) -> serde_json::Value {
 ///
 /// # Invariant
 ///
-/// `index` counts published events, and the harness's own bookkeeping is one of them
-/// (`notice`, `live_compact_request`, a builtin call it cannot replay): `wire_item`
-/// answers `None` for those, so their `content` is `NULL` and no request carries them.
-/// The walk and a mask request's tape end must agree on this set, so both read it here.
-/// See `docs/notes/server-llm.md`.
-pub(crate) const SENDABLE_ROW: &str = "content IS NOT NULL";
+/// `index` counts published events, including harness audit rows. `wire_item`
+/// returns `None` for notices, errors, unreplayable provider items and other
+/// bookkeeping, so their `content` is `NULL`. The kind predicate also excludes
+/// legacy error rows. The walk and mask tape end share this one set.
+pub(crate) const SENDABLE_ROW: &str = "content IS NOT NULL AND kind <> 'error'";
 
 /// A result exists only where its call does; a cut takes both.
 /// See `docs/notes/server-handover.md`.
@@ -4668,11 +4667,6 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
                 json!({"role": role, "content": text_of("text")})
             })
         }
-        // Sent as well as shown: the session that failed reads why. `server-agent.md`.
-        Kind::Error => Some(json!({
-            "role": "user",
-            "content": crate::prompts::harness_wrap(text_of("text")),
-        })),
         Kind::Reasoning => {
             // Byte for byte, never rebuilt; see `docs/notes/server-store.md`.
             if let Some(item) = value.get("item").filter(|item| item.is_object()) {
@@ -4722,8 +4716,12 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
             // Read back now, not at send time: replayability is the row's property.
             crate::llm::sendable_activity(item, replayable, crate::blobs::dir())
         }
-        // Records a request reads rather than messages it sends: the harness.
-        Kind::Notice | Kind::Command | Kind::CommandResult | Kind::LiveCompactRequest => None,
+        // Records the harness's own audit trail, never a message the model answers.
+        Kind::Notice
+        | Kind::Error
+        | Kind::Command
+        | Kind::CommandResult
+        | Kind::LiveCompactRequest => None,
     }
 }
 
