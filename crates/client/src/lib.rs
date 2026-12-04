@@ -1116,16 +1116,15 @@ impl Client {
         sink.line(&window, kind, text);
     }
 
-    /// Appends one answer below the command that is already on the command row.
+    /// Writes the one non-session command row, replacing the command it answers.
     ///
     /// # Invariant
     ///
-    /// The command and its result are one pair, not two competing uses of one row.
-    /// A read-only command lives only here; it never becomes a session transcript
-    /// row. See `docs/notes/client-lib.md`.
+    /// SPEC gives `last cmd | cmd_result` one row, not a log. The command is visible
+    /// while it runs; its answer replaces that line. A read-only command lives only
+    /// here and never becomes a session transcript row. See `docs/notes/client-lib.md`.
     pub fn answer(&self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
-        let window = self.command_window();
-        sink.line(&window, kind, text);
+        self.row(sink, kind, text);
     }
 
     /// The command row, for a front-end that answered a line itself.
@@ -1984,14 +1983,18 @@ impl Client {
                 level,
                 message,
                 session,
+                index,
             } => {
                 let kind = match level {
                     LogLevel::Debug | LogLevel::Info => LineKind::System,
                     LogLevel::Warn | LogLevel::Error => LineKind::Error,
                 };
-                match session {
-                    Some(session) => sink.note(kind, &format!("{session}: {message}")),
-                    None => sink.note(kind, &message),
+                match (session, index) {
+                    // An indexed session log is the stored row, not a status note.
+                    // Its text already names the session.
+                    (Some(session), Some(_)) => sink.line(&session, kind, &message),
+                    (Some(session), None) => sink.note(kind, &format!("{session}: {message}")),
+                    (None, _) => sink.note(kind, &message),
                 }
             }
         }
@@ -3128,6 +3131,9 @@ fn row_number(event: &Event) -> Option<i64> {
         Event::Response(e) if e.index > 0 => Some(e.index),
         Event::ToolCall(e) if e.index > 0 => Some(e.index),
         Event::ToolAnswer(e) if e.index > 0 => Some(e.index),
+        Event::Log {
+            index: Some(index), ..
+        } if *index > 0 => Some(*index),
         _ => None,
     }
 }
@@ -3144,7 +3150,10 @@ fn row_number(event: &Event) -> Option<i64> {
 fn row_of(event: &Event) -> bool {
     matches!(
         event,
-        Event::Response(_) | Event::ToolCall(_) | Event::ToolAnswer(_)
+        Event::Response(_)
+            | Event::ToolCall(_)
+            | Event::ToolAnswer(_)
+            | Event::Log { index: Some(_), .. }
     )
 }
 

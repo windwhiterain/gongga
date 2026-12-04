@@ -620,6 +620,7 @@ impl Agent {
                         "delivered queued messages at a step boundary"
                     );
                     self.bus.publish(Event::Log {
+                        index: None,
                         level: LogLevel::Info,
                         message: format!("{name}: delivered {delivered} queued message(s)"),
                         session: None,
@@ -688,6 +689,7 @@ impl Agent {
             &json!({"tokens": tokens, "limit": budget}),
         );
         self.bus.publish(Event::Log {
+            index: None,
             level: LogLevel::Info,
             message: match session.mentor_of() {
                 Some(_) => format!(
@@ -1732,6 +1734,7 @@ impl Agent {
                         }
                     }
                     self.bus.publish(Event::Log {
+                        index: None,
                         level: LogLevel::Warn,
                         message: retry_warning(attempt, max, delay, &reason),
                         session: Some(name.to_string()),
@@ -1781,6 +1784,7 @@ impl Agent {
             // One line for the operator, in the retries' voice; taken-for-an-answer text
             // is never resumed.
             self.bus.publish(Event::Log {
+                index: None,
                 level: LogLevel::Warn,
                 message: failed_warning(&name, &message, &said, discarded),
                 session: None,
@@ -1865,6 +1869,7 @@ impl Agent {
             };
             if !ctx.vision.accepts_image {
                 self.bus.publish(Event::Log {
+                    index: None,
                     level: LogLevel::Warn,
                     message: format!(
                         "{}: {given} was referenced but not attached -- {}",
@@ -2410,6 +2415,7 @@ impl Agent {
         {
             Ok(index) => {
                 self.bus.publish(Event::Log {
+                    index: Some(index),
                     level: LogLevel::Error,
                     message: said.to_string(),
                     session: Some(session.to_string()),

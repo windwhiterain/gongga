@@ -483,13 +483,15 @@ pub enum Event {
     /// # Invariant
     ///
     /// A session's line is drawn in that session's own window, so it is news the
-    /// reader finds where the work is. Never a transcript row: a notice that entered
-    /// the context would be sent to the model again on every turn.
+    /// reader finds where the work is. `index` states that the line is a stored
+    /// transcript row; without one it is only news and never enters the context.
     Log {
         level: LogLevel,
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<i64>,
     },
     /// What a session's last completed request measured. See [`UsageEvent`].
     Usage(UsageEvent),

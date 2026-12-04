@@ -121,6 +121,7 @@ async fn report_failure(d: &Arc<Dispatch>, home: &Path, failure: &Failure) {
             // Waiting changes nothing here, so it is said once and recorded as
             // delivered rather than again on every tick.
             d.bus.publish(protocol::Event::Log {
+                index: None,
                 level: LogLevel::Error,
                 message: why,
                 session: None,
@@ -171,6 +172,7 @@ async fn give_quota(d: &Arc<Dispatch>, home: &Path, row: &crate::store::EventRow
         }
         Handed::Failed(why) => {
             d.bus.publish(protocol::Event::Log {
+                index: None,
                 level: LogLevel::Error,
                 message: why,
                 session: None,
@@ -255,6 +257,7 @@ async fn give_disk(d: &Arc<Dispatch>, home: &Path, row: &crate::store::EventRow)
         }
         Handed::Failed(why) => {
             d.bus.publish(protocol::Event::Log {
+                index: None,
                 level: LogLevel::Error,
                 message: why,
                 session: None,

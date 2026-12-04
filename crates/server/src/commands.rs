@@ -219,6 +219,7 @@ fn spawn_turn(d: &Dispatch, work: TurnWork) {
             if let Some(gate) = session.try_claim() {
                 match sessions.apply_queued_move(&session).await {
                     Some(Ok(report)) => bus.publish(Event::Log {
+                        index: None,
                         level: LogLevel::Info,
                         message: format!(
                             "{}: moved at the end of its turn, {} shell(s) ended",
@@ -228,6 +229,7 @@ fn spawn_turn(d: &Dispatch, work: TurnWork) {
                         session: None,
                     }),
                     Some(Err(e)) => bus.publish(Event::Log {
+                        index: None,
                         level: LogLevel::Error,
                         message: format!("{}: the queued move failed: {e}", session.name()),
                         session: None,
@@ -3568,6 +3570,7 @@ async fn clone_session(d: &Dispatch, args: &Args) -> Outcome {
         }
         // The copy is already durable: a failed re-send is a report, not an undo.
         Err(e) => d.bus.publish(Event::Log {
+            index: None,
             level: LogLevel::Warn,
             message: format!("{name} was cloned, but its rows were not re-sent: {e}"),
             session: None,
@@ -4618,6 +4621,7 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
     Some(match Kind::parse(&row.kind) {
         // A failure: the session's own line, on the wire and on replay. `server-agent.md`.
         Some(Kind::Error) => Event::Log {
+            index: Some(row.index),
             level: LogLevel::Error,
             message: row.text.clone(),
             session: Some(name.to_string()),

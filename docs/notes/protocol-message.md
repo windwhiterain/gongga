@@ -349,6 +349,14 @@ argument names who it *acts on*, and `subscribe` is the one command where the tw
 questions are different -- a pattern names what to watch, the caller is who hears
 about it.
 
+## Event::Log
+
+A log line may name a session, and `index` optionally names the transcript row it
+is. Without an index it is status news and never enters the model's context. With
+one it is the stored row itself: the client draws it in that session's window and
+joins it to the window interval before the following transcript stamp. The field
+is `#[serde(default)]`, so an older reader still decodes a log that has none.
+
 ## Event::name
 
 The name a `subscribe <name> <pattern>` pattern is matched against: a log row's own `kind`, and
