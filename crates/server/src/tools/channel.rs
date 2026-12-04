@@ -152,8 +152,8 @@ pub struct Channels {
     /// Home whose relay is resolved on first use. When set, it wins over
     /// the constructor's placeholder `server`.
     relay_home: Option<PathBuf>,
-    /// The account a channel's program runs as, when this home names one. See
-    /// `docs/notes/server-exec.md`.
+    /// The account a home names for its channels: the one the relay itself is
+    /// logged on as. See `docs/notes/server-exec.md`.
     exec: Option<crate::config::ExecAccount>,
     /// What `[channel.<name>]` says each known name is.
     grammar: HashMap<String, spec::ChannelSpec>,
@@ -610,15 +610,25 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
     ) -> Result<(u32, RelayId), Refused> {
-        // The account is the relay's own: `Words` describes a program, and `cmd` is readable.
-        let mut env = words.env.clone();
-        if let Some(exec) = &self.exec {
-            env.push((::relay::exec::USER_ENV.to_string(), exec.user.clone()));
-            env.push((
-                ::relay::exec::PASSWORD_FILE_ENV.to_string(),
-                exec.password_file.display().to_string(),
-            ));
-        }
+        let (pid, started_at, held) = match &self.exec {
+            None => self.launch_as_server(relay, place, log, words)?,
+            Some(account) => self.launch_as_account(account, relay, place, log, words)?,
+        };
+        let relay_id = RelayId { pid, started_at };
+        self.await_status(place, &log.display().to_string(), held)
+            .await
+            .map(|pid| (pid, relay_id))
+    }
+
+    /// One relay started as this server, which is what a home that names no
+    /// account does.
+    fn launch_as_server(
+        &self,
+        relay: &Path,
+        place: &Where,
+        log: &Path,
+        words: &crate::relay::Words,
+    ) -> Result<(u32, i64, Held), Refused> {
         let mut job = crate::tools::detached::DetachedJob::launch_program(
             relay,
             &[
@@ -631,7 +641,7 @@ impl Channels {
             ],
             &self.root,
             log,
-            &env,
+            &words.env,
         )
         .map_err(|e| Refused {
             code: None,
@@ -641,18 +651,72 @@ impl Channels {
                 relay.display()
             ),
         })?;
-        // In this server's tree, so a kill takes the channel with it: only a `cancel`
-        // lets them go.
+        // In this server's tree, so a kill takes the channel with it: only a
+        // `cancel` lets them go.
         #[cfg(windows)]
         crate::tools::job::arm(job.pid);
-        // Read before the child is handed over: after this the job is the channel's.
-        let relay = RelayId {
-            pid: job.pid,
-            started_at: job.started_at,
-        };
-        self.await_status(place, &log.display().to_string(), job.take_child())
-            .await
-            .map(|pid| (pid, relay))
+        let (pid, started_at) = (job.pid, job.started_at);
+        let held = job.take_child().map(Held::Child).unwrap_or(Held::None);
+        Ok((pid, started_at, held))
+    }
+
+    /// One relay logged on as the account this home names, by seclogon.
+    ///
+    /// # Invariant
+    ///
+    /// A home that names an account never gets a relay as this server: the
+    /// relay *is* the account from its first instruction, so every program a
+    /// session starts runs under it with no second logon, and a logon that
+    /// fails is a channel that fails. The password is read here and handed to
+    /// seclogon alone, never an environment a program could read. See
+    /// `docs/notes/server-exec.md`.
+    fn launch_as_account(
+        &self,
+        account: &crate::config::ExecAccount,
+        relay: &Path,
+        place: &Where,
+        log: &Path,
+        words: &crate::relay::Words,
+    ) -> Result<(u32, i64, Held), Refused> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle as _;
+            let launched =
+                crate::tools::account::relay(account, relay, &place.dir(), &self.root, log)
+                    .map_err(|e| Refused {
+                        code: None,
+                        words: format!(
+                            "could not start a relay for {:?} as {}: {e}",
+                            words.program, account.user
+                        ),
+                    })?;
+            // In this server's tree, so a kill takes the channel with it: only a
+            // `cancel` lets them go. Joined by the handle the logon handed back.
+            if !crate::tools::job::arm_handle(launched.pid, launched.process.as_raw_handle()) {
+                tracing::warn!(
+                    pid = launched.pid,
+                    "the account's relay has no job object: it outlives this server whether \
+                     or not anything asked it to"
+                );
+            }
+            Ok((
+                launched.pid,
+                launched.started_at,
+                Held::Logon(launched.process),
+            ))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (relay, place, log, words);
+            Err(Refused {
+                code: None,
+                words: format!(
+                    "[exec] names user = {:?}: an account is a Windows logon, and this \
+                     machine is not Windows, so no channel here can run as it",
+                    account.user
+                ),
+            })
+        }
     }
 
     /// This home, when `root` is the `channels` directory of one.
@@ -698,7 +762,7 @@ impl Channels {
             dir: started.dir,
         };
         let pid = self
-            .await_status(&place, &started.log, None)
+            .await_status(&place, &started.log, Held::None)
             .await
             .map_err(|refused| refused.words)?;
         // A peer started the relay, so this machine holds no handle: the flag stays set for
@@ -905,20 +969,15 @@ impl Channels {
     ///
     /// A relay that is gone without naming one has answered: its refusal is all a start
     /// can say, and waiting out `START_DEADLINE` cannot change it. One that is still
-    /// there may still be reading its words, so the deadline stays for it. `child` is
-    /// `None` for a peer's relay, whose end this side sees through the connection.
-    async fn await_status(
-        &self,
-        place: &Where,
-        log: &str,
-        mut child: Option<tokio::process::Child>,
-    ) -> Result<u32, Refused> {
+    /// there may still be reading its words, so the deadline stays for it. `Held::None`
+    /// is a peer's relay, whose end this side sees through the connection.
+    async fn await_status(&self, place: &Where, log: &str, mut held: Held) -> Result<u32, Refused> {
         let deadline = Instant::now() + START_DEADLINE;
         loop {
             if let Some(status) = place.status().await {
                 return Ok(status.pid);
             }
-            if let Some(code) = ended(&mut child) {
+            if let Some(code) = ended(&mut held) {
                 // A pid written between the look above and this one is a start, not a
                 // refusal.
                 if let Some(status) = place.status().await {
@@ -1773,10 +1832,29 @@ impl Refused {
     }
 }
 
-/// The code a child ended with, once it has ended.
-fn ended(child: &mut Option<tokio::process::Child>) -> Option<Option<i32>> {
-    let status = child.as_mut()?.try_wait().ok()??;
-    Some(status.code())
+/// One relay's process, as this server can ask about its end.
+enum Held {
+    /// A peer's relay: nothing of it runs here, so a silence is a deadline.
+    None,
+    /// A relay this server spawned: the handle std's `Child` holds.
+    Child(tokio::process::Child),
+    /// A relay seclogon handed back: the handle the logon gave, asked the way
+    /// a handle is.
+    #[cfg(windows)]
+    Logon(crate::tools::account::Logon),
+}
+
+/// The code a relay ended with, once it has ended.
+fn ended(held: &mut Held) -> Option<Option<i32>> {
+    match held {
+        Held::None => None,
+        Held::Child(child) => {
+            let status = child.try_wait().ok()??;
+            Some(status.code())
+        }
+        #[cfg(windows)]
+        Held::Logon(process) => Some(process.try_wait().ok()?),
+    }
 }
 
 /// The last thing a relay's log says, for an error that has to carry it.

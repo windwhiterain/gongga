@@ -46,7 +46,9 @@ pub struct Words {
 ///
 /// # Invariant
 ///
-/// Rewritten whole by a rename: the server reads it when the relay cannot be asked.
+/// Written in place, never by a rename: the account a home names is writable
+/// and not deletable, and a read that lands mid-write parses as no JSON at
+/// all, so the reader looks again.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Status {
     /// The program's pid, so `del_job` can end a tree the relay no longer holds.
@@ -77,38 +79,16 @@ fn program_of(name: &str) -> std::path::PathBuf {
     .unwrap_or_else(|| std::path::PathBuf::from(name))
 }
 
-/// The account a home names for its channels; `None` is this process's own.
-#[cfg(windows)]
-type Account = crate::exec::Account;
-
-#[cfg(not(windows))]
-#[derive(Debug, Clone)]
-struct Account;
-
-#[cfg(not(windows))]
-impl Account {
-    fn from_env() -> anyhow::Result<Option<Account>> {
-        Ok(None)
-    }
-}
-
 /// A channel's program, and the streams this process holds of it.
 struct Program {
     stdin: Option<Box<dyn Write + Send>>,
     stdout: Option<Box<dyn Read + Send>>,
     stderr: Option<Box<dyn Read + Send>>,
-    wait: Wait,
-}
-
-/// How a program is waited on and stopped: the platform's own spawn, or a home's account.
-enum Wait {
-    Plain(std::process::Child),
-    #[cfg(windows)]
-    Account(crate::exec::Child),
+    child: std::process::Child,
 }
 
 impl Program {
-    fn plain(mut child: std::process::Child) -> Self {
+    fn new(mut child: std::process::Child) -> Self {
         Self {
             stdin: child
                 .stdin
@@ -122,35 +102,12 @@ impl Program {
                 .stderr
                 .take()
                 .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-            wait: Wait::Plain(child),
-        }
-    }
-
-    #[cfg(windows)]
-    fn account(mut child: crate::exec::Child) -> Self {
-        Self {
-            stdin: child
-                .stdin
-                .take()
-                .map(|pipe| Box::new(pipe) as Box<dyn Write + Send>),
-            stdout: child
-                .stdout
-                .take()
-                .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-            stderr: child
-                .stderr
-                .take()
-                .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-            wait: Wait::Account(child),
+            child,
         }
     }
 
     fn id(&self) -> u32 {
-        match &self.wait {
-            Wait::Plain(child) => child.id(),
-            #[cfg(windows)]
-            Wait::Account(child) => child.id(),
-        }
+        self.child.id()
     }
 
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
@@ -174,54 +131,31 @@ impl Program {
     }
 
     fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        match &mut self.wait {
-            Wait::Plain(child) => Ok(child.try_wait()?.and_then(|status| status.code())),
-            #[cfg(windows)]
-            Wait::Account(child) => child.try_wait(),
-        }
+        Ok(self.child.try_wait()?.and_then(|status| status.code()))
     }
 
     fn kill(&mut self) -> std::io::Result<()> {
-        match &mut self.wait {
-            Wait::Plain(child) => child.kill(),
-            #[cfg(windows)]
-            Wait::Account(child) => child.kill(),
-        }
+        self.child.kill()
     }
 
     /// The handle the spawner handed back, which is what a job is armed with.
     #[cfg(windows)]
     fn handle(&self) -> std::os::windows::io::RawHandle {
         use std::os::windows::io::AsRawHandle as _;
-        match &self.wait {
-            Wait::Plain(child) => child.as_raw_handle(),
-            #[cfg(windows)]
-            Wait::Account(child) => child.as_raw_handle(),
-        }
+        self.child.as_raw_handle()
     }
 }
 
-/// Starts one channel's program, as the account the home names when it names one.
+/// Starts one channel's program, with the streams a channel is read through.
 ///
 /// # Invariant
 ///
-/// A home that names an account never falls back to this process's own: a channel that
-/// ran with the server's rights would be the one thing the name exists to prevent.
-fn start(words: &Words, account: Option<&Account>) -> anyhow::Result<Program> {
-    #[cfg(windows)]
-    if let Some(account) = account {
-        let child = crate::exec::spawn(
-            account,
-            &program_of(&words.program),
-            &words.args,
-            &words.cwd,
-            &words.env,
-        )
-        .map_err(|e| anyhow::anyhow!("starting {:?} in {:?}: {e}", words.program, words.cwd))?;
-        return Ok(Program::account(child));
-    }
-    #[cfg(not(windows))]
-    let _ = account;
+/// Plain `Command`, because the account a home names is this process's own
+/// identity by the time it runs: the server logs this *relay* on, so a program
+/// started here inherits the account with no second logon, and its command
+/// line is `CreateProcessW`'s 32767 characters, never the 1023 a logon call's
+/// own line is cut at. See `docs/notes/server-exec.md`.
+fn start(words: &Words) -> anyhow::Result<Program> {
     let mut command = Command::new(program_of(&words.program));
     command
         .args(&words.args)
@@ -239,7 +173,7 @@ fn start(words: &Words, account: Option<&Account>) -> anyhow::Result<Program> {
     let child = command
         .spawn()
         .map_err(|e| anyhow::anyhow!("starting {:?} in {:?}: {e}", words.program, words.cwd))?;
-    Ok(Program::plain(child))
+    Ok(Program::new(child))
 }
 
 /// Runs one channel until its program ends.
@@ -254,8 +188,7 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
             words.build
         );
     }
-    let account = Account::from_env()?;
-    let mut child = start(&words, account.as_ref())?;
+    let mut child = start(&words)?;
     let pid = child.id();
     // Its streams are pumped into `out` here: Git's bash cannot write to an inherited
     // handle.
@@ -411,12 +344,18 @@ fn append(path: &Path) -> anyhow::Result<std::fs::File> {
         .open(path)?)
 }
 
-/// Writes `status` where a reader will find it whole.
+/// Writes `status` in place, where a reader will find it whole.
+///
+/// # Invariant
+///
+/// No rename: a rename needs the delete right on the old name, and the account
+/// a home names is writable and not deletable, so the rewrite is the file
+/// itself. A read that lands mid-write parses as no JSON -- the brackets do
+/// not close -- and the server's reader treats that as "nothing said yet" and
+/// looks again, so a torn read heals on the next poll.
 fn write_status(dir: &Path, status: &Status) -> anyhow::Result<()> {
     let text = serde_json::to_vec(status)?;
-    let writing = dir.join("status.writing");
-    std::fs::write(&writing, &text)?;
-    std::fs::rename(&writing, dir.join("status"))?;
+    std::fs::write(dir.join("status"), &text)?;
     Ok(())
 }
 

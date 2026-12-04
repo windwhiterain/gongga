@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 
+use windows_sys::Win32::Foundation::HANDLE;
+
 pub use relay::job::ProcessJob;
 
 /// How a tree this server holds ends with it.
@@ -53,6 +55,33 @@ fn hold(pid: u32, ends: Ends) -> bool {
     let Some(job) = ProcessJob::adopt_closed(pid) else {
         return false;
     };
+    hold_job(pid, job, ends)
+}
+
+/// The same, by the handle a logon handed back.
+///
+/// # Invariant
+///
+/// For a process that cannot be opened by pid from this user -- an account's,
+/// whose ACE for this logon session carries no `SET_QUOTA` -- the handle the
+/// logon answered is the one thing that carries the join right, and it is
+/// borrowed, not taken. `pid` is the one the same call answered, so every
+/// later verb by pid reaches this job.
+pub fn arm_handle(pid: u32, process: HANDLE) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let Some(job) = ProcessJob::own_closed() else {
+        return false;
+    };
+    if !job.assign_handle(process) {
+        return false;
+    }
+    hold_job(pid, job, Ends::OnCancel)
+}
+
+/// Registers a job that already holds the process it is keyed by.
+fn hold_job(pid: u32, job: ProcessJob, ends: Ends) -> bool {
     let replaced = armed().insert(pid, Armed { job, ends });
     if let Some(replaced) = replaced {
         // One tree, two handles: the older is let go, not closed, or arming kills it.
