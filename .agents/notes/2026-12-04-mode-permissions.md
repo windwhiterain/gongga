@@ -8,7 +8,7 @@
 | `no-del-home`（默认，旧的 `work`） | `[exec]` | 读、写、不删 |
 | `read`（旧的 `explore`） | `[exec.read]` | 只读、可执行；只有自己的 channel 目录可写 |
 
-`.ssh` 的例外原样保留（目录和 `config` 可读，私钥只 `17124`）。`[exec]` 就是旧表，升级的家零改动。
+`.ssh` 的例外原样保留（目录和 `config` 可读，私钥只 `17124`）。三个账户拿同一条 `(OI)(CI)(R)`；`all` 对 `.ssh` 也只有 R——实测 `all`/`ro` 都是 config 可读、目录可列、`id_ed25519` 拒绝、写入拒绝。`[exec]` 就是旧表，升级的家零改动。
 
 ## 改动（branch `feature/mode-permissions`，base `daa8c0da`）
 

@@ -77,6 +77,20 @@ foreach ($m in $modes) {
     if ($LASTEXITCODE -ne 0) { throw "icacls failed granting $($m.name) on $home_dir" }
 }
 
+# `.ssh` keeps its own DACL (inheritance is off there, because OpenSSH refuses a
+# config with a broader owner). It is the exception, not a hole in it: every
+# account that runs a program gets the same read-only ACE the default account
+# already has, so the directory and `config` are readable, while a private key --
+# its own DACL, `17124:(R)` alone -- stays that even for `all`.
+$ssh = Join-Path $home_dir '.ssh'
+if (Test-Path $ssh) {
+    foreach ($m in $modes) {
+        & icacls $ssh /grant:r "$($m.name):(OI)(CI)(R)" /C | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "icacls failed granting $($m.name) on $ssh" }
+    }
+    Write-Host "granted read-only on $ssh to $(($modes | ForEach-Object name) -join ', ')"
+}
+
 # The password files carry one copy of one secret each. Inheritance off is the point:
 # the home-level grant above must not reach them.
 $passwords = @(
