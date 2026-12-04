@@ -181,3 +181,38 @@ manual scenario is also written in `ship/skills/exec-setup/SKILL.md`:
 `setup.ps1 -Check` planning the copy and `Match User` block; the copy itself needs UAC
 and is in the manual scenario (`ship/skills/exec-setup/SKILL.md`). Content protocol stays
 23: the skill is the behavior, and the 23 build already passes `ssh` through.
+
+## `copy` is the shipped default (2026-12-04, user's request)
+
+The user wants a machine that receives the harness to get the SSH copy by default, not
+opt in. Content `272e84a`:
+
+- `ship/config/config.toml` ships `[exec.setup] create = true, ssh = "copy"`. A home that
+  names `[exec]`/`[exec.read]` therefore has its account made on first use and, when
+  `~/.ssh/id_ed25519` exists, the account gets its own copy and the system config block.
+  `create = false` or `ssh = "none"` opts out. The code's default for an absent table is
+  still `create = false, ssh = none`; the shipped config is the default.
+- `_setup.py` defaults absent `ssh` to `copy`; `setup.ps1`'s `$Ssh` defaults to `copy`.
+- A machine with no `~/.ssh/id_ed25519` still gets its account: `Copy-SshKey` warns and
+  returns, the stamp records `ssh = "copy", ssh_key = false`, and a later `setup` after a
+  key is added makes the copy.
+- The skill tests are 14 OK: absent `ssh` -> `copy`, the copy plan, and the shipped
+  config itself (`test_the_shipped_config_asks_for_a_copy`).
+- Content protocol stays 23: the build 23 already parses `[exec.setup]` and passes `ssh`
+  to the skill; this is the skill/config behavior. A 22 build ignores the table.
+
+Live consequence: the live home's `[exec]` accounts have no `setup-*.json` stamp, so
+after the home fetches `272e84a`, the next channel of each mode is pending and runs the
+setup once (UAC), writing the stamp and copying the key. The 19:41 server is the 23
+build, so the config watcher sees the table after the fetch. The `all` mode is the server
+user and has no account.
+
+### A cross-session slip, corrected
+
+My first content commit `d413c9f` included the other session's uncommitted wording edit
+in `ship/config/config.toml` (the "path names the machine" paragraph) because I added the
+whole file. `272e84a` restores that file to `08aceb2 + the exec-setup block`, so the
+shipped tree no longer carries their pending wording; their WIP was written back to the
+main ship's working tree as uncommitted. The wording remains in the public history at
+`d413c9f`; the current tree and the live home do not carry it. The other session's
+`python/gongga_space.py` and `skills/file/*` WIP were not committed.
