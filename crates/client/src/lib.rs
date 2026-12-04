@@ -929,6 +929,16 @@ pub struct Client {
     quota: Vec<QuotaRow>,
     /// The copy of the server's state, where its rows are written.
     store: Option<Store>,
+    /// Where this client's own records are: the home it writes copies under, and the
+    /// endpoint the copy it holds belongs to.
+    ///
+    /// # Invariant
+    ///
+    /// Kept beside the copy because clearing them needs both: a copy's path is this
+    /// home, that endpoint, and the file's own name.
+    state: Option<(PathBuf, String)>,
+    /// Why the copies could not be cleared or opened: a status-line fact.
+    copy_note: Option<String>,
     /// Per session: the interval its window's run holds, and what is on its way.
     /// See [`Window`].
     windows: HashMap<String, Window>,
@@ -1369,6 +1379,8 @@ impl Client {
             home_note: None,
             quota: Vec::new(),
             store: None,
+            state: None,
+            copy_note: None,
             windows: HashMap::new(),
             cursor: None,
             holed: false,
@@ -1383,9 +1395,58 @@ impl Client {
     /// own half goes with it. A copy this process cannot open leaves the client with
     /// none: nothing is guessed, and nothing is written anywhere else.
     pub fn repoint(&mut self, root: &Path, endpoint: &str) {
-        self.store = Store::open(&crate::store::state_path(root, endpoint)).ok();
+        self.state = Some((root.to_path_buf(), endpoint.to_string()));
+        self.open_copy(root, endpoint);
         // Another endpoint is another server: no window of that one is a window of this.
         self.windows.clear();
+    }
+
+    /// Opens the copy at `root`/`endpoint`, or says in the status line why not.
+    ///
+    /// # Invariant
+    ///
+    /// A copy this process cannot open leaves the client with none: nothing is
+    /// guessed, and nothing is written anywhere else. The reason is a fact like
+    /// another build's, so it sits beside those, and a copy that opens wipes it.
+    fn open_copy(&mut self, root: &Path, endpoint: &str) {
+        let path = crate::store::state_path(root, endpoint);
+        match Store::open(&path) {
+            Ok(store) => {
+                self.store = Some(store);
+                self.copy_note = None;
+            }
+            Err(error) => {
+                self.store = None;
+                self.copy_note = Some(format!("copy {}: {error}", path.display()));
+            }
+        }
+    }
+
+    /// Fits the copies under this client home to the shape a greeting states.
+    ///
+    /// # Invariant
+    ///
+    /// A copy of another shape is deleted and written again, never migrated: two
+    /// shapes have no row in common, and a greeting republishes everything a copy
+    /// holds. Only copies go -- `client.toml` and `roster/` are the window's own. A
+    /// home that never stated a shape vouches for nothing, so its copies go too. See
+    /// `docs/notes/client-store.md`.
+    fn adopt_shape(&mut self, ship: u32) {
+        let Some((root, endpoint)) = self.state.clone() else {
+            return;
+        };
+        if crate::store::stamped(&root) == Some(ship) {
+            return;
+        }
+        // The handle goes first: a copy still open cannot be removed on Windows.
+        self.store = None;
+        if let Err(error) =
+            crate::store::clear(&root).and_then(|()| crate::store::stamp(&root, ship))
+        {
+            self.copy_note = Some(format!("copies {}: {error}", root.display()));
+            return;
+        }
+        self.open_copy(&root, &endpoint);
     }
 
     /// The model the server reported, for a caller that only says what it reached.
@@ -1449,6 +1510,7 @@ impl Client {
     fn handle(&mut self, msg: ServerMessage, sink: &mut dyn Sink) {
         match msg {
             ServerMessage::Hello {
+                ship,
                 server,
                 commands,
                 sessions,
@@ -1457,6 +1519,8 @@ impl Client {
                 ..
             } => {
                 self.model = server.model.clone();
+                // Another shape goes before the list that fills it.
+                self.adopt_shape(ship);
                 // A redial is a resync, so a session deleted while this client was
                 // away leaves the list here too.
                 self.set_sessions(sessions, sink);
@@ -2443,7 +2507,10 @@ impl Client {
         } else {
             format!("offline — reconnecting (attempt {})", self.attempts)
         };
-        for note in [&self.build_note, &self.home_note].into_iter().flatten() {
+        for note in [&self.build_note, &self.home_note, &self.copy_note]
+            .into_iter()
+            .flatten()
+        {
             facts.push_str(" | ");
             facts.push_str(note);
         }

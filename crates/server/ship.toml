@@ -41,6 +41,12 @@
 # 23: the exec-setup skill makes a mode's local account, its password file and its ACLs
 # when a channel first needs them. A protocol-22 build does not call that skill, so it
 # must keep installing the last commit that speaks 22.
+#
+# The number is not only the content's: the schema a home writes (`schema_tables.sql`,
+# `schema_triggers.sql`) is compiled into the server and into the client's copy of it,
+# and a client stamps its home with the greeting's number. A change to either schema
+# file raises this number even when both contents could read each other, because a copy
+# stamped with the older one is rows no build of this protocol reads.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
 protocol = 23

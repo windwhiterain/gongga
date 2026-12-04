@@ -21,6 +21,12 @@ that can force a rebuild, so it moves only when the *shape* of the content chang
 manifest that does not parse is a build bug, so `link()` panics instead of degrading into a
 server that reads nothing.
 
+That number is two things, because one commit declares both. It is the shape of the content
+a home reads, and the shape of the state written beside it: `schema_tables.sql` and
+`schema_triggers.sql` are compiled into the server and into the client's copy of it. So a
+change to either schema file raises `protocol` even when the content could read both -- a
+copy stamped with the older number is one no build of this protocol can read as rows.
+
 Two answers, most specific first: `GONGGA_SHIP_URL` (one run: a test, a shell) and the
 compiled URL. A home may name its own repository too, in `[ship] url`; that one cannot be an
 answer here, because the config that holds it lives *inside* the checkout the URL would have

@@ -78,6 +78,15 @@ Refills read whole rows from the server. The copy's `messages` rows are an event
 record and are not a rendering source: a streamed row's last chunk is not its
 whole body. There is no `sync` table and no second ledger beside the database.
 
+## The copy, and the shape it is of
+
+`Client::repoint` names the home and the endpoint a window keeps its copy under, and
+`Client::adopt_shape` compares the copy's stamp with every greeting's `ship`. The work
+is a copy's, so it is one call from the greeting before the list it holds is rebuilt:
+see `client-store.md`. A copy that cannot be cleared, or a home that cannot be opened,
+is one sentence on the status line beside another build's (`copy_note`), and no other
+file is written in its place.
+
 ## Commands and non-row news
 
 Every command echo and answer is drawn in the non-session command area. The

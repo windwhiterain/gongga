@@ -31,6 +31,59 @@ pub fn state_path(root: &Path, endpoint: &str) -> PathBuf {
     root.join(crate::frame::escaped(endpoint)).join("state.db")
 }
 
+/// Where the client home records the shape its copies were written in.
+///
+/// # Invariant
+///
+/// One home, one number: the copies under it are all of one shape, so a greeting
+/// that states another is a reason to clear them all, never to keep two.
+fn stamp_path(root: &Path) -> PathBuf {
+    root.join(PROTOCOL_FILE)
+}
+
+/// What that file is called, beside the settings a window keeps.
+const PROTOCOL_FILE: &str = "protocol";
+
+/// The shape the copies under `root` were written in, if this home ever stated one.
+pub fn stamped(root: &Path) -> Option<u32> {
+    std::fs::read_to_string(stamp_path(root))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// Records that the copies under `root` are now of `protocol`'s shape.
+pub fn stamp(root: &Path, protocol: u32) -> std::io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    std::fs::write(stamp_path(root), format!("{protocol}\n"))
+}
+
+/// Deletes every copy of server state under `root`, and nothing else.
+///
+/// # Invariant
+///
+/// Copies only: `client.toml` (the window's settings, the address and the key) and
+/// `roster/` (the list a window drew) are this process's own records, not another
+/// server's state, and outlive every copy. See `docs/notes/client-store.md`.
+pub fn clear(root: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let dir = entry.path();
+        for name in ["state.db", "state.db-wal", "state.db-shm"] {
+            match std::fs::remove_file(dir.join(name)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Every table the server has, byte for byte: one schema, two databases.
 const TABLES: &str = include_str!("../../server/src/schema_tables.sql");
 /// The triggers that keep a stored row honest. A copy without them is a copy whose
@@ -47,9 +100,11 @@ impl Store {
     ///
     /// # Invariant
     ///
-    /// A database whose schema is not this build's is refused, never migrated: two
-    /// schemas that differ have no "same row" to share, and a copy that quietly
-    /// reshaped itself would answer a greeting with a lie.
+    /// The tables are created only in a file that has none, and never repaired: two
+    /// schemas that differ have no "same row" to share. Which shape a copy is of is
+    /// the home's stamp, compared at every greeting; a copy of another shape is
+    /// deleted and written again there, never reshaped here.
+    /// See `docs/notes/client-store.md`.
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
