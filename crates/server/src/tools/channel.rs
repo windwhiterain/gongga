@@ -871,12 +871,24 @@ impl Channels {
             "permission setup declined/failed: this server has no home".to_string()
         })?;
         self.run_setup(mode, home).await?;
-        if self.account_pending(mode, &account) {
+        let after = self
+            .config
+            .now()
+            .exec
+            .account(mode)
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "permission setup declined/failed: {} no longer names an account",
+                    crate::config::Exec::table_of(mode)
+                )
+            })?;
+        if self.account_pending(mode, &after) {
             return Err(format!(
                 "permission setup declined/failed: {} is still missing after the setup skill \
                  ran (it needs {}, and a stamp)",
-                account.user,
-                account.password_file.display()
+                after.user,
+                after.password_file.display()
             ));
         }
         Ok(())
