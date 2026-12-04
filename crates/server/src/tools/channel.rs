@@ -942,17 +942,17 @@ impl Channels {
             program = %program.display(),
             "an exec account is pending; running its setup"
         );
-        let said = tokio::process::Command::new(&program)
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .await
-            .map_err(|e| {
-                format!(
-                    "permission setup declined/failed: could not run {}: {e}",
-                    program.display()
-                )
-            })?;
+        let mut command = tokio::process::Command::new(&program);
+        command.args(&args).stdin(std::process::Stdio::null());
+        // Windowless server: no console child; the setup's UAC is the one UI.
+        #[cfg(windows)]
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        let said = command.output().await.map_err(|e| {
+            format!(
+                "permission setup declined/failed: could not run {}: {e}",
+                program.display()
+            )
+        })?;
         if said.status.success() {
             return Ok(());
         }

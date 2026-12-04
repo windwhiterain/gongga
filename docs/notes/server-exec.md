@@ -107,13 +107,16 @@ pending, the server runs the content's `exec-setup` skill:
 ```
 
 The runner is `[scripts]`'s interpreter and its leading arguments (the shipped uv project,
-or an explicit program), else a detected Python. The skill reads
+or an explicit program), else a detected Python. The server starts it with
+`CREATE_NO_WINDOW`: the server is windowless, and a console child would put a window on
+the operator's desktop for every try. The skill reads
 `<home>/ship/config/config.toml` with `tomllib`, resolves `[exec]` or `[exec.read]`, and
 starts `setup.ps1` with the user, password path, home, mode and SSH policy. `setup.ps1`
-re-launches itself elevated with UAC when it is not already; the server waits. It creates
-the user if missing, generates a random password (or resets one whose file is gone),
-writes the password file, grants the mode's ACLs, writes the stamp, and is idempotent.
-`-Check` reports without changing; `-Remove` reverses the work.
+re-launches itself elevated with UAC when it is not already; the elevated child is
+started hidden, so the consent prompt is the only window this shows. The server waits. It
+creates the user if missing, generates a random password (or resets one whose file is
+gone), writes the password file, grants the mode's ACLs, writes the stamp, and is
+idempotent. `-Check` reports without changing; `-Remove` reverses the work.
 
 The rights the skill writes are the ones this document states below: `~` receives
 `(OI)(CI)(RX,W)` for `no-del-home` or `(OI)(CI)(RX)` for `read`, `<home>` receives

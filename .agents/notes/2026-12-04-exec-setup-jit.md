@@ -216,3 +216,27 @@ shipped tree no longer carries their pending wording; their WIP was written back
 main ship's working tree as uncommitted. The wording remains in the public history at
 `d413c9f`; the current tree and the live home do not carry it. The other session's
 `python/gongga_space.py` and `skills/file/*` WIP were not committed.
+
+## Why the setup elevates, and why the blue window (2026-12-04)
+
+The server runs as `17124`, but the TUI starts it with the ordinary **filtered** token:
+when `17124` is an administrator, UAC strips the administrator SIDs (medium integrity,
+deny-only). `New-LocalUser`, `icacls /setowner <another user>` (SeRestorePrivilege), and
+writing `C:\ProgramData\ssh` need the unfiltered token; the `~`/home ACLs alone would not.
+Hence the consent prompt. Starting the TUI "as administrator" would remove it, at the
+cost of an elevated server.
+
+Two UI bugs made every try leave a blue console:
+
+1. The re-launch passed `($arguments -join ' ')` as **one** argument. PowerShell received
+   the flags as one word, saw no `-File`, and opened an interactive console -- the blue
+   window that stayed. Fixed by `-ArgumentList $arguments` (a string[]), content
+   `f9245cd`; verified with a dummy script (array form ran it and exited 0).
+2. Even with the right words, the first PowerShell and the elevated child each opened a
+   console. `_setup.py` now starts its child with `CREATE_NO_WINDOW`, the elevated child
+   with `-WindowStyle Hidden`, and the server runs the skill's interpreter with
+   `CREATE_NO_WINDOW`; content `52ba6ab`, server `run_setup` (this commit). The UAC
+   prompt is the only window.
+
+The live home was still on `1dcdc38` (the joined form) when the reports came; the fetch
+and TUI restart are what apply `f9245cd` + `52ba6ab` and the no-window server.
