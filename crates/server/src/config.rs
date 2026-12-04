@@ -135,22 +135,70 @@ pub struct Config {
     pub quota_interval: Duration,
     /// `[ship] url`: this home's content repository. See `docs/notes/server-ship.md`.
     pub ship_url: Option<String>,
-    /// `[exec]`: the account a channel's program runs as. See `docs/notes/server-exec.md`.
-    pub exec: Option<ExecAccount>,
+    /// The accounts a home's modes log their relays on as. See
+    /// `docs/notes/server-exec.md`.
+    pub exec: Exec,
 }
 
-/// The account a home runs its channels' programs as.
+/// The accounts a home's modes log their relays on as, one table per mode.
 ///
 /// # Invariant
 ///
-/// Named once, at startup: a home that states an account states it for every channel,
-/// and a channel that could not log on as it is a channel that fails. See
+/// `[exec]` is the `no-del-home` table, which is the one a home that predates the
+/// modes had: such a home keeps its behaviour with no edit. A mode whose table
+/// names no user has no account, and what that means is the mode's own -- the
+/// default mode runs programs as this server, the way it always did, while `all`
+/// and `read` refuse their channels rather than run with rights they refuse.
+/// See [`SPEC`](SPEC.md), "Exec Account", and `docs/notes/server-exec.md`.
+#[derive(Debug, Clone, Default)]
+pub struct Exec {
+    /// The account mode `no-del-home` uses; `None` runs programs as this server.
+    pub no_del_home: Option<ExecAccount>,
+    /// The account mode `all` uses, with every right including delete; `None`
+    /// refuses the mode's channels.
+    pub all: Option<ExecAccount>,
+    /// The account mode `read` uses, whose only writable face is a channel's own
+    /// directory; `None` refuses the mode's channels.
+    pub read: Option<ExecAccount>,
+}
+
+impl Exec {
+    /// The account `mode` logs a relay on as, when this home names one.
+    pub fn account(&self, mode: crate::explore::Mode) -> Option<&ExecAccount> {
+        match mode {
+            crate::explore::Mode::All => self.all.as_ref(),
+            crate::explore::Mode::NoDelHome => self.no_del_home.as_ref(),
+            crate::explore::Mode::Read => self.read.as_ref(),
+        }
+    }
+
+    /// The table that names a mode's account: `[exec]` for the mode that predates
+    /// the sub-tables, `[exec.<mode>]` for the rest.
+    pub fn table_of(mode: crate::explore::Mode) -> &'static str {
+        match mode {
+            crate::explore::Mode::NoDelHome => "[exec]",
+            crate::explore::Mode::All => "[exec.all]",
+            crate::explore::Mode::Read => "[exec.read]",
+        }
+    }
+}
+
+/// The account a home runs a mode's channels as.
+///
+/// # Invariant
+///
+/// Named once, at startup, in the mode's own table: a home that states an account
+/// states it for every channel of a session in that mode, and a channel that
+/// could not log on as it is a channel that fails. See
 /// [`SPEC`](SPEC.md), "Exec Account".
 #[derive(Debug, Clone)]
 pub struct ExecAccount {
     pub user: String,
     /// Where the account's password is read, absolute.
     pub password_file: PathBuf,
+    /// The config table this account was named in, so a refusal or a failure on
+    /// its behalf says where the home stated it.
+    pub table: &'static str,
 }
 
 /// The model the server talks to by default: which provider serves it, and how.
@@ -444,13 +492,67 @@ impl FileConfig {
     }
 }
 
-/// `[exec]`, as a home states it.
+/// `[exec]`, as a home states it: one table per mode, `[exec]` itself the one
+/// the default mode uses.
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct FileExec {
+    /// A local account's name for the default mode. Absent is no account:
+    /// programs run as this server, as they did before this table existed.
+    user: Option<String>,
+    /// The file holding that account's password; a relative path is inside the home.
+    password_file: Option<PathBuf>,
+    /// `[exec.all]`: the account with every right, deletion included.
+    all: Option<FileExecAccount>,
+    /// `[exec.read]`: the account that reads.
+    read: Option<FileExecAccount>,
+}
+
+/// One of `[exec]`'s account tables, as a home states it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+struct FileExecAccount {
+    /// A local account's name. Absent is no account.
+    user: Option<String>,
+    /// The file holding that account's password; a relative path is inside the home.
+    password_file: Option<PathBuf>,
+}
+
+/// `[exec]` and its sub-tables, as the accounts a home's modes use.
 ///
 /// # Invariant
 ///
-/// A table that names an account names its password too: "no account" is the table's
+/// One rule for every table: a table that names an account names its password
+/// too, so a half-stated one is a config to fix and not a quieter home, whichever
+/// mode it belongs to.
+fn exec_accounts(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Exec> {
+    let Some(file) = file else {
+        return Ok(Exec::default());
+    };
+    // `[exec]`'s own pair is the default mode's table, read by the same rule as
+    // the sub-tables below.
+    let base = FileExecAccount {
+        user: file.user.clone(),
+        password_file: file.password_file.clone(),
+    };
+    Ok(Exec {
+        no_del_home: exec_account("[exec]", Some(&base), home)?,
+        all: exec_account("[exec.all]", file.all.as_ref(), home)?,
+        read: exec_account("[exec.read]", file.read.as_ref(), home)?,
+    })
+}
+
+/// One `[exec]` table, as the account it may name.
+///
+/// # Invariant
+///
+/// A table that names a user names its password too: "no account" is the table's
 /// absence, so a half-stated one is a config to fix and not a quieter home.
-fn exec_account(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Option<ExecAccount>> {
+/// `table` is `&'static str` because the only spellings are this module's own
+/// three, so the account can carry its table for every later word about it.
+fn exec_account(
+    table: &'static str,
+    file: Option<&FileExecAccount>,
+    home: &Path,
+) -> anyhow::Result<Option<ExecAccount>> {
     let Some(file) = file else {
         return Ok(None);
     };
@@ -464,8 +566,8 @@ fn exec_account(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Option<E
     };
     let Some(password_file) = file.password_file.as_ref() else {
         anyhow::bail!(
-            "[exec] names user = {user:?} and no password_file: a channel could not log on as \
-             it, so this home would start none"
+            "{table} names user = {user:?} and no password_file: a channel could not log on \
+             as it, so this home would start none"
         );
     };
     let password_file = if password_file.is_absolute() {
@@ -476,13 +578,14 @@ fn exec_account(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Option<E
     let password_file = std::path::absolute(&password_file).unwrap_or(password_file);
     if !password_file.is_file() {
         anyhow::bail!(
-            "[exec] password_file {} is not a file: a channel could not log on as {user:?}",
+            "{table} password_file {} is not a file: a channel could not log on as {user:?}",
             password_file.display()
         );
     }
     Ok(Some(ExecAccount {
         user: user.to_string(),
         password_file,
+        table,
     }))
 }
 
@@ -504,16 +607,6 @@ struct FileServer {
 struct FileShip {
     /// A URL or a path. Which commit is installed is still the protocol's question.
     url: Option<String>,
-}
-
-/// `[exec]`: the account a channel's program runs as.
-#[derive(Debug, Default, Deserialize, Serialize)]
-struct FileExec {
-    /// A local account's name. Absent is no account: programs run as this server, as they
-    /// did before this table existed.
-    user: Option<String>,
-    /// The file holding that account's password; a relative path is inside the home.
-    password_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -984,7 +1077,7 @@ impl Config {
         );
 
         // A name with no password cannot start a channel: say it here, naming the file.
-        let exec = exec_account(file.exec.as_ref(), &home)?;
+        let exec = exec_accounts(file.exec.as_ref(), &home)?;
 
         Ok(Self {
             read: READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,

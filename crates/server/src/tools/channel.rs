@@ -152,9 +152,9 @@ pub struct Channels {
     /// Home whose relay is resolved on first use. When set, it wins over
     /// the constructor's placeholder `server`.
     relay_home: Option<PathBuf>,
-    /// The account a home names for its channels: the one the relay itself is
-    /// logged on as. See `docs/notes/server-exec.md`.
-    exec: Option<crate::config::ExecAccount>,
+    /// The accounts a home's modes log their relays on as: one table per mode,
+    /// `[exec]` itself the default one. See `docs/notes/server-exec.md`.
+    exec: crate::config::Exec,
     /// What `[channel.<name>]` says each known name is.
     grammar: HashMap<String, spec::ChannelSpec>,
     /// Where a finished channel is announced.
@@ -230,7 +230,7 @@ impl Channels {
             root,
             server,
             None,
-            None,
+            crate::config::Exec::default(),
             grammar,
             notify,
             remotes,
@@ -244,7 +244,7 @@ impl Channels {
         root: PathBuf,
         server: PathBuf,
         relay_home: Option<PathBuf>,
-        exec: Option<crate::config::ExecAccount>,
+        exec: crate::config::Exec,
         grammar: HashMap<String, spec::ChannelSpec>,
         notify: Notifier,
         remotes: Arc<crate::remotes::Catalog>,
@@ -370,6 +370,19 @@ impl Channels {
                  {path}` ends it"
             ));
         }
+        // The mode whose account this channel runs as: the session's own, read
+        // from the row a launch can see. A caller that is nobody -- the harness
+        // itself -- takes the default mode, which is what a session that never
+        // asked gets.
+        let mode = match session {
+            Some(name) => self
+                .store
+                .get_session(name)
+                .map_err(quiet)?
+                .map(|row| row.mode),
+            None => None,
+        }
+        .unwrap_or_default();
         let words = crate::relay::Words {
             program: bin.to_string(),
             build: protocol::version_line().to_string(),
@@ -390,6 +403,19 @@ impl Channels {
         match remote {
             // A program there gets that machine's environment, not this one's.
             Some(machine) => {
+                // The runner on a peer starts its relay as the connecting user
+                // and reads no account of ours: a mode whose promise is an
+                // account's rights is a promise this cannot keep there. `read`
+                // refuses rather than run a channel with every right the peer's
+                // user holds; the writing modes promise nothing narrower than
+                // that user, and keep the behaviour they always had.
+                if mode == crate::explore::Mode::Read {
+                    return Err(format!(
+                        "mode read cannot start a channel on {machine}: a peer starts its \
+                         relay as the connecting user, and no account this home names can \
+                         promise the mode's reads on that machine"
+                    ));
+                }
                 let there = crate::relay::Words {
                     env: Vec::new(),
                     ..words
@@ -397,7 +423,7 @@ impl Channels {
                 self.begin(session, &path, bin, machine, there).await
             }
             None => {
-                let (place, pid, relay) = self.start_here(&words).await?;
+                let (place, pid, relay) = self.start_here(&words, mode).await?;
                 let id = self
                     .store
                     .add_channel(
@@ -533,11 +559,26 @@ impl Channels {
     async fn start_here(
         &self,
         words: &crate::relay::Words,
+        mode: crate::explore::Mode,
     ) -> Result<(Where, u32, Option<RelayId>), String> {
         let dir = self
             .root
             .join(format!("ch-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).map_err(|e| format!("could not make {dir:?}: {e}"))?;
+        // The read account's one writable face: granted once the directory
+        // exists and before anything runs in it, so the relay's first `status`
+        // lands in a directory that already takes it. The writing modes' accounts
+        // hold the home tree by their own ACLs and need no grant here.
+        #[cfg(windows)]
+        {
+            if let Some(account) = self.exec.account(mode)
+                && mode == crate::explore::Mode::Read
+                && let Err(why) = self.grant_channel_dir(&dir, &account.user)
+            {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(why);
+            }
+        }
         let written = serde_json::to_vec(words)
             .map_err(|e| format!("could not describe {:?}: {e}", words.program))?;
         std::fs::write(dir.join("cmd"), written)
@@ -547,7 +588,7 @@ impl Channels {
         std::fs::write(dir.join("in"), b"").map_err(|e| format!("could not write `in`: {e}"))?;
         let log = dir.join("relay.log");
         let place = Where::Here(dir);
-        match self.open_channel(&place, &log, words).await {
+        match self.open_channel(&place, &log, words, mode).await {
             // The relay's own id, not the program's: a successor with only the pid can see
             // it is gone but cannot find the relay.
             Ok((pid, relay)) => Ok((place, pid, Some(relay))),
@@ -573,9 +614,10 @@ impl Channels {
         place: &Where,
         log: &Path,
         words: &crate::relay::Words,
+        mode: crate::explore::Mode,
     ) -> Result<(u32, RelayId), String> {
         match self
-            .launch_relay(&self.relay_program(), place, log, words)
+            .launch_relay(&self.relay_program(), place, log, words, mode)
             .await
         {
             Ok(pid) => Ok(pid),
@@ -584,7 +626,7 @@ impl Channels {
             Err(refused) if refused.may_be_out_of_date() => {
                 match self.home().and_then(crate::shell_command::refresh_relay) {
                     Some(fresh) => self
-                        .launch_relay(&fresh, place, log, words)
+                        .launch_relay(&fresh, place, log, words, mode)
                         .await
                         .map_err(|refused| refused.words),
                     // Nothing to update from: the words name the two protocols, and
@@ -602,16 +644,39 @@ impl Channels {
     ///
     /// The protocol travels, not the commit: a relay that reads `cmd` and `status` the
     /// way this build writes them holds the channel whatever it was built from. The
-    /// build rides along for the refusal's own words alone.
+    /// build rides along for the refusal's own words alone. The account is the mode's:
+    /// the session this channel belongs to picked it by picking the mode.
     async fn launch_relay(
         &self,
         relay: &Path,
         place: &Where,
         log: &Path,
         words: &crate::relay::Words,
+        mode: crate::explore::Mode,
     ) -> Result<(u32, RelayId), Refused> {
-        let (pid, started_at, held) = match &self.exec {
-            None => self.launch_as_server(relay, place, log, words)?,
+        let (pid, started_at, held) = match self.exec.account(mode) {
+            // The default mode with no `[exec]` table: programs run as this
+            // server, which is what a home that names no account always did.
+            None if mode == crate::explore::Mode::NoDelHome => {
+                self.launch_as_server(relay, place, log, words)?
+            }
+            // A mode whose promise is an account, on a home that names none for
+            // it: refuse rather than run a channel whose rights the mode
+            // refuses. A channel as this server is the one outcome this cannot
+            // have.
+            None => {
+                return Err(Refused {
+                    code: None,
+                    words: format!(
+                        "mode {} names no account: this home has no {} table, and a channel \
+                         running as this server would hold rights the mode refuses -- name \
+                         user and password_file there, or ask the operator for a mode this \
+                         home can run",
+                        mode.as_str(),
+                        crate::config::Exec::table_of(mode)
+                    ),
+                });
+            }
             Some(account) => self.launch_as_account(account, relay, place, log, words)?,
         };
         let relay_id = RelayId { pid, started_at };
@@ -660,11 +725,11 @@ impl Channels {
         Ok((pid, started_at, held))
     }
 
-    /// One relay logged on as the account this home names, by seclogon.
+    /// One relay logged on as the account the session's mode names, by seclogon.
     ///
     /// # Invariant
     ///
-    /// A home that names an account never gets a relay as this server: the
+    /// A mode that names an account never gets a relay as this server: the
     /// relay *is* the account from its first instruction, so every program a
     /// session starts runs under it with no second logon, and a logon that
     /// fails is a channel that fails. The password is read here and handed to
@@ -711,12 +776,54 @@ impl Channels {
             Err(Refused {
                 code: None,
                 words: format!(
-                    "[exec] names user = {:?}: an account is a Windows logon, and this \
+                    "{} names user = {:?}: an account is a Windows logon, and this \
                      machine is not Windows, so no channel here can run as it",
-                    account.user
+                    account.table, account.user
                 ),
             })
         }
+    }
+
+    /// Grants the read account its channel's own directory: the one face of the
+    /// machine that mode's programs may write.
+    ///
+    /// # Invariant
+    ///
+    /// `icacls`, one subprocess, nothing in process: the machine's rule for an
+    /// account is stated in `icacls`'s own language -- "the reason a directory is
+    /// writable and not deletable is written on the directory, so `icacls` can
+    /// state it and `icacls` can change it" -- and this grant is that statement,
+    /// paid once per read channel beside the logon the same start already makes.
+    /// `(OI)(CI)(RX,W)` is the account's own shape over the home tree: `W`
+    /// without `DELETE`, so the relay writes `out` and `status` in place and the
+    /// directory stays undeletable. A grant that fails is a channel that fails,
+    /// with `icacls`'s own words -- a relay that could not write `status` is a
+    /// channel with no answer, not a quieter start.
+    #[cfg(windows)]
+    fn grant_channel_dir(&self, dir: &Path, user: &str) -> Result<(), String> {
+        let said = std::process::Command::new("icacls")
+            .arg(dir)
+            .args(["/grant", &format!("{user}:(OI)(CI)(RX,W)")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .output();
+        let said = said.map_err(|e| {
+            format!("could not run icacls to grant {user} the channel's directory: {e}")
+        })?;
+        if !said.status.success() {
+            let words = format!(
+                "{}{}",
+                String::from_utf8_lossy(&said.stdout),
+                String::from_utf8_lossy(&said.stderr)
+            );
+            return Err(format!(
+                "could not grant {user} the channel's directory {}: icacls said {}",
+                dir.display(),
+                words.trim()
+            ));
+        }
+        Ok(())
     }
 
     /// This home, when `root` is the `channels` directory of one.
