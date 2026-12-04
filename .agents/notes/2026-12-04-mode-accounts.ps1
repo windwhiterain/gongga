@@ -1,0 +1,100 @@
+#Requires -RunAsAdministrator
+# Creates the two accounts the modes `all` and `read` name on this machine.
+#
+# The default mode (`no-del-home`) already has its account and password: `gongga-agent`
+# and `~/.gongga/exec/password`. This adds the two the other modes need, their ACLs on
+# the user home, and their password files:
+#
+#   gongga-agent-all  (OI)(CI)(F)   every right under ~, deletion included
+#   gongga-agent-ro   (OI)(CI)(RX)  reads and executes under ~, writes nothing
+#
+# Idempotent: a user and its password file that already exist are left alone, so
+# rerunning never breaks a live home. If a user exists but its password file does not,
+# the password is reset and written, because the file is the only copy the server reads.
+#
+# Run it in an elevated PowerShell:
+#     powershell -NoProfile -ExecutionPolicy Bypass -File .agents\notes\2026-12-04-mode-accounts.ps1
+#
+# The password files are then locked to this user, SYSTEM and Administrators with
+# inheritance off: the (OI)(CI) grant on ~ would otherwise let the read account read a
+# writing account's password and log on as it.
+
+$ErrorActionPreference = 'Stop'
+
+$home_dir  = 'C:\Users\17124'
+$exec_dir  = Join-Path $home_dir '.gongga\exec'
+$owner     = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$system    = 'NT AUTHORITY\SYSTEM'
+$admins    = 'BUILTIN\Administrators'
+
+$modes = @(
+    @{
+        name        = 'gongga-agent-all'
+        password    = Join-Path $exec_dir 'password-all'
+        home_ace    = '(OI)(CI)(F)'
+        description = 'Gongga mode all: every right under the user home, deletion included'
+    },
+    @{
+        name        = 'gongga-agent-ro'
+        password    = Join-Path $exec_dir 'password-ro'
+        home_ace    = '(OI)(CI)(RX)'
+        description = 'Gongga mode read: reads and executes under the user home, writes nothing'
+    }
+)
+
+function New-Password {
+    # 32 hex characters: no quoting hazard in cmd, PowerShell or the password file.
+    ((New-Guid).Guid + (New-Guid).Guid).Replace('-', '')
+}
+
+foreach ($m in $modes) {
+    $user = Get-LocalUser -Name $m.name -ErrorAction SilentlyContinue
+    if ($null -eq $user) {
+        $pw = New-Password
+        New-LocalUser -Name $m.name `
+            -Password (ConvertTo-SecureString $pw -AsPlainText -Force) `
+            -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword `
+            -Description $m.description | Out-Null
+        # New-LocalUser puts the account in no group; Users is what carries the logon.
+        Add-LocalGroupMember -Group 'Users' -Member $m.name
+        [System.IO.File]::WriteAllText($m.password, $pw)
+        Write-Host "created $($m.name) and wrote $($m.password)"
+    } elseif (-not (Test-Path $m.password)) {
+        $pw = New-Password
+        Set-LocalUser -Name $m.name -Password (ConvertTo-SecureString $pw -AsPlainText -Force)
+        [System.IO.File]::WriteAllText($m.password, $pw)
+        Write-Host "reset the password of $($m.name) (it had no password file) and wrote $($m.password)"
+    } else {
+        Write-Host "$($m.name) and $($m.password) already exist; left alone"
+    }
+}
+
+# (OI)(CI) is what makes one ACE cover the whole tree; the existing tree takes it by
+# inheritance, which is why the first run is slow and later runs are nearly free.
+foreach ($m in $modes) {
+    Write-Host "granting $($m.home_ace) to $($m.name) on $home_dir (the tree inherits it)"
+    & icacls $home_dir /grant:r "$($m.name):$($m.home_ace)" /C | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls failed granting $($m.name) on $home_dir" }
+}
+
+# The password files carry one copy of one secret each. Inheritance off is the point:
+# the home-level grant above must not reach them.
+$passwords = @(
+    (Join-Path $exec_dir 'password'),
+    (Join-Path $exec_dir 'password-all'),
+    (Join-Path $exec_dir 'password-ro')
+) | Where-Object { Test-Path $_ }
+
+foreach ($file in $passwords) {
+    & icacls $file /inheritance:r /grant:r "${owner}:(F)" "${system}:(F)" "${admins}:(F)" /C | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls failed locking $file" }
+    Write-Host "locked $file to ${owner}, SYSTEM and Administrators"
+}
+
+Write-Host ''
+Write-Host 'Done. Check the result with:'
+Write-Host "  icacls $home_dir | Select-String 'gongga-agent'"
+foreach ($m in $modes) { Write-Host "  icacls $($m.password)" }
+Write-Host ''
+Write-Host 'The selftest then measures scenes 7 and 8 instead of skipping them:'
+Write-Host '  bash scripts/relay_account_selftest.sh'

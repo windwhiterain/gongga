@@ -1,0 +1,48 @@
+# 2026-12-04 — 会话模式即账户（`all` / `no-del-home` / `read`）
+
+目标（用户 2026-12-04 定的）：通道程序的权限由**会话的模式**决定，而模式落到**账户**上——
+
+| 模式 | 账户 | `~` 下 |
+| --- | --- | --- |
+| `all` | `[exec.all]` | 全部权限，含删除 |
+| `no-del-home`（默认，旧的 `work`） | `[exec]` | 读、写、不删 |
+| `read`（旧的 `explore`） | `[exec.read]` | 只读、可执行；只有自己的 channel 目录可写 |
+
+`.ssh` 的例外原样保留（目录和 `config` 可读，私钥只 `17124`）。`[exec]` 就是旧表，升级的家零改动。
+
+## 改动（branch `feature/mode-permissions`，base `daa8c0da`）
+
+1. **`explore.rs` 的 `Mode`**：三词一个枚举，`parse` 拒 `work`/`explore`（迁移器负责把旧行改掉），`of` 把读不懂的列值当默认（新 build 写的行不该让旧 build 拒绝服务），`looser_than` 是唯一的方向比较。
+2. **配置**（`config.rs`）：`[exec]` 读成 `no_del_home`；新增 `[exec.all]` / `[exec.read]` 子表（`user` + `password_file`）。一条不变式：表里写了 user 就必须写 password_file，半截表是配置错误而不是更安静的 home。`all`/`read` 没有账户时**拒绝**该模式的通道，绝不退化成"以 server 身份跑"。
+3. **启动路径**（`tools/channel.rs`）：server 按 `session.mode()` 选账户，用 seclogon 起 relay（上一分支 `ed35244f` 的形状：relay 自己是账户，程序用普通 `CreateProcessW`，32767 上限）；relay 不变，只是"账户是谁"由 server 这跳决定。
+4. **`read` 的 channel 目录**：启动前 `icacls /grant <user>:(OI)(CI)(RX,W)` 一次——`W` 不含 `DELETE`，所以 `out`/`status` 原地写能得到，目录本身仍删不掉；relay 的 `status` 本来就是原地写。
+5. **梯子**（`commands.rs` 的 `guard_mode`）：会话只能收紧自己的模式（`all`→`no-del-home`→`read`），不能放宽；不能改别人的模式；新建子会话不能比调用者松（不写 mode 即默认值，也要比）。操作者（不带会话的调用者）两边都自由。`guard_mode` 接 `Option<Mode>`：`None` 是普通重设（不改模式），新会话里 `None` 按默认值检查——这条是自测场景 9 抓出来的：客户端把未设置的 `GONGGA_SESSION` 发成 `""`，`Origin::session` 现在把空名当无名（操作者）。
+6. **远程**：`read` 的远程通道直接拒绝（对端没有这个账户，不能假装本机的第二道保险跟得过去）；写模式在对端保持原行为。
+7. **迁移**：`VERSION` 14→15，`ship/migrate/14-to-15.py` 把 `work`→`no-del-home`、`explore`→`read`，幂等，缺 `sessions.mode` 列时跳过；`ship/migrate/test_14_to_15.py` 3 个用例。
+8. **协议 21→22**：写给会话的通知里出现 `{{mode}}`，`read` 的监狱措辞也变了，protocol 21 的 build 渲染不了这两份内容——所以两边 `ship.toml` 同时升一档，老 build 走到旧提交上。
+9. **文案与文档**：`ship/config/config.toml` 的 `work_notice`/`explore_notice`/`explore_changed`/`explore_refusal`，`ship/skills/self-control/SKILL.md` 的阶梯；`docs/notes/server-explore.md`（模式=账户、阶梯、read 监狱、远程拒绝、钥匙洞）、`server-exec.md`（三张表）、`server-channel.md`、`server-commands.md`（`set_session --mode` + 守卫）。
+
+## 验证（真服务端 + 真账户，2026-12-04）
+
+- 新场景在 `scripts/relay_account_selftest.sh`（1–5 是上一分支的账户/悬崖/生命周期场景，6–9 是本轮的）：
+  6. `no-del-home` 在真实 `~` 下写探针、`rm` 被拒且文件还在；
+  7. `all` 删掉它（缺账户时 skip）；
+  8. `read` 读得到、写不进、能写自己的 channel 目录、`gongga_cli` 路由照跑（缺账户时 skip）；
+  9. 梯子：操作者建 read 会话；会话可自收紧、不可自放宽、不可建更松的子会话；操作者可放宽。
+  结果：`PASS · 32s · 0 failures · 2 skips · a67d9fd95bef`（7、8 因本机还没有那两个账户而 skip，绝不报绿）。
+- `scripts/channel_selftest.sh`：`PASS · 79s`（上一轮那条"一次性输出尾部带控制台转义"的存量红这轮没出现）。
+- `scripts/handoff_selftest.sh`：FAILURES: none；`scripts/skill_contract.sh`：PASS 11 skills；`mbx build`/`mbx fmt --check`：0。
+- `scripts/ship.sh --check`：content HEAD `d8eecfba0025`，protocol 22 = 22，已推送。
+- `comments-check`：整仓本来就是红的（130 条存量，32 个文件）。对本次改过的 11 个 `crates/server` 文件按 base `daa8c0da` 逐文件比：无一新增（`config.rs` 1→0、`store.rs` 2→0，`agent.rs` 6→6 只是加了一行字段）。
+- 记录：`.dev/verify/a67d9fd9-mode-permissions.json`。
+
+## 已知边界：钥匙
+
+`read` 账户读得到 `<home>/server.key`，因为 `gongga_cli` 路由需要它。读到钥匙的程序可以冒充任意会话来 greet server——所以这个监狱拦的是"程序以自己身份写"，不是"程序冒充写会话"。模式守卫读的也是调用者**自称**的会话。要堵得发 per-session 凭证，这轮不做；已写进 `server-explore.md`。
+
+## 还没做（需要用户）
+
+1. **建两个账户**（要管理员）：`.agents/notes/2026-12-04-mode-accounts.ps1`，幂等。它建 `gongga-agent-all` / `gongga-agent-ro`、设 `~` 的 `(OI)(CI)(F)` / `(OI)(CI)(RX)`、写 `password-all` / `password-ro`，并把三个 password 文件锁成 `17124`/`SYSTEM`/`Administrators` 且关继承（否则 `read` 能读到写账户的密码）。跑完重跑 selftest，场景 7、8 应不再 skip。
+2. **SPEC 措辞批准**：`SPEC.md` 第 279 行还写 "starts in work mode … created in explore … switches from explore to build"，应改成 `no-del-home` / `read`。没有用户许可不动 SPEC。
+3. **合并**：main checkout 还有别的 session 的未提交 WIP（`agent.rs`、`commands.rs`、`store.rs` 与本分支重叠）。要等那边提交或先 stash 桥接，再合 `feature/mode-permissions` 进 main、删分支和 worktree。
+4. **重启 live server**：当前 `~/.gongga/version` = 14，live server 还是模式之前的 build。新 build（VERSION 15）启动时会跑 `14-to-15.py`；必须确认 live home 的 content checkout fetch 到了 content main 的 `d8eecfb`（含迁移器和 protocol 22）再重启。
