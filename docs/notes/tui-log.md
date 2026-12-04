@@ -6,9 +6,10 @@ objects, in the same order, with no row numbers attached.
 
 ## One integer position per block
 
-A block's `top` is assigned once, when it enters the history. A frame draws
-`top - offset`. Nothing else writes `top`: not a page landing, not a block sealing,
-not a width change, and not a relayout.
+A block's `top` is assigned when it enters the history and rewritten only when
+its window changes width. A frame draws `top - offset`. Ordinary appends, seals
+and labels leave every existing `top` alone, so a growing block cannot move the
+row an operator is reading.
 
 * `attach` places a new finished block at the end of its window.
 * `insert_page` places a finished page above the first block or at the end; every
@@ -21,6 +22,14 @@ A run assembled before the first frame has no pane width yet. Its blocks are
 wrapped and given their one positions by that first layout; a page inserted at
 the placeholder width is not allowed to keep positions computed from unwrapped
 one-row bodies.
+
+On a later width change every history block is re-wrapped and the run is placed
+again from its existing first position. Before that reflow, the pane captures the
+visible user block nearest the middle of its history viewport and the block's
+screen row. The pane's new offset restores that same screen row. A following pane
+keeps following the newest row instead. If preserving that row needs padding
+outside the run, the history viewport draws the padding on the exposed side; the
+next scroll gesture returns the pane to its normal bounds.
 
 Open streaming blocks stay outside history. Provider deltas for several tool
 calls may interleave, so each stream key owns one writer block and the fixed

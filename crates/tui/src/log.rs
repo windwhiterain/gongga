@@ -36,10 +36,9 @@ struct Entry {
     ///
     /// # Invariant
     ///
-    /// Assigned once, when the block enters the history, and never derived: a block
-    /// that grew would otherwise move every block after it, which is what the
-    /// operator saw as the log drifting under a new message. A block that can still
-    /// grow stays outside history; the reservation may show any one of them.
+    /// Assigned when the block enters history and rewritten only when the window
+    /// changes width. A block that grew would otherwise move every block after it;
+    /// a block that can still grow stays outside history.
     top: i64,
     /// The window this block belongs to, as the line said.
     ///
@@ -889,9 +888,9 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// A position is assigned once, when the block is placed, and nothing rewrites
-    /// it: a screen row is `top - offset`, so a scroll is the only thing that may
-    /// move a block on screen.
+    /// A position is assigned when the block is placed and rewritten only by a
+    /// width change: a screen row is `top - offset`, so a scroll or a resize anchor
+    /// is the only thing that may move a block on screen.
     fn end_top(&self, window: &str) -> i64 {
         self.views
             .get(window)
@@ -900,19 +899,36 @@ impl Log {
             .unwrap_or(0)
     }
 
-    /// Every position a window's blocks occupy, rewritten in drawing order.
+    /// Ordinary height changes leave every assigned position alone.
     ///
     /// # Invariant
     ///
-    /// Only a resize calls this: a block re-wrapped at another width holds another
-    /// number of rows, so the whole column is measured again. Nothing else may --
-    /// not an insertion, not a seal, not a frame.
+    /// Only a width change re-places a run, in `place_after_resize`. A seal, label
+    /// or append must not move the row an operator is reading.
     fn remeasure_all(&mut self, window: &str) {
-        // No position is written here. A block's row is assigned once, when it enters
-        // (`attach`, `insert_page`), and the frame is `position - offset`; a pass that
-        // re-laid the column out -- from 0, or from the oldest block -- moved every row
-        // a reader was on the moment a block above them changed height.
         let _ = window;
+    }
+
+    /// Re-places a window after its blocks were re-wrapped at another width.
+    ///
+    /// # Invariant
+    ///
+    /// Only a width change rewrites existing tops. Ordinary appends, seals and
+    /// labels keep every block's assigned position; see [`Log::resize`].
+    fn place_after_resize(&mut self, window: &str) {
+        let Some(ledger) = self.views.get(window) else {
+            return;
+        };
+        let Some(first) = ledger.blocks.first() else {
+            return;
+        };
+        let mut top = self.entries[first].top;
+        for at in &ledger.blocks {
+            if let Some(entry) = self.entries.get_mut(at) {
+                entry.top = top;
+                top += entry.rows() as i64;
+            }
+        }
     }
 
     /// Re-places a window only if the block `at` changed height.
@@ -930,6 +946,73 @@ impl Log {
         }
         let window = entry.window.clone();
         self.remeasure_all(&window);
+    }
+
+    /// Lays a window out at a new width and preserves its resize anchor.
+    ///
+    /// # Invariant
+    ///
+    /// Before reflow, the user block nearest the middle of the current history
+    /// viewport is captured together with its screen row. After reflow, the
+    /// returned offset puts that same block back on that row. A following pane
+    /// ignores the returned offset and settles at the newest row as usual.
+    pub fn resize(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        offset: i64,
+    ) -> Option<i64> {
+        let width = width.max(1);
+        if self.width_of(window) == width {
+            return None;
+        }
+        let anchor = self.resize_anchor(window, height, offset);
+        self.lay_out(window, width);
+        anchor.map(|(block, row)| {
+            self.entries
+                .get(&block)
+                .map_or(offset, |entry| entry.top - row)
+        })
+    }
+
+    /// The visible user block nearest the viewport's middle and its screen row.
+    fn resize_anchor(&self, window: &str, height: usize, offset: i64) -> Option<(BlockId, i64)> {
+        if height == 0 {
+            return None;
+        }
+        let ledger = self.ledger(window)?;
+        let first = self
+            .entries
+            .get(ledger.blocks.first()?)
+            .map(|entry| entry.top)?;
+        let total = ledger
+            .blocks
+            .last()
+            .and_then(|at| self.entries.get(at))
+            .map_or(first, |entry| entry.top + entry.rows() as i64);
+        let height = height as i64;
+        let max = first + (total - first - height).max(0);
+        let offset = offset.clamp(first, max);
+        let end = (offset + height).min(total);
+        let middle = offset + height / 2;
+        ledger
+            .blocks
+            .iter()
+            .filter_map(|at| {
+                let entry = self.entries.get(at)?;
+                if entry.kind != LineKind::User {
+                    return None;
+                }
+                let bottom = entry.top + entry.rows() as i64;
+                if bottom <= offset || entry.top >= end {
+                    return None;
+                }
+                let center = entry.top + entry.rows() as i64 / 2;
+                Some(((*at), entry.top - offset, (center - middle).abs()))
+            })
+            .min_by_key(|(_, _, distance)| *distance)
+            .map(|(block, row, _)| (block, row))
     }
 
     /// The width this window's blocks are laid out at; 0 until a frame asks.
@@ -1533,8 +1616,8 @@ impl Log {
     /// # Invariant
     ///
     /// The row is the one the frame drew: `offset` is the virtual row the pane starts
-    /// at, and a pane holding fewer rows than it is tall is padded above, so the
-    /// blank rows above the first block are no block at all.
+    /// at. Padding outside the run is no block, whether a resize put it above or
+    /// below the anchored content.
     fn hit(
         &mut self,
         window: &str,
@@ -1549,20 +1632,26 @@ impl Log {
         // The view is `top - offset`: a page of the past sits below zero, so every
         // number here is signed and nothing is cast.
         let height = height as i64;
+        let first = ledger
+            .blocks
+            .first()
+            .map(|at| self.entries[at].top)
+            .unwrap_or(0);
         let total = ledger
             .blocks
             .last()
             .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
             .unwrap_or(0);
-        let offset = offset.min((total - height).max(0));
-        let drawn = (total - offset).clamp(0, height);
-        let pad = height - drawn;
+        let visible_start = offset.max(first);
+        let visible_end = (offset + height).min(total);
+        let top_pad = (visible_start - offset).max(0);
+        let bottom_pad = (offset + height - visible_end).max(0);
         let row = row as i64;
-        if row < pad {
+        if row < top_pad || row >= height - bottom_pad {
             return None;
         }
-        let want = offset + (row - pad);
-        if want >= total {
+        let want = offset + row;
+        if want < first || want >= total {
             return None;
         }
         let pos = ledger
@@ -2146,30 +2235,28 @@ impl Log {
                 max_scroll: 0,
             };
         };
-        // Everything here is signed, because a page of the past sits below the first
-        // block: the row on screen is `top - offset`, and `top` may be negative. The
-        // view is clamped to *this interval*, never to `0..total`.
+        // A resize anchor may sit outside the run; pad the exposed side, never clamp it.
         let first = ledger.blocks.first().map(|at| entries[at].top).unwrap_or(0);
         let total = ledger
             .blocks
             .last()
             .map(|at| entries[at].top + entries[at].rows() as i64)
             .unwrap_or(0);
-        let length = (total - first).max(0);
         let height = height as i64;
-        let max_scroll = first + (length - height).max(0);
-        let offset = offset.clamp(first, max_scroll);
-        // The window is the pane's own height, never the rest of the log: a window
-        // that ran to the end would draw rows past the area it was given, and the
-        // paragraph would clip whatever follows them -- which is the streaming widget.
-        let end = (offset + height).min(total);
-        let start = offset;
+        let max_scroll = first + (total - first - height).max(0);
+        let end = offset + height;
+        let visible_start = offset.max(first);
+        let visible_end = end.min(total);
+        let top_pad = (visible_start - offset).max(0) as usize;
+        let bottom_pad = (end - visible_end).max(0) as usize;
 
+        let mut rows = Vec::with_capacity(height as usize);
+        pad_rows(&mut rows, top_pad);
         let mut shown_blocks: Vec<ShownBlock> = Vec::new();
-        if start < end && !ledger.blocks.is_empty() {
+        if visible_start < visible_end && !ledger.blocks.is_empty() {
             let mut pos = ledger
                 .blocks
-                .partition_point(|at| entries[at].top <= start)
+                .partition_point(|at| entries[at].top <= visible_start)
                 .saturating_sub(1);
             while let Some(&block) = ledger.blocks.get(pos) {
                 let Some(entry) = entries.get(&block) else {
@@ -2178,8 +2265,8 @@ impl Log {
                 let first = entry.top;
                 let shown = entry.rows();
                 let next = first + shown as i64;
-                let top = start.max(first);
-                let bottom = end.min(next);
+                let top = visible_start.max(first);
+                let bottom = visible_end.min(next);
                 let labelled = top == first;
                 if bottom > top {
                     shown_blocks.push(ShownBlock {
@@ -2194,14 +2281,16 @@ impl Log {
                         full: false,
                     });
                 }
-                if bottom >= end || pos + 1 >= ledger.blocks.len() {
+                if bottom >= visible_end || pos + 1 >= ledger.blocks.len() {
                     break;
                 }
                 pos += 1;
             }
         }
+        rows.extend(draw_blocks(entries, &shown_blocks));
+        pad_rows(&mut rows, bottom_pad);
         Viewport {
-            rows: draw_blocks(entries, &shown_blocks),
+            rows,
             max_scroll: max_scroll.max(0) as usize,
         }
     }
@@ -2224,9 +2313,11 @@ impl Log {
         let total = ledger.blocks.last().map_or(first, |at| {
             self.entries[at].top + self.entries[at].rows() as i64
         });
-        let max = first + (total - first - height as i64).max(0);
-        let offset = offset.clamp(first, max);
-        let end = (offset + height as i64).min(total).max(offset + 1);
+        let start = offset.max(first);
+        let end = (offset + height as i64).min(total);
+        if start >= end {
+            return (0, 0);
+        }
         let at = |row| {
             ledger
                 .blocks
@@ -2310,10 +2401,9 @@ impl Log {
         }
         if first_layout {
             self.place_first_layout(window);
+        } else {
+            self.place_after_resize(window);
         }
-        // A width is a shape change: a re-wrapped block may hold more rows than it
-        // did, so the whole column is measured again -- and only here.
-        self.remeasure_all(window);
     }
 }
 
