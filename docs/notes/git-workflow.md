@@ -8,7 +8,7 @@ content a home reads, and the community roster. Two of them are kept the `fork` 
 | --- | --- | --- | --- | --- |
 | source | `C:/resource/gongga`, origin `gongga.git` | `main`, and `<prefix>/<name>` inside a worktree | nothing (`publishes=0`) | reads `crates/server/ship.toml` |
 | content | `ship/`, the submodule of this repository, and a checkout of its own in every home, origin `gongga-ship.git` | `main` + `local` | `scripts/publish.sh content -m` | says `ship/ship.toml` |
-| agents | `C:/Users/17124/.agents/gongga-agents`, origin `gongga-agents.git` | `main` + `local` | `scripts/publish.sh agents -m` | none |
+| agents | `C:/Users/17124/.agents/gongga-agents`, origin `C:/resource/gongga/gongga-agents` (the source checkout's submodule) | `main` + `local` | `scripts/publish.sh agents -m` | none |
 
 The three names, and everything that differs between them -- where the checkout is,
 which remote it goes to, whether it declares a protocol, whether it may be published at
@@ -33,6 +33,11 @@ Its `main` is this machine's line: being ahead of `origin/main` is the expected 
 not a mistake to repair, and a checkpoint merges the feature branch into it so parallel
 sessions stay in step. `publish.sh source` exists only so that one command can read all
 three checkouts; its copy has `publishes=0`, and that is the statement of the rule.
+
+The agents checkout's `origin` is the source checkout's `gongga-agents` submodule. Community
+commits land there first; the home clone fetches that local path, fast-forwards `main`, and
+rebases its private `local` branch onto it. Publishing that submodule to GitHub is a separate
+step and is not what this machine reads.
 
 ## Publishing is commit, rebase, push -- in one call
 
