@@ -24,6 +24,18 @@ fn main() {
             "cargo:rerun-if-changed={}",
             root.join("cover.png").display()
         );
+        // The payload comes from a script outside this package: it and the
+        // Windows wrappers it uses are inputs too.
+        for at in [
+            "scripts/payload.sh",
+            "scripts/cross_payload.sh",
+            "scripts/zig_cc.cmd",
+            "scripts/zig_cc.ps1",
+            "scripts/zig_ar.cmd",
+            "scripts/zig_ar.ps1",
+        ] {
+            println!("cargo:rerun-if-changed={}", root.join(at).display());
+        }
     }
     // A commit touches nothing under `crates/`, but it changes what the embedded
     // programs report.
@@ -37,10 +49,13 @@ fn main() {
     let mut generated = String::new();
     if std::env::var_os("CARGO_FEATURE_PAYLOAD").is_some() {
         generated.push_str("pub const EMBEDDED: &[(&str, &[u8])] = &[\n");
-        for (name, path) in built() {
+        for (name, path) in payload() {
             // From OUT_DIR: `include_bytes!` makes the file an input, and the
             // nested build rewrites its own output on every run.
-            let copy = out.join(path.file_name().unwrap_or_default());
+            let copy = out.join(format!(
+                "embedded-{}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
             std::fs::copy(&path, &copy).unwrap_or_else(|e| {
                 panic!("copying {} to {}: {e}", path.display(), copy.display())
             });
@@ -71,68 +86,80 @@ fn git_ref() -> Option<PathBuf> {
     Some(dir.join(target))
 }
 
-/// The programs, built here rather than expected to be lying around.
+/// The programs this build carries, built by `scripts/payload.sh`.
 ///
 /// # Invariant
 ///
-/// A nested `cargo` gets its own target directory: the parent holds a lock on
+/// One script builds both halves: this platform's five programs, and the runner and
+/// relay for the other desktop, so a bundle installed on either can serve a peer.
+/// What it reports is the manifest, name to file; an empty answer is a failed
+/// build, never an empty distribution.
+///
+/// # Invariant
+///
+/// The nested build gets a target directory of its own: the parent holds a lock on
 /// the one it is using, and a child that waited for it would deadlock the build
 /// that started it. The profile is the parent's, so an embedded program is the
 /// same kind of build as the head that carries it.
-fn built() -> Vec<(&'static str, PathBuf)> {
+fn payload() -> Vec<(String, PathBuf)> {
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
+    let root = manifest_dir.join("../..");
     // `PROFILE` is a directory name; `--profile` wants the profile name, and
     // cargo reserves `debug` for the `dev` profile.
     let profile = match std::env::var("PROFILE").as_deref() {
         Ok("release") => "release",
         _ => "dev",
     };
-    let target = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"))
-        .join("../../target/bundle-payload");
-    let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string()));
-    cmd.args(["build", "--profile", profile])
-        .args([
-            "-p",
-            "gongga-server",
-            "-p",
-            "gongga-tui",
-            "-p",
-            "gongga-client",
-            // A channel's relay is its own package now, so the payload has to ask for it.
-            "-p",
-            "gongga-relay",
-        ])
-        .current_dir(Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../.."))
-        .env("CARGO_TARGET_DIR", &target)
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo always sets OUT_DIR"));
+    let manifest = out.join("payload.tsv");
+    let target = root.join("target/bundle-payload");
+    let mut cmd = Command::new(shell());
+    cmd.arg(path_arg(&root.join("scripts/payload.sh")))
+        .args(["--profile", profile])
+        .arg("--out")
+        .arg(path_arg(&out.join("payload")))
+        .arg("--manifest")
+        .arg(path_arg(&manifest))
+        .arg("--target-dir")
+        .arg(path_arg(&target))
+        .arg("--cargo")
+        .arg(std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string()))
+        .current_dir(&root)
         // The payload is built for this compile: inheriting the feature would
         // make the nested build a bundle too.
         .env_remove("CARGO_FEATURE_PAYLOAD");
-    let output = cmd
-        .output()
-        .expect("running cargo for the embedded payload");
+    let output = cmd.output().expect("running scripts/payload.sh");
     assert!(
         output.status.success(),
-        "building the embedded programs failed:\n{}\n{}",
+        "building the payload failed:\n{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let suffix = if cfg!(windows) { ".exe" } else { "" };
-    // A window starts the client as its child, so the pipe protocol travels in
-    // the same file as the window that speaks it.
-    [
-        "gongga-server",
-        "gongga-tui",
-        "gongga-client",
-        "gongga-runner",
-        "gongga-relay",
-    ]
-    .into_iter()
-    .map(|name| {
-        (
-            name,
-            target
-                .join(if profile == "dev" { "debug" } else { profile })
-                .join(format!("{name}{suffix}")),
-        )
-    })
-    .collect()
+    let said = std::fs::read_to_string(&manifest)
+        .unwrap_or_else(|e| panic!("reading {}: {e}", manifest.display()));
+    let mut programs = Vec::new();
+    for line in said.lines() {
+        let Some((name, path)) = line.split_once('\t') else {
+            panic!("the payload manifest has no tab on this line: {line:?}");
+        };
+        programs.push((name.to_string(), PathBuf::from(path)));
+    }
+    assert!(
+        !programs.is_empty(),
+        "the payload manifest at {} names no programs",
+        manifest.display()
+    );
+    programs
+}
+
+/// The shell `scripts/payload.sh` is written for.
+fn shell() -> PathBuf {
+    std::env::var_os("GONGGA_BASH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("bash"))
+}
+
+/// A path cargo and bash both read: forward slashes, which Windows accepts too.
+fn path_arg(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
