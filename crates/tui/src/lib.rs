@@ -414,30 +414,14 @@ impl Screen {
     ///
     /// # Invariant
     ///
-    /// What is under the pointer decides, once: a box takes the wheel for the
-    /// whole gesture and never hands it over mid-scroll. Only a box with rows of
-    /// its own is a box for the wheel at all -- one whose body already fits lets
-    /// the gesture through instead of eating it. A box's margin and rules are the
-    /// pane's. See `docs/notes/tui-log.md`.
+    /// What is under the pointer decides, once: a box with hidden rows takes the
+    /// wheel, and a box that cannot move lets the same event reach the pane. The
+    /// history and the streaming reservation use this one path. A box's margin and
+    /// rules are the pane's. See `docs/notes/tui-log.md`.
     pub fn scroll_at(&mut self, width: u16, height: u16, column: u16, row: u16, rows: i64) -> bool {
         let Some(hit) = self.session_at_row(width, height, column, row) else {
             return false;
         };
-        // The streaming widget is a widget of its own, at the same level as the
-        // scrolling history: a wheel over it is its gesture and nobody else's.
-        //
-        // # Invariant
-        //
-        // It never falls through to the history. A widget with nowhere to go -- one
-        // folded to a single row, or one whose body already fits -- swallows the
-        // gesture, because the alternative is that a wheel over one widget moves the
-        // other, which is what "they share a scroll" looked like.
-        if hit.part == Part::Pane && self.streaming_at(width, height, column, row).is_some() {
-            if let Some((at, body)) = self.box_at(width, height, column, row) {
-                self.panes.scroll_block(at, rows, body);
-            }
-            return true;
-        }
         if hit.part == Part::Pane
             && let Some((at, body)) = self.box_at(width, height, column, row)
             // A box takes the gesture only while it has somewhere to go. One already
