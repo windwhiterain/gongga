@@ -201,7 +201,8 @@ fn sticky_additions(
 ///
 /// The same fill rule as the flag form ([`sticky_additions`]), so a sticky entry
 /// reaches a JSON line exactly as it reaches a flag line -- the mixing that dropped
-/// it is gone. A client command runs here; a server command is sent bound.
+/// it is gone. A client command runs here, filled the same way; a server command is
+/// sent bound.
 fn submit_json(
     client: &mut Client,
     state: &mut State,
@@ -218,9 +219,11 @@ fn submit_json(
         }
     };
     let raw = format!("/{name}{tail}");
-    if command::spec(name).is_some() {
+    if let Some(spec) = command::spec(name) {
         client.echo_command(&raw, sink);
-        let args = crate::json_command::args_of(&map);
+        let mut args = crate::json_command::args_of(&map);
+        // JSON is the command form, so a client command is filled here too.
+        state.sticky().fill(Some(&spec), &mut args);
         if let Done::Moved(addr) = command::run(client, state, name, &args, sink) {
             *moved = Some(addr);
         }
