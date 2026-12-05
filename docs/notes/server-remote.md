@@ -154,9 +154,9 @@ operator's problem: a path says where a program is, never what it says, and two 
 one protocol would each have been copied to a peer that could have served both.
 
 So the payload is named by what it promises: `<peer home>/.gongga/payload/<protocol>/`
-holds this protocol's `gongga-runner`, the `gongga-server`, and the `gongga-relay` a
-channel starts beside them -- the same relay a channel here runs, not the server in
-another mode. Three rules follow, and each is a consequence of the first.
+holds this protocol's `gongga-runner` and the `gongga-relay` a channel starts beside
+it -- the same relay a channel here runs. A peer starts no server of its own, so none
+is built or sent for it. Three rules follow, and each is a consequence of the first.
 
 1. **A `runner` key in the remote's table is a preference.** It is greeted first, and kept
    only if it greets this protocol; anything else about it is reported and run past.
@@ -184,12 +184,12 @@ Presence is not enough. A peer held a `payload/5/` written weeks earlier, and ru
 served it: the protocol matched, so nothing was transferred, and a bug fixed here stayed
 broken there. What decides is the bytes, by `bindir`'s identity -- one hash, computed here
 over the program about to be sent and on the peer over the one it holds
-(`bindir::digest_shell`, FNV-1a in one Python line). Three files must match; anything else
+(`bindir::digest_shell`, FNV-1a in one Python line). Both files must match; anything else
 is placed beside, under the same protocol number, never over a running program.
 
 And the programs have to be the platform's. A peer runs Linux where this machine runs
 Windows, so they are built here for it: `scripts/cross_payload.sh` cross-compiles the
-runner, server and relay with zig as the C toolchain (SQLite, ring) and rustup's own
+runner and the relay with zig as the C toolchain (SQLite, ring) and rustup's own
 `rust-lld` as the linker, and leaves them beside this build as
 `gongga-<name>.<os>-<arch>.exe` (the `/` of `linux/x86_64` folded to `-`).
 `pick::local_payload` looks there when the peer's platform is not this one, so a server
@@ -205,10 +205,10 @@ macOS host needs neither -- a generated `cc` forwarding to `zig cc -target`. The
 named the same everywhere, which is what `pick::local_payload` reads.
 
 **Measured**: the cross-built runner greets `protocol:5` on the peer over ssh, and a real
-`list_paths` of `remote://whiting_main/` placed the ELF payload into that peer's
-`payload/5/` (144 MB runner, 51 MB server) and listed its home. Run again with
-`.cargo/config.toml` back to its original state, to prove the script carries everything it
-needs.
+`list_paths` of `remote://whiting_main//home/whting` placed the ELF payload into that
+peer's `payload/5/` (158 MB runner, 25 MB relay, a debug build) and listed its home. Run
+again with `.cargo/config.toml` back to its original state, to prove the script carries
+everything it needs.
 
 The first use on a peer that holds nothing for this protocol costs one copy of this build
 (tens of megabytes over ssh); every use after it, from any client, is a greeting.

@@ -166,13 +166,15 @@ echo "building $target on $host"
 cd "$root"
 # No `--target` config in the repository: the linker is named here, for this invocation,
 # so a clone that never cross-builds is unaffected.
-mbx build --target "$target" -p gongga-server --bins -p gongga-relay
+# The runner and the relay a channel starts: a peer runs no server of its own, so
+# one is not built for it.
+mbx build --target "$target" -p gongga-server --bin gongga-runner -p gongga-relay
 
 out="$root/target/$target/debug"
 suffix=""
 [[ "$host_platform" == "windows" ]] && suffix=".exe"
-for name in runner server relay; do
+for name in runner relay; do
   cp "$out/gongga-$name" "$root/target/debug/gongga-$name.$tag$suffix"
 done
-echo "placed beside this build: target/debug/gongga-{runner,server,relay}.$tag$suffix"
+echo "placed beside this build: target/debug/gongga-{runner,relay}.$tag$suffix"
 echo "a peer on $peer_os/$peer_arch is now served this build's programs."
