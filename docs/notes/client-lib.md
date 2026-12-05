@@ -59,7 +59,9 @@ A snapshot leaves after the stream passes its position.
 ## Updating a run
 
 `Client::update` compares the viewport the front-end reported with the held
-interval. It asks for one missing range at a time and sends exactly one interval
+interval. A restored layout can report that viewport before the greeting creates
+its `Window`; `note_view` keeps it from that moment, and the greeting fills the
+same entry. It asks for one missing range at a time and sends exactly one interval
 change:
 
 * `Replace` starts an empty run;

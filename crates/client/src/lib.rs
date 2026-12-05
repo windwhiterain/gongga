@@ -2726,14 +2726,15 @@ impl Client {
     /// A fact about the drawing, not a second interval: `first` and `last` name the
     /// run's first and last visible objects, and only `update` turns that into an
     /// index interval. The run never tells the client which rows it holds.
+    ///
+    /// A restored layout may report before its greeting creates the window; keep
+    /// that viewport for `stamp_server` to fill.
     pub fn note_view(&mut self, name: &str, first: usize, last: usize, follows: bool) {
-        if let Some(window) = self.windows.get_mut(name) {
-            window.view = Some(View {
-                first,
-                last,
-                follows,
-            });
-        }
+        self.windows.entry(name.to_string()).or_default().view = Some(View {
+            first,
+            last,
+            follows,
+        });
     }
 
     /// Forgets a session's rows in the copy, and its window with them.
