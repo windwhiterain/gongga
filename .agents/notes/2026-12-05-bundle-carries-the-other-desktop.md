@@ -21,7 +21,7 @@ that shell only.
 
 | where | what |
 | --- | --- |
-| `scripts/payload.sh` | The one implementation: builds the local five and, for each target, the remote runner and relay, copies them to `--out/<profile>/`, writes `name<TAB>path` to `--manifest` |
+| `scripts/build.sh` | The one implementation: builds the local five and, for each target, the remote runner and relay, copies them to `--out/<profile>/`, writes `name<TAB>path` to `--manifest` |
 | `scripts/cross_payload.sh` | A wrapper: `--target` becomes `--targets`, output stays `target/debug` or `target/release` beside the build |
 | `crates/bundle/build.rs` | Runs the script with `--cargo`, `--out`, `--manifest`, `--target-dir`; embeds every manifest line from `OUT_DIR` |
 
@@ -57,7 +57,7 @@ the bundle places it. That is the same rule the local five already followed.
 
 ## Evidence (2026-12-05, worktree `.worktrees/bundle-payload`)
 
-- `bash scripts/payload.sh` → 7 programs in `target/payload/debug`, manifest names
+- `bash scripts/build.sh` → 7 programs in `target/payload/debug`, manifest names
   the five plus `gongga-runner.linux-x86_64` and `gongga-relay.linux-x86_64`.
 - `mbx build -p gongga-bundle` → exit 0; `bash scripts/bundle.sh` → exit 0,
   `.dev/dist/gongga` 222 MB, `--version` twice in a scratch home.

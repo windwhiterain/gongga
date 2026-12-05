@@ -3,7 +3,7 @@
 ## One file, five programs, and the other desktop's pair
 
 `crates/bundle` is not a fourth thing to install: it is the head of a
-distribution. `scripts/payload.sh` builds the programs, `build.rs` embeds them, and
+distribution. `scripts/build.sh` builds the programs, `build.rs` embeds them, and
 the result is one file a person can copy, name `gongga`, and run.
 
     gongga = head (no dependencies) + gongga-server + gongga-tui + gongga-client
@@ -32,7 +32,7 @@ program, not a command a person is expected to type for their own work.
 The head is the only part that has to exist before anything is extracted, so it
 has no dependencies at all -- not even `anyhow`: it must build on a machine that
 has nothing. The `payload` feature is the exception: it runs
-`scripts/payload.sh`, whose tools are listed under `payload (the feature)`.
+`scripts/build.sh`, whose tools are listed under `payload (the feature)`.
 
 ## wanted_program
 
@@ -84,7 +84,7 @@ console, one exit code (`client-server.md`).
 ## payload (the feature)
 
 The programs are embedded at *compile* time: `build.rs` runs
-`scripts/payload.sh` in a target directory of its own and writes an `include_bytes!`
+`scripts/build.sh` in a target directory of its own and writes an `include_bytes!`
 table from the manifest the script prints. So the file `cargo build` produces is the
 whole distribution, and so is the file `cargo install` installs:
 
@@ -120,7 +120,7 @@ Details that are not optional:
   cross target's file carries that target's suffix while its placed name carries
   this host's, because that is the name `remote::pick` reads;
 - `build.rs` watches `crates/`, `Cargo.toml`, `Cargo.lock`, the git ref and
-  `scripts/payload.sh`, not just itself. The ref matters because a commit touches
+  `scripts/build.sh`, not just itself. The ref matters because a commit touches
   nothing under `crates/` yet does change what the embedded programs report.
   Cargo only tracks this package's own sources, so without that an edit to
   `crates/cli` left a stale program embedded indefinitely -- which happened, and

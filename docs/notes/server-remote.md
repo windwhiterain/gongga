@@ -158,7 +158,7 @@ holds this protocol's `gongga-runner` and the `gongga-relay` a channel starts be
 it -- the same relay a channel here runs. A peer starts no server of its own, so none
 is built or sent for it. Three rules follow, and each is a consequence of the first.
 
-A bundle carries that pair for the other desktop: `scripts/payload.sh` builds this
+A bundle carries that pair for the other desktop: `scripts/build.sh` builds this
 platform's five programs and the runner and relay for the peer platform, and
 `bundle.rs` embeds both, so a machine that installed one file can answer a peer
 without a cross build of its own (`bundle-main.md`). A Windows host builds

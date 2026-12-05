@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build the distribution payload in one place.
 #
-#   scripts/payload.sh                        # this platform's five programs, plus
+#   scripts/build.sh                        # this platform's five programs, plus
 #                                             # the pair for the other platform
-#   scripts/payload.sh --profile release
-#   scripts/payload.sh --targets x86_64-pc-windows-gnu
-#   scripts/payload.sh --local-only
+#   scripts/build.sh --profile release
+#   scripts/build.sh --targets x86_64-pc-windows-gnu
+#   scripts/build.sh --local-only
 #
 # The local five are the programs `crates/bundle` carries: gongga-server,
 # gongga-runner, gongga-relay, gongga-client and gongga-tui. The remote two are

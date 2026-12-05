@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The old single-target spelling of `scripts/payload.sh`.
+# The old single-target spelling of `scripts/build.sh`.
 #
 #   scripts/cross_payload.sh                         # the Linux x86_64 peer
 #   scripts/cross_payload.sh --target aarch64-unknown-linux-musl
@@ -7,7 +7,7 @@
 #
 # It builds one peer's runner and relay and leaves them beside this build
 # (`target/debug`), which is where `remote::pick` reads them. The implementation is
-# `scripts/payload.sh --remote-only`; this file exists so a command and a note that
+# `scripts/build.sh --remote-only`; this file exists so a command and a note that
 # name one target keep the same meaning, and so the cross logic is written once.
 set -euo pipefail
 
@@ -30,6 +30,6 @@ case "$profile" in
   *) echo "--profile must be dev or release, not $profile" >&2; exit 2 ;;
 esac
 
-exec bash "$root/scripts/payload.sh" --remote-only --profile "$profile" \
+exec bash "$root/scripts/build.sh" --remote-only --profile "$profile" \
   --out "$root/target" --targets "$target" \
   --manifest "$root/target/$profile_dir/payload-manifest.tsv"

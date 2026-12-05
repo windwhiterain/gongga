@@ -27,7 +27,7 @@ fn main() {
         // The payload comes from a script outside this package: it and the
         // Windows wrappers it uses are inputs too.
         for at in [
-            "scripts/payload.sh",
+            "scripts/build.sh",
             "scripts/cross_payload.sh",
             "scripts/zig_cc.cmd",
             "scripts/zig_cc.ps1",
@@ -86,7 +86,7 @@ fn git_ref() -> Option<PathBuf> {
     Some(dir.join(target))
 }
 
-/// The programs this build carries, built by `scripts/payload.sh`.
+/// The programs this build carries, built by `scripts/build.sh`.
 ///
 /// # Invariant
 ///
@@ -114,7 +114,7 @@ fn payload() -> Vec<(String, PathBuf)> {
     let manifest = out.join("payload.tsv");
     let target = root.join("target/bundle-payload");
     let mut cmd = Command::new(shell());
-    cmd.arg(path_arg(&root.join("scripts/payload.sh")))
+    cmd.arg(path_arg(&root.join("scripts/build.sh")))
         .args(["--profile", profile])
         .arg("--out")
         .arg(path_arg(&out.join("payload")))
@@ -128,7 +128,7 @@ fn payload() -> Vec<(String, PathBuf)> {
         // The payload is built for this compile: inheriting the feature would
         // make the nested build a bundle too.
         .env_remove("CARGO_FEATURE_PAYLOAD");
-    let output = cmd.output().expect("running scripts/payload.sh");
+    let output = cmd.output().expect("running scripts/build.sh");
     assert!(
         output.status.success(),
         "building the payload failed:\n{}\n{}",
@@ -152,7 +152,7 @@ fn payload() -> Vec<(String, PathBuf)> {
     programs
 }
 
-/// The shell `scripts/payload.sh` is written for.
+/// The shell `scripts/build.sh` is written for.
 fn shell() -> PathBuf {
     std::env::var_os("GONGGA_BASH")
         .map(PathBuf::from)
