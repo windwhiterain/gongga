@@ -998,7 +998,13 @@ impl Tui {
         if let Some(sticky) = &self.screen.sticky_session
             && !shown.shown.contains(sticky)
         {
-            shown.shown.push(sticky.clone());
+            // The sticky target is a session, so the authoritative list decides
+            // whether it may keep a pane after a deletion.
+            if shown.listed.iter().any(|row| row.name == *sticky) {
+                shown.shown.push(sticky.clone());
+            } else {
+                self.screen.sticky_session = None;
+            }
         }
         self.screen.panes.layout(&shown);
         self.dirty = true;
