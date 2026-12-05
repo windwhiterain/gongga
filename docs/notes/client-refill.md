@@ -14,6 +14,12 @@ A request in flight belongs to its window. Row events published meanwhile wait i
 lands, `Client::settle_fill` takes exactly the rows adjacent to the interval and
 hands the front-end one `Replace`, `Older` or `Newer` change.
 
+A `Transcript` range write records `Window::owed` when its rows are not held. The
+next update fetches that range before the ordinary viewport target: an empty run
+uses `Replace`, a range below the run uses `Older`, and a range above it uses
+`Newer`. The requested span includes any gap, preserving one contiguous interval.
+The owed range clears only after a successful fill actually holds it.
+
 There is no local-mirror read. The server's replay is the whole row, while the
 client database stores the last event seen for a streamed row and cannot recreate
 its body. The next update therefore asks only for rows outside `held`, never for a

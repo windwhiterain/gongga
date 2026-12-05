@@ -1332,8 +1332,7 @@ impl Agent {
             }
         }
         let generation = self.store.context_generation(id)?;
-        // A head missing after a reset is re-stamped below; announce the interval it
-        // fills (generation 0 is fresh, unannounced).
+        // Announce a re-stamped head so a loaded window can fetch its lower indexes.
         let head_missing = self.store.prompt(id)?.is_none() || self.store.tool_set(id)?.is_none();
         let phase_started = std::time::Instant::now();
         // Read beside the stored prompt; a request assembles no part of its head.
@@ -1344,7 +1343,7 @@ impl Agent {
             .prompt_in_force(session, id, llm.model(), cwd, &machines)
             .await?;
         phases.prompt_ms = phase_started.elapsed().as_millis() as u64;
-        if head_missing && generation > 0 {
+        if head_missing {
             self.bus.publish(Event::Transcript {
                 session: name.to_string(),
                 index: crate::store::HEAD_SLOTS,

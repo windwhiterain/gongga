@@ -627,5 +627,6 @@ re-stamps it on the next request, so for a moment ordinary rows stand while inde
 the end, the end does not move, and nothing is truncated. A client fetches the part
 of the interval it does not hold (one `get_trajectory` range, an Older page) and never
 infers `held` from the end or the requested range -- `held` is exactly the rows it
-drew. The head re-stamp announces `first: Some(1), index: HEAD_SLOTS`; a fresh session
-(`context_generation` 0) is not announced. See `docs/notes/client-refill.md`.
+drew. The first head stamp and every re-stamp announce
+`first: Some(1), index: HEAD_SLOTS`, so a fresh session fetches the same prefix as
+a recovered one. See `docs/notes/client-refill.md`.
