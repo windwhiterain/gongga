@@ -27,8 +27,11 @@ refills alike.
 The server's transcript watermark can move backwards when a failed step or a
 checkpoint cuts rows. A whole-write `Transcript` announcement lowers the stored
 end and forgets that session's window; a range write below the end leaves the
-end alone. A refill answer supplies the end only at its own stream position, so
-an older answer cannot raise a watermark that a later cut lowered.
+end alone and records an owed range. The next update fetches the missing side of
+that range as one page, including any gap, so a head written after later rows
+still joins the same contiguous run. A refill answer supplies the end only at its
+own stream position, so an older answer cannot raise a watermark that a later
+cut lowered.
 
 ## Live rows and their numbers
 

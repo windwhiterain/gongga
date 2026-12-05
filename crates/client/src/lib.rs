@@ -983,6 +983,10 @@ impl Interval {
     fn contains(self, row: i64) -> bool {
         !self.is_empty() && self.lo <= row && row <= self.hi
     }
+
+    fn contains_all(self, range: Interval) -> bool {
+        !self.is_empty() && self.lo <= range.lo && range.hi <= self.hi
+    }
 }
 
 /// Where the operator is looking, as the window last said.
@@ -1084,6 +1088,13 @@ struct Window {
     /// it is the run's last object and not a row in it. No row below one still being
     /// written can exist, so nothing below is asked for while one is here.
     joining: Option<i64>,
+    /// A written range below the transcript end that this run does not hold yet.
+    ///
+    /// # Invariant
+    ///
+    /// A head can be written after later rows already joined the run. The missing
+    /// side is fetched as one page, including any gap, so `held` stays contiguous.
+    owed: Option<Interval>,
     /// Set when the server refused a range, so a window cannot spin.
     ///
     /// # Invariant
@@ -2344,6 +2355,16 @@ impl Client {
         first: Option<i64>,
         sink: &mut dyn Sink,
     ) {
+        if let Some(from) = first
+            && let Some(window) = self.windows.get_mut(session)
+            && let range = Interval::span(from, index)
+            && !range.is_empty()
+        {
+            window.owed = Some(match window.owed {
+                Some(owed) => Interval::span(owed.lo.min(range.lo), owed.hi.max(range.hi)),
+                None => range,
+            });
+        }
         let known = self.transcript_of(session).unwrap_or(0);
         let cut = first.is_none() && index < known;
         let pending = if first.is_none() && !cut {
@@ -2523,6 +2544,12 @@ impl Client {
             });
             if whole {
                 window.joining = open.iter().filter_map(open_row).max();
+            }
+            if window
+                .owed
+                .is_some_and(|owed| window.held.contains_all(owed))
+            {
+                window.owed = None;
             }
         }
         if whole {
@@ -2709,6 +2736,22 @@ impl Client {
             && window.blocked
         {
             return None;
+        }
+        if let Some(owed) = self.windows.get(name).and_then(|window| window.owed) {
+            if held.contains_all(owed) {
+                if let Some(window) = self.windows.get_mut(name) {
+                    window.owed = None;
+                }
+            } else {
+                let (rows, kind) = match held.is_empty() {
+                    true => (owed, FillKind::Replace),
+                    false if owed.lo < held.lo => {
+                        (Interval::span(owed.lo, held.lo - 1), FillKind::Above)
+                    }
+                    false => (Interval::span(held.hi + 1, owed.hi), FillKind::Below),
+                };
+                return self.begin_fill(name, rows, kind);
+            }
         }
         let server = self.transcript_of(name)?;
         let room = room.max(1) as i64;
