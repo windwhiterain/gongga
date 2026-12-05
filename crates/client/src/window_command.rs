@@ -29,20 +29,24 @@ pub fn handles(name: &str) -> bool {
     spec(name).is_some()
 }
 
-/// Runs one of the window's own commands, whose arguments are already bound.
+/// Runs one of the window's own commands.
 ///
 /// # Invariant
 ///
-/// Every answer is appended below its command, the way an answer to a line the
-/// server ran is: SPEC's row is the last command and its result, not a log. Nothing
-/// here dials, except the one command whose whole meaning is an address.
+/// A command is one name and one object of fields; a line only spells it, and what
+/// the caller left open is filled here, once. Every answer is appended below its
+/// command, the way an answer to a line the server ran is: SPEC's row is the last
+/// command and its result, not a log. Nothing here dials, except the one command
+/// whose whole meaning is an address.
 pub fn run(
     client: &mut crate::Client,
     state: &mut State,
     name: &str,
-    args: &Args,
+    mut args: Args,
     sink: &mut dyn Sink,
 ) -> Done {
+    state.sticky().fill(spec(name).as_ref(), &mut args);
+    let args = &args;
     match name {
         "connect_server" => connect(client, state, args, sink),
         // The process is the server: a window cannot draw it, so say where to

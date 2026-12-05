@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# A client command submitted as JSON is filled from the sticky entries, the same
-# way a flag line is: the form a caller with no keys to press uses. One client is
-# handed the lines in order and every claim is read off the frames it wrote.
+# A command is one name and one JSON object; a line is only a spelling of it. What
+# the object leaves open is filled from the sticky entries where the command runs,
+# so both spellings answer alike. One client is handed the lines in order and every
+# claim is read off the frames it wrote.
 #
 # No server: a client command never reaches one, and an offline client still reads
 # and writes its own home. One line of verdict at the end; `-v` prints the frames.
@@ -58,10 +59,10 @@ lines = [
     # Nothing is sticky yet: the same command with no arguments is refused.
     "/set_client_session{}",
     "/set_sticky{\"type\":\"session\",\"value\":\"s1\"}",
-    # Now the sticky session is the one a bare JSON command acts on.
+    # Now the sticky session is the one a bare object acts on.
     "/set_client_session{}",
-    # What the caller states is kept; what it leaves open is filled.
-    "/set_client_session{\"config\":{\"show\":true}}",
+    # The other spelling of the same command is filled the same way.
+    "/set_client_session --config {\"show\": true}",
     # A stated session wins over the sticky one.
     "/set_client_session{\"session\":\"s2\"}",
 ]
@@ -87,13 +88,13 @@ stop_client
 say "$(grep -vE 'nothing is listening|offline — reconnecting' "$out")"
 
 seen 'name a session, or set a sticky session first'
-ok "with nothing sticky a bare JSON command is refused" $?
+ok "with nothing sticky a bare command is refused" $?
 seen 'sticky session = s1'
 ok "set_sticky writes the entry the window keeps" $?
 seen 'client s1 = false; render s1 = false'
-ok "a JSON command with no arguments takes the sticky session" $?
-seen 'render s1 = true'
-ok "a stated field is kept and the session is still the sticky one" $?
+ok "a command with no fields takes the sticky session" $?
+seen 'client s1 = false; render s1 = true'
+ok "the flag spelling is filled the same way" $?
 seen 'client s2 = false; render s2 = false'
 ok "a stated session wins over the sticky one" $?
 

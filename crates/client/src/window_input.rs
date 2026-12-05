@@ -57,11 +57,7 @@ pub fn submission(
                 client.echo(&tokens, sink);
                 return match crate::commands::parse_args(&tokens[1..], Some(&spec)) {
                     Ok(args) => {
-                        // The window's own commands take the sticky entries too: a
-                        // session left open is the sticky one, as for a server command.
-                        let mut args = args;
-                        state.sticky().fill(Some(&spec), &mut args);
-                        if let Done::Moved(addr) = command::run(client, state, &head, &args, sink) {
+                        if let Done::Moved(addr) = command::run(client, state, &head, args, sink) {
                             *moved = Some(addr);
                         }
                         Submission::Local
@@ -194,15 +190,14 @@ fn sticky_additions(
     additions
 }
 
-/// Submits the JSON form `/name{...}`: the object's fields are the arguments,
-/// sticky fills the ones left open.
+/// Submits `{...}` after a name: its fields are the arguments; what it leaves open is
+/// filled where the command runs.
 ///
 /// # Invariant
 ///
-/// The same fill rule as the flag form ([`sticky_additions`]), so a sticky entry
-/// reaches a JSON line exactly as it reaches a flag line -- the mixing that dropped
-/// it is gone. A client command runs here, filled the same way; a server command is
-/// sent bound.
+/// One command, one object of fields: [`sticky_additions`] fills a server command
+/// and sends it bound, and a client command is filled where it is run, so neither
+/// spelling of a line reaches its command with a value missing.
 fn submit_json(
     client: &mut Client,
     state: &mut State,
@@ -219,12 +214,10 @@ fn submit_json(
         }
     };
     let raw = format!("/{name}{tail}");
-    if let Some(spec) = command::spec(name) {
+    if command::spec(name).is_some() {
         client.echo_command(&raw, sink);
-        let mut args = crate::json_command::args_of(&map);
-        // JSON is the command form, so a client command is filled here too.
-        state.sticky().fill(Some(&spec), &mut args);
-        if let Done::Moved(addr) = command::run(client, state, name, &args, sink) {
+        let args = crate::json_command::args_of(&map);
+        if let Done::Moved(addr) = command::run(client, state, name, args, sink) {
             *moved = Some(addr);
         }
         return Submission::Local;

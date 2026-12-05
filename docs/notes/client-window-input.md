@@ -36,10 +36,10 @@ session still empty after the fill is refused with a line, never written as an
 empty mark (`window_command::named_session`), and `follow` ignores an empty name
 the same way.
 
-The fill is `Sticky::fill`, on the way in, whichever form the line takes:
-`/name --flag` in `submission`'s token branch, and `/name{...}` in `submit_json`
--- for a client command there as well, which is the form a caller with no keys
-has.
+The fill is `Sticky::fill`, and it is called in one place: `window_command::run`,
+where the command runs. A command is one name and one JSON object, and a line is
+only a spelling of it -- the flags `submission` parses, or `{...}` after the name --
+so neither spelling can reach a handler with a value the caller left open.
 
 ## One substitution
 
