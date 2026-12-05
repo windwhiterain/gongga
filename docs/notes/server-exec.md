@@ -91,7 +91,12 @@ absent table is `create = false, ssh = none`. `copy` makes the account its own c
 `~/.ssh/id_ed25519`: the copy is owned by the account (so OpenSSH accepts it), its DACL
 is that account plus `SYSTEM`/`Administrators`, and a marked `Match User` block in
 `C:\ProgramData\ssh\ssh_config` points the account's `ssh` at it with `IdentitiesOnly
-yes`. The copy's DACL is written before inheritance is dropped: `/setowner` makes the
+yes`. The account also gets its own `~/.ssh/config` and `~/.ssh/known_hosts`:
+the operator's host aliases, remote users, proxy jumps and host keys are copied
+in marked blocks, references to the source identity are rewritten to the copy,
+and the files are owned by the account with inheritance off. The marked blocks
+are replaced on re-run and removed on `remove`, leaving settings the account
+added outside them. The copy's DACL is written before inheritance is dropped: `/setowner` makes the
 account the owner, and once `/inheritance:r` has removed the directory's ACEs the
 elevated process is neither the owner nor named, so it has no `WRITE_DAC` left to add
 the account's own ACE with. Done the other way round the copy ends up with an empty
@@ -283,9 +288,11 @@ are granted there too -- `RX` -- or a channel start fails before it begins: the 
 working directory is `<home>/channels`, and an account that cannot reach it is answered
 with `ERROR_DIRECTORY` (267), measured on the live home 2026-12-04. Both accounts keep
 `.ssh`'s own DACL: its inheritance is off, and each holds the same `(OI)(CI)(R)` the
-default account had, so the directory and `config` are readable while a private key --
-its own DACL, `17124:(R)` alone -- stays that. `all` is `17124`, so it is the one mode
-that can read the key; that is the escape hatch, not an accident.
+default account had, so the directory and source `config` are readable while the
+source private key -- its own DACL, `17124:(R)` alone -- stays that. The copied
+private key, config and known_hosts in each account's own profile are separate
+files owned by that account. `all` is `17124`, so it is the one mode that can read
+the source key; that is the escape hatch, not an accident.
 
 One directory is deliberately protected rather than opened: `~/.ssh` keeps a DACL of its
 own (`/inheritance:r`, then `17124`/`SYSTEM`/`Administrators`, plus the accounts' `R`).

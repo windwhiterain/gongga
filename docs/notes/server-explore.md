@@ -37,9 +37,11 @@ and `status`), and its programs inherit that. What it may write outside `~` is i
 account's ACLs — the workspace's `Authenticated Users: Modify` on this machine, for one —
 which is why the harness still refuses the write-shaped tools outright and still reports
 a program that wrote anyway. Neither belt is undone: reverting would delete work that is
-the operator's. Both accounts read `.ssh`'s directory and `config`; the private key stays
-`17124`'s alone, because OpenSSH refuses a key another user can read. `all` is `17124`,
-so it is the one mode that holds the key — that is the escape hatch, not a hole.
+the operator's. Both accounts read `.ssh`'s directory and source `config`; the source
+private key stays `17124`'s alone, because OpenSSH refuses a key another user can
+read. With `ssh = "copy"`, each account instead holds its own copy and its own
+config and known_hosts. `all` is `17124`, so it is the one mode that holds the
+source key — that is the escape hatch, not a hole.
 
 The home's key is readable to a reading account, because the `gongga_cli` route needs it,
 and a program that reads the key can greet the server as any session. So the jail stops a
