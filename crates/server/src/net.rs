@@ -548,7 +548,7 @@ fn persist_command(
         return;
     };
     let call_id = format!("{}{}", protocol::COMMAND_CALL_PREFIX, command_id);
-    let head = crate::commands::command_head(cmd);
+    let head = protocol::Head::command(&cmd.name, &cmd.args);
     let command_index = match d.store.append_message(
         row.id,
         Kind::Command,

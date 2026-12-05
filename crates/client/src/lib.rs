@@ -507,6 +507,9 @@ pub const CALL_KEY: &str = "c:";
 /// The key a call's output block is opened under: its result's.
 pub const RESULT_KEY: &str = "t:";
 
+/// The one command/result pair the non-session command area holds.
+const NON_SESSION_CALL_ID: &str = "cmd:non-session";
+
 /// Everything the client can ask a front-end to show; neither implementation
 /// knows what produced the text.
 pub trait Sink {
@@ -878,8 +881,8 @@ pub struct Client {
     calls: HashSet<String>,
     /// Commands whose answers are still on their way.
     outstanding: HashSet<u64>,
-    /// The command currently shown in the non-session area, before its answer.
-    last_command: Option<String>,
+    /// The structured command currently shown in the non-session area.
+    last_command: Option<protocol::Head>,
     /// Command lines sent and not answered yet, oldest first, by command id.
     ///
     /// # Invariant
@@ -1108,18 +1111,64 @@ impl Client {
     /// session's window holds its transcript and nothing else. See
     /// `docs/notes/client-lib.md`.
     fn show(&mut self, sink: &mut dyn Sink, echo: &Echo<'_>, text: &str) {
-        let window = self.command_window();
-        sink.clear(&window);
         match echo {
             Echo::Command => {
-                self.last_command = Some(text.to_string());
-                sink.line(&window, LineKind::Command, text);
+                let head = self.command_head_from_text(text);
+                self.show_head(sink, head);
             }
             Echo::Message(prose) => {
-                self.last_command = Some(prose.to_string());
-                sink.line(&window, LineKind::Command, prose);
+                let mut args = protocol::Args::new();
+                args.insert("message".to_string(), prose.to_string());
+                self.show_head(sink, protocol::Head::command("send_message", &args));
             }
         }
+    }
+
+    /// Parses the command spellings the front-end echoes into one summary head.
+    fn command_head_from_text(&self, text: &str) -> protocol::Head {
+        let text = text.strip_prefix('/').unwrap_or(text);
+        if let Some(at) = text.find('{') {
+            let name = text[..at].trim();
+            if let Some(args) = serde_json::from_str::<serde_json::Value>(&text[at..])
+                .ok()
+                .and_then(|value| protocol::Args::from_json(value).ok())
+            {
+                return protocol::Head::command(name, &args);
+            }
+        }
+        let mut words = text.splitn(2, char::is_whitespace);
+        let name = words.next().unwrap_or_default();
+        let rest = words.next().unwrap_or_default();
+        let tokens = shell_words::split(rest).unwrap_or_default();
+        let args = parse_args(&tokens, self.catalog.command(name).as_ref()).unwrap_or_default();
+        protocol::Head::command(name, &args)
+    }
+
+    /// Shows one structured command and opens its running result row.
+    fn show_head(&mut self, sink: &mut dyn Sink, head: protocol::Head) {
+        let window = self.command_window();
+        sink.clear(&window);
+        self.last_command = Some(head.clone());
+        sink.tool_call(
+            &window,
+            &format!("{CALL_KEY}{NON_SESSION_CALL_ID}"),
+            &head,
+            false,
+            0,
+        );
+        sink.stream(
+            &window,
+            &format!("{RESULT_KEY}{NON_SESSION_CALL_ID}"),
+            LineKind::System,
+            "⠋",
+            "",
+            false,
+        );
+    }
+
+    /// Shows a command whose structured arguments are already bound.
+    fn show_command(&mut self, sink: &mut dyn Sink, name: &str, args: &protocol::Args) {
+        self.show_head(sink, protocol::Head::command(name, args));
     }
 
     /// Writes the command row, replacing what it held.
@@ -1129,11 +1178,13 @@ impl Client {
     /// SPEC's `last cmd | cmd_result` is a pair: a new command replaces the previous
     /// pair, while its own answer is appended by [`Client::answer`].
     fn row(&mut self, sink: &mut dyn Sink, kind: LineKind, text: &str) {
+        if kind == LineKind::Command {
+            let head = self.command_head_from_text(text);
+            self.show_head(sink, head);
+            return;
+        }
         let window = self.command_window();
-        self.last_command = match kind {
-            LineKind::Command => Some(text.to_string()),
-            _ => None,
-        };
+        self.last_command = None;
         sink.clear(&window);
         sink.line(&window, kind, text);
     }
@@ -1147,10 +1198,14 @@ impl Client {
     /// `docs/notes/client-lib.md`.
     pub fn answer(&mut self, kind: LineKind, text: &str, sink: &mut dyn Sink) {
         let window = self.command_window();
-        sink.clear(&window);
-        if let Some(command) = self.last_command.take() {
-            sink.line(&window, LineKind::Command, &command);
+        if self.last_command.take().is_some() {
+            let key = format!("{RESULT_KEY}{NON_SESSION_CALL_ID}");
+            let label = format!("{text} ");
+            sink.stream(&window, &key, kind, &label, "", true);
+            sink.relabel(&window, &key, &label, kind);
+            return;
         }
+        sink.clear(&window);
         sink.line(&window, kind, text);
     }
 
@@ -1898,13 +1953,7 @@ impl Client {
                 // and nothing of the client's own.
                 // The result carries only the id.
                 self.outstanding.insert(id);
-                // No `$`: SPEC's `cmd` item carries a symbol, and the mark
-                // that says "this is a command" is the front-end's to draw.
-                let line = format!(
-                    "{name}{}",
-                    render_args(&args, self.catalog.command(&name).as_ref())
-                );
-                self.show(sink, &Echo::Command, &line);
+                self.show_command(sink, &name, &args);
             }
             Event::CmdResult {
                 id,
@@ -2892,7 +2941,7 @@ impl Client {
             Echo::Command => format!("/{}", tokens.join(" ")),
             Echo::Message(text) => (*text).to_string(),
         };
-        self.dispatch_command(head, spec, args, typed, echo, sink)
+        self.dispatch_command(head, spec, args, typed, sink)
     }
 
     /// Sends a command whose arguments are already bound: refuses a missing one,
@@ -2909,7 +2958,6 @@ impl Client {
         spec: protocol::CommandSpec,
         args: protocol::Args,
         typed: String,
-        echo: Echo<'_>,
         sink: &mut dyn Sink,
     ) -> Submission {
         let missing: Vec<&str> = spec
@@ -2925,7 +2973,7 @@ impl Client {
                 .iter()
                 .find(|a| a.kind.as_deref() == Some("session"))
                 .and_then(|a| args.word(&a.name));
-            self.show(sink, &echo, &typed);
+            self.show_command(sink, &head, &args);
             self.answer(
                 LineKind::Error,
                 &format!(
@@ -2974,7 +3022,7 @@ impl Client {
             self.unknown_command(&name, sink);
             return Submission::Rejected;
         };
-        self.dispatch_command(name, spec, args, typed, Echo::Command, sink)
+        self.dispatch_command(name, spec, args, typed, sink)
     }
 
     /// Says a command is not one this server publishes, and what it does publish.

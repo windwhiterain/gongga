@@ -25,9 +25,10 @@ published once, by `protocol`, and both sides read that one list.
 The answers are the ones the command layer gave before it stopped owning them,
 because they are what an operator's fingers know:
 
-- a session command is a summary block: its folded row carries the command
-  name and summary arguments, and its result is a separate row with the result
-  mark; `send_message.message` is expanded detail, never a summary argument;
+- session and non-session commands are summary blocks: their folded rows carry
+  the command name and summary arguments, and their results are separate rows
+  with the result mark; `send_message.message` is expanded detail, never a
+  summary argument;
 - command rows are front-end state only, so a read-only command never enters a
   session's trajectory;
 - `set_render` with no argument is a read, not a reset;

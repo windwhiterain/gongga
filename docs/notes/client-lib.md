@@ -92,14 +92,16 @@ file is written in its place.
 ## Commands and non-row news
 
 Every command echo and answer is drawn in the non-session command area. The
-command is visible while it runs, then its answer is appended below it: SPEC's
-`last cmd | cmd_result` is a pair with each row's own mark, not a log. Prose that
-expands to a command still uses the command mark here; its session message keeps
-the user mark. A new command clears the previous pair. A session window holds its
-transcript only. Native commands that write harness state are stored as `command`
-and `command_result` summary rows in the session they act on and render both live
-and after refill; read-only commands and workspace tool writes do not enter that
-history. Status is in the session header; an unindexed log line is a note, while an
-indexed session log is the transcript row it names.
+command is a structured summary while it runs, then its answer is appended below
+it: SPEC's `last cmd | cmd_result` is a pair with each row's own mark, not a log.
+Session and non-session commands share `Head::command`, so JSON arguments and
+summary selection cannot drift; `send_message.message` is expanded detail only.
+Prose that expands to a command still uses the command mark here; its session
+message keeps the user mark. A new command clears the previous pair. A session
+window holds its transcript only. Native commands that write harness state are
+stored as `command` and `command_result` summary rows in the session they act on
+and render both live and after refill; read-only commands and workspace tool
+writes do not enter that history. Status is in the session header; an unindexed
+log line is a note, while an indexed session log is the transcript row it names.
 
 See `client-refill.md`, `client-render-wire.md` and `client-store.md`.

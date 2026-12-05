@@ -846,6 +846,31 @@ impl Head {
         }
     }
 
+    /// A command: its name and JSON arguments, with message bodies kept as detail.
+    ///
+    /// # Invariant
+    ///
+    /// One constructor for session and non-session commands, so their summary fields
+    /// cannot drift. No command-line flag spelling is introduced here.
+    pub fn command(name: impl Into<String>, args: &Args) -> Self {
+        Self {
+            kind: HeadKind::Cmd,
+            name: name.into(),
+            description: String::new(),
+            fields: args
+                .iter()
+                .map(|(label, value)| Field {
+                    label: label.clone(),
+                    value: match value {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    },
+                    summary: label != "message",
+                })
+                .collect(),
+        }
+    }
+
     /// The open item's first row: the name and, after it, what the item is for.
     ///
     /// # Invariant

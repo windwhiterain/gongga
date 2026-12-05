@@ -1934,33 +1934,6 @@ pub(crate) fn session_of(args: &Args, caller: Option<&str>) -> Option<String> {
     named.or_else(|| caller.map(path_of).filter(|name| !name.is_empty()))
 }
 
-/// The structured summary of one session command.
-///
-/// # Invariant
-///
-/// Arguments are JSON values, never command-line flags. A message body is detail,
-/// not a summary argument; the remaining values may identify the command on its
-/// folded row.
-pub(crate) fn command_head(cmd: &protocol::Cmd) -> protocol::Head {
-    protocol::Head {
-        kind: protocol::HeadKind::Cmd,
-        name: cmd.name.clone(),
-        description: String::new(),
-        fields: cmd
-            .args
-            .iter()
-            .map(|(label, value)| protocol::Field {
-                label: label.clone(),
-                value: match value {
-                    serde_json::Value::String(text) => text.clone(),
-                    other => other.to_string(),
-                },
-                summary: label != "message",
-            })
-            .collect(),
-    }
-}
-
 /// Whether a native command changes harness state and therefore belongs in history.
 ///
 /// # Invariant
