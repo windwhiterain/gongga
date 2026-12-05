@@ -36,6 +36,11 @@ session still empty after the fill is refused with a line, never written as an
 empty mark (`window_command::named_session`), and `follow` ignores an empty name
 the same way.
 
+The fill is `Sticky::fill`, on the way in, whichever form the line takes:
+`/name --flag` in `submission`'s token branch, and `/name{...}` in `submit_json`
+-- for a client command there as well, which is the form a caller with no keys
+has.
+
 ## One substitution
 
 `submission` used to call `TuiSink::say`, an inherent method. `TuiSink::note` is
