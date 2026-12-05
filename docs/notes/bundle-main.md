@@ -31,7 +31,8 @@ program, not a command a person is expected to type for their own work.
 
 The head is the only part that has to exist before anything is extracted, so it
 has no dependencies at all -- not even `anyhow`: it must build on a machine that
-has nothing.
+has nothing. The `payload` feature is the exception: it runs
+`scripts/payload.sh`, whose tools are listed under `payload (the feature)`.
 
 ## wanted_program
 
