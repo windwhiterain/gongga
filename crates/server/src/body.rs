@@ -2,9 +2,9 @@
 //!
 //! # Invariant
 //!
-//! A row is copied as stored; the one value resolved while writing is a picture's provider
-//! file id. Everything else was decided when the row was appended. See
-//! `docs/notes/server-body.md`.
+//! A row is copied as stored; the values resolved while writing are a picture's provider
+//! file id and, after an explicit provider refusal, encrypted reasoning that this
+//! endpoint cannot accept. See `docs/notes/server-body.md`.
 
 use std::collections::VecDeque;
 use std::io::Error as IoError;
@@ -23,6 +23,8 @@ pub struct RequestBody {
     face: Face,
     /// Whether Responses rows carry their database index for the memory adapter.
     memory_mask: bool,
+    /// Whether this endpoint accepted encrypted reasoning on the preceding attempt.
+    encrypted_reasoning: bool,
     /// The object up to and including `"input":[`.
     head: Option<Vec<u8>>,
     rows: Option<Transcript>,
@@ -61,10 +63,12 @@ impl RequestBody {
         files: Files,
         counter: Arc<AtomicUsize>,
         memory_mask: bool,
+        encrypted_reasoning: bool,
     ) -> Self {
         Self {
             face,
             memory_mask,
+            encrypted_reasoning,
             head: Some(head),
             rows: Some(rows),
             files,
@@ -87,9 +91,17 @@ impl RequestBody {
     fn push(&mut self, item: String, index: i64) -> Result<(), IoError> {
         match self.face {
             Face::Responses => {
-                if self.memory_mask {
+                if self.memory_mask || !self.encrypted_reasoning {
                     if let Ok(mut value) = serde_json::from_str::<Value>(&item) {
-                        value["gongga_index"] = Value::from(index);
+                        if !self.encrypted_reasoning
+                            && value.get("type").and_then(Value::as_str) == Some("reasoning")
+                            && let Some(object) = value.as_object_mut()
+                        {
+                            object.remove("encrypted_content");
+                        }
+                        if self.memory_mask {
+                            value["gongga_index"] = Value::from(index);
+                        }
                         self.emit(value.to_string());
                     } else {
                         self.emit(item);
