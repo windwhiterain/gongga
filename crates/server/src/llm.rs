@@ -223,13 +223,21 @@ impl RequestSource {
         head: &[u8],
         uploader: std::sync::Arc<Uploader>,
         memory_mask: bool,
+        encrypted_reasoning: bool,
     ) -> anyhow::Result<crate::body::Body> {
         let rows =
             crate::transcript::Transcript::open(&self.db_path, self.session_id, self.upto_index)?;
         let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let files = crate::image::files::Files::new(self.store.clone(), uploader);
-        let body =
-            crate::body::RequestBody::new(face, head.to_vec(), rows, files, counter, memory_mask);
+        let body = crate::body::RequestBody::new(
+            face,
+            head.to_vec(),
+            rows,
+            files,
+            counter,
+            memory_mask,
+            encrypted_reasoning,
+        );
         body.assemble().await.map_err(anyhow::Error::from)
     }
 }
@@ -470,6 +478,7 @@ impl LlmClient {
             cache_tier,
             answer_budget,
             source.memory.as_ref(),
+            true,
         );
         let session_headers: Vec<(String, String)> = self
             .session_id_headers
@@ -508,6 +517,8 @@ impl LlmClient {
             let mut halvings: u32 = 0;
             // A dead file id is answered once by forgetting it, not through `retryable`.
             let mut recovered_file = false;
+            // Encrypted reasoning is replayed until this endpoint says it cannot accept it.
+            let mut encrypted_reasoning = true;
             // Counted on its own: a moderation verdict is retried under a small budget.
             let mut moderation_retries: u32 = 0;
             loop {
@@ -520,7 +531,13 @@ impl LlmClient {
                 // has to send what the attempt before it sent.
                 let open_started = Instant::now();
                 let opened = source
-                    .open(face, &head, uploader.clone(), memory_mask)
+                    .open(
+                        face,
+                        &head,
+                        uploader.clone(),
+                        memory_mask,
+                        encrypted_reasoning,
+                    )
                     .await;
                 let transcript_open_ms = open_started.elapsed().as_millis() as u64;
                 let mut probe =
@@ -648,6 +665,35 @@ impl LlmClient {
                 if !completed && failure.is_none() {
                     failure = Some((retry_reason(&None, false, produced), true));
                 }
+                // The endpoint rejected encrypted reasoning: rebuild once without it.
+                // The stored transcript stays unchanged.
+                if !produced
+                    && encrypted_reasoning
+                    && failure
+                        .as_ref()
+                        .is_some_and(|(message, _)| encrypted_reasoning_refusal(message))
+                {
+                    encrypted_reasoning = false;
+                    head = client.build_head(
+                        &instructions_owned,
+                        plan_owned.as_deref(),
+                        parameters_owned.as_deref(),
+                        parameters_before_card_owned.as_deref(),
+                        tail_owned.as_deref(),
+                        &session_id,
+                        &tools_owned,
+                        effort_sent.as_deref(),
+                        cache_tier_owned.as_deref(),
+                        answer,
+                        source.memory.as_ref(),
+                        encrypted_reasoning,
+                    );
+                    head_bytes = head.len();
+                    tracing::warn!(
+                        "the provider refused encrypted reasoning; resending without reasoning blobs"
+                    );
+                    continue;
+                }
                 // A file the provider no longer holds is forgotten and the body rebuilt.
                 if !recovered_file
                     && failure
@@ -695,6 +741,7 @@ impl LlmClient {
                             cache_tier_owned.as_deref(),
                             answer,
                             source.memory.as_ref(),
+                            encrypted_reasoning,
                         );
                         head_bytes = head.len();
                         tracing::warn!(
@@ -722,6 +769,7 @@ impl LlmClient {
                             cache_tier_owned.as_deref(),
                             answer,
                             source.memory.as_ref(),
+                            encrypted_reasoning,
                         );
                         head_bytes = head.len();
                         tracing::warn!(
@@ -1158,6 +1206,7 @@ impl LlmClient {
         cache_tier: Option<&str>,
         answer: u32,
         memory: Option<&MemoryView>,
+        encrypted_reasoning: bool,
     ) -> Vec<u8> {
         // The plan travels as a message, never in the system text.
         // See `docs/reference/prefix-cache.md`.
@@ -1233,7 +1282,7 @@ impl LlmClient {
             // `reasoning_field.responses`; `effort` is all this server speaks.
             body["reasoning"] = json!({ "effort": effort });
         }
-        if !self.store {
+        if !self.store && encrypted_reasoning {
             // Without server-side storage, reasoning can only be replayed from
             // its encrypted blob.
             body["include"] = json!(["reasoning.encrypted_content"]);
@@ -1844,6 +1893,17 @@ fn dead_file(detail: &str) -> bool {
         || said.contains("deleted")
         || said.contains("invalid");
     file && gone
+}
+
+/// Whether the endpoint rejected encrypted reasoning carried by the transcript.
+///
+/// # Invariant
+///
+/// Only the provider's explicit refusal selects the one rebuild without blobs;
+/// similar wording in ordinary model output is not a capability signal.
+fn encrypted_reasoning_refusal(detail: &str) -> bool {
+    let said = detail.to_ascii_lowercase();
+    said.contains("encrypted content") && said.contains("not supported")
 }
 
 /// Whether the provider refused this request for capacity or device memory.

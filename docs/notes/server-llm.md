@@ -102,6 +102,13 @@ thirty seconds for as long as the turn lived. An error with neither piece of
 evidence stays retryable: providers invent their own spellings, and giving up on
 one this code has not heard of is worse than one extra try.
 
+One refusal has an exact recovery. An endpoint that answers `Encrypted content is
+not supported` has rejected a capability, not the conversation: before any output
+is produced, the request is rebuilt once without the encrypted-reasoning `include`
+and without `encrypted_content` on replayed Responses reasoning items. The stored
+rows are untouched, normal requests remain byte-for-byte replays, and a second
+refusal is reported normally rather than retried forever.
+
 A panic is one attempt's failure, not the stream's end. Reading a response runs
 inside `catch_unwind`, so a beat this code cannot survive arrives as a retryable
 failure rather than unwinding past the loop. Before that, a panicking read

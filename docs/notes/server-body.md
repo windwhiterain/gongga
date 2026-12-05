@@ -15,6 +15,11 @@ then emits the same item with that annotation. Ordinary Responses and Anthropic
 bodies never carry the private field. Chat Completions converts each stored row to
 its message shape and never carries the private field either.
 
+After an endpoint explicitly refuses `encrypted_content`, the one rebuilt Responses
+request parses reasoning items and removes that field before emitting them. This is
+the only request-time rewrite of a stored Responses item besides the memory
+annotation; the database row remains unchanged.
+
 ## the card is the head's first message
 
 SPEC: "after the system prompt, before the first user message, inject one message with
@@ -118,3 +123,14 @@ own loop, so every attempt opens the same window again: the same rows, in the sa
 order, for the same request. In mask mode the source also owns the complete
 `MemoryView` -- generation and every masked index span -- so a later recall cannot
 change what a retry sends.
+
+## encrypted reasoning recovery
+
+Reasoning blobs belong to the endpoint that produced them, but older transcript
+rows carry no producer stamp. The request therefore starts with the stored bytes.
+If the provider answers `Encrypted content is not supported`, `LlmClient` rebuilds
+that request once with `include:["reasoning.encrypted_content"]` removed and with
+`encrypted_content` removed from every Responses reasoning item. A provider that
+accepts the blobs keeps the original byte-for-byte path. The recovery is per
+request, does not rewrite the append-only transcript, and does not guess a
+producer from the session's current model.
