@@ -158,6 +158,14 @@ holds this protocol's `gongga-runner` and the `gongga-relay` a channel starts be
 it -- the same relay a channel here runs. A peer starts no server of its own, so none
 is built or sent for it. Three rules follow, and each is a consequence of the first.
 
+A bundle carries that pair for the other desktop: `scripts/payload.sh` builds this
+platform's five programs and the runner and relay for the peer platform, and
+`bundle.rs` embeds both, so a machine that installed one file can answer a peer
+without a cross build of its own (`bundle-main.md`). A Windows host builds
+`linux-x86_64`, a Linux host builds `windows-x86_64`; the placed name is
+`gongga-runner.<os>-<arch>[.exe]`, which is what `pick::local_payload` reads beside
+the server. `--targets` overrides the default.
+
 1. **A `runner` key in the remote's table is a preference.** It is greeted first, and kept
    only if it greets this protocol; anything else about it is reported and run past.
 2. **A peer that already holds the directory is answered without a transfer**, whichever

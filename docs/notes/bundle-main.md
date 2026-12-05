@@ -1,13 +1,16 @@
 # bundle/main.rs
 
-## One file, five programs
+## One file, five programs, and the other desktop's pair
 
 `crates/bundle` is not a fourth thing to install: it is the head of a
-distribution. `scripts/bundle.sh` builds the programs, appends them to this stub,
-and the result is one file a person can copy, name `gongga`, and run.
+distribution. `scripts/payload.sh` builds the programs, `build.rs` embeds them, and
+the result is one file a person can copy, name `gongga`, and run.
 
     gongga = head (no dependencies) + gongga-server + gongga-tui + gongga-client
              + gongga-runner + gongga-relay
+             + the runner and relay for the other desktop (linux-x86_64 from a
+               Windows host, windows-x86_64 from a Linux host), so a machine that
+               installs this file can serve a peer without a cross build of its own
 
 `gongga-client` is the child a window starts over pipes, so it rides with the
 window that speaks the protocol and never becomes a separate thing to install or a
@@ -79,17 +82,30 @@ console, one exit code (`client-server.md`).
 
 ## payload (the feature)
 
-The programs are embedded at *compile* time: `build.rs` runs `cargo build -p
-gongga-server -p gongga-tui -p gongga-client` in a target directory of its own
-and writes an `include_bytes!` table. So the file `cargo build` produces is the whole
-distribution, and so is the file `cargo install` installs:
+The programs are embedded at *compile* time: `build.rs` runs
+`scripts/payload.sh` in a target directory of its own and writes an `include_bytes!`
+table from the manifest the script prints. So the file `cargo build` produces is the
+whole distribution, and so is the file `cargo install` installs:
 
     cargo install --git <repo> --features payload gongga-bundle
 
 That is the point of the feature being opt-in: a workspace build must not build
-three other crates it is not going to use, and only a release wants the payload.
+four other crates it is not going to use, and only a release wants the payload.
 
-Two details that are not optional:
+The script is the one place both halves are built:
+
+- this platform's five programs: `gongga-server`, `gongga-runner`, `gongga-relay`,
+  `gongga-client`, `gongga-tui`;
+- the runner and relay for the *other* desktop: a Windows host builds
+  `x86_64-unknown-linux-musl`, a Linux host builds `x86_64-pc-windows-gnu`, macOS
+  builds both. `--targets` takes any list the cross toolchain knows.
+
+The peer pair is placed as `<name>.<os>-<arch>`, which is what `remote::pick` reads
+beside the server (`server-remote.md`). A build that cannot make it -- no `bash`,
+no `zig`, no target std, no network -- fails and says so: a bundle that silently
+lost the pair only fails later, on the peer.
+
+Details that are not optional:
 
 - the nested `cargo` gets `CARGO_TARGET_DIR` of its own. The parent holds a lock
   on the directory it is using, and a child waiting for that lock deadlocks the
@@ -98,9 +114,13 @@ Two details that are not optional:
   nested build's output. `include_bytes!` makes a file an *input* to this crate,
   and the nested build rewrites its own output every time it runs -- so embedding
   the output closed a loop: every build was dirty, and a no-op build cost 8 s;
-- `build.rs` watches `crates/`, `Cargo.toml`, `Cargo.lock` and the git ref, not
-  just itself. The ref matters because a commit touches nothing under `crates/`
-  yet does change what the embedded programs report.
+- the script copies the programs to a directory of its own and names them in a
+  manifest, so `build.rs` never guesses where cargo put a target's output. A
+  cross target's file carries that target's suffix while its placed name carries
+  this host's, because that is the name `remote::pick` reads;
+- `build.rs` watches `crates/`, `Cargo.toml`, `Cargo.lock`, the git ref and
+  `scripts/payload.sh`, not just itself. The ref matters because a commit touches
+  nothing under `crates/` yet does change what the embedded programs report.
   Cargo only tracks this package's own sources, so without that an edit to
   `crates/cli` left a stale program embedded indefinitely -- which happened, and
   is why the first attempt at a message change appeared to do nothing;
