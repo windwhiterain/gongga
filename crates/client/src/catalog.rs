@@ -1341,7 +1341,11 @@ fn values(
     if offered.is_empty() {
         return owed(property, leaf, place, ctx, range);
     }
-    if matches!(&source, CompletionSource::Paths) && !place.fragment.is_empty() {
+    let path_like = matches!(
+        &source,
+        CompletionSource::Paths | CompletionSource::Sessions
+    );
+    if path_like && !place.fragment.is_empty() {
         offered.insert(0, Item::path(place.fragment.clone(), "path"));
     }
     // The replacement range gains the closing quote after the first acceptance.
@@ -1354,7 +1358,9 @@ fn values(
                 false => leaf.token(&item.label),
             };
             let whole = match (&source, string_closed, item.label == place.fragment) {
-                (CompletionSource::Paths, true, true) => format!("{value}$0"),
+                (CompletionSource::Paths | CompletionSource::Sessions, true, true) => {
+                    format!("{value}$0")
+                }
                 _ => caret(leaf, &value),
             };
             Some(written(&whole, range, value, &item.detail))
