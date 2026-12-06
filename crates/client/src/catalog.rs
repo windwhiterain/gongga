@@ -738,11 +738,7 @@ fn published(
     }
     match completions {
         CompletionSource::None => Vec::new(),
-        CompletionSource::Sessions => pick(
-            ctx.sessions.iter().map(|s| s.name.as_str()),
-            token,
-            "session",
-        ),
+        CompletionSource::Sessions => session_paths(&ctx.sessions, token),
         CompletionSource::Static(values) => pick(values.iter().map(String::as_str), token, "value"),
         CompletionSource::Arguments => {
             // The types the catalog declares: the only sticky entries there are.
@@ -1023,6 +1019,53 @@ fn remote_paths(ctx: &Ctx, remote: &str, token: &str) -> Vec<Item> {
             })
         })
         .collect()
+}
+
+/// The next existing session component below `token`.
+///
+/// # Invariant
+///
+/// A candidate never skips a level: a name below the typed parent contributes only
+/// its next segment, and a segment with children keeps the trailing `/` that lets
+/// the next Tab descend. See `docs/notes/client-catalog.md`.
+fn session_paths(sessions: &[SessionInfo], token: &str) -> Vec<Item> {
+    let typed = token.trim_start_matches('/');
+    let (parent, prefix) = match typed.rfind('/') {
+        Some(at) => (&typed[..at + 1], &typed[at + 1..]),
+        None => ("", typed),
+    };
+    let mut items: Vec<Item> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for session in sessions {
+        let Some(rest) = session.name.strip_prefix(parent) else {
+            continue;
+        };
+        if rest.is_empty() {
+            continue;
+        }
+        let Some(next) = rest.split('/').next() else {
+            continue;
+        };
+        if !next.starts_with(prefix) {
+            continue;
+        }
+        let base = format!("{parent}{next}");
+        let deeper = rest.contains('/');
+        let label = if deeper {
+            format!("{base}/")
+        } else {
+            base.clone()
+        };
+        if let Some(&index) = seen.get(&base) {
+            if deeper {
+                items[index] = Item::path(label, "session");
+            }
+        } else {
+            seen.insert(base, items.len());
+            items.push(Item::path(label, "session"));
+        }
+    }
+    items
 }
 
 /// The candidates that carry `token` anywhere, not only at the front.

@@ -53,7 +53,8 @@ nonempty path-like fragment, the current fragment is the first candidate even wh
 the source publishes no children. The first Tab writes that path with the caret
 inside the closing quote. A second Tab on the same candidate writes the caret after
 the quote, finishing the string; choosing a child keeps the caret inside so a
-directory can still be descended into.
+directory can still be descended into. A child is only the next existing component,
+never a deeper full path.
 
 ## Where the cursor stands: json_place.rs
 

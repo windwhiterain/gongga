@@ -247,6 +247,10 @@ children, even when the source has none: the first Tab accepts the fragment with
 the caret inside its quote, and the next Tab on that same candidate finishes the
 string.
 
+Session candidates stop at the next existing component below the typed parent.
+Typing `work/a` offers `work/api` or `work/api/`, never `work/api/deep`; a segment
+with children keeps its trailing `/` so the next Tab can descend.
+
 One function completes a path, whether it stands in `@file(...)` or as an argument's
 value, and it reads the token's prefix first: `remote://` alone offers the machine names,
 `remote://p/` offers peer `p`'s directories, and a bare token is completed on the line's
