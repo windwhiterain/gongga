@@ -17,6 +17,7 @@ pub mod render_wire;
 pub mod runtime;
 pub mod server;
 pub mod store;
+pub mod terminal_text;
 pub mod window_command;
 pub mod window_index;
 pub mod window_input;
