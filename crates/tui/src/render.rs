@@ -772,7 +772,16 @@ fn draw_bottom(f: &mut Frame, area: Rect) {
     );
 }
 
-/// The view whose hint covers this cell, for a click: the list's, or a window's.
+/// Which view a bottom hint belongs to.
+pub enum BottomTarget {
+    /// The session list or a pane's sealed history.
+    History(String),
+    /// A pane's fixed streaming reservation.
+    Streaming(String),
+}
+
+/// The view whose hint covers this cell, for a click: the list's, a window's
+/// history, or its streaming reservation.
 ///
 /// # Invariant
 ///
@@ -785,18 +794,17 @@ pub fn bottom_at(
     panes: &mut Panes,
     column: u16,
     row: u16,
-) -> Option<String> {
+) -> Option<BottomTarget> {
     let scrolled = panes.list().is_some_and(|pane| pane.from_bottom() > 0);
     if scrolled && bottom_rect(list).is_some_and(|rect| covers(&rect, column, row)) {
-        return panes.list().map(|pane| pane.name.clone());
+        return panes
+            .list()
+            .map(|pane| BottomTarget::History(pane.name.clone()));
     }
     for slot in slots {
         let scrolled = panes
             .get(&slot.name)
             .is_some_and(|pane| pane.from_bottom() > 0);
-        if !scrolled {
-            continue;
-        }
         let width = slot.body.width.saturating_sub(1).max(1) as usize;
         let height = slot.body.height as usize;
         let scroll = panes.get(&slot.name).map(|pane| pane.offset).unwrap_or(0);
@@ -807,9 +815,21 @@ pub fn bottom_at(
             height: history_height as u16,
             ..slot.body
         };
-        if let Some(rect) = bottom_rect(history) {
+        if scrolled && let Some(rect) = bottom_rect(history) {
             if covers(&rect, column, row) {
-                return Some(slot.name.clone());
+                return Some(BottomTarget::History(slot.name.clone()));
+            }
+        }
+        if panes.streaming_scrolled(&slot.name, width, height) {
+            let tail = Rect {
+                y: slot.body.y + history_height as u16,
+                height: (height - history_height) as u16,
+                ..slot.body
+            };
+            if let Some(rect) = bottom_rect(tail)
+                && covers(&rect, column, row)
+            {
+                return Some(BottomTarget::Streaming(slot.name.clone()));
             }
         }
     }
@@ -1123,9 +1143,15 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
         .map(|(kind, shown, rule)| shown_row(*kind, shown, *rule, width as u16))
         .collect();
     drop(split);
+    let tail_scrolled = bottom
+        && s.panes
+            .streaming_scrolled(&name, width, area.height as usize);
     f.render_widget(Paragraph::new(history_lines), history_area);
     if widget_area.height > 0 {
         f.render_widget(Paragraph::new(tail_lines), widget_area);
+        if tail_scrolled {
+            draw_bottom(f, widget_area);
+        }
     }
     if scrolled > 0 {
         draw_bottom(f, history_area);

@@ -49,7 +49,11 @@ a spinner and elapsed clock on the result row; the call row never carries them.
 The reservation's height is its own expanded or folded state,
 not a cap that reflows history. An opened summary is an overlay over that
 reservation: a new stream stays underneath it until the overlay closes. Collapsing
-the reservation clears the overlay and reveals the stream again.
+the reservation clears the overlay and reveals the stream again. The shown block
+keeps its own `inner` row across later deltas; only a newly opened block starts in
+follow-newest mode. A wheel scroll stores a concrete row, so streaming no longer
+pulls the operator back to the bottom on the next token. `Ctrl+Down` and the
+reservation's own bottom hint restore follow-newest mode.
 
 ## Blocks and drawing
 

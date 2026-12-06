@@ -1311,12 +1311,19 @@ impl Log {
         }
         self.share_window(at);
         let window = self.entries[&at].window.clone();
+        let key = self.entries[&at].key.clone();
+        let already_open = self
+            .open
+            .get(&window)
+            .is_some_and(|streams| streams.get(&key) == Some(&at));
         let ledger = self.views.entry(window).or_default();
         let was_sealed = ledger.blocks.iter().any(|id| *id == at);
         ledger.blocks.retain(|id| *id != at);
         ledger.streaming = Some(at);
         if let Some(entry) = self.entries.get_mut(&at) {
-            entry.inner = usize::MAX;
+            if !already_open {
+                entry.inner = usize::MAX;
+            }
             entry.in_history = false;
         }
         if was_sealed {
@@ -2270,6 +2277,36 @@ impl Log {
         match self.block_size {
             0 => height,
             rows => rows.min(height),
+        }
+    }
+
+    /// Whether the streaming reservation is showing a row before its newest.
+    pub fn streaming_scrolled(&mut self, window: &str, width: usize, height: usize) -> bool {
+        self.lay_out(window, width);
+        let Some(ledger) = self.views.get(window) else {
+            return false;
+        };
+        let Some(block) = ledger.viewed.or(ledger.streaming) else {
+            return false;
+        };
+        let Some(entry) = self.entries.get(&block) else {
+            return false;
+        };
+        let tail = self.streaming_height(window, height);
+        let travel = entry.full_rows().saturating_sub(tail);
+        entry.inner != usize::MAX && entry.inner < travel
+    }
+
+    /// Returns the streaming reservation to its newest row.
+    pub fn pin_streaming(&mut self, window: &str) {
+        let Some(ledger) = self.views.get(window) else {
+            return;
+        };
+        let Some(block) = ledger.viewed.or(ledger.streaming) else {
+            return;
+        };
+        if let Some(entry) = self.entries.get_mut(&block) {
+            entry.inner = usize::MAX;
         }
     }
 

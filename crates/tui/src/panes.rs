@@ -669,6 +669,7 @@ impl Panes {
         if let Some(pane) = self.get_mut(name) {
             pane.to_bottom();
         }
+        self.log.pin_streaming(name);
     }
 
     /// Pins every view of the log to its newest line.
@@ -682,6 +683,7 @@ impl Panes {
         for pane in &mut self.panes {
             if pane.kind.is_events() {
                 pane.to_bottom();
+                self.log.pin_streaming(&pane.name);
             }
         }
     }
@@ -849,6 +851,16 @@ impl Panes {
     /// Toggles the fixed streaming region, including when it is empty.
     pub fn toggle_streaming(&mut self, window: &str) -> bool {
         self.log.toggle_streaming(window)
+    }
+
+    /// Whether the streaming reservation is showing a row before its newest.
+    pub fn streaming_scrolled(&mut self, window: &str, width: usize, height: usize) -> bool {
+        self.log.streaming_scrolled(window, width, height)
+    }
+
+    /// Returns the streaming reservation to its newest row.
+    pub fn pin_streaming(&mut self, window: &str) {
+        self.log.pin_streaming(window);
     }
 
     /// The active block under a cell of the streaming tail.
