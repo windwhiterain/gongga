@@ -1327,8 +1327,9 @@ fn values(
             return offered;
         }
     }
-    let offered = published(
-        &protocol::argschema::source(property).unwrap_or_default(),
+    let source = protocol::argschema::source(property).unwrap_or_default();
+    let mut offered = published(
+        &source,
         protocol::argschema::accepts(property).as_ref(),
         &hint,
         &place.fragment,
@@ -1340,6 +1341,11 @@ fn values(
     if offered.is_empty() {
         return owed(property, leaf, place, ctx, range);
     }
+    if matches!(&source, CompletionSource::Paths) && !place.fragment.is_empty() {
+        offered.insert(0, Item::path(place.fragment.clone(), "path"));
+    }
+    // The replacement range gains the closing quote after the first acceptance.
+    let string_closed = range.1.saturating_sub(range.0) > place.fragment.len().saturating_add(1);
     offered
         .into_iter()
         .filter_map(|item| {
@@ -1347,7 +1353,11 @@ fn values(
                 true => model_value(&item.label)?,
                 false => leaf.token(&item.label),
             };
-            Some(written(&caret(leaf, &value), range, value, &item.detail))
+            let whole = match (&source, string_closed, item.label == place.fragment) {
+                (CompletionSource::Paths, true, true) => format!("{value}$0"),
+                _ => caret(leaf, &value),
+            };
+            Some(written(&whole, range, value, &item.detail))
         })
         .collect()
 }
