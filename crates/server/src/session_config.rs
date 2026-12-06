@@ -264,10 +264,9 @@ fn object(
 ///
 /// # Invariant
 ///
-/// Field names, the values each leaf offers, and the default each one has: what a
-/// fill may not stand in for. Every default SPEC states is marked here, and a marked
-/// field is exactly what a sticky entry may not fill. See
-/// `docs/notes/server-session-config.md`.
+/// Field names, the values each leaf offers, the sticky types it carries, and the
+/// default each one has. A sticky entry precedes a default; the default remains the
+/// fallback when no entry names the field. See `docs/notes/server-session-config.md`.
 pub fn schema(remotes: &[String]) -> serde_json::Value {
     use protocol::CompletionSource;
     use serde_json::Value;
@@ -398,7 +397,7 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
             "The model, how it is asked, and what its checkpoints do.",
             "ModelConfig",
             Some("model_config"),
-            None,
+            Some("gongga_free_default()"),
             vec![
                 ("model", model.build()),
                 ("thinking", thinking.build()),
@@ -427,8 +426,8 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         object(
             "Where the session works.",
             "Workspace",
-            None,
-            None,
+            Some("workspace"),
+            Some("default()"),
             vec![("cwd", cwd.build()), ("worktree", worktree.build())],
         ),
     ));

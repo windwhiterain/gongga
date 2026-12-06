@@ -450,10 +450,9 @@ impl Sticky {
     ///
     /// # Invariant
     ///
-    /// A value lands only on an argument whose `kind` names it and the line left open: a
-    /// required one, a `session` one (SPEC's default is `caller()`, which here is the
-    /// sticky entry), and a structured value SPEC marks `# sticky`. A struct update and
-    /// every other defaulted argument are left alone. See `docs/notes/tui-state.md`.
+    /// A value lands only on an argument whose `kind` names it and the line left open.
+    /// Sticky values precede defaults; a struct update is left alone because it states
+    /// a delta rather than a value. See `docs/notes/tui-state.md`.
     pub fn fill(&self, spec: Option<&CommandSpec>, args: &mut Args) {
         let Some(spec) = spec else { return };
         for a in &spec.args {
@@ -467,9 +466,7 @@ impl Sticky {
 
     /// One argument, one entry: fill when omitted and an entry names its kind.
     fn fill_one(&self, a: &ArgSpec, args: &mut Args) {
-        // A session argument's default is the caller, which here is the sticky entry.
-        let caller = a.kind.as_deref() == Some("session");
-        if args.contains_key(&a.name) || !(a.required || caller) {
+        if args.contains_key(&a.name) {
             return;
         }
         let Some(kind) = a.kind.as_deref() else {
@@ -486,9 +483,9 @@ impl Sticky {
     /// # Invariant
     ///
     /// The line wins, then the narrower entry (`model` over `model_config` over
-    /// `config`), and a field with a default is never filled at any depth: it is the
-    /// value the type already chose. An object no entry contributed to is left out
-    /// instead of sent empty.
+    /// `config`, and `workspace` over `config`). A sticky value precedes the field's
+    /// default at every depth. An object no entry contributed to is left out instead
+    /// of sent empty.
     fn fill_struct(&self, a: &ArgSpec, schema: &Value, args: &mut Args) {
         let stated = args.get(&a.name).cloned();
         let Some(value) = self.value_of(schema, a.kind.as_deref(), stated.as_ref()) else {
@@ -518,10 +515,6 @@ impl Sticky {
         {
             let stated_field = stated_object.and_then(|object| object.get(name));
             if protocol::argschema::is_struct(property) {
-                // A defaulted struct is the type's decision: fill it only when the line stated it.
-                if stated_field.is_none() && protocol::argschema::default(property).is_some() {
-                    continue;
-                }
                 if let Some(filled) =
                     self.value_of(property, protocol::argschema::kind(property), stated_field)
                 {
@@ -531,9 +524,6 @@ impl Sticky {
             }
             if let Some(stated_field) = stated_field {
                 object.insert(name.clone(), stated_field.clone());
-                continue;
-            }
-            if protocol::argschema::default(property).is_some() {
                 continue;
             }
             if let Some(value) =
@@ -558,9 +548,9 @@ impl Sticky {
     ///
     /// # Invariant
     ///
-    /// A field with a default is left out at every depth: the type decides it. The
-    /// wider type keeps the whole object (merged into what it already held, because
-    /// an update is a delta) and each field with a kind keeps its own.
+    /// Every stated field the schema knows is kept, including one with a default:
+    /// the wider type keeps the whole object (merged into what it already held,
+    /// because an update is a delta) and each field with a kind keeps its own.
     pub fn absorb(&self, spec: &CommandSpec, typed: &Args) -> Vec<(String, String)> {
         let mut pairs = Vec::new();
         for a in &spec.args {
@@ -661,14 +651,13 @@ impl Sticky {
     }
 }
 
-/// What an object may keep: the fields with no default, at every depth.
+/// What an object may keep: every field the schema knows, at every depth.
 ///
 /// # Invariant
 ///
-/// A default is the type's decision, so an entry that reached this far with one is
-/// a value from an older build or a hand edit -- and it is dropped here rather than
-/// sent. A member the schema does not know is dropped too: an entry may not invent
-/// a field. See `docs/notes/tui-state.md`.
+/// A sticky value precedes a default, so a stated default is kept. A member the
+/// schema does not know is dropped: an entry may not invent a field. See
+/// `docs/notes/tui-state.md`.
 fn prune(schema: &Value, object: Map<String, Value>) -> Map<String, Value> {
     let mut kept = Map::new();
     for (name, property) in protocol::argschema::properties(schema)
@@ -685,7 +674,7 @@ fn prune(schema: &Value, object: Map<String, Value>) -> Map<String, Value> {
                     kept.insert(name.clone(), Value::Object(pruned));
                 }
             }
-        } else if protocol::argschema::default(property).is_none() {
+        } else {
             kept.insert(name.clone(), value.clone());
         }
     }

@@ -278,6 +278,6 @@ Catalog order does not decide it.
 
 `refused_values` answers "would the model this line runs on take this value", for
 values the *window* filled in -- an operator's own word is a statement, and a
-statement is worth the server's refusal. It reads top-level arguments only, which is
-every slot a fill can reach: a structured leaf with an `accepts` set has a default by
-construction (`thinking`, `cache_tier`), and a defaulted leaf is never filled.
+statement is worth the server's refusal. It reads top-level arguments and structured
+leaves, because a sticky value may fill a defaulted leaf with an `accepts` set. Only a
+leaf the line left open is removed; a stated value remains the operator's statement.

@@ -254,10 +254,10 @@ is the kind `session` whether the flag spells `--name` (set_session,
 send_message) or `--session` (get_trajectory, set_render_session). The kinds the
 published catalog declares are the only entries there are -- the cmd surface
 decides the sticky vocabulary, and a value lands only where a kind names it.
-A fill reaches a *required* argument and nothing else: an argument with a default
-is a value the type already chose. A structured argument says which of the two it is
-through `ArgSpec::update`, and a leaf says whether it has a default through
-`StructField::default` -- both below.
+A fill reaches any omitted argument or structured leaf whose `kind` names an entry;
+a sticky value precedes the slot's default. A structured argument says which of the
+two it is through `ArgSpec::update`, and a leaf publishes its default through the
+schema -- both below.
 
 ## ArgSpec::positional
 
@@ -581,17 +581,17 @@ a count as a number, from the type alone. A type this table does not know is not
 silent string; the completion offers nothing beyond the published list.
 
 `kind` names the sticky type a field carries, and only the types SPEC marks carry
-one: `model_config` (a `ModelConfig`) and `model` (a `Model`) inside a session's
-config. `workspace` has none -- SPEC marks neither it nor its members -- so a value
-of it travels only because a line stated it. A field with a kind is filled as a whole
-from that type's entry, and written back to it as a whole.
+one: `model_config` (a `ModelConfig`), `model` (a `Model`) and `workspace` (a
+`Workspace`) inside a session's config. A field with a kind is filled as a whole from
+that type's entry, and written back to it as a whole; its default is only the fallback
+when no entry supplies the value.
 
 `update` separates SPEC's two spellings of one type. `new_session(id, config:
-SessionConfig)` takes a **value**: its field with no default (`model`) is a missing
-required argument, and a sticky entry fills it. `set_session(id, config_delta:
-SessionConfig{..})` takes a **struct update**: it says what changes, so it is never
-filled -- a fill would restate the whole config on a line that asked for one field
--- and what it stated is written back to the entries instead.
+SessionConfig)` takes a **value**, so omitted fields may be filled from sticky
+entries. `set_session(id, config_delta: SessionConfig{..})` takes a **struct update**:
+it says what changes, so it is never filled -- a fill would restate the whole config
+on a line that asked for one field -- and what it stated is written back to the
+entries instead.
 
 ## ToolCallEvent::started_at — a call's start is the server's (2026-11-19)
 

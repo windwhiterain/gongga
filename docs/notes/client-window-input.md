@@ -63,7 +63,7 @@ type as a whole (`config`), or the narrower types a field carries (`model_config
 second `--config`, which the parser refuses as given twice.
 
 `follow` is the other direction: an accepted `new_session` or `set_session` writes
-back what the line stated -- `Sticky::absorb`, pruning the fields that have defaults
+back what the line stated -- `Sticky::absorb`, keeping every field the schema knows
 and merging each stated value into the entry of its own type. A value the entries
 supplied is not written back, because it is already in the file. A struct *update*
 (`set_session`) is never filled; a value (`new_session`) is.

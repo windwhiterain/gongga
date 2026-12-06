@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# A defaulted struct field is never sticky-filled. SPEC: `live_compact: LiveCompact
-# = default()` and each LiveCompact field `= default()`, so a `new_session` that
-# omits `config` must not inherit a `live_compact` a window holds as sticky. The
-# fill is the window's, so this drives a real client's submit pipe, not the one-shot
-# cli (which keeps no state). One server, one client, one verdict.
+# Sticky values precede defaults, and Workspace is a sticky type. A new_session that
+# omits config inherits the window's ModelConfig and Workspace; a stated field still
+# wins. The fill is the window's, so this drives a real client's submit pipe, not the
+# one-shot cli (which keeps no state). One server, one client, one verdict.
 set -uo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 bin="$root/target/debug"
@@ -13,7 +12,7 @@ log="$work/server.log"
 roster="$work/roster.toml"
 
 [[ -x "$bin/gongga-server.exe" && -x "$bin/gongga-client.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
-server_bin="$bin/gongga-server.exe"; client_bin="$bin/gongga-client.exe"; cli_bin="$home/bin/gongga-cli"
+server_bin="$bin/gongga-server.exe"; client_bin="$bin/gongga-client.exe"; cli_py="$home/ship/python/gongga_cli.py"
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
@@ -57,6 +56,7 @@ key_env = "STICKY_DEFAULT_KEY"
   name = "Fake Flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$roster"
 export STICKY_DEFAULT_KEY=sk-fake
@@ -68,19 +68,19 @@ for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
 server_pid=$(child_pid)
 
-w_client=$(cygpath -m "$client_bin"); w_cli=$(cygpath -m "$cli_bin")
+w_client=$(cygpath -m "$client_bin"); w_cli=$(cygpath -m "$cli_py")
 w_home=$(cygpath -m "$home"); w_work=$(cygpath -m "$work")
 python - "$w_client" "$w_cli" "$w_home" "$w_work" "127.0.0.1:$port" "$key" "$server_pid" <<'PY'
-import json, os, queue, sqlite3, subprocess, sys, threading, time
+import json, os, queue, sqlite3, subprocess, sys, threading, time, tomllib
 
-client_bin, cli_bin, home, work, addr, key, server_pid = sys.argv[1:8]
+client_bin, cli_py, home, work, addr, key, server_pid = sys.argv[1:8]
 checks = []
 def ok(name, passed, detail=""):
     checks.append(bool(passed))
     print("  %s%s%s" % ("ok   " if passed else "FAIL ", name, (" -- " + detail) if detail and not passed else ""))
 
 def cli(*args):
-    return subprocess.run(["bash", cli_bin, "--home", home, "--server", addr, "--key", key, *args],
+    return subprocess.run([sys.executable, cli_py, "--home", home, "--server", addr, "--key", key, *args],
                           capture_output=True, text=True, timeout=20)
 
 def probe(name, tries=40):
@@ -124,25 +124,64 @@ class Peer:
             except subprocess.TimeoutExpired: self.p.kill(); self.p.wait(timeout=5)
         self.err.close()
 
-def interval(name):
+def row(name, column):
     c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
-    row = c.execute("select live_compact_interval_tokens from sessions where name=?", (name,)).fetchone()
+    value = c.execute(f"select {column} from sessions where name=?", (name,)).fetchone()
     c.close()
-    return row[0] if row else None
+    return value[0] if value else None
+
+def interval(name):
+    return row(name, "live_compact_interval_tokens")
+
+def cwd(name):
+    return row(name, "cwd")
+
+def sticky():
+    with open(os.path.join(work, "ui", "client.toml"), "rb") as f:
+        return {entry["name"]: entry["value"] for entry in tomllib.load(f).get("sticky_cmd_arguments", [])}
+
+def wait_sticky(name, predicate=lambda value: True, tries=40):
+    for _ in range(tries):
+        try:
+            values = sticky()
+            if name in values and predicate(values[name]): return True
+        except (OSError, ValueError): pass
+        time.sleep(0.2)
+    return False
 
 a = Peer()
 try:
     ok("client dialled the server", a.wait_server() is not None)
-    # s1 states a non-default live_compact interval: it is kept, and the window writes it back.
-    a.submit('/set_session{"id":"s1","config":{"model_config":{"model":"fake/flash-fake","live_compact":{"interval_tokens":1234}}}}')
+    first_cwd = os.path.join(work, "ui")
+    sticky_cwd = os.path.join(work, "sticky-workspace")
+    stated_cwd = os.path.join(work, "stated-workspace")
+    os.makedirs(sticky_cwd, exist_ok=True)
+    os.makedirs(stated_cwd, exist_ok=True)
+    # s1 states defaulted leaves: they are kept, and the window writes the whole sticky types back.
+    config = {"model_config": {"model": "fake/flash-fake", "live_compact": {"interval_tokens": 1234}},
+              "workspace": {"cwd": first_cwd}}
+    setup = cli(json.dumps({"name": "set_session", "args": {"id": "s1", "config": config}}))
+    if setup.returncode:
+        print(setup.stdout.strip())
+        print(setup.stderr.strip())
+    ok("the server accepts the stated config", setup.returncode == 0)
+    a.submit('/set_session' + json.dumps({"id": "s1", "config": config}))
     ok("set_session s1 reached the server", probe("s1"))
     ok("a stated live_compact interval is kept", interval("s1") == 1234, f"interval={interval('s1')!r}")
-    time.sleep(0.5)
-    # s2 omits config: the defaulted live_compact must not be filled from the window's entry.
+    ok("the accepted command absorbed workspace", wait_sticky("workspace"))
+    # Workspace is independently settable; refusing this kind would leave s1's cwd in place.
+    a.submit('/set_sticky' + json.dumps({"type": "workspace", "value": json.dumps({"cwd": sticky_cwd})}))
+    ok("workspace is a published sticky kind", wait_sticky("workspace", lambda value: json.loads(value)["cwd"] == sticky_cwd))
+    # s2 omits config: sticky ModelConfig and Workspace precede their defaults.
     a.submit('/new_session{"id":"s2"}')
     ok("new_session s2 reached the server", probe("s2"))
-    v = interval("s2")
-    ok("new_session did not inherit the sticky live_compact interval", v != 1234, f"interval={v!r}")
+    ok("new_session inherited the sticky live_compact interval", interval("s2") == 1234, f"interval={interval('s2')!r}")
+    ok("new_session inherited the sticky workspace", os.path.normpath(cwd("s2") or "") == os.path.normpath(sticky_cwd), f"cwd={cwd('s2')!r}")
+    # A stated leaf wins over the sticky object that supplies its siblings.
+    a.submit('/new_session' + json.dumps({"id": "s3", "config": {"workspace": {"cwd": stated_cwd}}}))
+    ok("new_session s3 reached the server", probe("s3"))
+    ok("a stated workspace cwd wins", os.path.normpath(cwd("s3") or "") == os.path.normpath(stated_cwd), f"cwd={cwd('s3')!r}")
+    ok("a stated leaf does not erase sticky siblings", interval("s3") == 1234, f"interval={interval('s3')!r}")
 finally:
     a.close()
 

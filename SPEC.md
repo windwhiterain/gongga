@@ -151,12 +151,12 @@ ModelConfig := { # sticky
   live_compact: LiveCompact = default(),
   prefix_cache_plan: bool = true,
 }
-Workspace := {
+Workspace := { # sticky
   cwd: path = ".", # `remote://<name>/<abs path>` puts the session on that machine
   worktree: optional[str] = none, # if any, auto create workspace bound to session's lifetime
 }
 SessionConfig := { # sticky
-  model_config: ModelConfig,
+  model_config: ModelConfig = gongga_free_default(),
   workspace: Workspace = default(),
   keep_alive: bool = false, # if auto send message to interrup waiting when approaching the cache alive deadline.
 }
@@ -387,7 +387,8 @@ events (vertical) :=
 
 ## Sticky
 sticky is a client feature for convinence.
-stikcy value will auto fill in missing argument without default value in cmd with corresponding type.
+stikcy value will auto fill in missing argument in cmd with corresponding type.
+default value only applies if there is no sticky value.
 use argument with certain type will set the sticky value with corresponding type.
 use struct update type will also update the sticky value with corresponding type.
 

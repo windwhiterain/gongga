@@ -61,10 +61,10 @@ about to insert. A type left off is a shape whose values have to be typed by han
 so a leaf added here states its type.
 
 `schema` also names the sticky types in it: the argument's own `kind` is `config`
-(`SessionConfig`), the `model_config` field carries `model_config` (`ModelConfig`) and
-its `model` leaf carries `model` (`Model`). `workspace`, `keep_alive` and the two
-`model_config` switches carry none: `Workspace` is not marked `# sticky`, and the
-others have defaults of their own, so none is a type a client fills.
+(`SessionConfig`), the `model_config` field carries `model_config` (`ModelConfig`), its
+`model` leaf carries `model` (`Model`), and the `workspace` field carries `workspace`
+(`Workspace`). `keep_alive` and the two `model_config` switches carry none because SPEC
+does not mark their types sticky.
 
 `ArgSpec::update` separates `new_session` as a value and for `set_session` as a
 struct update: a value may be filled from a sticky entry, an update may only write
@@ -72,9 +72,8 @@ the entries it stated. `config_arg` is the one place that
 decides which, so the two commands cannot disagree about what `--config` is.
 
 Each leaf also states its **default**, in SPEC's own spelling (`provider_default()`,
-`70%`, `none`, `.`, `false`), and a field without one states nothing. That is what the
-client reads to decide whether an entry may fill it: SPEC's `# re-default if model
-change` on `thinking`, `ctx_limit` and `cache_tier` is a promise that the type decides
-them, and a value a reader typed days ago may not pre-empt it. Only `model_config.model`
-has no default here, which is exactly the set a sticky entry may fill. `defaulted` is the one place a field is marked, so a default SPEC states and a
-default this schema forgets cannot drift apart unnoticed.
+`70%`, `none`, `.`, `false`), and a field without one states nothing. The client uses
+that as the fallback after sticky entries: an entry may fill a defaulted field, and the
+default applies only when no entry supplies it. `defaulted` is the one place a field is
+marked, so a default SPEC states and a default this schema forgets cannot drift apart
+unnoticed.

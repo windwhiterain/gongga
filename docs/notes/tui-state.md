@@ -44,30 +44,28 @@ an otherwise readable file falls back to the default the type publishes.
 
 `sticky_cmd_arguments[{name, value}]`, keyed by **type**, never by name: SPEC marks
 `Session := path # sticky`, `Model := {provider, model} # sticky`,
-`ModelConfig := {...} # sticky` and `SessionConfig := {...} # sticky`, and does not
-mark `Workspace`. So the four entries are `session` (a word), `model` (the object, or
-the flat `provider/model` word the server also takes), `model_config` and `config`
-(objects). `cwd`, `remote`, `thinking` and `keep_alive` are not types here: they are
-members, and they travel inside `config`.
+`ModelConfig := {...} # sticky`, `Workspace := {...} # sticky` and
+`SessionConfig := {...} # sticky`. The entries are `session` (a word), `model` (the
+object, or the flat `provider/model` word the server also takes), `model_config`,
+`workspace` and `config` (objects). `cwd`, `remote`, `thinking` and `keep_alive` are
+not types here: they are members, and they travel inside those objects.
 
 ### What fills
 
-A slot is filled when it is a **missing argument this side can supply the default
-for**: a required argument outright, and a `session` argument, whose default is SPEC's
-`caller()` -- and the caller of a line typed in a window is that window's sticky entry.
-A field SPEC gives no default to is filled; `thinking`, `ctx_limit`, `cache_tier`
-(`# re-default if model change`), `cwd`, `remote` and `mode` have defaults no entry of
-theirs can stand for, so no entry reaches them. A struct **update** (`set_session`'s
-`config_delta: SessionConfig{..}`) is never filled at all: it says what changes, and
-`new_session`'s `config: SessionConfig`, a value, is the one that is filled.
+A slot is filled when its published `kind` names a sticky entry and the line left it
+open. A sticky value precedes the type's default, including a defaulted leaf such as
+`thinking`, `ctx_limit`, `cache_tier`, `cwd` or `mode`, and a defaulted struct such as
+`workspace` or `live_compact`. A struct **update** (`set_session`'s `config_delta:
+SessionConfig{..}`) is never filled at all: it says what changes, and `new_session`'s
+`config: SessionConfig`, a value, is the one that is filled.
 
 ### What a type's value is
 
 A structured type is one value, so a field carrying a type is filled from that
 type's entry as a whole, then from the wider entry it sits in, and the line wins:
-`model` over `model_config` over `config`. One walk does it (`value_of`), and `prune`
-keeps an entry to the fields with no default at every depth -- an entry from an older
-build that still holds a `thinking` loses it here rather than sending it.
+`model` over `model_config` over `config`, and `workspace` over `config`. One walk
+does it (`value_of`), and `prune` keeps every field the schema knows at every depth,
+including a field with a default: the sticky value is the one that wins.
 
 An entry is text; what a leaf makes of it is its **type's** decision and not its
 name's (`crate::leaf::Leaf`): a switch becomes a JSON boolean, a string keeps the
@@ -117,9 +115,10 @@ so the window drops a filled value that set does not take and says so in one lin
 A value the operator *typed* is sent as typed and judged by the server: that one is
 a statement, and a statement is worth a refusal.
 
-A structured leaf with an `accepts` set is never reached: `thinking` and `cache_tier`
-have defaults by construction, and a defaulted field is not filled. `refused_values`
-therefore reads top-level arguments only, which is every slot a fill can reach.
+`refused_values` walks structured values as well as top-level arguments, because a
+sticky entry may now fill a defaulted leaf with an `accepts` set. A refused leaf is
+removed only when the line did not state it; an explicit value remains the operator's
+statement for the server to judge.
 
 ## Shown
 

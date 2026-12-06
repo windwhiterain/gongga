@@ -12,9 +12,8 @@ use protocol::{ArgSpec, Args, CommandSpec};
 ///
 /// # Invariant
 ///
-/// SPEC's four, and nothing else: a required argument's `kind` (`Session`), a
-/// structured value's own type when it is not an update (`SessionConfig`), and a
-/// field's type when it has no default (`ModelConfig`, `Model`). One list for
+/// Every type SPEC marks sticky, and nothing else: an argument's `kind` and a
+/// structured field's `kind`, whether or not the slot has a default. One list for
 /// `set_sticky`, `--type` and the write-back. See `docs/notes/client-commands.md`.
 pub fn sticky_kinds(commands: &[CommandSpec]) -> Vec<String> {
     let mut kinds = BTreeSet::new();
@@ -40,9 +39,7 @@ fn field_kinds(schema: &serde_json::Value, kinds: &mut BTreeSet<String>) {
         .flatten()
         .map(|(_, property)| property)
     {
-        if protocol::argschema::default(property).is_none()
-            && let Some(kind) = protocol::argschema::kind(property)
-        {
+        if let Some(kind) = protocol::argschema::kind(property) {
             kinds.insert(kind.to_string());
         }
         if protocol::argschema::is_struct(property) {

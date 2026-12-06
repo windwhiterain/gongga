@@ -352,17 +352,55 @@ impl Catalog {
             return Vec::new();
         };
         let model = model_named(&ctx, &words);
-        spec.args
-            .iter()
-            .filter_map(|a| {
-                let accepts = a.accepts.as_ref()?;
-                let value = args.word(&a.name)?;
-                match accepts.takes(model.as_deref(), value) {
-                    Some(false) => Some((a.name.clone(), value.to_string())),
-                    _ => None,
+        let mut refused = Vec::new();
+        for arg in &spec.args {
+            let Some(value) = args.get(&arg.name) else {
+                continue;
+            };
+            if let Some(accepts) = &arg.accepts {
+                let word = crate::json_command::word(value);
+                if accepts.takes(model.as_deref(), &word) == Some(false) {
+                    refused.push((arg.name.clone(), word));
                 }
-            })
-            .collect()
+            }
+            if let Some(schema) = &arg.schema {
+                Self::refused_struct(schema, value, &arg.name, model.as_deref(), &mut refused);
+            }
+        }
+        refused
+    }
+
+    /// The leaves of one structured value its model would refuse, named by their path.
+    fn refused_struct(
+        schema: &Value,
+        value: &Value,
+        path: &str,
+        model: Option<&str>,
+        refused: &mut Vec<(String, String)>,
+    ) {
+        let Some(object) = value.as_object() else {
+            return;
+        };
+        for (name, property) in protocol::argschema::properties(schema)
+            .into_iter()
+            .flatten()
+        {
+            let Some(value) = object.get(name) else {
+                continue;
+            };
+            let path = format!("{path}.{name}");
+            if protocol::argschema::is_struct(property) {
+                Self::refused_struct(property, value, &path, model, refused);
+                continue;
+            }
+            let Some(accepts) = protocol::argschema::accepts(property) else {
+                continue;
+            };
+            let word = crate::json_command::word(value);
+            if accepts.takes(model, &word) == Some(false) {
+                refused.push((path, word));
+            }
+        }
     }
 
     /// The sticky arguments that exist, for the source the server names.

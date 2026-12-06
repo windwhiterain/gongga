@@ -83,9 +83,8 @@ completion remembers as in flight is never asked again.
 ## sticky_kinds
 
 One list of the types a sticky entry may name, and it is a list of what can actually
-fill: a **required** argument's `kind` (`session`), a **structured value**'s own type
-when the argument is not an update (`config`), and a field's type when the field has
-no default (`model_config`, `model`). That is SPEC's four: `Session`, `Model`,
-`ModelConfig`, `SessionConfig` -- `Workspace` is not marked, and a defaulted field is
-not a missing one, so neither is in the list. `set_sticky` refuses what is not there,
-`--type` completes what is, and only a listed type is written back.
+fill: an argument's `kind` when it is required or a non-update structured value, and
+every structured field's `kind`, whether or not that field has a default. That is
+SPEC's five: `Session`, `Model`, `ModelConfig`, `Workspace` and `SessionConfig`.
+`set_sticky` refuses what is not there, `--type` completes what is, and only a listed
+type is written back.

@@ -167,6 +167,26 @@ fn sticky_additions(
         let stated = args.get(&arg.name);
         // A structured argument: the leaves the line left open are the entries'.
         if arg.schema.is_some() {
+            let mut value = value;
+            let prefix = format!("{}.", arg.name);
+            for (path, refused_value) in &refused {
+                let Some(relative) = path.strip_prefix(&prefix) else {
+                    continue;
+                };
+                if stated_has(stated, relative) {
+                    continue;
+                }
+                sink.note(
+                    LineKind::System,
+                    &format!(
+                        "sticky {path} = {refused_value} is not one this model takes; left to the model's own"
+                    ),
+                );
+                remove_path(&mut value, relative);
+            }
+            if value.as_object().is_some_and(|object| object.is_empty()) {
+                continue;
+            }
             if stated != Some(&value) {
                 additions.push((arg.name.clone(), value));
             }
@@ -188,6 +208,42 @@ fn sticky_additions(
         additions.push((arg.name.clone(), value));
     }
     additions
+}
+
+/// Whether a line stated the leaf at this dotted path.
+fn stated_has(stated: Option<&serde_json::Value>, path: &str) -> bool {
+    let Some(mut value) = stated else {
+        return false;
+    };
+    for name in path.split('.') {
+        let Some(object) = value.as_object() else {
+            return false;
+        };
+        let Some(next) = object.get(name) else {
+            return false;
+        };
+        value = next;
+    }
+    true
+}
+
+/// Removes one refused leaf and any empty object left above it.
+fn remove_path(value: &mut serde_json::Value, path: &str) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let (name, rest) = path.split_once('.').unwrap_or((path, ""));
+    if rest.is_empty() {
+        object.remove(name);
+        return;
+    }
+    let Some(child) = object.get_mut(name) else {
+        return;
+    };
+    remove_path(child, rest);
+    if child.as_object().is_some_and(|object| object.is_empty()) {
+        object.remove(name);
+    }
 }
 
 /// Submits `{...}` after a name: its fields are the arguments; what it leaves open is
