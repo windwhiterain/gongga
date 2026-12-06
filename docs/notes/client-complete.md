@@ -47,12 +47,13 @@ the stop sits in front of the closing one (`"remote://local/$0"`). A caret after
 closing quote appended the operator's next keys to the member instead of to the value:
 `"cwd":"remote://local/"C:/resource/` was the measured spelling of that bug.
 
-**A path argument accepts the path itself before its children.** For a nonempty
-`CompletionSource::Paths` or `CompletionSource::Sessions` value, the current fragment
-is the first candidate. The first Tab writes that path with the caret inside the
-closing quote. A second Tab on the same candidate writes the caret after the quote,
-finishing the string; choosing a child keeps the caret inside so a directory can
-still be descended into.
+**A path argument accepts the path itself before its children.** A value whose
+hint is `path`, or whose source is `Paths` or `Sessions`, is path-like. For a
+nonempty path-like fragment, the current fragment is the first candidate even when
+the source publishes no children. The first Tab writes that path with the caret
+inside the closing quote. A second Tab on the same candidate writes the caret after
+the quote, finishing the string; choosing a child keeps the caret inside so a
+directory can still be descended into.
 
 ## Where the cursor stands: json_place.rs
 

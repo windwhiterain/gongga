@@ -1338,13 +1338,14 @@ fn values(
         model.as_deref(),
         0,
     );
-    if offered.is_empty() {
+    let path_like = hint == "path"
+        || matches!(
+            &source,
+            CompletionSource::Paths | CompletionSource::Sessions
+        );
+    if offered.is_empty() && !(path_like && !place.fragment.is_empty()) {
         return owed(property, leaf, place, ctx, range);
     }
-    let path_like = matches!(
-        &source,
-        CompletionSource::Paths | CompletionSource::Sessions
-    );
     if path_like && !place.fragment.is_empty() {
         offered.insert(0, Item::path(place.fragment.clone(), "path"));
     }
@@ -1357,10 +1358,8 @@ fn values(
                 true => model_value(&item.label)?,
                 false => leaf.token(&item.label),
             };
-            let whole = match (&source, string_closed, item.label == place.fragment) {
-                (CompletionSource::Paths | CompletionSource::Sessions, true, true) => {
-                    format!("{value}$0")
-                }
+            let whole = match (path_like, string_closed, item.label == place.fragment) {
+                (true, true, true) => format!("{value}$0"),
                 _ => caret(leaf, &value),
             };
             Some(written(&whole, range, value, &item.detail))
