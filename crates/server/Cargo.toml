@@ -69,6 +69,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_WindowsProgramming",
     # `CreateFileW` names a `SECURITY_ATTRIBUTES`, which is this feature's type.
     "Win32_Security",
+    # The account's SID names its ProfileList key and its profile path.
+    "Win32_Security_Authorization",
+    "Win32_System_Environment",
+    "Win32_System_Registry",
     # Ctrl-C, Ctrl-Break and a closed console window ask to stop.
     "Win32_System_Console",
     "Win32_System_JobObjects",
