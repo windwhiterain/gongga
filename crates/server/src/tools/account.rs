@@ -10,21 +10,14 @@
 //! runs as this server instead.
 
 use std::ffi::{OsStr, OsString};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle as _;
 use std::path::Path;
 
 use anyhow::Context as _;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_SUCCESS,
-    HANDLE, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
-};
-use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows_sys::Win32::Security::{LookupAccountNameW, SID_NAME_USE};
-use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
-use windows_sys::Win32::System::Registry::{
-    HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithLogonW, GetExitCodeProcess,
@@ -171,7 +164,7 @@ pub fn relay(
     let password = wide(OsStr::new(&password));
     let program = wide(program.as_os_str());
     let directory = wide(cwd.as_os_str());
-    let block = block(account)?;
+    let block = block();
     let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     let started = unsafe {
         CreateProcessWithLogonW(
@@ -209,51 +202,17 @@ pub fn relay(
     })
 }
 
-/// This server's environment with the account's own profile identity.
+/// This server's own environment, as the logon call reads it.
 ///
 /// # Invariant
 ///
-/// Stated, never `NULL`: without a block a logon child gets `C:\Users\Default`.
-/// The server's `HOME` also points at the server's profile, so Git Bash would
-/// read the server's SSH config and key. The profile variables therefore name
-/// the account before the relay starts.
-fn block(account: &ExecAccount) -> anyhow::Result<Vec<u16>> {
-    let identity = account_identity(&account.user)?;
-    let home = profile_home(&identity.sid, &account.user)?;
-    let mut environment: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    set_environment(
-        &mut environment,
-        "USERPROFILE",
-        home.clone().into_os_string(),
-    );
-    set_environment(
-        &mut environment,
-        "HOME",
-        OsString::from(home.to_string_lossy().replace('\\', "/")),
-    );
-    if let Some((drive, path)) = home.to_string_lossy().split_once(':') {
-        set_environment(
-            &mut environment,
-            "HOMEDRIVE",
-            OsString::from(format!("{drive}:")),
-        );
-        set_environment(&mut environment, "HOMEPATH", OsString::from(path));
-    }
-    set_environment(&mut environment, "USERNAME", OsString::from(&account.user));
-    set_environment(
-        &mut environment,
-        "USERDOMAIN",
-        OsString::from(identity.domain),
-    );
-    environment.sort_by(|left, right| {
-        left.0
-            .to_string_lossy()
-            .to_lowercase()
-            .cmp(&right.0.to_string_lossy().to_lowercase())
-    });
-
+/// Stated, never `NULL`: a logon child with no block gets `C:\Users\Default`
+/// for `USERPROFILE`, measured -- so the account would run against a profile
+/// that is nobody's. The relay merges `Words::env` on top, which is the whole
+/// environment a program sees.
+fn block() -> Vec<u16> {
     let mut block = Vec::new();
-    for (name, value) in environment {
+    for (name, value) in std::env::vars_os() {
         block.extend(name.encode_wide());
         block.push(b'=' as u16);
         block.extend(value.encode_wide());
@@ -262,177 +221,7 @@ fn block(account: &ExecAccount) -> anyhow::Result<Vec<u16>> {
     // A block is a list that ends twice: one NUL closes the last row, the second the list.
     block.push(0);
     block.push(0);
-    Ok(block)
-}
-
-fn set_environment(environment: &mut Vec<(OsString, OsString)>, name: &str, value: OsString) {
-    environment.retain(|(key, _)| !key.as_os_str().eq_ignore_ascii_case(name));
-    environment.push((OsString::from(name), value));
-}
-
-struct AccountIdentity {
-    sid: String,
-    domain: String,
-}
-
-fn account_identity(user: &str) -> anyhow::Result<AccountIdentity> {
-    let user_name = user;
-    let user = wide(OsStr::new(user));
-    let mut sid_bytes = 0;
-    let mut domain_units = 0;
-    let looked = unsafe {
-        LookupAccountNameW(
-            std::ptr::null(),
-            user.as_ptr(),
-            std::ptr::null_mut(),
-            &mut sid_bytes,
-            std::ptr::null_mut(),
-            &mut domain_units,
-            std::ptr::null_mut(),
-        )
-    };
-    let error = std::io::Error::last_os_error();
-    if looked == 0 && error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
-        return Err(error).context(format!("looking up the SID of {user_name}"));
-    }
-    let mut sid = vec![0u32; (sid_bytes as usize).div_ceil(std::mem::size_of::<u32>())];
-    let mut domain = vec![0u16; domain_units as usize];
-    let mut name_use: SID_NAME_USE = 0;
-    let looked = unsafe {
-        LookupAccountNameW(
-            std::ptr::null(),
-            user.as_ptr(),
-            sid.as_mut_ptr().cast(),
-            &mut sid_bytes,
-            domain.as_mut_ptr(),
-            &mut domain_units,
-            &mut name_use,
-        )
-    };
-    if looked == 0 {
-        return Err(std::io::Error::last_os_error())
-            .context(format!("looking up the SID of {user_name}"));
-    }
-    let mut raw_sid = std::ptr::null_mut();
-    let converted = unsafe { ConvertSidToStringSidW(sid.as_mut_ptr().cast(), &mut raw_sid) };
-    if converted == 0 {
-        return Err(std::io::Error::last_os_error())
-            .context(format!("converting the SID of {user_name}"));
-    }
-    let sid_text = unsafe {
-        let mut length = 0;
-        while *raw_sid.add(length) != 0 {
-            length += 1;
-        }
-        let text = String::from_utf16_lossy(std::slice::from_raw_parts(raw_sid, length));
-        LocalFree(raw_sid.cast());
-        text
-    };
-    while domain.last() == Some(&0) {
-        domain.pop();
-    }
-    Ok(AccountIdentity {
-        sid: sid_text,
-        domain: String::from_utf16_lossy(&domain),
-    })
-}
-
-fn profile_home(sid: &str, user: &str) -> anyhow::Result<std::path::PathBuf> {
-    let subkey = format!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\{sid}");
-    let subkey = wide(OsStr::new(&subkey));
-    let mut key = std::ptr::null_mut();
-    let opened =
-        unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut key) };
-    if opened == ERROR_FILE_NOT_FOUND {
-        return fallback_profile_home(user);
-    }
-    if opened != ERROR_SUCCESS {
-        return Err(std::io::Error::from_raw_os_error(opened as i32))
-            .context(format!("opening the profile key of {user}"));
-    }
-    let value_name = wide(OsStr::new("ProfileImagePath"));
-    let queried = (|| -> anyhow::Result<Option<OsString>> {
-        let mut kind = 0;
-        let mut bytes = 0;
-        let code = unsafe {
-            RegQueryValueExW(
-                key,
-                value_name.as_ptr(),
-                std::ptr::null(),
-                &mut kind,
-                std::ptr::null_mut(),
-                &mut bytes,
-            )
-        };
-        if code == ERROR_FILE_NOT_FOUND {
-            return Ok(None);
-        }
-        if code != ERROR_SUCCESS && code != ERROR_MORE_DATA {
-            return Err(std::io::Error::from_raw_os_error(code as i32))
-                .context(format!("reading the profile path of {user}"));
-        }
-        if kind != REG_SZ || bytes < 2 || bytes % 2 != 0 {
-            return Ok(None);
-        }
-        let mut data = vec![0u16; bytes as usize / std::mem::size_of::<u16>()];
-        let mut written = bytes;
-        let code = unsafe {
-            RegQueryValueExW(
-                key,
-                value_name.as_ptr(),
-                std::ptr::null(),
-                &mut kind,
-                data.as_mut_ptr().cast(),
-                &mut written,
-            )
-        };
-        if code != ERROR_SUCCESS {
-            return Err(std::io::Error::from_raw_os_error(code as i32))
-                .context(format!("reading the profile path of {user}"));
-        }
-        while data.last() == Some(&0) {
-            data.pop();
-        }
-        if data.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(expand_environment(&String::from_utf16_lossy(&data))?))
-    })();
-    unsafe {
-        RegCloseKey(key);
-    }
-    match queried? {
-        Some(home) => Ok(std::path::PathBuf::from(home)),
-        None => fallback_profile_home(user),
-    }
-}
-
-fn fallback_profile_home(user: &str) -> anyhow::Result<std::path::PathBuf> {
-    let server_home = std::env::var_os("USERPROFILE")
-        .map(std::path::PathBuf::from)
-        .context("this server has no USERPROFILE for an account's fallback home")?;
-    let parent = server_home
-        .parent()
-        .context("this server's USERPROFILE has no parent for an account's fallback home")?;
-    Ok(parent.join(user))
-}
-
-fn expand_environment(text: &str) -> anyhow::Result<OsString> {
-    let source = wide(OsStr::new(text));
-    let needed = unsafe { ExpandEnvironmentStringsW(source.as_ptr(), std::ptr::null_mut(), 0) };
-    if needed == 0 {
-        return Err(std::io::Error::last_os_error()).context("expanding an account's profile path");
-    }
-    let mut data = vec![0u16; needed as usize];
-    let written = unsafe { ExpandEnvironmentStringsW(source.as_ptr(), data.as_mut_ptr(), needed) };
-    if written == 0 {
-        return Err(std::io::Error::last_os_error()).context("expanding an account's profile path");
-    }
-    if written as usize > data.len() {
-        anyhow::bail!("the account's profile path grew while it was being expanded");
-    }
-    data.truncate(written.saturating_sub(1) as usize);
-    Ok(OsString::from_wide(&data))
+    block
 }
 
 /// One word of the relay's command line, quoted the way `CommandLineToArgvW`

@@ -1,10 +1,8 @@
-# Exec account profile environment
+# Exec account environment reverted
 
-- Session: `ssh`; worktree: `.worktrees/exec-account-env`; branch `fix/exec-account-env`.
-- Reported session `agent-editor/correction` runs as `gongga-agent`, but Git Bash still read `C:/Users/17124/.ssh/id_ed25519` and failed with `Permission denied`.
-- Cause: `tools/account.rs` gave the logon relay the server's environment block. MSYS Git Bash trusts `HOME`, so the restricted token still used the server profile.
-- Change: resolve the account SID and `ProfileImagePath`, then replace `USERPROFILE`, `HOME`, `HOMEDRIVE`, `HOMEPATH`, `USERNAME` and `USERDOMAIN` before starting the relay. Sort the environment block case-insensitively.
-- Remote exec had a separate operational failure: the running bundle at `target/bundle-payload/debug` lacked the Linux runner and relay. `scripts/build.sh --remote-only --cargo mbx` placed both; a real `remote://whiting_main` exec returned `/home/whting/Rusd`, `whting`, exit 0.
-- Git Bash's MSYS OpenSSH still read the server config after the profile variables were corrected. Content `9e95942`, published as `7b50ad0`, adds a marked `Match all` fallback listing each account's copied identity after the source identity in the operator config. Real default Git Bash SSH and Windows OpenSSH both returned exit 0; remote exec still returned exit 0.
-- Verification: `mbx build` exit 0; `mbx fmt --check` exit 0; `comments-check` on `account.rs` exit 0. No Rust test was added.
-- Remaining: the running server must restart to use the new environment block; existing channels keep the environment they started with. SSH itself already works in existing channels through the published fallback.
+- Session: `ssh`; worktree: `.worktrees/revert-exec-env`; branch `fix/revert-exec-env`.
+- The account environment rewrite in `db401bd9` is reverted. Relays inherit the server's complete environment again, as before; no toolchain-specific variables are synthesized.
+- Reason: rewriting `HOME` made rustup derive `C:\Users\gongga-agent\.rustup`, which has no complete toolchain. Plain `cargo`/`rustc` failed while the server's `C:\Users\17124\.rustup` worked when selected explicitly.
+- SSH does not depend on that rewrite. Content `7b50ad0` keeps the per-account config/known_hosts copies and the marked `Match all` identity fallback in the operator config. Default Git Bash SSH, Windows OpenSSH and remote exec all returned exit 0 with that fallback.
+- The Linux runner/relay placement remains in `target/bundle-payload/debug`; remote exec is operational.
+- Verification: `mbx build` exit 0; `mbx fmt --check` exit 0; targeted `comments-check` on `account.rs` exit 0; `test-layout-check` exit 0; `skill_contract.sh` exit 0; `ship.sh --check` exit 0. Full `comments-check` remains red on 132 pre-existing violations in unchanged Rust files. The running server still has the rewritten environment, so build and layout commands selected the server toolchain explicitly for verification only; the reverted code does not set toolchain variables.
