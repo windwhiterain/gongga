@@ -240,7 +240,10 @@ front of the reference with them.
 ## paths
 
 Directories come back with a trailing `/` and without the usual trailing space,
-so Tab twice walks down a tree instead of starting a new word.
+so Tab twice walks down a tree instead of starting a new word. A JSON path value
+offers the fragment already typed before those children: the first Tab accepts the
+fragment with the caret inside its quote, and the next Tab on that same candidate
+finishes the string.
 
 One function completes a path, whether it stands in `@file(...)` or as an argument's
 value, and it reads the token's prefix first: `remote://` alone offers the machine names,
