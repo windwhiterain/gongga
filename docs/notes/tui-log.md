@@ -58,6 +58,12 @@ resumes the wrap and a frame slices only visible rows. Markdown bodies are deriv
 from their source and refitted at the window's width. Folding kinds keep their
 whole body; the summary is a display derivative made at the measured width.
 
+A markdown document keeps each fenced code block's unwrapped source beside its
+rendered rows. The opening fence draws a right-aligned `[copy]` action; the same
+row and column geometry used for item hit-testing finds it in history and in the
+streaming reservation. A click copies the whole source and never toggles the
+block.
+
 A call and its result are separate objects, paired by call id. An opened call shows
 its structured fields; an opened result keeps the verdict above its output. A result
 that has not received a verdict is discarded if its stream is sealed, so raw tool

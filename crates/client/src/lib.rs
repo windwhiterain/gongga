@@ -749,6 +749,7 @@ impl Sink for Page {
                 tag: tag.to_string(),
                 text: text.to_string(),
                 rows: Vec::new(),
+                code_blocks: Vec::new(),
             });
             if !done {
                 self.at.insert(key.to_string(), self.rows.len() - 1);

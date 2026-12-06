@@ -18,6 +18,15 @@ pub struct DocumentSpan {
     pub class: SpanClass,
 }
 
+/// One fenced code block in a document, kept whole for a front-end copy action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeBlock {
+    /// The document row holding the opening fence and its copy button.
+    pub row: usize,
+    /// The source between the fences, without display wrapping.
+    pub text: String,
+}
+
 impl DocumentSpan {
     pub fn of(text: impl Into<String>, class: SpanClass) -> Self {
         Self {
@@ -132,6 +141,8 @@ pub enum RenderMessage {
         kind: LineKind,
         tag: String,
         rows: Vec<Vec<DocumentSpan>>,
+        #[serde(default)]
+        code_blocks: Vec<CodeBlock>,
         done: bool,
     },
     Rewrite {
@@ -261,6 +272,8 @@ pub enum PastRow {
         text: String,
         #[serde(default)]
         rows: Vec<Vec<DocumentSpan>>,
+        #[serde(default)]
+        code_blocks: Vec<CodeBlock>,
     },
 }
 

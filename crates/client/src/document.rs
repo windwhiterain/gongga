@@ -9,18 +9,36 @@
 
 use unicode_width::UnicodeWidthChar;
 
-use crate::render_wire::{DocumentSpan, SpanClass};
+use crate::render_wire::{CodeBlock, DocumentSpan, SpanClass};
 
 /// The columns one nesting level adds in front of a list item.
 const STEP: usize = 2;
 
+/// A markdown body and the fenced code a front-end can copy from it.
+///
+/// # Invariant
+///
+/// `code_blocks` follows source order, so its opening rows are sorted.
+pub struct ParsedDocument {
+    pub rows: Vec<Vec<DocumentSpan>>,
+    pub code_blocks: Vec<CodeBlock>,
+}
+
 /// `text` as the rows a body is drawn in, at most `width` columns wide.
 pub fn rows(text: &str, width: usize) -> Vec<Vec<DocumentSpan>> {
+    parse(text, width).rows
+}
+
+/// Parses display rows and keeps each code block's unwrapped source beside them.
+pub fn parse(text: &str, width: usize) -> ParsedDocument {
     let width = width.max(1);
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<Vec<DocumentSpan>> = Vec::new();
+    let mut code_blocks = Vec::new();
     let mut code = false;
+    let mut code_row = None;
+    let mut code_lines: Vec<&str> = Vec::new();
     let mut at = 0;
     while at < lines.len() {
         let line = lines[at].trim_end();
@@ -30,11 +48,20 @@ pub fn rows(text: &str, width: usize) -> Vec<Vec<DocumentSpan>> {
         // The fence is part of what was written: a block whose boundary is not drawn is a
         // blue paragraph.
         if head.starts_with("```") {
+            if let Some(row) = code_row.take() {
+                code_blocks.push(CodeBlock {
+                    row,
+                    text: std::mem::take(&mut code_lines).join("\n"),
+                });
+            } else {
+                code_row = Some(out.len());
+            }
             code = !code;
             out.push(vec![DocumentSpan::of(head.to_string(), SpanClass::Marker)]);
             continue;
         }
         if code {
+            code_lines.push(lines[at - 1]);
             // Code keeps its own rows, a rule leading each: an edge whatever the pane, and
             // no words to break between.
             for piece in hard_wrap(line, width) {
@@ -80,7 +107,16 @@ pub fn rows(text: &str, width: usize) -> Vec<Vec<DocumentSpan>> {
         }
         out.extend(wrap(&block(head, depth), width));
     }
-    out
+    if let Some(row) = code_row {
+        code_blocks.push(CodeBlock {
+            row,
+            text: code_lines.join("\n"),
+        });
+    }
+    ParsedDocument {
+        rows: out,
+        code_blocks,
+    }
 }
 
 /// The cells of one `| a | b |` row, trimmed.

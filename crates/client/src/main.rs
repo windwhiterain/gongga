@@ -202,6 +202,7 @@ impl PipeFrontend {
                     tag,
                     text,
                     rows: past_rows,
+                    code_blocks: past_code_blocks,
                 } => {
                     let tag = terminal_text(tag);
                     let text = terminal_text(text);
@@ -215,17 +216,24 @@ impl PipeFrontend {
                                 done: true,
                             },
                         );
-                    }
-                    PastRow::Block {
-                        key: key.clone(),
-                        kind: *kind,
-                        tag,
-                        rows: if *kind == LineKind::Assistant {
-                            gongga_client::document::rows(&text, width)
-                        } else {
-                            past_rows.to_vec()
-                        },
-                        text,
+                        let document = gongga_client::document::parse(&text, width);
+                        PastRow::Block {
+                            key: key.clone(),
+                            kind: *kind,
+                            tag,
+                            rows: document.rows,
+                            code_blocks: document.code_blocks,
+                            text,
+                        }
+                    } else {
+                        PastRow::Block {
+                            key: key.clone(),
+                            kind: *kind,
+                            tag,
+                            rows: past_rows.to_vec(),
+                            code_blocks: past_code_blocks.to_vec(),
+                            text,
+                        }
                     }
                 }
             })
@@ -287,13 +295,14 @@ impl PipeFrontend {
     fn document_of(&mut self, window: &str, key: &str) -> Option<RenderMessage> {
         let width = self.widths.get(window).copied().unwrap_or(DEFAULT_COLUMNS);
         let entry = self.answers.get(window).and_then(|held| held.get(key))?;
-        let rows = gongga_client::document::rows(&entry.text, width);
+        let document = gongga_client::document::parse(&entry.text, width);
         Some(RenderMessage::Document {
             window: window.to_string(),
             key: key.to_string(),
             kind: entry.kind,
             tag: entry.tag.clone(),
-            rows,
+            rows: document.rows,
+            code_blocks: document.code_blocks,
             done: entry.done,
         })
     }

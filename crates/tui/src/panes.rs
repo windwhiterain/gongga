@@ -497,6 +497,20 @@ impl Panes {
             .block_at(window, width, height, scroll, row, column)
     }
 
+    /// The code block whose copy button covers this history cell.
+    pub fn code_block_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        scroll: i64,
+        row: usize,
+        column: usize,
+    ) -> Option<String> {
+        self.log
+            .code_block_at(window, width, height, scroll, row, column)
+    }
+
     /// Replaces a window's whole run, in the order the client handed it over.
     pub fn replace(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
         let added = self.log.replace(window, rows);
@@ -575,10 +589,12 @@ impl Panes {
         kind: LineKind,
         tag: &str,
         rows: &[Vec<client::render_wire::DocumentSpan>],
+        code_blocks: &[client::render_wire::CodeBlock],
         done: bool,
     ) {
         let anchor = self.get(name).and_then(|pane| pane.resize_anchor);
-        self.log.document(name, key, kind, tag, rows, done);
+        self.log
+            .document(name, key, kind, tag, rows, code_blocks, done);
         if let Some(anchor) = anchor {
             let offset = self.log.anchored_offset(anchor);
             if let Some(pane) = self.get_mut(name) {
@@ -846,6 +862,19 @@ impl Panes {
     ) -> Option<BlockId> {
         self.log
             .streaming_block_at(window, width, height, row, column)
+    }
+
+    /// The code block whose copy button covers this streaming-tail cell.
+    pub fn streaming_code_block_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<String> {
+        self.log
+            .streaming_code_block_at(window, width, height, row, column)
     }
 
     /// The opened active block under a cell of the streaming tail.

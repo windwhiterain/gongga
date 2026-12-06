@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use ratatui::style::Style;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::LineKind;
@@ -20,8 +20,12 @@ use client::protocol;
 
 /// Stable identity of one rendered block within this Log.
 pub(crate) type BlockId = u64;
-use client::render_wire::PastRow;
+use client::render_wire::{CodeBlock, PastRow};
 use client::window_index::Ledger;
+
+/// The action drawn on a fenced block's opening row.
+const COPY_LABEL: &str = "[copy]";
+const COPY_WIDTH: usize = COPY_LABEL.len();
 
 /// One block: a line that may still be growing, plus its rows.
 ///
@@ -85,6 +89,8 @@ struct Entry {
     ///
     /// Non-empty exactly when `source` is: a row is a `Line` of runs, drawn as it is.
     styled: Vec<Line<'static>>,
+    /// Fenced code kept whole, paired with the opening fence's document row.
+    code_blocks: Vec<CodeBlock>,
     /// The summary this block shows while it is folded, fitted to `width`.
     ///
     /// # Invariant
@@ -120,6 +126,7 @@ impl Entry {
             call: None,
             sections: String::new(),
             styled: Vec::new(),
+            code_blocks: Vec::new(),
             fold: Vec::new(),
             top: 0,
         };
@@ -498,17 +505,58 @@ impl Entry {
     /// of its own ink and takes the mark ahead of the first, so an answer drawn as
     /// markdown is labelled by the same rule a plain-text block is.
     fn marked(&self, row: usize, labelled: bool, full: bool) -> Shown<'_> {
-        if !labelled || (!full && self.folded()) || !(self.document || self.source.is_some()) {
+        let button = self.width >= COPY_WIDTH
+            && self
+                .code_blocks
+                .binary_search_by_key(&row, |block| block.row)
+                .is_ok();
+        if (!full && self.folded())
+            || !(self.document || self.source.is_some())
+            || (!labelled && !button)
+        {
             return self.shown(row, labelled, full);
         }
-        let mut spans = vec![Span::styled(
-            self.kind.mark(),
-            crate::render::style_for(self.kind),
-        )];
+        let mut spans = Vec::new();
+        if labelled {
+            spans.push(Span::styled(
+                self.kind.mark(),
+                crate::render::style_for(self.kind),
+            ));
+        }
         if let Some(line) = self.styled.get(row) {
             spans.extend(line.spans.iter().cloned());
         }
+        if button {
+            let column = self.width - COPY_WIDTH;
+            spans = fit_spans(spans, column);
+            let text = spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>();
+            let used = UnicodeWidthStr::width(text.as_str());
+            if used < column {
+                spans.push(Span::raw(" ".repeat(column - used)));
+            }
+            spans.push(Span::styled(
+                COPY_LABEL,
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
         Shown::StyledOwned(spans)
+    }
+
+    /// The whole code block whose copy button covers this document cell.
+    fn code_at(&self, row: usize, column: usize) -> Option<String> {
+        let index = self
+            .code_blocks
+            .binary_search_by_key(&row, |block| block.row)
+            .ok()?;
+        let block = self.code_blocks.get(index)?;
+        let start = self.width.checked_sub(COPY_WIDTH)?;
+        (column >= start && column < self.width).then(|| block.text.clone())
     }
 
     /// One row as a frame shows it, with the block's label on the row the window
@@ -545,6 +593,27 @@ impl Entry {
             )),
         }
     }
+}
+
+/// Keeps the styled prefix that fits `width` display columns.
+fn fit_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut used = 0;
+    'outer: for span in spans {
+        let mut text = String::new();
+        for character in span.content.chars() {
+            let advance = UnicodeWidthChar::width(character).unwrap_or(0).max(1);
+            if used + advance > width {
+                break 'outer;
+            }
+            text.push(character);
+            used += advance;
+        }
+        if !text.is_empty() {
+            out.push(Span::styled(text, span.style));
+        }
+    }
+    out
 }
 
 /// `text` cut to `width` columns, marked when it was cut.
@@ -1157,6 +1226,7 @@ impl Log {
                 tag,
                 text,
                 rows,
+                code_blocks,
                 ..
             } => {
                 let mut entry = Entry::with_tag(name, *kind, tag, text.clone(), width);
@@ -1168,6 +1238,7 @@ impl Log {
                         .map(|row| Line::from(row.iter().map(document_span).collect::<Vec<_>>()))
                         .collect();
                     entry.document = true;
+                    entry.code_blocks = code_blocks.clone();
                     entry.text.clear();
                 }
                 entry
@@ -1507,6 +1578,22 @@ impl Log {
             .map(|hit| hit.block)
     }
 
+    /// The code block whose copy button covers this history cell.
+    pub fn code_block_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        scroll: i64,
+        row: usize,
+        column: usize,
+    ) -> Option<String> {
+        let hit = self.hit(window, width, height, scroll, row, column)?;
+        self.entries
+            .get(&hit.block)
+            .and_then(|entry| entry.code_at(hit.index, column))
+    }
+
     /// The opened block whose own content holds this cell: what a wheel there scrolls.
     ///
     /// # Invariant
@@ -1549,6 +1636,39 @@ impl Log {
                     .and_then(|ledger| ledger.viewed.or(ledger.streaming))
             })
             .flatten()
+    }
+
+    /// The code block whose copy button covers this streaming-reservation cell.
+    pub fn streaming_code_block_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<String> {
+        self.lay_out(window, width);
+        let tail_height = self.streaming_height(window, height);
+        let separator = tail_height > 0 && tail_height < height;
+        if separator && row == 0 {
+            return None;
+        }
+        let row = row.checked_sub(usize::from(separator && row > 0))?;
+        if row >= tail_height {
+            return None;
+        }
+        let block = self
+            .ledger(window)?
+            .viewed
+            .or(self.ledger(window)?.streaming)?;
+        let entry = self.entries.get(&block)?;
+        let travel = entry.full_rows().saturating_sub(tail_height);
+        let start = if entry.inner == usize::MAX {
+            travel
+        } else {
+            entry.inner.min(travel)
+        };
+        entry.code_at(row.checked_add(start)?, column)
     }
 
     /// The opened active block holding a cell of the streaming tail.
@@ -1900,6 +2020,7 @@ impl Log {
         kind: LineKind,
         tag: &str,
         rows: &[Vec<client::render_wire::DocumentSpan>],
+        code_blocks: &[CodeBlock],
         done: bool,
     ) {
         // A provider's terminal event may name a fresh row but carry no body. It
@@ -1963,6 +2084,7 @@ impl Log {
             .iter()
             .map(|row| Line::from(row.iter().map(document_span).collect::<Vec<_>>()))
             .collect();
+        entry.code_blocks = code_blocks.to_vec();
         if entry.styled.is_empty() {
             entry.styled.push(Line::default());
         }
@@ -2510,7 +2632,6 @@ struct ShownBlock {
 /// marker is quiet so the words beside it stay the loudest thing on the row.
 fn document_span(span: &client::render_wire::DocumentSpan) -> Span<'static> {
     use client::render_wire::SpanClass;
-    use ratatui::style::{Color, Modifier};
     // SPEC draws an answer in the brightest ink it has.
     let base = Style::default().fg(Color::White);
     // The brightest ink there is, or the quiet grey of a mark: no hue, because weight

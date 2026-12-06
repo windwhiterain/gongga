@@ -200,8 +200,11 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
             kind,
             tag,
             rows,
+            code_blocks,
             done,
-        } => sink.0.document(&window, &key, kind, &tag, &rows, done),
+        } => sink
+            .0
+            .document(&window, &key, kind, &tag, &rows, &code_blocks, done),
         // The control frames were answered by `apply_frame`.
         RenderMessage::Draft { .. }
         | RenderMessage::Server { .. }

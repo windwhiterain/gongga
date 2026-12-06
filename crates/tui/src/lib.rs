@@ -329,6 +329,34 @@ impl Screen {
         }
     }
 
+    /// The code block whose copy button covers this cell of a window.
+    pub fn code_block_at(
+        &mut self,
+        width: u16,
+        height: u16,
+        column: u16,
+        row: u16,
+    ) -> Option<String> {
+        let cell = self.cell_at(width, height, column, row)?;
+        match cell.tail_row {
+            Some(row) => self.panes.streaming_code_block_at(
+                &cell.name,
+                cell.width,
+                cell.tail_height,
+                row,
+                cell.column,
+            ),
+            None => self.panes.code_block_at(
+                &cell.name,
+                cell.width,
+                cell.height,
+                cell.scroll,
+                cell.row,
+                cell.column,
+            ),
+        }
+    }
+
     /// The opened block holding this cell, which is what a wheel there scrolls.
     ///
     /// # Invariant
@@ -1163,9 +1191,12 @@ impl Tui {
         kind: LineKind,
         tag: &str,
         rows: &[Vec<client::render_wire::DocumentSpan>],
+        code_blocks: &[client::render_wire::CodeBlock],
         done: bool,
     ) {
-        self.screen.panes.document(name, key, kind, tag, rows, done);
+        self.screen
+            .panes
+            .document(name, key, kind, tag, rows, code_blocks, done);
         self.dirty = true;
     }
 
@@ -1793,8 +1824,16 @@ impl Tui {
                     visible,
                 });
             }
-            // A press in the events opens or closes SPEC's `abstract` there.
+            // A code block's button copies before the press can toggle its item.
             Part::Pane => {
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && let Some(code) =
+                        self.screen
+                            .code_block_at(size.width, size.height, mouse.column, mouse.row)
+                {
+                    self.copy_code_block(&code);
+                    return;
+                }
                 if let Some(name) =
                     self.screen
                         .streaming_at(size.width, size.height, mouse.column, mouse.row)
@@ -1979,6 +2018,24 @@ impl Tui {
             ConsoleAction::CopySelection => self.copy_selection(),
         }
         self.dirty = true;
+    }
+
+    /// Copies one fenced code block whole and reports the clipboard tool's outcome.
+    fn copy_code_block(&mut self, text: &str) {
+        match clipboard::copy(text) {
+            clipboard::Copied::Ok { chars, tool } => self.say(
+                LineKind::System,
+                format!("copied code block: {chars} characters ({tool})"),
+            ),
+            clipboard::Copied::Empty => self.say(LineKind::System, "copy: the code block is empty"),
+            clipboard::Copied::NoTool => self.say(
+                LineKind::Error,
+                "copy: no clipboard tool here; Alt+M frees the mouse so the terminal can select",
+            ),
+            clipboard::Copied::Failed(why) => {
+                self.say(LineKind::Error, format!("copy failed: {why}"))
+            }
+        }
     }
 
     /// Copies the text the operator selected in the input box.

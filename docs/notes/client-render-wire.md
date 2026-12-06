@@ -5,8 +5,10 @@ The wire has two halves.
 ## Client to front-end: drawings and interval changes
 
 `RenderMessage::Line` and `Stream` draw one live item or grow the item under `key`.
-`Document` replaces a derived markdown body. Layout, status, completion and sticky
-session are front-end state, not transcript rows.
+`Document` replaces a derived markdown body and carries each fenced code block's
+unwrapped source with the opening fence's row, so a front-end can offer a copy
+action without parsing markdown or copying display wraps. Layout, status,
+completion and sticky session are front-end state, not transcript rows.
 
 A finished run changes as whole objects:
 
@@ -18,8 +20,10 @@ A finished run changes as whole objects:
 | `Drop { first, last }` | remove whole objects from the run's front and back |
 
 `PastRow` is one finished render object: a structured call, a line, or a block. It
-carries no transcript number. The client owns the index interval; the front-end
-owns only the object's integer drawing position and its order in the run.
+carries no transcript number. A markdown block carries the same `code_blocks`
+metadata as a live `Document`, refitted with its rows when the pane width changes.
+The client owns the index interval; the front-end owns only the object's integer
+drawing position and its order in the run.
 
 ## Front-end to client: geometry and gestures
 
