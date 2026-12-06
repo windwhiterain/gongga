@@ -59,3 +59,23 @@ reads back as `🇭🇰 香港 I1 | IEPL、豪华专享 | 3x`.
   it `global_to` refuses, because nothing would keep the mode across a reload.
 - No `system-proxy-follow` watcher is installed on this machine, so `mihomo-mode` is a
   declaration only; `config.yaml`'s `mode: global` is what survives a restart here.
+
+## 2026-12-05: the same home was rebuilt from a dead snapshot
+
+Another session recreated `~/.proxy` at 00:09 that day — `config.yaml` (10 KB), `config.json`
+for the router, a new `mihomo.json` — but from the client's *11-20 snapshot*, whose trojan
+ports were measured dead on 12-04, and it deleted `secret`, `core.pid`, `subscription.yaml`,
+`local.toml` and `geoip.metadb` while the Dec-4 core (pid 41844) kept running in global mode.
+So the running core and every file beside it disagreed, and its controller was unreachable
+again (`401` on both the empty and the cached secret).
+
+Turning global off therefore meant the same repair a second time: fresh subscription from the
+account API, `geoip.metadb` fetched through jsdelivr (the skill's own download goes through
+the environment proxy, which with the core down answers `502`), core restarted (pid 51588),
+then `back_to_rules()`. After the restart the core's log has zero `using GLOBAL` lines and the
+rule groups decide: `🐟 漏网之鱼[🇭🇰 香港 I5]`, `🎯 全球直连[DIRECT]`, `Ⓜ️ 微软服务[DIRECT]`.
+
+Lessons added: `geoip.metadb` is part of the home, not a cache to delete — without it the
+config's `GEOIP,CN` rule fails validation and the core will not start; and a config file on
+disk says nothing about the process that is running beside it, so a rebuilt home must be
+started, not assumed.
