@@ -450,13 +450,15 @@ fn run_image_tool(tool: &ImageTool, dest: &Path) -> Option<Result<bool, String>>
     }
 }
 
-/// The text a paste should insert: line endings normalized, nothing dropped.
+/// The text a paste should insert: line endings normalized, terminal controls removed.
 ///
 /// # Invariant
 ///
 /// A paste arrives as one string, and the input box is multi-line, so a pasted
-/// programme must keep its breaks instead of submitting at the first one.
+/// programme keeps its breaks. Clipboard text is data: escape sequences never enter
+/// the editor, where they would survive until the message was sent.
 pub fn paste_text(raw: &str) -> String {
     // Windows clipboards hand back CRLF; `\r` would otherwise render as a glyph.
-    raw.replace("\r\n", "\n").replace('\r', "\n")
+    let text = raw.replace("\r\n", "\n").replace('\r', "\n");
+    client::terminal_text::terminal_text(&text)
 }

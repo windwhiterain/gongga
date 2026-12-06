@@ -58,9 +58,11 @@ a real process's stdout without touching the operator's clipboard.
 
 ## paste_text
 
-Normalizes `\r\n` and lone `\r` to `\n`. A Windows clipboard hands back CRLF, and
-a bare `\r` inside the input box renders as a glyph rather than a break. Nothing
-else is touched: tabs and trailing spaces are the operator's text.
+Normalizes `\r\n` and lone `\r` to `\n`, then strips terminal control sequences.
+A Windows clipboard hands back CRLF, and a bare `\r` inside the input box renders
+as a glyph rather than a break. Escape sequences are removed before the editor
+sees them, so they cannot survive in a draft and be sent later. Tabs and trailing
+spaces remain the operator's text.
 
 ## The image, and the tools that read it
 

@@ -228,8 +228,9 @@ and a message that only mentions a picture stays a mention until it is sent.
 
 Through the same insertion a text paste uses, and not through `Tui::paste`.
 
-`Tui::paste` runs `clipboard::paste_text` over what it is given, which
-normalizes line endings — harmless for an `@image(...)` reference, but the semantics
+`Tui::paste` runs `clipboard::paste_text` over what it is given, which normalizes
+line endings and strips terminal controls before insertion — harmless for an
+`@image(...)` reference, but the semantics
 of "paste" are "text the terminal sent", and a reference is not that. So the
 shared part is factored out into `Screen::insert_paste`: it closes the
 completion popup (the popup was about the token before the paste, not about what
