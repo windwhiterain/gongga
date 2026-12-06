@@ -129,6 +129,8 @@ pub enum Part {
     Pane,
     /// The way back to the newest row, drawn over a pane's last row.
     Bottom,
+    /// The way back to the newest row of a pane's streaming reservation.
+    StreamBottom,
 }
 
 /// What a pointer landed on: the session it names, and which part it hit.
@@ -266,11 +268,12 @@ impl Screen {
         let (list, _) = render::body(chunks[1], &self.panes);
         let slots = self.slots(width, height);
         // The hint answers before the row it covers, the list's included.
-        if let Some(name) = render::bottom_at(&slots, list, &mut self.panes, column, row) {
-            return Some(Hit {
-                name,
-                part: Part::Bottom,
-            });
+        if let Some(target) = render::bottom_at(&slots, list, &mut self.panes, column, row) {
+            let (name, part) = match target {
+                render::BottomTarget::History(name) => (name, Part::Bottom),
+                render::BottomTarget::Streaming(name) => (name, Part::StreamBottom),
+            };
+            return Some(Hit { name, part });
         }
         if let Some(hit) = render::list_at(list, &self.panes, column, row) {
             // The fold target folds; the name beside it does what a name does.
@@ -1774,6 +1777,10 @@ impl Tui {
         // Not a click on the row under it: over the list it pins the list itself.
         if hit.part == Part::Bottom {
             self.screen.panes.pin(&hit.name);
+            return;
+        }
+        if hit.part == Part::StreamBottom {
+            self.screen.panes.pin_streaming(&hit.name);
             return;
         }
         // SPEC's clicks: a name selects a window, the top bar of one folds it and

@@ -198,7 +198,10 @@ the newest row asked for a command instead.
 
 `bottom_at` is asked before `list_at` and `pane_at` in `Screen::session_at_row` for
 that reason, and it only answers for a view that is actually scrolled: a hidden hint is
-not a click target.
+not a click target. A pane can have two independent hints: one over its sealed
+history and one over its fixed streaming reservation. The streaming hint appears
+only when the shown block is before its newest row, and pressing it restores that
+block's follow-newest state without moving the history above it.
 
 The list is one of the views it answers for, and it is the reason the order is
 `bottom_at` first: the hint sits on the last row the list -- which draws one name per
