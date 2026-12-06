@@ -22,7 +22,9 @@ A row enters the run once:
 `Client::show_row` records every row in the copy, then draws it only if it is the
 interval's next row. A row already inside the interval is a second copy and is
 not drawn. This is the deduplication gate for live events, command answers and
-refills alike.
+refills alike. A refill answer can be sparse while a head is being written;
+only its contiguous suffix for `Replace`/`Above`, or prefix for `Below`, joins
+`held`, and only when that edge is adjacent to the existing interval.
 
 The server's transcript watermark can move backwards when a failed step or a
 checkpoint cuts rows. A whole-write `Transcript` announcement lowers the stored
@@ -55,9 +57,10 @@ The stream and the transcript do not always carry a row's number together:
   copies are not drawings: the stream or the next refill is the one source.
 
 `Window::snapshots` joins a refill to the stream. An answer is read at a stream
-position and carries a row range. A later datagram for a row in that range was
-already in the answer; a transcript announcement beyond the range is still news.
-A snapshot leaves after the stream passes its position.
+position and carries one or more contiguous returned ranges. A later datagram for
+a row in one of those ranges was already in the answer; a transcript
+announcement beyond them is still news. A snapshot leaves after the stream
+passes its position.
 
 ## Updating a run
 

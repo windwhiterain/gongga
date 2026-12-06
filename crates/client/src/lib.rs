@@ -2462,7 +2462,7 @@ impl Client {
                 ))
             })
             .filter(|(first, through, last, _)| *first >= 1 && *through >= 0 && *through <= *last);
-        let Some((first, through, last, as_of)) = bounds.filter(|_| ok) else {
+        let Some((_first, through, last, as_of)) = bounds.filter(|_| ok) else {
             if let Some(window) = self.windows.get_mut(&name) {
                 window.blocked = true;
             }
@@ -2497,18 +2497,27 @@ impl Client {
             FillKind::Above => Interval::span(asked.lo, held.lo - 1),
             FillKind::Below => Interval::span(held.hi + 1, asked.hi),
         };
-        let mut page = Page::default();
-        let mut joined = Interval::default();
+        let mut returned = Vec::new();
+        let mut returned_ranges: Vec<Interval> = Vec::new();
         for (index, event) in answer {
             let row = index as i64;
             if !take.contains(row) {
                 continue;
             }
             self.store_row(&name, row, &event);
-            joined = match joined.is_empty() {
-                true => Interval::span(row, row),
-                false => Interval::span(joined.lo, row),
-            };
+            match returned_ranges.last_mut() {
+                Some(last) if row == last.hi + 1 => last.hi = row,
+                _ => returned_ranges.push(Interval::span(row, row)),
+            }
+            returned.push((row, event));
+        }
+        let returned = joinable_rows(returned, kind, held);
+        let joined = match (returned.first(), returned.last()) {
+            (Some((first, _)), Some((last, _))) => Interval::span(*first, *last),
+            _ => Interval::default(),
+        };
+        let mut page = Page::default();
+        for (_, event) in returned {
             self.handle_event(event, &mut page);
         }
         let whole = through == last;
@@ -2538,10 +2547,9 @@ impl Client {
             window
                 .snapshots
                 .retain(|shot| matches!(self.cursor, Some(at) if at < shot.as_of));
-            window.snapshots.push(Snapshot {
-                as_of,
-                rows: Interval::span(first, through),
-            });
+            for rows in returned_ranges {
+                window.snapshots.push(Snapshot { as_of, rows });
+            }
             if whole {
                 window.joining = open.iter().filter_map(open_row).max();
             }
@@ -3369,6 +3377,41 @@ fn target_of(view: View, held: Interval, server: i64, room: i64, keep_rows: i64)
     let above = above + (spare - above - below).min(top - desired_above - above);
     below += (spare - above - below).min(desired_below - bottom - below);
     Interval::span(top - above, bottom + below)
+}
+
+/// The returned rows that can join `held` without crossing a missing index.
+fn joinable_rows(mut rows: Vec<(i64, Event)>, kind: FillKind, held: Interval) -> Vec<(i64, Event)> {
+    if rows.is_empty() {
+        return rows;
+    }
+    match kind {
+        FillKind::Above if rows.last().map(|(row, _)| *row) != Some(held.lo - 1) => {
+            return Vec::new();
+        }
+        FillKind::Below if rows.first().map(|(row, _)| *row) != Some(held.hi + 1) => {
+            return Vec::new();
+        }
+        _ => {}
+    }
+    match kind {
+        FillKind::Below => {
+            let mut end = 1;
+            while end < rows.len() && rows[end].0 == rows[end - 1].0 + 1 {
+                end += 1;
+            }
+            rows.truncate(end);
+        }
+        FillKind::Replace | FillKind::Above => {
+            let mut start = 0;
+            for index in 1..rows.len() {
+                if rows[index].0 != rows[index - 1].0 + 1 {
+                    start = index;
+                }
+            }
+            rows.drain(..start);
+        }
+    }
+    rows
 }
 
 /// Whether a live event is a whole row whose number the following transcript

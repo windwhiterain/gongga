@@ -18,7 +18,10 @@ A `Transcript` range write records `Window::owed` when its rows are not held. Th
 next update fetches that range before the ordinary viewport target: an empty run
 uses `Replace`, a range below the run uses `Older`, and a range above it uses
 `Newer`. The requested span includes any gap, preserving one contiguous interval.
-The owed range clears only after a successful fill actually holds it.
+The owed range clears only after a successful fill actually holds it. Sparse
+answers keep only the contiguous edge that can join the current interval; their
+other returned rows stay in the client copy and suppress duplicate stream events,
+but do not make `held` claim missing indexes.
 
 There is no local-mirror read. The server's replay is the whole row, while the
 client database stores the last event seen for a streamed row and cannot recreate
