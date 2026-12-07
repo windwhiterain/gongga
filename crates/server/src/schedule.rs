@@ -157,19 +157,41 @@ impl Schedules {
     /// there rather than firing a job another task now owns.
     async fn run(self: Arc<Self>, id: String) {
         loop {
-            let Some(row) = self.row(&id) else { return };
+            let Some(mut row) = self.row(&id) else { return };
             let armed = row.generation;
-            let now = now_millis();
-            if row.fire_at > now {
-                // The wall clock, not a tick: the wait ends when the row says it does.
-                let left = (row.fire_at - now) as u64;
-                tokio::time::sleep(Duration::from_millis(left)).await;
+            // The row states a wall-clock instant, so the wait follows the wall clock: sleep
+            // for the remainder, then look again. A sleep that spanned a suspend comes back
+            // with wall time it did not ask for -- less if the monotonic clock paused, more
+            // if the machine woke long after -- and re-reading turns either into the fire the
+            // row names. The fire is late only when the machine was asleep *at* that instant,
+            // never because this sleeper drifted.
+            loop {
+                let now = now_millis();
+                if row.fire_at <= now {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis((row.fire_at - now) as u64)).await;
+                match self.row(&id) {
+                    Some(fresh) if fresh.generation == armed => row = fresh,
+                    // Dropped, or stated again while this wait ran: whoever wrote it owns
+                    // the next fire, and this task owes nothing.
+                    _ => return,
+                }
             }
             // Read again: a `del_schedule` leaves nothing to fire, and a `set_schedule`
             // leaves this wait owing nothing.
             let Some(row) = self.row(&id) else { return };
             if row.generation != armed {
                 return;
+            }
+            let late = now_millis().saturating_sub(row.fire_at);
+            if late > 1_000 {
+                tracing::warn!(
+                    schedule = %id,
+                    late_ms = late,
+                    "firing a schedule late: the machine was asleep or the server was down at that \
+                     instant. The next fire keeps the row's instant, not this moment."
+                );
             }
             if !self.fire(&row).await {
                 return;
@@ -181,7 +203,14 @@ impl Schedules {
                 return;
             }
             let period = row.days.saturating_mul(DAY_MS);
-            let next = row.fire_at.max(now_millis()).saturating_add(period);
+            // The instant the row states, never the moment this fire happened: a fire that
+            // ran late must not move the schedule it belongs to. Catch up by whole periods,
+            // so an outage owes one fire now and the next one still lands on the old anchor.
+            let mut next = row.fire_at.saturating_add(period);
+            let now = now_millis();
+            while next <= now {
+                next = next.saturating_add(period);
+            }
             match self.agent.store.set_schedule_fire_at(&id, armed, next) {
                 Ok(true) => {}
                 // The row was stated again or dropped while this fire ran: whoever wrote

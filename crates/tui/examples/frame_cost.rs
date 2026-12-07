@@ -72,7 +72,7 @@ fn main() {
         });
         let total = log.rows("w", width);
         let scrolled = time(&mut || {
-            std::hint::black_box(log.window("w", width, height, total / 2));
+            std::hint::black_box(log.window("w", width, height, (total / 2) as i64));
         });
 
         println!(
