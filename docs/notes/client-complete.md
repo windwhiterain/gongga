@@ -50,11 +50,11 @@ closing quote appended the operator's next keys to the member instead of to the 
 **A path argument accepts the path itself before its children.** A value whose
 hint is `path`, or whose source is `Paths` or `Sessions`, is path-like. For a
 nonempty path-like fragment, the current fragment is the first candidate even when
-the source publishes no children. Accepting a candidate equal to the current
-fragment finishes the string with the caret after the quote. Accepting a different
-candidate writes that path with the caret inside the quote, so a directory can still
-be descended into. A child is only the next existing component, never a deeper full
-path.
+the source publishes no children. At application time the TUI compares the
+candidate with the text actually being replaced, ignoring surrounding quotes. An
+equal target finishes the string with the caret after the quote; a different target
+keeps the caret inside, so a directory can still be descended into. A child is only
+the next existing component, never a deeper full path.
 
 ## Where the cursor stands: json_place.rs
 

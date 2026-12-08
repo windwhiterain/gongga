@@ -36,4 +36,11 @@ Ctrl+Down pins the sticky pane to its newest object. The next viewport report te
 the client to extend the interval to the server's end, so "bottom" means the newest
 message rather than merely the newest object already held.
 
+## Path completion
+
+A path candidate is compared with the text it replaces, ignoring surrounding
+quotes. An equal target moves the caret after the quote; a different target keeps
+it inside. The comparison happens when the candidate is applied, so an already
+closed JSON string follows the same rule as one still being typed.
+
 See `tui-panes.md`, `tui-log.md` and `client-render-wire.md`.

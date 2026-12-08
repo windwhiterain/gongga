@@ -31,6 +31,9 @@ pub struct Item {
     /// only where its token is not that range. See `Offered`.
     #[serde(default)]
     pub range: Option<(usize, usize)>,
+    /// Whether this item completes a path value.
+    #[serde(default)]
+    pub path: bool,
 }
 
 impl Item {
@@ -57,6 +60,7 @@ impl Item {
             new_text,
             snippet: false,
             range: None,
+            path: false,
         }
     }
 
@@ -80,6 +84,14 @@ impl Item {
             new_text: new_text.into(),
             snippet,
             range: Some(range),
+            path: false,
+        }
+    }
+
+    /// Moves a path snippet's caret past its closing quote.
+    pub fn close_path(&mut self) {
+        if let Some(held) = self.new_text.strip_suffix("$0\"") {
+            self.new_text = format!("{held}\"$0");
         }
     }
 }

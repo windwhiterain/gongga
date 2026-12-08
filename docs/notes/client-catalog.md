@@ -243,8 +243,9 @@ Directories come back with a trailing `/` and without the usual trailing space,
 so Tab twice walks down a tree instead of starting a new word. Every JSON value
 whose hint is `path` is completed this way, as is a session name completed by
 `CompletionSource::Sessions`. The fragment already typed is offered before any
-children, even when the source has none. Accepting the current fragment finishes
-the string; accepting a different candidate keeps the caret inside its quote.
+children, even when the source has none. The TUI compares the applied target with
+the current replacement text: an equal target finishes the string, while a different
+candidate keeps the caret inside its quote.
 
 Session candidates stop at the next existing component below the typed parent.
 Typing `work/a` offers `work/api` or `work/api/`, never `work/api/deep`; a segment

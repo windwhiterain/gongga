@@ -2393,7 +2393,7 @@ fn same_offering(old: &Completion, new: &Completion) -> bool {
             .items
             .iter()
             .zip(&new.items)
-            .all(|(a, b)| a.label == b.label && a.detail == b.detail)
+            .all(|(a, b)| a.label == b.label && a.detail == b.detail && a.path == b.path)
 }
 
 /// Applies the chosen candidate, then asks what the line wants next. See `docs/notes/tui-lib.md`.
@@ -2402,11 +2402,40 @@ fn apply_and_continue(
     completion: &mut Option<Completion>,
     completer: &SharedCompleter,
 ) {
-    let Some(chosen) = completion.take() else {
+    let Some(accepted) = completion.take() else {
         return;
     };
-    apply_completion(input, &chosen);
+    let Some(mut chosen) = accepted.current().cloned() else {
+        return;
+    };
+    if chosen.path && path_target_is_current(&accepted, &chosen) {
+        chosen.close_path();
+    }
+    let selected = accepted.selected;
+    let mut applied = accepted;
+    if let Some(item) = applied.items.get_mut(selected) {
+        *item = chosen;
+    }
+    apply_completion(input, &applied);
     *completion = next_completion(input, completer);
+}
+
+/// Whether a path candidate names the text it is replacing.
+fn path_target_is_current(completion: &Completion, item: &Item) -> bool {
+    let (start, end) = item.range.unwrap_or((completion.start, completion.end));
+    let Some(current) = completion.line.get(start..end) else {
+        return false;
+    };
+    let current = current
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+        .unwrap_or(current);
+    let target = item
+        .label
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+        .unwrap_or(&item.label);
+    current == target
 }
 
 /// A completer that always declines. Handy for tests and for headless modes.

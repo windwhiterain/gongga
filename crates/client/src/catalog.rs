@@ -1399,11 +1399,9 @@ fn values(
                 true => model_value(&item.label)?,
                 false => leaf.token(&item.label),
             };
-            let whole = match (path_like, item.label == place.fragment) {
-                (true, true) => format!("{value}$0"),
-                _ => caret(leaf, &value),
-            };
-            Some(written(&whole, range, value, &item.detail))
+            let mut written = written(&caret(leaf, &value), range, value, &item.detail);
+            written.path = path_like;
+            Some(written)
         })
         .collect()
 }
