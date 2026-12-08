@@ -13,9 +13,10 @@
 # and does not build one (docs/notes/server-remote.md).
 #
 # `crates/bundle/build.rs` runs this script and embeds what its manifest names,
-# so the file `cargo bundle` produces carries both sets. The default target is the
-# *other* desktop: a Windows host builds the Linux peer, a Linux host builds the
-# Windows peer. `--targets` takes a comma- or space-separated list.
+# so the file `cargo bundle` produces carries both sets. The peer set is the *other*
+# desktop and this desktop's other architecture: a session can be placed on a machine of
+# the same OS that is not the same kind of CPU. `--targets` takes a comma- or
+# space-separated list and replaces both.
 #
 # The build runs in a side target directory of its own (`--target-dir`), because a
 # nested cargo waiting for the target directory its parent holds deadlocks the
@@ -65,11 +66,25 @@ suffix=""
 [[ "$host_platform" == "windows" ]] && suffix=".exe"
 
 if [[ -z "$targets" ]]; then
+  # The other desktop: a peer of another OS, at this host's architecture.
   case "$host_platform" in
-    windows) targets="x86_64-unknown-linux-musl" ;;
-    linux) targets="x86_64-pc-windows-gnu" ;;
-    macos) targets="x86_64-unknown-linux-musl,x86_64-pc-windows-gnu" ;;
+    windows) other_desktop="x86_64-unknown-linux-musl" ;;
+    linux) other_desktop="x86_64-pc-windows-gnu" ;;
+    macos) other_desktop="x86_64-unknown-linux-musl,x86_64-pc-windows-gnu" ;;
   esac
+  # This desktop's other architecture: a peer of the same OS on another CPU. A Windows
+  # host has no such peer that this machine can build: rust ships no MinGW import
+  # libraries for `aarch64-pc-windows-gnullvm` (its self-contained set holds two files),
+  # and zig links no aarch64 Windows target either. `--targets` still names any triple
+  # this host can actually build.
+  case "$host_platform:${host%%-*}" in
+    linux:x86_64) same_desktop="aarch64-unknown-linux-musl" ;;
+    linux:aarch64) same_desktop="x86_64-unknown-linux-musl" ;;
+    macos:x86_64) same_desktop="aarch64-apple-darwin" ;;
+    macos:aarch64) same_desktop="x86_64-apple-darwin" ;;
+    *) same_desktop="" ;;
+  esac
+  targets="$other_desktop${same_desktop:+,$same_desktop}"
 fi
 IFS=', ' read -r -a target_list <<<"$targets"
 [[ ${#target_list[@]} -eq 1 && -z "${target_list[0]}" ]] && target_list=()
@@ -183,6 +198,8 @@ PY
     local underscored="${target//-/_}"
     local zig_target="${target/-unknown-/-}"
     zig_target="${zig_target/-pc-/-}"
+    # `gnullvm` is Rust's spelling of an LLVM-target Windows build; zig calls it `gnu`.
+    zig_target="${zig_target/-gnullvm/-gnu}"
     case "$target" in
       *-linux-*) peer_os="linux" ;;
       *-windows-*) peer_os="windows" ;;

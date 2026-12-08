@@ -17,11 +17,18 @@ if (-not $zig) {
     exit 2
 }
 $target = $env:ZIG_TARGET
+if ($target) {
+    # The same translation the `--target=` argument gets below: a name that arrived
+    # through the environment is still a cargo triple, not zig's spelling of one.
+    $target = $target -replace '-unknown-', '-' -replace '-pc-', '-' -replace '-gnullvm$', '-gnu'
+}
 $translated = @()
 foreach ($arg in $args) {
     if ($arg -match '^--target=(.+)$') {
-        # zig names the vendor only where it differs from the default.
-        $target = $matches[1] -replace '-unknown-', '-'
+        # zig names the vendor only where it differs from the default, and an LLVM-target
+        # Windows build (`gnullvm`) is zig's `gnu`: cc-rs hands `aarch64-pc-windows-gnu`
+        # and the compiler knows `aarch64-windows-gnu`.
+        $target = $matches[1] -replace '-unknown-', '-' -replace '-pc-', '-' -replace '-gnullvm$', '-gnu'
     } else {
         $translated += $arg
     }
