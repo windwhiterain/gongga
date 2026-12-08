@@ -134,6 +134,96 @@ pub fn breakpoint(message: &mut Value) {
     }
 }
 
+/// One server tool call as a row: the summary this server reads, plus the blocks this
+/// face sends back.
+///
+/// # Invariant
+///
+/// `native` is what arrived, byte for byte: a read page travels encrypted in the
+/// result's `signature`, so a summary rebuilt from prose would lose it. The summary's
+/// shape follows the result's own content and never the tool's name -- a provider that
+/// adds a tool needs no change here. `status` reads `error` when the result carries an
+/// error, so a refused search never looks like an empty one. See
+/// `docs/notes/server-anthropic.md`.
+fn server_tool_item(server: &Value, result: &Value) -> Value {
+    let tool_use_id = result["tool_use_id"].as_str().unwrap_or_default();
+    let id = server["id"].as_str().unwrap_or(tool_use_id);
+    let content = &result["content"];
+    let url = content["url"]
+        .as_str()
+        .or_else(|| server["input"]["url"].as_str())
+        .unwrap_or_default();
+    let mut item = match content {
+        // A list of results: a search. Each result is whatever carries the page's
+        // location; an error entry carries none and is not a source.
+        Value::Array(items) => json!({
+            "type": "web_search_call",
+            "id": id,
+            "action": {
+                "type": "search",
+                "query": server["input"]["query"],
+                "sources": items
+                    .iter()
+                    .filter(|item| item["url"].is_string())
+                    .map(|item| json!({
+                        "title": item["title"],
+                        "url": item["url"],
+                        "snippet": item["snippet"],
+                    }))
+                    .collect::<Vec<_>>(),
+            },
+        }),
+        // One page: a read. Its text is not in the block -- it rides in `signature` --
+        // so this is what a reader sees, not what a later request sends.
+        Value::Object(_) => json!({
+            "type": "web_fetch_call",
+            "id": id,
+            "action": { "type": "open_page", "url": url },
+            "page": {
+                "url": url,
+                "title": content["content"]["title"].as_str().unwrap_or("(untitled)"),
+                "content": content["content"]["source"]["data"].as_str().unwrap_or_default(),
+            },
+        }),
+        _ => json!({ "type": "server_tool_call", "id": id }),
+    };
+    if let Some(object) = item.as_object_mut() {
+        let status = if is_error_result(result) {
+            "error"
+        } else {
+            "completed"
+        };
+        object.insert("status".to_string(), json!(status));
+        object.insert(
+            "native".to_string(),
+            json!({
+                "tool_use": {
+                    "type": "server_tool_use",
+                    "id": server["id"],
+                    "name": server["name"],
+                    "input": server["input"],
+                },
+                "result": result,
+            }),
+        );
+    }
+    item
+}
+
+/// Whether a server tool's result says it failed: the standard puts the error where
+/// the payload goes, under a `*_error` name.
+fn is_error_result(result: &Value) -> bool {
+    let named_error = |value: &Value| {
+        value["type"]
+            .as_str()
+            .is_some_and(|kind| kind.ends_with("_error"))
+    };
+    named_error(&result["content"])
+        || result["content"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(named_error))
+}
+
 /// A stored row, as this face sends it.
 ///
 /// # Invariant
@@ -177,6 +267,24 @@ pub fn item(stored: &Value) -> Result<Value, String> {
             "type": "text",
             "text": summary_of(stored),
         })])),
+        // This face's own server tool, sent back as the blocks it arrived in: the
+        // result carries the page content encrypted in its `signature`, so a prose
+        // rendering would lose what the model already fetched.
+        _ if stored
+            .get("native")
+            .and_then(|native| native.get("result"))
+            .is_some() =>
+        {
+            let native = &stored["native"];
+            let mut blocks: Vec<Value> = Vec::new();
+            if let Some(use_block) = native.get("tool_use") {
+                blocks.push(use_block.clone());
+            }
+            if let Some(result) = native.get("result") {
+                blocks.push(result.clone());
+            }
+            Ok(assistant(blocks))
+        }
         // A provider-side tool item has no block here either: it is what the provider
         // did, and this face is told it in prose.
         Some(other) => Ok(assistant(vec![json!({
@@ -464,84 +572,26 @@ impl Stream {
                         json!({"id": block.id, "name": block.name, "input": input}),
                     );
                 }
-                if block.native["type"] == "web_search_tool_result" {
-                    let tool_use_id = block.native["tool_use_id"].as_str().unwrap_or_default();
-                    if let Some(server) = self.server_tools.remove(tool_use_id) {
-                        let sources = block.native["content"]
-                            .as_array()
-                            .map(|items| {
-                                items
-                                    .iter()
-                                    .filter_map(|item| {
-                                        (item["type"] == "web_search_result").then(|| {
-                                            json!({
-                                                "title": item["title"],
-                                                "url": item["url"],
-                                                "snippet": item["snippet"]
-                                            })
-                                        })
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default();
-                        let item = json!({
-                            "type": "web_search_call",
-                            "id": server["id"].as_str().unwrap_or(tool_use_id),
-                            "status": "completed",
-                            "action": {
-                                "type": "search",
-                                "query": server["input"]["query"],
-                                "sources": sources
-                            }
-                        });
-                        out.send(LlmEvent::Delta {
-                            part: ResponsePart::Activity,
-                            item_id: item_id.clone(),
-                            text: " (completed)".to_string(),
-                            field: None,
-                        })
-                        .await?;
-                        out.send(LlmEvent::BuiltinCall {
-                            item_id: item_id.clone(),
-                            item,
-                            replayable: true,
-                        })
-                        .await?;
-                    }
-                }
-                if block.native["type"] == "web_fetch_tool_result" {
-                    let tool_use_id = block.native["tool_use_id"].as_str().unwrap_or_default();
-                    if let Some(server) = self.server_tools.remove(tool_use_id) {
-                        let result = &block.native["content"];
-                        let url = result["url"]
-                            .as_str()
-                            .or_else(|| server["input"]["url"].as_str())
-                            .unwrap_or_default();
-                        let title = result["content"]["title"].as_str().unwrap_or("(untitled)");
-                        let content = result["content"]["source"]["data"]
-                            .as_str()
-                            .unwrap_or_default();
-                        let item = json!({
-                            "type": "web_fetch_call",
-                            "id": server["id"].as_str().unwrap_or(tool_use_id),
-                            "status": "completed",
-                            "action": {"type": "open_page", "url": url},
-                            "page": {"url": url, "title": title, "content": content}
-                        });
-                        out.send(LlmEvent::Delta {
-                            part: ResponsePart::Activity,
-                            item_id: item_id.clone(),
-                            text: " (completed)".to_string(),
-                            field: None,
-                        })
-                        .await?;
-                        out.send(LlmEvent::BuiltinCall {
-                            item_id: item_id.clone(),
-                            item,
-                            replayable: true,
-                        })
-                        .await?;
-                    }
+                // A server tool's result pairs with its use by `tool_use_id` -- the only
+                // link the standard defines. The block's own name is the tool's business
+                // and decides nothing here, so a provider that adds a tool needs no change
+                // below. A result whose use this face never announced is left alone.
+                if let Some(tool_use_id) = block.native["tool_use_id"].as_str()
+                    && let Some(server) = self.server_tools.remove(tool_use_id)
+                {
+                    out.send(LlmEvent::Delta {
+                        part: ResponsePart::Activity,
+                        item_id: item_id.clone(),
+                        text: " (completed)".to_string(),
+                        field: None,
+                    })
+                    .await?;
+                    out.send(LlmEvent::BuiltinCall {
+                        item_id: item_id.clone(),
+                        item: server_tool_item(&server, &block.native),
+                        replayable: true,
+                    })
+                    .await?;
                 }
                 match block.part {
                     Some(ResponsePart::ToolCall) => {

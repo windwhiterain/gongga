@@ -127,7 +127,11 @@ impl RequestBody {
                 let stored = serde_json::from_str::<Value>(&item)
                     .map_err(|e| IoError::other(format!("a stored row is not JSON: {e}")))?;
                 let message = crate::anthropic::item(&stored).map_err(IoError::other)?;
-                if stored.get("type").and_then(Value::as_str) == Some("function_call") {
+                // One assistant message holds a step's blocks in the order they came:
+                // a call, and the server tool that ran beside it.
+                if stored.get("type").and_then(Value::as_str) == Some("function_call")
+                    || stored.get("native").is_some()
+                {
                     self.group_call(message, "content");
                     return Ok(());
                 }
