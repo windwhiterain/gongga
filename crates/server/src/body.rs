@@ -53,6 +53,16 @@ pub struct RequestBody {
     /// `tool_calls` array, Anthropic in one content array. Separate assistant messages
     /// would put a later call before an earlier call's tool output.
     calls: Option<Value>,
+    /// Tool results held until their outputs arrive: the message immediately after
+    /// the assistant that holds their calls.
+    ///
+    /// # Invariant
+    ///
+    /// On the Anthropic face every `tool_use` in an assistant message must have its
+    /// `tool_result` in the message immediately after it. One row per call therefore
+    /// becomes one user message per step, not one user message per result. See
+    /// `docs/notes/server-anthropic.md`.
+    results: Option<Value>,
 }
 
 impl RequestBody {
@@ -78,6 +88,7 @@ impl RequestBody {
             counter,
             held: None,
             calls: None,
+            results: None,
         }
     }
 
@@ -135,13 +146,23 @@ impl RequestBody {
                     self.group_call(message, "content");
                     return Ok(());
                 }
-                for message in self.calls.take().into_iter().chain(Some(message)) {
-                    if let Some(previous) = self.held.replace(message.to_string())
-                        && let Ok(mut previous) = serde_json::from_str::<Value>(&previous)
-                    {
-                        crate::anthropic::breakpoint(&mut previous);
-                        self.emit(previous.to_string());
+                if stored.get("type").and_then(Value::as_str) == Some("function_call_output") {
+                    // The calls leave first; their results follow in one user message,
+                    // even when the store wrote one row per call.
+                    if let Some(calls) = self.calls.take() {
+                        self.hold(calls);
                     }
+                    self.group_result(message);
+                    return Ok(());
+                }
+                for message in self
+                    .calls
+                    .take()
+                    .into_iter()
+                    .chain(self.results.take())
+                    .chain(Some(message))
+                {
+                    self.hold(message);
                 }
             }
         }
@@ -155,6 +176,34 @@ impl RequestBody {
         }
         if let Some(calls) = self.calls.take() {
             self.emit(calls.to_string());
+        }
+        if let Some(results) = self.results.take() {
+            self.emit(results.to_string());
+        }
+    }
+
+    /// Adds one tool result to the user message being grouped for this face.
+    fn group_result(&mut self, message: Value) {
+        if let Some(results) = self
+            .results
+            .as_mut()
+            .and_then(|held| held["content"].as_array_mut())
+        {
+            if let Some(incoming) = message["content"].as_array() {
+                results.extend(incoming.iter().cloned());
+            }
+        } else {
+            self.results = Some(message);
+        }
+    }
+
+    /// Holds the newest message back so the next one can carry the cache breakpoint.
+    fn hold(&mut self, message: Value) {
+        if let Some(previous) = self.held.replace(message.to_string())
+            && let Ok(mut previous) = serde_json::from_str::<Value>(&previous)
+        {
+            crate::anthropic::breakpoint(&mut previous);
+            self.emit(previous.to_string());
         }
     }
 
