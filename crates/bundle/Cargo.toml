@@ -19,6 +19,12 @@ bindir = { workspace = true }
 # not in `default-members`, so the dev loop never builds it at all.
 default = ["payload"]
 payload = []
+# the other platform's runner and relay, so a session on a peer machine is served
+# without that machine building them. Off by default: building them needs a C cross
+# compiler (zig, fetched over the network) and a cross library set, and a machine that
+# never runs a remote session would pay that for nothing. `--features remote` carries
+# them; a build without them refuses a peer of another platform, naming this switch.
+remote = []
 
 # The command a person types. `cargo install gongga-bundle` puts it on PATH under
 # this name, and it dispatches to what it carries.

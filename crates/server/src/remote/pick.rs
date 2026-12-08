@@ -235,8 +235,16 @@ fn local_payload(platform: &str) -> anyhow::Result<(std::path::PathBuf, std::pat
     let (runner, relay) = (beside("runner"), beside("relay"));
     for path in [&runner, &relay] {
         if !path.is_file() {
+            // Another platform's pair is built only under `remote`, so a missing one
+            // names the switch instead of leaving a bare path to be guessed at.
+            let hint = match platform == native {
+                true => String::new(),
+                false => ", and this build carries no other platform's programs: \
+                         install one made with `--features remote`"
+                    .to_string(),
+            };
             anyhow::bail!(
-                "this build cannot place itself on a {platform} peer: {} is not beside it",
+                "this build cannot place itself on a {platform} peer: {} is not beside it{hint}",
                 path.display()
             );
         }
