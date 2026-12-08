@@ -93,11 +93,20 @@ impl Item {
         if !self.new_text.starts_with('"') {
             return;
         }
-        if let Some(held) = self.new_text.strip_suffix("$0\"") {
-            self.new_text = format!("{held}\"$0");
-        } else if let Some(held) = self.new_text.strip_suffix("$0") {
-            self.new_text = format!("{held}\"$0");
-        }
+        let comma = self.new_text.ends_with(',');
+        let text = if comma {
+            &self.new_text[..self.new_text.len() - 1]
+        } else {
+            &self.new_text
+        };
+        let closed = if let Some(held) = text.strip_suffix("$0\"") {
+            format!("{held}\"$0")
+        } else if let Some(held) = text.strip_suffix("$0") {
+            format!("{held}\"$0")
+        } else {
+            return;
+        };
+        self.new_text = if comma { format!("{closed},") } else { closed };
     }
 }
 

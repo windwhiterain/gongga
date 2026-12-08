@@ -2427,6 +2427,7 @@ fn path_target_is_current(completion: &Completion, item: &Item) -> bool {
         return false;
     };
     let current = current.strip_prefix('"').unwrap_or(current);
+    let current = current.strip_suffix(',').unwrap_or(current);
     let current = current.strip_suffix('"').unwrap_or(current);
     let target = item.label.strip_prefix('"').unwrap_or(&item.label);
     let target = target.strip_suffix('"').unwrap_or(target);
