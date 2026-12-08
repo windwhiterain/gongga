@@ -50,18 +50,27 @@ flag and as a path, so `rm -rf ~` and `rm ~ -rf` are one command.
 
 ## How the text is read
 
-A command line is split into words by whitespace, with quotes holding a run together and
-`;`, `|`, `&`, `(`, `)` ending a segment. A program name is looked for *anywhere* in the
-text, not only at the start of a segment, so `bash -lc "rm -rf ~"`, `sudo rm -rf ~` and
-`cmd /c rd /s /q %USERPROFILE%` are all read. A token is expanded the way a shell would:
-`~` at the front is the profile, and `$NAME`, `${NAME}` and `%NAME%` are the
-environment's values. A name the environment does not state is left as written, which
-reaches nothing.
+A command line is split into words by whitespace, with `;`, `|`, `&`, `(`, `)` ending a
+segment. A quoted run is read again on its own, so `cmd /c "rd /s /q %USERPROFILE%"` is
+words inside a word, while a path with a space in it stays one word only when that is
+what the caller meant. A program name is looked for *anywhere* in the text, not only at
+the start of a segment, so `bash -lc "rm -rf ~"`, `sudo rm -rf ~` and `cmd /c rd /s /q
+%USERPROFILE%` are all read.
+
+A token is expanded the way the shell would: `~` at the front is the profile, `$NAME`
+runs to the end of the name, and `${NAME}` and `%NAME%` between their own delimiters are
+the environment's values. A name the environment does not state is left as written,
+which reaches nothing.
 
 Nothing is canonicalized on disk, and nothing is asked of the filesystem: the directory
 may be one the command has already deleted, and `icacls` is not the answer to "what does
 this command say". Components are compared case-insensitively, `.` and empty parts are
 dropped and `..` is folded, so `C:\Users\Alice\..\Alice` is the profile again.
+
+A leading `/` is a root, never a switch: Git Bash hands out `/c/Users`, which is
+`C:/Users` here, `/cygdrive/c/Users` is the same, and any other root takes the drive of
+a guarded directory. A path with no drive of its own therefore still lands on the volume
+the comparison is about.
 
 ## Where it is read
 
@@ -77,6 +86,11 @@ The first door places a relative path against the channel's `cwd`. The other two
 a running channel's own directory is not what the call knows, and a guess that cannot
 place a path has nothing to say. So `rm -rf .` inside a channel that happens to be
 standing in `~` is not caught — an honest hole in a mechanism that is a guess.
+
+Two more, so nobody mistakes the match for a boundary: a path a script file names, and a
+shape the table does not carry (`git clean -xdf`, `find … -delete`, a program of the
+caller's own) both get through. What is refused is the shape a session most often
+reaches for when it destroys the tree it runs in.
 
 The words themselves come from the content (`home_delete_refusal`, in `[prompt]`), and
 the template is in `prompts::REQUIRED`: a home that cannot say why it refused would

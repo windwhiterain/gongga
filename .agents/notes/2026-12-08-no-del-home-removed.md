@@ -48,9 +48,20 @@ cache 都是新洞，每个洞既可能是通道清不掉的目录，也可能�
 - `mbx build`：exit 0；`mbx fmt --check`：exit 0。
 - `15-to-16.py` 对真库副本跑：live `gongga.db` 拷贝里种一行 `no-del-home`，第一次改写 1 行、
   第二次 0 行（幂等），`sessions.mode` 变成 `('all', 8)`。
-- `scripts/relay_account_selftest.sh`：见 `.dev/verify/`。
+- `scripts/destructive_selftest.sh`：`PASS · 34s · be188219`——真服务端、真通道，17 个断言。
+  `rm -rf <home>`、上一级目录、`/`、`~`、`$HOME`、`%USERPROFILE%`、`rd /s /q`、
+  包一层 `bash -lc '…'` 全部被拒；`rm -rf` 一个无关 scratch 树、`rm -f` 一个文件照跑；
+  写进运行中通道的同一行也被拒；home 与假 profile 都在。
+  场景里的 profile 是临时目录（`USERPROFILE`/`HOME` 都指给它），所以没有一条场景可能碰到真的 `~`。
+- `scripts/relay_account_selftest.sh` / `channel_selftest.sh` / `tool_selftest.sh` 在这个
+  会话里**跑不了**：本会话的通道以 `gongga-agent` 身份跑（正是被删的模式），它写不进 uv 的 cache
+  （`failed to persist temporary file … 拒绝访问 (os error 5)`），于是 `bin/gongga-cli`（`uv run`）
+  根本起不来，脚本里每个 CLI 调用都失败。`destructive_selftest.sh` 因此直接跑
+  `<home>/ship/python/gongga_cli.py`（同一份客户端、零依赖）。这三个脚本要由操作者（`17124`）跑。
 - 内容 `exec-setup` 的 Python 测试：14/15 绿；`test_check_can_plan_the_ssh_copy` 红，**HEAD 上同样红**
   ——本会话的 shell 以 `gongga-agent` 身份跑，它的 profile 里没有 `~/.ssh/id_ed25519`，与本轮改动无关。
+- 盘上垃圾：`~/.gongga-probe-test` 是本会话探权限时留下的空文件，`gongga-agent` 删不掉（正是
+  `no-del-home` 的病），要操作者删；`~/.gongga-mode-selftest-*` 同理。
 
 ## 盘上产物
 

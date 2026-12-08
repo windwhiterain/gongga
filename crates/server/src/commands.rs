@@ -3366,8 +3366,8 @@ async fn input_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outco
     };
     let id = path_of(args.word("id").unwrap_or_default());
     let input = args.word("input").unwrap_or_default().to_string();
-    // The same question `exec` asks of a line it writes: a command that deletes the
-    // home by a shape this build can read is refused before it reaches the program.
+    // The same question `exec` asks of a line it writes: a readable shape is
+    // refused before the program sees it.
     if let Some(refusal) =
         crate::tools::destructive::refuses(crate::prompts::shared(), &d.agent.home, None, &input)
     {

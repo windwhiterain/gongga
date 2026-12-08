@@ -2,29 +2,10 @@
 //!
 //! # Invariant
 //!
-//! This is a match on words, not a wall, and it is written down as one: a program
-//! that spells its delete another way gets through, and a sentence that only mentions
-//! one is refused. The account that used to be the wall is gone -- an account that may
-//! write but not delete cannot commit a cache, so every tool that cleans up after
-//! itself failed under it -- and what is left is the guess this module makes. The
-//! refusal says so, and the operator is the one who can do the deletion.
-//!
-//! # What is watched
-//!
-//! Two homes are guarded, and the shape refused is a *recursive* delete of either or
-//! of any directory above it: the profile this server's user lives in, and the home
-//! this server serves. A directory above them is the worse case, so it is the same
-//! answer -- `rm -rf ~`, `rm -rf "$HOME"`, `rm -rf /c/Users`, `rd /s /q %USERPROFILE%`,
-//! `Remove-Item -Recurse -Force $env:USERPROFILE`. A delete that is not recursive is
-//! not matched: a file is a file.
-//!
-//! # Where it is read
-//!
-//! The words a channel's program is started with, and every line a call writes into
-//! it, because those are the two moments a program is told what to do. A path a match
-//! cannot place -- a relative one written into a running channel, whose own directory
-//! this module does not know -- is not judged: a guess that cannot place it has
-//! nothing to say. See `docs/notes/server-destructive.md`.
+//! A program whose words name a guarded directory and a recursive delete is refused,
+//! and nothing else is: a shape the table does not carry gets through, and a sentence
+//! that only mentions one is refused. The refusal says it is a match, and the operator
+//! is the one who can do the deletion. See `docs/notes/server-destructive.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -75,8 +56,7 @@ impl Flag {
                 lower == "/s" || lower == "--recursive" || Flag::Short("r").holds(token)
             }
             Flag::Slash(letter) => lower == format!("/{letter}"),
-            // `-r` alone is a prefix of both `-Recurse` and `-ReadOnly`, so the
-            // shortest unambiguous spelling is what a match accepts.
+            // `-r` alone prefixes both `-Recurse` and `-ReadOnly`.
             Flag::Powershell(name) => {
                 lower.len() > 2 && lower.starts_with('-') && name.starts_with(&lower[1..])
             }
@@ -210,9 +190,19 @@ fn tokenize(words: &str) -> Vec<String> {
     let mut quoted: Option<char> = None;
     for character in words.chars() {
         match quoted {
-            Some(close) if character == close => quoted = None,
+            // A quoted run ends a word on its own, and what it held is read again:
+            // `cmd /c "rd /s /q %USERPROFILE%"` is words inside a word.
+            Some(close) if character == close => {
+                quoted = None;
+                tokens.extend(tokenize(&std::mem::take(&mut current)));
+            }
             Some(_) => current.push(character),
-            None if character == '\'' || character == '"' => quoted = Some(character),
+            None if character == '\'' || character == '"' => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+                quoted = Some(character);
+            }
             None if character.is_whitespace() => {
                 if !current.is_empty() {
                     tokens.push(std::mem::take(&mut current));
@@ -265,13 +255,8 @@ fn reaches(token: &str, cwd: Option<&Path>, guarded: &[PathBuf]) -> bool {
     if is_flag(token) {
         return false;
     }
-    let expanded = PathBuf::from(expand(token));
-    let whole = match expanded.is_absolute() {
-        true => expanded,
-        false => match cwd {
-            Some(cwd) => cwd.join(&expanded),
-            None => return false,
-        },
+    let Some(whole) = placed(&expand(token), cwd, guarded) else {
+        return false;
     };
     let asked = components(&whole);
     guarded.iter().any(|directory| {
@@ -280,6 +265,45 @@ fn reaches(token: &str, cwd: Option<&Path>, guarded: &[PathBuf]) -> bool {
             && directory.len() >= asked.len()
             && directory[..asked.len()] == asked[..]
     })
+}
+
+/// A token as this machine spells a path: Git Bash hands out `/c/Users`, and a
+/// Windows program reads `C:/Users`.
+///
+/// # Invariant
+///
+/// A leading `/` is a root, never a switch: `/c/x` is `C:/x`, `/cygdrive/c/x` is the
+/// same, and any other root takes the drive of a guarded directory, because that is
+/// the volume the comparison can be about. A relative path is placed against `cwd`,
+/// and `None` says the caller cannot place it.
+fn placed(text: &str, cwd: Option<&Path>, guarded: &[PathBuf]) -> Option<PathBuf> {
+    let text = text.replace('\\', "/");
+    if let Some(rest) = text.strip_prefix('/') {
+        let rest = rest.strip_prefix("cygdrive/").unwrap_or(rest);
+        let bytes = rest.as_bytes();
+        if bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b'/' {
+            return Some(PathBuf::from(format!("{}:/{}", &rest[..1], &rest[2..])));
+        }
+        let drive = guarded.iter().find_map(|directory| drive_of(directory))?;
+        return Some(PathBuf::from(format!("{drive}:/{rest}")));
+    }
+    let path = PathBuf::from(&text);
+    match path.is_absolute() {
+        true => Some(path),
+        false => cwd.map(|cwd| cwd.join(path)),
+    }
+}
+
+/// The drive a guarded directory sits on, as `C`, when it states one.
+fn drive_of(directory: &Path) -> Option<String> {
+    let text = directory.to_string_lossy();
+    let mut characters = text.chars();
+    match (characters.next(), characters.next()) {
+        (Some(letter), Some(':')) if letter.is_ascii_alphabetic() => {
+            Some(letter.to_ascii_uppercase().to_string())
+        }
+        _ => None,
+    }
 }
 
 /// Whether this token is a program's switch rather than a path it works on.
@@ -321,10 +345,19 @@ fn expand(token: &str) -> String {
         let braced = character == '$' && characters.get(index + 1) == Some(&'{');
         let start = index + if braced { 2 } else { 1 };
         let closing = if braced { '}' } else { character };
-        let end = characters[start..]
-            .iter()
-            .position(|c| *c == closing)
-            .map(|offset| start + offset);
+        // `$NAME` runs to the end of the name; `%NAME%` and `${NAME}` have a
+        // closing character of their own.
+        let end = match braced || character == '%' {
+            true => characters[start..]
+                .iter()
+                .position(|c| *c == closing)
+                .map(|offset| start + offset),
+            false => characters[start..]
+                .iter()
+                .position(|c| !c.is_alphanumeric() && *c != '_')
+                .map(|offset| start + offset)
+                .or(Some(characters.len())),
+        };
         let Some(end) = end.filter(|end| *end > start) else {
             expanded.push(character);
             index += 1;
@@ -340,8 +373,7 @@ fn expand(token: &str) -> String {
     expanded
 }
 
-/// A path as the components a comparison can hold: native separators, no `.`, `..`
-/// folded, and every component in one case.
+/// A path as the components a comparison can hold: no `.`, `..` folded, one case.
 fn components(path: &Path) -> Vec<String> {
     let text = path.to_string_lossy().replace('\\', "/");
     let mut parts: Vec<String> = Vec::new();
