@@ -1392,8 +1392,6 @@ fn values(
     if path_like && !place.fragment.is_empty() {
         offered.insert(0, Item::path(place.fragment.clone(), "path"));
     }
-    // The replacement range gains the closing quote after the first acceptance.
-    let string_closed = range.1.saturating_sub(range.0) > place.fragment.len().saturating_add(1);
     offered
         .into_iter()
         .filter_map(|item| {
@@ -1401,8 +1399,8 @@ fn values(
                 true => model_value(&item.label)?,
                 false => leaf.token(&item.label),
             };
-            let whole = match (path_like, string_closed, item.label == place.fragment) {
-                (true, true, true) => format!("{value}$0"),
+            let whole = match (path_like, item.label == place.fragment) {
+                (true, true) => format!("{value}$0"),
                 _ => caret(leaf, &value),
             };
             Some(written(&whole, range, value, &item.detail))
