@@ -913,7 +913,9 @@ impl LlmClient {
         // nothing else -- no schema, no dispatch, no result assembled here. See
         // `docs/notes/server-tools.md`.
         for tool_type in &self.builtin_tools {
-            let native = builtin_native_type(self.face, tool_type);
+            let Some(native) = builtin_native_type(self.face, tool_type) else {
+                continue;
+            };
             let name = builtin_native_name(self.face, tool_type);
             if offered
                 .iter()
@@ -1320,10 +1322,15 @@ pub struct ToolDefinition {
     pub parameters: Value,
 }
 
-fn builtin_native_type(face: Face, tool_type: &str) -> String {
+fn builtin_native_type(face: Face, tool_type: &str) -> Option<String> {
     match face {
-        Face::Anthropic if tool_type.contains("search") => "web_search_20250305".to_string(),
-        _ => tool_type.to_string(),
+        // The only server tool this face serves beside client functions. DeepSeek's
+        // own `deepseek_read_url` is refused with 400 in that company, and Anthropic's
+        // `web_fetch` is not served here at all (422). See
+        // `docs/notes/server-anthropic.md`.
+        Face::Anthropic if tool_type.contains("search") => Some("web_search_20250305".to_string()),
+        Face::Anthropic => None,
+        Face::Responses | Face::ChatCompletions => Some(tool_type.to_string()),
     }
 }
 
