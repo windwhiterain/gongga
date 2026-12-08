@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     cache_tier TEXT,
     -- Whether a periodic time notice keeps this session's prefix warm. Off by
     -- default: a session that never asked starts no timer of its own.
-    cache_keepalive INTEGER NOT NULL DEFAULT 0,
+    cache_keepalive INTEGER NOT NULL DEFAULT 1,
     -- Which account this session's programs run as, in the mode's own spelling
     -- (`all`, `no-del-home`, `read`). NULL is `no-del-home`, so a row written
     -- before this column existed reads what a session that never asked reads.

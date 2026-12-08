@@ -34,6 +34,10 @@ carries the one-shot meta plan. `false` keeps a small-context session's head min
 is read when the head is stamped, so a delta changes only sessions that have no head
 yet; `None` follows the home's `[agent] prefix_cache_plan`.
 
+`dream` is a plain `bool` leaf, default `true`: whether the session periodically
+considers dreaming when its cached context is near expiry. Dream clones explicitly
+turn it off; existing rows keep the value they already stored.
+
 `live_compact` and `prefix_cache_plan` sit under `model_config`, not beside it, because
 they describe how one model is asked rather than what the session is for: a checkpoint's
 projection and a head's shape both belong to the model that carries them.
@@ -63,7 +67,7 @@ so a leaf added here states its type.
 `schema` also names the sticky types in it: the argument's own `kind` is `config`
 (`SessionConfig`), the `model_config` field carries `model_config` (`ModelConfig`), its
 `model` leaf carries `model` (`Model`), and the `workspace` field carries `workspace`
-(`Workspace`). `keep_alive` and the two `model_config` switches carry none because SPEC
+(`Workspace`). `dream` and the two `model_config` switches carry none because SPEC
 does not mark their types sticky.
 
 `ArgSpec::update` separates `new_session` as a value and for `set_session` as a
@@ -72,7 +76,7 @@ the entries it stated. `config_arg` is the one place that
 decides which, so the two commands cannot disagree about what `--config` is.
 
 Each leaf also states its **default**, in SPEC's own spelling (`provider_default()`,
-`70%`, `none`, `.`, `false`), and a field without one states nothing. The client uses
+`70%`, `none`, `.`, `true`), and a field without one states nothing. The client uses
 that as the fallback after sticky entries: an entry may fill a defaulted field, and the
 default applies only when no entry supplies it. `defaulted` is the one place a field is
 marked, so a default SPEC states and a default this schema forgets cannot drift apart

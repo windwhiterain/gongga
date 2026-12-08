@@ -70,7 +70,7 @@ if [[ -n "${left// /}" ]]; then
   sleep 2
 fi
 rm -rf "$home"; mkdir -p "$home"
-cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
+cp -r "$root/ship" "$home/ship" 2>/dev/null
 : > "$log"
 export FAKE_LLM_DUMP="${FAKE_LLM_DUMP:-$work/requests.jsonl}"
 : > "$FAKE_LLM_DUMP"
@@ -110,6 +110,7 @@ cache_ttl_secs = ${CACHE_SELFTEST_TTL_SECS:-0}
   name = "Fake Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/prompt-roster.toml"
@@ -125,18 +126,19 @@ cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 # is named: this home's roster has one provider, and the built-in default is not it.
 # The optional settings ride the same object: each adds a `,"key":"value"` tail.
 session_args=""
+model_args=""
 if [[ -n "${CACHE_SELFTEST_TIER:-}" ]]; then
-  session_args+=',"cache_tier":"'"$CACHE_SELFTEST_TIER"'"'
+  model_args+=',"cache_tier":"'"$CACHE_SELFTEST_TIER"'"'
 fi
 if [[ -n "${CACHE_SELFTEST_KEEPALIVE:-}" ]]; then
-  session_args+=',"keep_alive":"'"$CACHE_SELFTEST_KEEPALIVE"'"'
+  session_args+=',"dream":'"$CACHE_SELFTEST_KEEPALIVE"
 fi
-created=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"'"$session_args"'}}' 2>&1)
+created=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","config":{"model_config":{"model":"fake/flash-fake"'"$model_args"'},"workspace":{"cwd":"'"$(native "$root")"'"}'"$session_args"'}}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]]
 ok "a session is created in the repository" $?
 # The tiers a completion would offer are the tiers the roster declares: a name
 # outside that list is refused here, and the refusal names the ones it has.
-refused=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","cache_tier":"no-such-tier"}}' 2>&1)
+refused=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","config":{"model_config":{"cache_tier":"no-such-tier"}}}}' 2>&1)
 [[ "$refused" == *"5m"* && "$refused" == *"1h"* ]]
 ok "a tier the model does not declare is refused, listing the ones it does" $?
 # The message names two references: a skill (resolved through the home) and a file by

@@ -133,7 +133,7 @@ pub const MEMORY_MASK_NOTICE: &str = "memory_mask_notice";
 /// That is what makes its arrival a protocol step of its own -- see `ship/ship.toml`.
 pub const GOAL_NOTICE: &str = "goal_notice";
 
-/// What a keep_alive fire asks a session to decide: dream, hand off, or mute.
+/// What a dream timer fire asks a session to decide: dream, hand off, or mute.
 ///
 /// # Invariant
 ///

@@ -301,7 +301,7 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
         .keepalive_handoff_at(session.id())
         .unwrap_or(None)
         .is_some();
-    if !tuning.cache_keepalive || muted || session.busy() || session.dream_of().is_some() {
+    if !tuning.dream || muted || session.busy() || session.dream_of().is_some() {
         return false;
     }
     // A live dream owns the source's next countdown. Its true end arms it.
@@ -355,7 +355,7 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
             return;
         };
         if session.turn_epoch() != armed_turn
-            || !session.tuning().cache_keepalive
+            || !session.tuning().dream
             || d.store.keepalive_handoff_at(session.id()).unwrap_or(None) != armed_mute
             || keepalive_generation(&d, &session) != armed_generation
             || d.shutting_down.load(Ordering::SeqCst)
@@ -1499,7 +1499,7 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
 fn config_arg(remotes: &[String], update: bool) -> protocol::ArgSpec {
     let mut spec = arg(
         "config",
-        "The session's settings as SPEC's SessionConfig, one JSON object: model_config (model as {provider, model}, thinking, ctx_limit like 70%, cache_tier, and the live_compact and prefix_cache_plan that belong to a model), workspace (cwd, worktree), keep_alive. Every field is optional: a set_session delta keeps what it does not name, and a new session takes the configured defaults. cache_tier takes none to clear. `workspace.cwd` says both where the session works and which machine: `remote://<name>/<absolute path>` moves it to that peer. worktree is read when the session is created and never after: it makes a branch and a worktree of that name in the repository the cwd sits in, and the session works in it.",
+        "The session's settings as SPEC's SessionConfig, one JSON object: model_config (model as {provider, model}, thinking, ctx_limit like 70%, cache_tier, and the live_compact and prefix_cache_plan that belong to a model), workspace (cwd, worktree), dream. Every field is optional: a set_session delta keeps what it does not name, and a new session takes the configured defaults. cache_tier takes none to clear. `workspace.cwd` says both where the session works and which machine: `remote://<name>/<absolute path>` moves it to that peer. worktree is read when the session is created and never after: it makes a branch and a worktree of that name in the repository the cwd sits in, and the session works in it.",
         !update,
         Some("json"),
         CompletionSource::None,
@@ -1617,7 +1617,8 @@ fn arg_spec(
 /// missed name publishes a type the command refuses.
 fn type_of(name: &str) -> &'static str {
     match name {
-        "keep_alive" | "must_create" | "persistant" | "continue" | "replay" | "enabled" => "bool",
+        "dream" | "keep_alive" | "must_create" | "persistant" | "continue" | "replay"
+        | "enabled" => "bool",
         "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" => "int",
         "cmd" => "Cmd",
         "ids" => "list[str]",
@@ -2494,9 +2495,9 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             Some(Some(tier.to_string()))
         }
     };
-    let cache_keepalive = match flag_of(args, "keep_alive") {
+    let dream = match flag_of(args, "dream") {
         Ok(value) => value,
-        Err(e) => return Outcome::err(format!("config.keep_alive: {e}")),
+        Err(e) => return Outcome::err(format!("config.dream: {e}")),
     };
     // What this session may do to the workspace. Absent keeps what it had.
     let mode = match args.word("mode") {
@@ -2754,9 +2755,9 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         tuning.context_limit = Some(percent);
         changed = true;
     }
-    let cache_changed = cache_keepalive.is_some() || cache_tier.is_some();
-    if let Some(value) = cache_keepalive {
-        tuning.cache_keepalive = value;
+    let cache_changed = dream.is_some() || cache_tier.is_some();
+    if let Some(value) = dream {
+        tuning.dream = value;
     }
     if let Some(tier) = cache_tier {
         tuning.cache_tier = tier;
@@ -2820,11 +2821,10 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             ));
         }
         if cache_changed {
-            if let Err(e) = d.store.set_session_cache(
-                session.id(),
-                tuning.cache_tier.as_deref(),
-                tuning.cache_keepalive,
-            ) {
+            if let Err(e) =
+                d.store
+                    .set_session_cache(session.id(), tuning.cache_tier.as_deref(), tuning.dream)
+            {
                 return Outcome::err(format!("could not save the cache settings: {e}"));
             }
         }
@@ -5627,7 +5627,7 @@ fn stated_tuning(
             context_limit: row.context_limit,
             thinking_effort: row.thinking_effort.clone(),
             cache_tier: row.cache_tier.clone(),
-            cache_keepalive: row.cache_keepalive,
+            dream: row.cache_keepalive,
             live_compact_enabled: row.live_compact_enabled,
             live_compact_interval_tokens: row.live_compact_interval_tokens,
             live_compact_mode: row.live_compact_mode,
@@ -5693,7 +5693,7 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
         context_limit: tuning
             .context_limit
             .or(Some(d.agent.config.now().agent.context_limit_percent)),
-        keep_alive: row.cache_keepalive,
+        dream: row.cache_keepalive,
         cache_tier: row.cache_tier.clone(),
         mode: Some(row.mode.as_str().to_string()),
         live_compact: Some(protocol::LiveCompactState {

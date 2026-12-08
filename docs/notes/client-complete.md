@@ -101,14 +101,14 @@ leaf-value completion at every depth.
 holds an object, `""` with the caret inside when its leaf is a string, nothing otherwise —
 and the comma that ends the member. Its leaf is written by the type the schema states
 (`crate::leaf`), so `ctx_limit` takes `"70%"` and
-`keep_alive` takes `true` even though both lists are published as plain texts. A
+`dream` takes `true` even though both lists are published as plain texts. A
 `model_ref` leaf is the object SPEC spells `Model := {provider, model}`, split out
 of the roster's `<provider>/<model>`. A field the object already states is not
 offered again.
 
 **Session settings have one path.** `/set_session{` offers `id`, `config`, `mode` and
 `must_create`. `/set_session{"config":{` offers `model_config`, `workspace` and
-`keep_alive`; model settings such as `live_compact` and `prefix_cache_plan` are below
+`dream`; model settings such as `live_compact` and `prefix_cache_plan` are below
 `model_config`. The command publishes no flat settings aliases, and the server refuses
 a root field outside those four names.
 

@@ -744,10 +744,10 @@ argv, so `--session '#monitor'` had to be quoted or written `--session=#monitor`
 
 ## a session's own heartbeat
 
-A session whose `Tuning::cache_keepalive` is on gets a timer of
+A session whose `Tuning::dream` is on gets a timer of
 `window * (100 - margin_pct) / 100`, where `window` comes from that session's own
 model and tier. The epilogue reads tuning *after* the turn, so enabling
-`--keep_alive` mid-turn takes effect at that turn's end; `set_session` arms an
+`config.dream` mid-turn takes effect at that turn's end; `set_session` arms an
 already-idle session at once. A timer that fires without dreaming delivers
 `(time notice: 2026-11-04 09:57 UTC)` -- `clock::now()`, the same spelling the
 prompt carries -- through the ordinary `deliver` / `begin_turn` path.
@@ -757,7 +757,7 @@ a notice, so the chain has no last one. The timer retires itself when a request
 during the wait refreshed the prefix (`last_usage_at`), when the session became
 busy, when the tuning turned the heartbeat off, when the checkpoint generation
 changed, or when the mute state changed. A busy session is never armed directly:
-its own epilogue owns the next timer. A session set to `cache_keepalive false`
+its own epilogue owns the next timer. A session set to `dream false`
 stops the chain without waiting for a turn to end.
 
 The timer is a task, not a process, so a stop takes it with it. The switch is a

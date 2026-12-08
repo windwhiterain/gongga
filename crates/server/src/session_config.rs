@@ -91,7 +91,7 @@ pub struct Workspace {
     pub worktree: Option<String>,
 }
 
-/// SPEC `SessionConfig := {model_config, workspace, keep_alive}`.
+/// SPEC `SessionConfig := {model_config, workspace, dream}`.
 ///
 /// # Invariant
 ///
@@ -106,7 +106,7 @@ pub struct SessionConfig {
     #[serde(default)]
     pub workspace: Option<Workspace>,
     #[serde(default)]
-    pub keep_alive: Option<bool>,
+    pub dream: Option<bool>,
 }
 
 /// Flatten a nested `SessionConfig` into the flat settings the handler reads.
@@ -189,10 +189,10 @@ pub fn flatten(raw: &serde_json::Value, args: &mut Args) -> Result<(), String> {
             args.insert("worktree".to_string(), worktree);
         }
     }
-    if let Some(keep_alive) = config.keep_alive {
+    if let Some(dream) = config.dream {
         args.insert(
-            "keep_alive".to_string(),
-            if keep_alive { "true" } else { "false" }.to_string(),
+            "dream".to_string(),
+            if dream { "true" } else { "false" }.to_string(),
         );
     }
     Ok(())
@@ -336,16 +336,16 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         default: Some("none"),
         ..Default::default()
     };
-    // SPEC: `keep_alive: bool = false`.
-    let keep_alive = Field {
-        description: "Whether a periodic notice keeps the prefix warm.",
+    // SPEC: `dream: bool = true`.
+    let dream = Field {
+        description: "Whether the session periodically considers dreaming when its cached context is near expiry.",
         spelling: "bool",
         hint: Some("true|false"),
         source: Some(CompletionSource::Static(vec![
             "true".to_string(),
             "false".to_string(),
         ])),
-        default: Some("false"),
+        default: Some("true"),
         ..Default::default()
     };
     let prefix_cache_plan = Field {
@@ -431,7 +431,7 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
             vec![("cwd", cwd.build()), ("worktree", worktree.build())],
         ),
     ));
-    fields.push(("keep_alive", keep_alive.build()));
+    fields.push(("dream", dream.build()));
     object(
         "The session's settings as SPEC spells them.",
         "SessionConfig",

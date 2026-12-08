@@ -723,7 +723,7 @@ has something to name.
 
 **The tier's deadline belongs to the heartbeat.** `cache_fire_after_ms` answers
 `window * (100 - margin_pct) / 100` for the session's tier, and `commands::arm_keepalive`
-is its only reader: a session that named `keep_alive` gets a time notice, or a dream
+is its only reader: a session whose `dream` setting is on gets a time notice, or a dream
 in its place, at that point, and the request it starts is what keeps the prefix warm.
 No tool is interrupted by it. Until 2026-11-15 one was: `run_before_cache_expiry` cut
 a tool's wait so the next request would go out before the prefix went cold, and it

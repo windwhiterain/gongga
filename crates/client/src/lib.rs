@@ -3266,8 +3266,8 @@ fn title_note(session: &protocol::SessionInfo) -> String {
         ));
     }
     parts.push(format!(
-        "keep_alive {}",
-        if session.keep_alive { "on" } else { "off" }
+        "dream {}",
+        if session.dream { "on" } else { "off" }
     ));
     if let Some(tier) = &session.cache_tier {
         parts.push(format!("tier {tier}"));

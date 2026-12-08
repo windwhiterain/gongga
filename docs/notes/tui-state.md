@@ -47,7 +47,7 @@ an otherwise readable file falls back to the default the type publishes.
 `ModelConfig := {...} # sticky`, `Workspace := {...} # sticky` and
 `SessionConfig := {...} # sticky`. The entries are `session` (a word), `model` (the
 object, or the flat `provider/model` word the server also takes), `model_config`,
-`workspace` and `config` (objects). `cwd`, `remote`, `thinking` and `keep_alive` are
+`workspace` and `config` (objects). `cwd`, `remote`, `thinking` and `dream` are
 not types here: they are members, and they travel inside those objects.
 
 ### What fills
@@ -71,7 +71,7 @@ An entry is text; what a leaf makes of it is its **type's** decision and not its
 name's (`crate::leaf::Leaf`): a switch becomes a JSON boolean, a string keeps the
 word, and a model is the object SPEC spells. The completion writes with the same
 reading, so a value filled into a partly typed object and a token the popup inserts
-are one value. Until it did, `keep_alive` was recognised by name, and any other
+are one value. Until it did, `dream` was recognised by name, and any other
 switch would have travelled as the string `"true"`.
 
 `fill` fills what the line left open by that rule; an object nobody contributed to is
@@ -82,7 +82,7 @@ left out instead of sent empty.
 An accepted `new_session` or `set_session` writes back what the line stated, and only
 that: `absorb` prunes it, merges the whole object into the entry of the argument's own
 type (`config`), and gives each field with a kind its own entry (`model_config`,
-`model`). Merging is why a delta can say `keep_alive` today and `model_config`
+`model`). Merging is why a delta can say `dream` today and `model_config`
 tomorrow without forgetting either. A value the entries supplied is not written back,
 because it is already in the file.
 

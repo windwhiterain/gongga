@@ -47,6 +47,8 @@
 # and a client stamps its home with the greeting's number. A change to either schema
 # file raises this number even when both contents could read each other, because a copy
 # stamped with the older one is rows no build of this protocol reads.
+# 24: the session setting `keep_alive` is named `dream` and defaults to true. A
+# protocol-23 build refuses that key, so it must keep the last content that speaks 23.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 23
+protocol = 24

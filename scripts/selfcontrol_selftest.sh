@@ -164,6 +164,7 @@ cache_ttl_tiers = { short = 60, long = 3600 }
   name = "Fake Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
   # The levels this model takes, and the one it takes when nobody says: the
   # source session is given another level, so a copy that did not copy it would
@@ -202,7 +203,7 @@ project_native=$(cygpath -m "$project")
 
 # The session every copy starts from: a row with something in every column a copy
 # has to reproduce, and a level the model does not take by default.
-"${cli[@]}" '{"name":"set_session","args":{"id":"source","model":"fake/flash-fake","thinking":"high","ctx_limit":"20%","cache_tier":"short","keep_alive":true,"cwd":"'"$project_native"'"}}' >"$work/source.out" 2>&1
+"${cli[@]}" '{"name":"set_session","args":{"id":"source","config":{"model_config":{"model":"fake/flash-fake","thinking":"high","ctx_limit":"20%","cache_tier":"short"},"workspace":{"cwd":"'"$project_native"'"},"dream":true}}}' >"$work/source.out" 2>&1
 [[ "$(query "select count(*) from sessions where name='source'")" == "1" ]] \
   || hard "the source session was not made: $(tail -2 "$work/source.out")"
 source_columns=$(columns_of source)
@@ -220,7 +221,7 @@ e_label="the package publishes ask: exit $e, $(first_line "$work/e.out" "$work/e
 ok "$e_label" $?
 
 # --- F: `ask` asks, waits and prints the answer ---------------------------------
-"${cli[@]}" '{"name":"set_session","args":{"id":"mentor","model":"fake/flash-fake","cwd":"'"$project_native"'"}}' >"$work/mentor.out" 2>&1
+"${cli[@]}" '{"name":"set_session","args":{"id":"mentor","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$project_native"'"}}}}' >"$work/mentor.out" 2>&1
 # SPEC's `Cmd.args` is a dict end to end, and a function's arguments are its keyword
 # arguments: the call names `ask`'s own parameters, never a word list.
 answer=$(GONGGA_SESSION=source timeout -k 5 120 "${cli[@]}" '{"name":"ask","skill":"self-control","args":{"session":"mentor","question":"What did I ask?"}}' 2>"$work/ask-f.err")

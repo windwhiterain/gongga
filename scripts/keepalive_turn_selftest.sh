@@ -101,6 +101,7 @@ cache_ttl_tiers = { "6s" = 6 }
   name = "Default Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
 
 [[provider]]
@@ -119,6 +120,7 @@ cache_ttl_tiers = { "6s" = 6 }
   name = "Served Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
 TOML
 export GONGGA_PROVIDERS_CATALOG="$roster"
@@ -154,7 +156,7 @@ notice_events() { q "select created_at from events where kind = 'keepalive_notic
 notice_count() { q "select count(*) from events where kind = 'keepalive_notice' and session_id = (select id from sessions where name = '$1')"; }
 
 # --- (a) a quiet session still gets its one notice in the band ---
-cli '{"name":"set_session","args":{"id":"ka/a","keep_alive":true,"model":"fake/flash-fake","cache_tier":"6s"}}' >/dev/null
+cli '{"name":"set_session","args":{"id":"ka/a","config":{"model_config":{"model":"fake/flash-fake","cache_tier":"6s"},"dream":true}}}' >/dev/null
 cli '{"name":"send_message","args":{"session":"ka/a","message":"hello"}}' >/dev/null
 got=""
 for _ in $(seq 1 60); do got=$(notice_count ka/a); [[ "$got" -ge 1 ]] && break; sleep 0.2; done
@@ -166,7 +168,7 @@ ok "(a) the cache window asks a quiet session" $?
 # starts turn 2, which arms timer 2 (band opens ~3s after turn 2). The first timer
 # must retire: the notice arrives on timer 2's schedule, not timer 1's. With the
 # stale-timer bug the first notice lands ~1.8s after message 2; fixed, ~3.3s after.
-cli '{"name":"set_session","args":{"id":"ka/b","keep_alive":true,"model":"fake/flash-fake","cache_tier":"6s"}}' >/dev/null
+cli '{"name":"set_session","args":{"id":"ka/b","config":{"model_config":{"model":"fake/flash-fake","cache_tier":"6s"},"dream":true}}}' >/dev/null
 cli '{"name":"send_message","args":{"session":"ka/b","message":"first prompt"}}' >/dev/null
 sleep 1.5
 msg2_ms=$(now_ms)

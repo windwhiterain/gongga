@@ -10,7 +10,7 @@ Sources: `crates/server/src/goal.rs` (the state), the `goals` table and its acce
 
 ## A row and an epilogue, never a timer
 
-`keep_alive` is a timer because a cached prefix is a wall-clock fact; a goal is not, so
+`dream` is a timer because a cached prefix is a wall-clock fact; a goal is not, so
 it has no sleeper. Every turn's end (`spawn_turn`'s epilogue in `commands.rs`) reads the
 row and starts the next turn, which means:
 

@@ -158,7 +158,7 @@ The Python files are the content repository's `python/` tree, installed under
 | [`server-anthropic.md`](server-anthropic.md) | `crates/server/src/anthropic.rs` |
 | [`server-body.md`](server-body.md) | `crates/server/src/body.rs` |
 | [`server-channel.md`](server-channel.md) | `crates/server/src/tools/channel.rs`, and `crates/relay/src/relay.rs` |
-| [`server-dream.md`](server-dream.md) | dreaming on `keep_alive` (feature prose, no one source file) |
+| [`server-dream.md`](server-dream.md) | the `dream` session setting (feature prose, no one source file) |
 | [`server-goal.md`](server-goal.md) | SPEC's Goal: `crates/server/src/goal.rs`, the `goals` table, and the epilogue that starts the next turn |
 | [`server-fork.md`](server-fork.md) | `crates/server/src/fork.rs` |
 | [`server-handover.md`](server-handover.md) | the handover, and what the server measures of it |

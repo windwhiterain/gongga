@@ -1123,10 +1123,9 @@ pub struct SessionInfo {
     /// without the operator repeating `--remote`: the session already says it.
     #[serde(default)]
     pub remote: Option<String>,
-    /// SPEC's `SessionConfig.keep_alive`: whether a periodic notice keeps this
-    /// session's prefix warm.
+    /// SPEC's `SessionConfig.dream`: whether this session considers dreaming near cache expiry.
     #[serde(default)]
-    pub keep_alive: bool,
+    pub dream: bool,
     /// The cache tier every request sends; `None` is the shortest the model declares.
     #[serde(default)]
     pub cache_tier: Option<String>,

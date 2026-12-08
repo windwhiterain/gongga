@@ -1,6 +1,6 @@
-# keep_alive：服务端只问，模型决定
+# dream：服务端只问，模型决定
 
-SPEC's `## Keep Alive`: a turn end arms a timer. When the cache window enters the
+SPEC's `## Dream`: a turn end arms a timer. When the cache window enters the
 dangerous band, the server sends one notice and stops there. The receiving agent
 decides whether to spawn a dreamer, hand off, or mute the timer. The server no
 longer forks a dream and no longer hands off on its own; the model owns both

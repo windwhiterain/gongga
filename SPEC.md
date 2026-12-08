@@ -158,7 +158,7 @@ Workspace := { # sticky
 SessionConfig := { # sticky
   model_config: ModelConfig = gongga_free_default(),
   workspace: Workspace = default(),
-  keep_alive: bool = false, # if auto send message to interrup waiting when approaching the cache alive deadline.
+  dream: bool = true, # if auto send message to interrup waiting when approaching the cache alive deadline.
 }
 LiveCompact := { # sticky; the opt-in is a switch, never a token count
   enabled: bool = default(), # unset follows the home's [agent] live_compact_enabled
@@ -302,7 +302,7 @@ a standing instruction a session keeps answering until somebody stops it.
 - `paused` is the switch, never a token count, and it is `false` unless a call states it: `set_goal --paused false` continues at once with a fresh turn. A call that says nothing about the switch asks for a running goal.
 - a goal is deleted with its session, and `del_session` takes both.
 
-## Keep Alive
+## Dream
 when a session turn end, a timer start to count, when step into the dangerous zone that cache is nearing cold, ask the session to decide whether fork a dreamer(organize documentation) or handoff without continue.
 
 when the dreamer turn end, delete the dreamer, if the original session hasn't receive new message since the creation of dreamer, start a new timer to count, when step into the dangerous zone, ask the original session to handoff.

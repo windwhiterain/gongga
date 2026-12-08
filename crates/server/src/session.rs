@@ -229,8 +229,8 @@ pub struct Tuning {
     pub thinking_effort: Option<String>,
     /// The session's static tier; `None` picks the shortest declared tier.
     pub cache_tier: Option<String>,
-    /// Whether a periodic time notice keeps this session's prefix warm.
-    pub cache_keepalive: bool,
+    /// Whether this session periodically considers dreaming near cache expiry.
+    pub dream: bool,
     /// Whether the server asks for checkpoint summaries; `None` follows `[agent]`.
     pub live_compact_enabled: Option<bool>,
     /// Input-token growth between checkpoints; `None` follows `[agent]`.
@@ -1429,7 +1429,7 @@ impl SessionManager {
                 usage: protocol::Usage::default(),
                 remote: recorded.clone(),
                 cache_tier: None,
-                cache_keepalive: false,
+                cache_keepalive: true,
                 // A session that stated nothing reads the home's `[agent]` setting,
                 // which is what the NULL columns mean.
                 live_compact_enabled: None,
@@ -1741,7 +1741,7 @@ impl SessionManager {
                         context_limit: row.context_limit,
                         thinking_effort: row.thinking_effort,
                         cache_tier: row.cache_tier,
-                        cache_keepalive: row.cache_keepalive,
+                        dream: row.cache_keepalive,
                         live_compact_enabled: row.live_compact_enabled,
                         live_compact_interval_tokens: row.live_compact_interval_tokens,
                         live_compact_mode: row.live_compact_mode,

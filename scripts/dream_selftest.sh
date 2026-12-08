@@ -139,6 +139,7 @@ cache_ttl_tiers = { "2s" = 2 }
   name = "Default Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
 
 [[provider]]
@@ -157,6 +158,7 @@ cache_ttl_tiers = { "2s" = 2 }
   name = "Served Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
 TOML
 export GONGGA_PROVIDERS_CATALOG="$roster"
@@ -202,7 +204,7 @@ start_server || exit 1
 say "server=$server_pid fake=$fake_pid port=$port"
 
 # --- (a) a fire asks, and asks only ---
-cli '{"name":"set_session","args":{"id":"dream/a","keep_alive":true,"model":"fake/flash-fake","cache_tier":"2s"}}' >/dev/null
+cli '{"name":"set_session","args":{"id":"dream/a","config":{"model_config":{"model":"fake/flash-fake","cache_tier":"2s"}}}}' >/dev/null
 cli '{"name":"send_message","args":{"session":"dream/a","message":"the source says hello"}}' >/dev/null
 notice="select m.content from messages m join sessions s on m.session_id = s.id where s.name = 'dream/a' and m.content like '%keepalive notice%'"
 poll "$notice" "keepalive notice"
@@ -250,8 +252,8 @@ c = sqlite3.connect(f"{home}/gongga.db")
 now = int(time.time() * 1000)
 source = c.execute("select id from sessions where name = 'dream/a'").fetchone()[0]
 c.execute(
-    "insert into sessions (name, status, model, cwd, created_at, updated_at, dream_of, dreamed_checkpoint_id)"
-    " values ('dream/a/dream/0', 'idle', 'fake/flash-fake', ?, ?, ?, ?, 0)",
+    "insert into sessions (session_key, name, status, model, cwd, created_at, updated_at, dream_of, dreamed_checkpoint_id)"
+    " values ('gongga-orphan', 'dream/a/dream/0', 'idle', 'fake/flash-fake', ?, ?, ?, ?, 0)",
     (cwd, now, now, source),
 )
 c.commit()

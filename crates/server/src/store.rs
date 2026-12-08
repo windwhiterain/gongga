@@ -263,9 +263,10 @@ impl Store {
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO sessions (session_key, name, status, model, model_name, cwd, created_at,
-                                   updated_at, remote, worktree, worktree_merged, worktree_changed)
+                                   updated_at, remote, worktree, worktree_merged, worktree_changed,
+                                   cache_keepalive)
              VALUES ('gongga-' || lower(hex(randomblob(16))), ?1, 'idle', ?2, ?3, ?4, ?5, ?5,
-                     ?6, ?7, ?8, ?9)",
+                     ?6, ?7, ?8, ?9, 1)",
             params![
                 name,
                 model,
@@ -4127,7 +4128,7 @@ pub struct SessionRow {
     pub goal: Option<crate::goal::State>,
 }
 
-/// A dream clone: keep_alive off, live compact explicitly off, the default mode.
+/// A dream clone: dreaming off, live compact explicitly off, the default mode.
 /// See `docs/notes/server-dream.md`.
 #[derive(Debug, Clone, Copy)]
 pub struct Dream {
