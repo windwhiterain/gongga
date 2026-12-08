@@ -20,6 +20,7 @@ use crate::store::Store;
 #[cfg(windows)]
 pub mod account;
 pub mod channel;
+pub mod destructive;
 pub mod detached;
 pub mod exec;
 #[cfg(windows)]

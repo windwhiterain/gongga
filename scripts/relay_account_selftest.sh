@@ -10,10 +10,10 @@
 #
 # Five scenes on a real server in a temporary home, the account's password
 # copied into that home (the real one is only read for the copy, and its bytes
-# never appear in any output this script prints). The home's `[exec]` is
+# never appear in any output this script prints). The home's `[exec.read]` is
 # appended to the content's own config -- the same edit the real home carries
-# -- between a first start that brings the content in and a second that reads
-# the edit:
+# -- between a first start that brings the content in, a second that shows the
+# mode refusing a channel with no table, and a third that reads the edit:
 #
 #   1. a short one-shot channel starts, runs and answers as the account;
 #   2. a command line past the cliff (~2000 characters) starts and answers --
@@ -31,16 +31,16 @@
 # Then the modes, each judged on a probe under the real `~` -- the one tree the
 # rule is about, which the temporary home outside it cannot speak for:
 #
-#   6. `no-del-home` writes the probe and cannot delete it;
-#   7. `all` is this server itself: `whoami` is this user, and it deletes the probe
-#      (no account and no `[exec.all]` table exist);
+#   6. the home is not deleted by a command that says so: `rm -rf ~` is refused
+#      before anything runs, and the probe is still there afterwards;
+#   7. `all` is this server itself: `whoami` is this user, and a non-recursive
+#      delete under `~` goes through -- the match refuses a shape, not deleting;
 #   8. `read` first refuses (its table arrives as an edit to the config of the
 #      running server), then reads the probe, cannot write it, writes its own
 #      channel's directory, and runs the `gongga_cli` route (skipped unless
 #      `[exec.read]`'s account and password are on this machine);
 #   9. the ladder: a session tightens its own mode, may not widen it and may not
-#      create a looser child, and the operator may do both.
-#
+#      create a looser child, and the operator may do both.#
 # A machine missing an account, its password, or the ACL the mode names prints
 # `skip` for that scene and never a green one: an unmeasured mode is not a
 # passing one.
@@ -79,22 +79,21 @@ server_bin="$bin/gongga-server"
 [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server.exe"
 [[ -x "$server_bin" ]] || { echo "build first: mbx build -p gongga-server" >&2; exit 1; }
 
-# The account a home names, and where its password lives. The file is copied
-# into the temporary home -- the server under test never touches the real one.
-account="${GONGGA_ACCOUNT:-gongga-agent}"
-password_source="${GONGGA_EXEC_PASSWORD_FILE:-$(native "$HOME")/.gongga/exec/password}"
+# The account a home names, and where its password lives. `read` is the one mode
+# with an account, so this is the account. The file is copied into the temporary
+# home -- the server under test never touches the real one.
+account="${GONGGA_ACCOUNT_READ:-gongga-agent-ro}"
+password_source="${GONGGA_EXEC_PASSWORD_READ:-$(native "$HOME")/.gongga/exec/password-ro}"
 [[ -r "$password_source" ]] || {
   echo "no readable password file at $password_source; this machine has no account to test" >&2
   exit 1
 }
 
-# `read` is another account. A machine that has not been given one (or its
-# password) runs the scenes that do not need it and prints that one as a skip.
-account_read="${GONGGA_ACCOUNT_READ:-gongga-agent-ro}"
-password_read_source="${GONGGA_EXEC_PASSWORD_READ:-$(native "$HOME")/.gongga/exec/password-ro}"
 have_account() { net user "$1" >/dev/null 2>&1; }
-have_read=0
-[[ -r "$password_read_source" ]] && have_account "$account_read" && have_read=1
+have_account "$account" || {
+  echo "no local account $account; this machine has no account to test" >&2
+  exit 1
+}
 
 free_port() {
   python -c 'import socket
@@ -166,8 +165,7 @@ if [[ -z "${GONGGA_SHIP_URL:-}" ]]; then
 fi
 
 rm -rf "$work"; mkdir -p "$work" "$home/exec"
-cp "$password_source" "$home/exec/password"
-[[ "$have_read" == 1 ]] && cp "$password_read_source" "$home/exec/password-ro"
+cp "$password_source" "$home/exec/password-ro"
 : > "$log"
 
 port=$(free_port)
@@ -212,7 +210,7 @@ TOML
 export GONGGA_PROVIDERS_CATALOG="$work/roster.toml"
 export RELAY_ACCOUNT_SELFTEST_KEY=sk-fake
 
-# The home's `[exec]` is an edit to the content's own config, which is the one
+# The home's `[exec.read]` is an edit to the content's own config, which is the one
 # file a home reads. The first start brings the content in; the second reads
 # the edit -- the same two steps the real home took.
 start_server() { # $1 = port
@@ -234,11 +232,25 @@ start_server "$port" || { echo "the server never listened on 127.0.0.1:$port; it
 cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 "${cli[@]}" '{"name":"cancel","args":{}}' >/dev/null 2>&1
 wait_gone "$server_pid" || { echo "the first server start would not end cleanly; its log is in $log" >&2; exit 1; }
-printf '\n[exec]\nuser = "%s"\npassword_file = "exec/password"\n' "$account" \
+
+# A second start, still with no account table: `all` needs none, and the mode
+# that does refuses its channel rather than running it as this server.
+port=$(free_port)
+start_server "$port" || { echo "the server never listened on 127.0.0.1:$port before the table; its log is in $log" >&2; exit 1; }
+cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+made=$("${cli[@]}" '{"name":"set_session","args":{"id":"unaccounted","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"read"}}' 2>&1)
+say "$made"
+early=$("${cli[@]}" '{"name":"exec","args":{"session":"unaccounted","bin":"bash","id":"no-account","args":["-c","true"],"wait":8000}}' 2>&1)
+say "$early"
+ok "a read channel with no [exec.read] table is refused" \
+  "$(has "$early" 'names no account' && echo 0 || echo 1)"
+"${cli[@]}" '{"name":"cancel","args":{}}' >/dev/null 2>&1
+wait_gone "$server_pid" || { echo "the table-less server start would not end cleanly; its log is in $log" >&2; exit 1; }
+printf '\n[exec.read]\nuser = "%s"\npassword_file = "exec/password-ro"\n' "$account" \
   >> "$home/ship/config/config.toml"
 
 port=$(free_port)
-start_server "$port" || { echo "the server never listened on 127.0.0.1:$port after the [exec] edit; its log is in $log" >&2; exit 1; }
+start_server "$port" || { echo "the server never listened on 127.0.0.1:$port after the [exec.read] edit; its log is in $log" >&2; exit 1; }
 
 cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 
@@ -404,16 +416,14 @@ ok "the relay's death reaped the program" $?
 probe="$(native "$HOME")/.gongga-mode-selftest-$$"
 rm -rf "$probe"; mkdir -p "$probe"; printf 'probe\n' > "$probe/file"
 
-# 6. no-del-home: the account writes under `~` and may not delete what it wrote.
-wrote=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"home-write","args":["-c","printf x >> '"$probe"'/file && echo wrote"],"wait":8000}}' 2>&1)
-say "$wrote"
-ok "no-del-home writes a file under ~" \
-  "$(has "$(field "$wrote" output)" wrote && echo 0 || echo 1)"
-denied=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"home-rm","args":["-c","rm '"$probe"'/file && echo removed"],"wait":8000}}' 2>&1)
-say "$denied"
-ok "no-del-home cannot delete it, and the file is still there" \
-  "$([[ "$(field "$denied" exit)" != 0 && -f "$probe/file" ]] && has "$(field "$denied" output)" denied && echo 0 || echo 1)"
-
+# 6. The home is not deleted by a command that says so. `all` may delete a file
+#    (scene 7 does); what it may not do is take the tree it runs in down, and the
+#    refusal happens before anything is started -- so the probe is a witness.
+guarded=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"guarded-rm","args":["-c","rm -rf '"$(native "$HOME")"'"],"wait":8000}}' 2>&1)
+say "$guarded"
+ok "a recursive delete of the home is refused" \
+  "$(has "$guarded" 'recursive delete of the home' && echo 0 || echo 1)"
+ok "and the probe is still there" "$([[ -f "$probe/file" ]] && echo 0 || echo 1)"
 # 7. `all` is this server itself: no account, no `[exec.all]` table. A channel
 #    under it is this user's own process, so it has every right including delete.
 made=$("${cli[@]}" '{"name":"set_session","args":{"id":"allmode","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"all"}}' 2>&1)
@@ -428,28 +438,18 @@ say "$gone"
 ok "mode all deletes under ~" \
   "$([[ "$(field "$gone" exit)" == 0 && ! -e "$probe/file" ]] && echo 0 || echo 1)"
 
-# 8. read: its table arrives as an edit to the config the running server follows
-#    (SPEC's "ALL Config File Must Be Live Tracked"); before the edit the mode
-#    refuses, with the server that has been up since scene 1. Then the file is
-#    readable and not writable; the channel's own directory is the one writable
-#    face, and the `gongga_cli` route still runs beside the home.
-if [[ "$have_read" == 0 ]]; then
-  skip "mode read: no account $account_read with a readable $password_read_source"
-else
+# 8. read: the table is in this home's config since before the start, and what it
+#    buys is measured here -- the file is readable and not writable, the channel's
+#    own directory is the one writable face, and the `gongga_cli` route still runs
+#    beside the home.
+if have_account "$account"; then
   printf 'probe\n' > "$probe/file"
   made=$("${cli[@]}" '{"name":"set_session","args":{"id":"readmode","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"read"}}' 2>&1)
   say "$made"
   ok "the operator creates a session in mode read" "$(has "$made" '"ok":true' && echo 0 || echo 1)"
-  early=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-early","args":["-c","cat '"$probe"'/file"],"wait":8000}}' 2>&1)
-  say "$early"
-  ok "before the edit, mode read names no account" \
-    "$(has "$early" 'names no account' && echo 0 || echo 1)"
-  # The edit itself, made under the server that is already running.
-  printf '\n[exec.read]\nuser = "%s"\npassword_file = "exec/password-ro"\n' "$account_read" \
-    >> "$home/ship/config/config.toml"
   read_out=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-cat","args":["-c","cat '"$probe"'/file"],"wait":8000}}' 2>&1)
   say "$read_out"
-  ok "after the edit, mode read reads under ~ with no restart" \
+  ok "mode read reads under ~" \
     "$([[ "$(field "$read_out" exit)" == 0 && "$(field "$read_out" output)" == *probe* ]] && echo 0 || echo 1)"
   write_out=$("${cli[@]}" '{"name":"exec","args":{"session":"readmode","bin":"bash","id":"read-write","args":["-c","printf nope >> '"$probe"'/file && echo wrote"],"wait":8000}}' 2>&1)
   say "$write_out"
@@ -477,8 +477,7 @@ else
 fi
 
 # 9. The ladder, on the rows: a session tightens its own mode, may not widen it,
-#    and may not create a child in a looser one; the operator may do both.
-guard_set=$("${cli[@]}" '{"name":"set_session","args":{"id":"guard","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"read"}}' 2>&1)
+#    and may not create a child in a looser one; the operator may do both.guard_set=$("${cli[@]}" '{"name":"set_session","args":{"id":"guard","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"read"}}' 2>&1)
 ok "the operator creates a session in read" "$(has "$guard_set" '"ok":true' && echo 0 || echo 1)"
 tighten=$(GONGGA_SESSION=guard "${cli[@]}" '{"name":"set_session","args":{"id":"guard","mode":"read"}}' 2>&1)
 ok "a session may tighten its own mode" "$(has "$tighten" '"ok":true' && echo 0 || echo 1)"
@@ -486,11 +485,11 @@ widen=$(GONGGA_SESSION=guard "${cli[@]}" '{"name":"set_session","args":{"id":"gu
 say "$widen"
 ok "a session may not widen its own mode" \
   "$(has "$widen" '"ok":false' && has "$widen" 'may not widen' && echo 0 || echo 1)"
-child=$(GONGGA_SESSION=guard "${cli[@]}" '{"name":"set_session","args":{"id":"guardchild","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}},"mode":"no-del-home"}}' 2>&1)
+child=$(GONGGA_SESSION=guard "${cli[@]}" '{"name":"set_session","args":{"id":"guardchild","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}}}}' 2>&1)
 say "$child"
 ok "a session may not create a looser child" \
   "$(has "$child" '"ok":false' && has "$child" 'not a widening' && echo 0 || echo 1)"
-wider=$("${cli[@]}" '{"name":"set_session","args":{"id":"guard","mode":"no-del-home"}}' 2>&1)
+wider=$("${cli[@]}" '{"name":"set_session","args":{"id":"guard","mode":"all"}}' 2>&1)
 say "$wider"
 ok "the operator may widen it" "$(has "$wider" '"ok":true' && echo 0 || echo 1)"
 

@@ -67,8 +67,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- default: a session that never asked starts no timer of its own.
     cache_keepalive INTEGER NOT NULL DEFAULT 1,
     -- Which account this session's programs run as, in the mode's own spelling
-    -- (`all`, `no-del-home`, `read`). NULL is `no-del-home`, so a row written
-    -- before this column existed reads what a session that never asked reads.
+    -- (`all`, `read`). NULL is `all`, so a row written before this column existed
+    -- reads what a session that never asked reads.
     -- See `docs/notes/server-explore.md`.
     mode TEXT,
     -- Whether the server asks this session to fold its own context, and how far its

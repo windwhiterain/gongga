@@ -1,35 +1,32 @@
 # `crates/server/src/explore.rs`
 
-## A mode is the account a session's programs run as
+## A mode is what a session's programs may do
 
-`--mode` on `set_session` picks, per session, the account the home names for its
-programs. The mode is a permission, not a sentence: the server logs the relay on as that
-mode's account, and the rights that account holds are the rights a program has. The
-harness's own refusals are a second belt, for the one surface no account on this machine
-is stopped from writing — a workspace outside `~` — and for a mode whose account the
-home has not named.
-
-Three words, tightest last:
+`--mode` on `set_session` picks, per session, what its programs may do. Two words,
+tightest last:
 
 | mode | runs as | `~` |
 | --- | --- | --- |
-| `all` | this server, this user | every right, deletion included |
-| `no-del-home` (default) | `[exec]`'s account | read and write, never delete |
+| `all` (default) | this server, this user | every right, deletion included; the one shape refused is `tools::destructive`'s match |
 | `read` | `[exec.read]`'s account | read and execute; a channel's own directory is the one writable face |
 
-`no-del-home` is what `work` was, and `[exec]` is the table a home that predates the
-modes already had, so an upgraded home keeps its behaviour with no edit. `read` names its
-own table; a home that does not name it has no account for that mode, and its channels
-are refused rather than run as this server. `all` is not an account at all: a program
-under it is this server's own process, with this user's rights — the key, the server's
-process, everything — which is what the mode is for.
+`read` is a permission, not a sentence: the server logs the relay on as that account,
+and the rights the account holds are the rights a program has. The harness's own
+refusals are a second belt, for the one surface no account on this machine is stopped
+from writing — a workspace outside `~` — and for a mode whose account the home has not
+named. A home that does not name `[exec.read]` has no account for that mode, and its
+channels are refused rather than run as this server. `all` is not an account at all: a
+program under it is this server's own process, with this user's rights — the key, the
+server's process, everything — which is what the mode is for.
 
-An account the home permits the server to make is made when the first local channel in
-that mode starts: `[exec.setup] create = true` plus a missing local user, password file
-or setup stamp is **pending**, and the `exec-setup` skill runs before the relay. That is
-local only. A channel on a peer still runs as the connecting SSH user, and the server
-never creates an account on another machine; the mode's account jail does not follow the
-link in either direction (see `docs/notes/server-exec.md`).
+`no-del-home` is gone (2026-12-08). It ran its programs as a second account whose ACLs
+said "read and write, never delete", and an account that cannot delete cannot commit a
+cache either: `uv` answered `failed to remove file …: 拒绝访问。(os error 5)`, and cargo,
+pnpm and every tool that replaces a file by renaming failed the same way. Carving holes
+in the grant never converged, because every cache the machine had not thought of yet was
+a new hole. What stands in its place is a guess at the command's shape — see
+`docs/notes/server-destructive.md` — and `15-to-16.py` rewrites the rows that carried the
+word.
 
 A read session is a jail in the directions the machine's ACLs cover: `~` is read-only to
 it (the channel's own directory excepted, because that is where the relay writes `out`
@@ -37,41 +34,34 @@ and `status`), and its programs inherit that. What it may write outside `~` is i
 account's ACLs — the workspace's `Authenticated Users: Modify` on this machine, for one —
 which is why the harness still refuses the write-shaped tools outright and still reports
 a program that wrote anyway. Neither belt is undone: reverting would delete work that is
-the operator's. Both accounts read `.ssh`'s directory and source `config`; the source
-private key stays `17124`'s alone, because OpenSSH refuses a key another user can
-read. With `ssh = "copy"`, each account instead holds its own copy and its own
-config and known_hosts. `all` is `17124`, so it is the one mode that holds the
-source key — that is the escape hatch, not a hole.
+the operator's. The account reads `.ssh`'s directory and source `config`; the source
+private key stays this user's alone, because OpenSSH refuses a key another user can
+read. With `ssh = "copy"`, the account instead holds its own copy and its own config and
+known_hosts. `all` is this user, so it is the one mode that holds the source key.
 
-The home's key is readable to a reading account, because the `gongga_cli` route needs it,
-and a program that reads the key can greet the server as any session. So the jail stops a
-program writing as itself; it does not stop one that impersonates a writing session, and
-the mode guard reads the session a caller *claims*. A per-session credential is the fix
-this build does not make.
-
-`all` and `no-del-home` differ by more than deletion: `all` is this user, so it can also
-terminate the server, read every key, and rewrite the harness. `no-del-home` deletes
-nothing under `~` and is not this user; `read` only looks. The ladder is `all` ->
-`no-del-home` -> `read` because each step gives up an identity, not just a right.
+The home's key is readable to the reading account, because the `gongga_cli` route needs
+it, and a program that reads the key can greet the server as any session. So the jail
+stops a program writing as itself; it does not stop one that impersonates a writing
+session, and the mode guard reads the session a caller *claims*. A per-session credential
+is the fix this build does not make.
 
 ## The ladder, and who may move a session
 
 `read` is the top of the ladder, `all` the floor. A session may tighten its own mode
-(`all` -> `no-del-home` -> `read`) and may not widen it; it may not change another
-session's mode at all; and it may not create a session in a looser mode than its own,
-including by omitting the mode and taking the default. The operator — the caller that
-names no session — is free in all three. `Mode::looser_than` is the one comparison, so a
-ladder added later is added there.
+(`all` -> `read`) and may not widen it; it may not change another session's mode at all;
+and it may not create a session in a looser mode than its own, including by omitting the
+mode and taking the default. The operator — the caller that names no session — is free
+in all three. `Mode::looser_than` is the one comparison, so a ladder added later is
+added there.
 
 ## Mode
 
-Three words, `all`, `no-del-home` and `read`, and `no-del-home` is what an absent word
-means. `Mode::parse` refuses `work` and `explore`: the version 14 -> 15 migrator rewrites
-the rows that carry them, so meeting one means a home skipped its own migration. A value
-this build cannot read is the default rather than an error: a session is judged by the
-row that holds it, and a row written by a newer build must not make an older one refuse
-to serve it. The compiler is asked for the refusals rather than a list being kept beside
-them.
+Two words, `all` and `read`, and `all` is what an absent word means. `Mode::parse`
+refuses `no-del-home` by name — a caller that says it has been taught a mode this build
+does not have — and `Mode::of` reads that word in a *row* as `all`, because that is what
+it meant: `15-to-16.py` rewrites those rows, so a row still carrying it is a home that
+has not migrated. Any other word is a row a newer build wrote, and it reads as `read`:
+the one thing this build must not do with a word it cannot read is hand it every right.
 
 ## Watch
 

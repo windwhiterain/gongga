@@ -146,18 +146,14 @@ pub struct Config {
 ///
 /// # Invariant
 ///
-/// `[exec]` is the `no-del-home` table, which is the one a home that predates the
-/// modes had: such a home keeps its behaviour with no edit. `[exec.read]` is the
-/// `read` account. `all` names no table: it *is* this server, and a program under it
-/// runs with this user's own rights, the way every channel did before the modes.
-/// A mode whose table names no user has no account, and what that means is the
-/// mode's own -- the default mode runs programs as this server, while `read` refuses
-/// its channels rather than run with rights it refuses.
+/// `[exec.read]` is the `read` account. `all` is the default and names no table: it
+/// *is* this server, and a program under it runs with this user's own rights, the
+/// way every channel did before the modes. A mode whose table names no user has no
+/// account, and what that means is the mode's own -- `all` runs programs as this
+/// server, while `read` refuses its channels rather than run with rights it refuses.
 /// See [`SPEC`](SPEC.md), "Exec Account", and `docs/notes/server-exec.md`.
 #[derive(Debug, Clone, Default)]
 pub struct Exec {
-    /// The account mode `no-del-home` uses; `None` runs programs as this server.
-    pub no_del_home: Option<ExecAccount>,
     /// The account mode `read` uses, whose only writable face is a channel's own
     /// directory; `None` refuses the mode's channels.
     pub read: Option<ExecAccount>,
@@ -195,16 +191,14 @@ impl Exec {
     pub fn account(&self, mode: crate::explore::Mode) -> Option<&ExecAccount> {
         match mode {
             crate::explore::Mode::All => None,
-            crate::explore::Mode::NoDelHome => self.no_del_home.as_ref(),
             crate::explore::Mode::Read => self.read.as_ref(),
         }
     }
 
-    /// The table that names a mode's account: `[exec]` for the mode that predates
-    /// the sub-table, `[exec.read]` for `read`. `all` is this server and names none.
+    /// The table that names a mode's account: `[exec.read]` for `read`. `all` is
+    /// this server and names none.
     pub fn table_of(mode: crate::explore::Mode) -> &'static str {
         match mode {
-            crate::explore::Mode::NoDelHome => "[exec]",
             crate::explore::Mode::Read => "[exec.read]",
             // Only the refusal for an accountless mode reads this, and `all` is
             // never accountless: it is the server.
@@ -490,9 +484,9 @@ pub struct SessionDefaults {
     ///
     /// # Invariant
     ///
-    /// This is the *creation* default only. A row that stores no mode at all is an
-    /// old row and still reads as `no-del-home` (`Mode::of(None)`), so a home that
-    /// never stated a default cannot hand an old session the widest one.
+    /// This is the *creation* default only, and it is `all`. A row that stores a mode
+    /// keeps it; a row this build cannot read reads as `read` (`Mode::of`), so a
+    /// newer build's word is never a widening here.
     pub mode: crate::explore::Mode,
 }
 
@@ -542,17 +536,17 @@ impl FileConfig {
 /// `[session]`, as a home states it.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct FileSession {
-    /// `all`, `no-del-home` or `read`. Absent is the compiled default, `no-del-home`.
+    /// `all` or `read`. Absent is the compiled default, `all`.
     mode: Option<String>,
 }
 
-/// `[exec]`, as a home states it: the default mode's table, and `[exec.read]`'s.
+/// `[exec]`, as a home states it: `[exec.read]`'s table, and the setup switch.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct FileExec {
-    /// A local account's name for the default mode. Absent is no account:
-    /// programs run as this server, as they did before this table existed.
+    /// The account the retired `no-del-home` mode ran as. Read only to refuse it:
+    /// no mode runs programs as an account of `[exec]` any more.
     user: Option<String>,
-    /// The file holding that account's password; a relative path is inside the home.
+    /// The same table's password file, refused with it.
     password_file: Option<PathBuf>,
     /// `[exec.read]`: the account that reads.
     read: Option<FileExecAccount>,
@@ -589,15 +583,23 @@ fn exec_accounts(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Exec> {
     let Some(file) = file else {
         return Ok(Exec::default());
     };
+    // A home that still names the removed mode's account is a config to fix, not a
+    // home that quietly runs it: nothing would log on as that user, and the `[exec]`
+    // table would read as though it still guarded something.
+    let named = file
+        .user
+        .as_deref()
+        .map(str::trim)
+        .filter(|user| !user.is_empty());
+    if let Some(user) = named {
+        anyhow::bail!(
+            "[exec] names user = {user:?}: the mode that ran programs as an account of \
+             this table was removed, so nothing would log on as it. Delete `user` and \
+             `password_file` from [exec]; the reading account belongs in [exec.read]"
+        );
+    }
     let setup = exec_setup(file.setup.as_ref())?;
-    // `[exec]`'s own pair is the default mode's table, read by the same rule as
-    // the sub-tables below.
-    let base = FileExecAccount {
-        user: file.user.clone(),
-        password_file: file.password_file.clone(),
-    };
     Ok(Exec {
-        no_del_home: exec_account("[exec]", Some(&base), home, setup.create)?,
         read: exec_account("[exec.read]", file.read.as_ref(), home, setup.create)?,
         setup,
     })
@@ -1164,15 +1166,14 @@ impl Config {
         // A name with no password cannot start a channel: say it here, naming the file.
         let exec = exec_accounts(file.exec.as_ref(), &home)?;
 
-        // Absent is the compiled default, `no-del-home`; an empty word is absent,
-        // not a mode.
+        // Absent is the compiled default, `all`; an empty word is absent, not a mode.
         let session_mode = match file
             .session
             .as_ref()
             .and_then(|session| session.mode.as_deref())
             .map(str::trim)
         {
-            None | Some("") => crate::explore::Mode::NoDelHome,
+            None | Some("") => crate::explore::Mode::All,
             Some(word) => {
                 crate::explore::Mode::parse(word).map_err(|e| anyhow::anyhow!("[session] {e}"))?
             }

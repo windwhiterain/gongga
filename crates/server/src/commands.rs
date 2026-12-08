@@ -1650,11 +1650,11 @@ fn session_config_args(remotes: &[String], update: bool) -> Vec<protocol::ArgSpe
         config_arg(remotes, update),
         kind_arg(
             "mode",
-            "What this session's programs run as. no-del-home (the default) runs them as the account [exec] names: read and write, never delete. all runs them as this server, with every right this user has including delete. read runs them as the account [exec.read] names: reads only, the channel's own directory the one writable face, the write-shaped tools refused outright, and a program that writes anyway is still reported. A session may only tighten its own mode (all -> no-del-home -> read): widening it, or changing another session's, is the operator's.",
+            "What this session's programs may do. all (the default) runs them as this server, with every right this user has; the one shape the harness refuses is a command that looks like a recursive delete of the home it runs in. read runs them as the account [exec.read] names: reads only, the channel's own directory the one writable face, the write-shaped tools refused outright, and a program that writes anyway is still reported. A session may only tighten its own mode (all -> read): widening it, or changing another session's, is the operator's.",
             false,
             "mode",
-            Some("all|no-del-home|read"),
-            CompletionSource::Static(vec!["all".into(), "no-del-home".into(), "read".into()]),
+            Some("all|read"),
+            CompletionSource::Static(vec!["all".into(), "read".into()]),
         ),
         arg(
             "must_create",
@@ -2346,7 +2346,7 @@ async fn tuned_session(d: &Dispatch, name: &str, model: Option<&str>) -> Result<
 /// # Invariant
 ///
 /// Measured against the rows, before anything is written. A session naming
-/// itself may only climb the ladder (`all` -> `no-del-home` -> `read`); a
+/// itself may only climb the ladder (`all` -> `read`); a
 /// session naming another may change no mode at all; and a session creating one
 /// may not grant a mode looser than its own, whether it asked for that mode or
 /// let the default be taken -- a child is not a widening by another door. The
@@ -2390,7 +2390,7 @@ fn guard_mode(
             false => Ok(()),
             true => Err(format!(
                 "session {caller} is in mode {} and may not widen itself to {}: a session \
-                 only tightens its own mode, all -> no-del-home -> read. The operator widens",
+                 only tightens its own mode, all -> read. The operator widens",
                 row.mode.as_str(),
                 asked.as_str()
             )),
@@ -3366,6 +3366,13 @@ async fn input_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outco
     };
     let id = path_of(args.word("id").unwrap_or_default());
     let input = args.word("input").unwrap_or_default().to_string();
+    // The same question `exec` asks of a line it writes: a command that deletes the
+    // home by a shape this build can read is refused before it reaches the program.
+    if let Some(refusal) =
+        crate::tools::destructive::refuses(crate::prompts::shared(), &d.agent.home, None, &input)
+    {
+        return Outcome::err(refusal);
+    }
     let wait = match count_of(args, "wait") {
         Ok(None) => std::time::Duration::from_millis(30_000),
         Ok(Some(ms)) if ms >= 0 => std::time::Duration::from_millis(ms as u64),

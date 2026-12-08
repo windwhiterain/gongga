@@ -147,7 +147,7 @@ than running it as the server. See `docs/notes/server-explore.md` and
 `docs/notes/server-exec.md`.
 
 `set_session` is where a session's hands meet its mode. A session may tighten its own mode
-(`all` -> `no-del-home` -> `read`) and may not widen it; it may not change another
+(`all` -> `read`) and may not widen it; it may not change another
 session's mode at all; and it may not create a session in a looser mode than its own,
 including by leaving the mode out and taking the default. The operator -- the caller that
 names no session -- is free in all three. `guard_mode` is the one comparison, and it runs

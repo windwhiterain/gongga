@@ -49,6 +49,12 @@
 # stamped with the older one is rows no build of this protocol reads.
 # 24: the session setting `keep_alive` is named `dream` and defaults to true. A
 # protocol-23 build refuses that key, so it must keep the last content that speaks 23.
+#
+# 25: the mode `no-del-home` is gone and `all` is the default, so `15-to-16.py` rewrites
+# the rows that carry the retired word, the writing notice no longer carries `{{mode}}`,
+# and `home_delete_refusal` is a template this build requires. A protocol-24 build knows
+# the old word, renders the placeholder and has no such template, so it must keep the
+# last content that speaks 24.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 24
+protocol = 25

@@ -170,12 +170,11 @@ one field, which is why there is nothing else to override.
 
 ## Config::load_with_home (`[session] mode`)
 
-A new session is born in the mode the home's `[session] mode` states -- `all`,
-`no-del-home` or `read`; absent or empty is `no-del-home`, which is also the value a
-row that stored no mode reads as. It is the creation default only: `set_session
---mode` moves a session afterwards, and an old row keeps reading as `no-del-home`
-whatever the file says now, so a config edit cannot hand an existing session more
-rights.
+A new session is born in the mode the home's `[session] mode` states -- `all` or
+`read`; absent or empty is `all`, which is also the value a row that stored no mode
+reads as. It is the creation default only: `set_session --mode` moves a session
+afterwards, and an old row keeps reading as `all` whatever the file says now, so a
+config edit cannot hand an existing session more rights.
 
 ## Config::load_with_home (key)
 
@@ -410,13 +409,14 @@ while the server runs is the next `read` channel's, and a `[channel.<name>]` add
 the same way is the next start's. The selftest proves the first case in one server
 lifetime (`scripts/relay_account_selftest.sh`, scene 8).
 
-`[exec.setup]` is read by the same rule. With `create = true`, an `[exec]` or
+`[exec.setup]` is read by the same rule. With `create = true`, an
 `[exec.read]` table whose user, password file, local account or
-`<home>/exec/setup-<mode>.json` stamp is missing is *pending*: the config loads, and
+`<home>/exec/setup-read.json` stamp is missing is *pending*: the config loads, and
 the channel start runs the content's `exec-setup` skill before it launches anything.
 Without `create`, a named user and an absent password file remain the startup error
 they were. The account name itself is never generated: `[exec.setup]` permits making
-the user a table already names. `ssh` is `none` today; `copy` loads but the skill
+the user a table already names. A home that still states `[exec] user` is refused:
+the mode that table served is gone. `ssh` is `none` today; `copy` loads but the skill
 refuses it. See `docs/notes/server-exec.md`.
 
 A file that stops parsing is an edit in flight: the last good read keeps serving,

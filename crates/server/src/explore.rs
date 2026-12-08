@@ -1,10 +1,12 @@
-//! SPEC's `set_session --mode`: which account a session's programs run as.
+//! SPEC's `set_session --mode`: what a session's programs may do.
 //!
 //! # Invariant
 //!
-//! A mode is what it says, at the account level: the home names one account per
-//! mode, the server logs the relay on as it, and the rights that account holds
-//! are the rights a program has. `read` is a jail, not a reminder -- the harness's
+//! A mode is what it says, at the account level: `read` names an account the home
+//! states, the server logs the relay on as it, and the rights that account holds
+//! are the rights a program has. `all` names no account: it is this server, and
+//! what keeps a program under it from deleting the home it runs in is
+//! `tools::destructive` -- a match on the command's shape, not a wall. `read` is a jail, not a reminder -- the harness's
 //! own parts are a second belt, not the wall: the write-shaped tools are refused
 //! outright, and a program's change is still reported, because a directory the
 //! account may write sits outside no account's reach (a workspace on `C:\resource`
@@ -24,13 +26,11 @@ use crate::tools::ToolContext;
 /// them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// Every right this user has, deletion included: a program under `all` runs as
-    /// this server, not as a second account.
-    All,
-    /// The mode of a session that never asked: the account `[exec]` names,
-    /// read and write, never delete.
+    /// The mode of a session that never asked: every right this user has, deletion
+    /// included, because a program under `all` runs as this server, not as a second
+    /// account. See `tools::destructive` for the one shape refused.
     #[default]
-    NoDelHome,
+    All,
     /// It reads: the account `[exec.read]` names, whose only writable surface
     /// is a channel's own directory. The write-shaped tools are refused and a
     /// program's change is reported.
@@ -40,15 +40,15 @@ pub enum Mode {
 impl Mode {
     /// The word a row keeps and a command says.
     pub const ALL: &'static str = "all";
-    /// The word of the default mode, which is the old one under its own name.
-    pub const NO_DEL_HOME: &'static str = "no-del-home";
     /// The word that puts the jail in force.
     pub const READ: &'static str = "read";
+    /// The word this mode stopped having: `all` is what it now means, and the
+    /// account it named went with it.
+    const RETIRED_NO_DEL_HOME: &'static str = "no-del-home";
 
     pub fn as_str(self) -> &'static str {
         match self {
             Mode::All => Self::ALL,
-            Mode::NoDelHome => Self::NO_DEL_HOME,
             Mode::Read => Self::READ,
         }
     }
@@ -57,34 +57,48 @@ impl Mode {
     ///
     /// # Invariant
     ///
-    /// `work` and `explore`, the words a row this build never writes, are not
-    /// read back either: a row that old is a row the migrator rewrites before
-    /// this build opens the database, so meeting one here means a home skipped
-    /// its own migration.
+    /// `no-del-home` is refused rather than read as `all`: a caller that says it
+    /// has been taught a mode this build does not have, and the refusal is where
+    /// it learns that. A row is not a caller -- see [`Mode::of`].
     pub fn parse(word: &str) -> Result<Mode, String> {
         let word = word.trim();
-        if word.is_empty() || word.eq_ignore_ascii_case(Self::NO_DEL_HOME) {
-            return Ok(Mode::NoDelHome);
-        }
-        if word.eq_ignore_ascii_case(Self::ALL) {
+        if word.is_empty() || word.eq_ignore_ascii_case(Self::ALL) {
             return Ok(Mode::All);
         }
         if word.eq_ignore_ascii_case(Self::READ) {
             return Ok(Mode::Read);
         }
+        if word.eq_ignore_ascii_case(Self::RETIRED_NO_DEL_HOME) {
+            return Err(format!(
+                "mode {word:?} was removed: `{}` is what it now means, and the home's own \
+                 deletion is left to the harness's match on a command's shape",
+                Self::ALL
+            ));
+        }
         Err(format!(
-            "unknown mode {word:?}: say `{}`, `{}` or `{}`",
+            "unknown mode {word:?}: say `{}` or `{}`",
             Self::ALL,
-            Self::NO_DEL_HOME,
             Self::READ
         ))
     }
 
-    /// Reads the column: a row this build cannot read never asked either.
+    /// Reads the column: a row this build cannot read is a row it never widens.
+    ///
+    /// # Invariant
+    ///
+    /// A row that stored no mode never asked, and gets the default. The retired
+    /// mode's word is `all` under an old name -- `15-to-16.py` rewrites it -- so it
+    /// reads as `all`, which is what it meant. Any other word is a row a newer
+    /// build wrote, and the one thing it must not do to this build is hand it every
+    /// right: it reads as `read`.
     pub fn of(column: Option<&str>) -> Mode {
-        match column {
-            Some(word) => Self::parse(word).unwrap_or_default(),
-            None => Mode::NoDelHome,
+        let Some(word) = column else {
+            return Mode::All;
+        };
+        match Self::parse(word) {
+            Ok(mode) => mode,
+            Err(_) if word.trim().eq_ignore_ascii_case(Self::RETIRED_NO_DEL_HOME) => Mode::All,
+            Err(_) => Mode::Read,
         }
     }
 
@@ -92,10 +106,7 @@ impl Mode {
     /// may not move its own mode in. `read` is the top of the ladder, `all` the
     /// floor.
     pub fn looser_than(self, other: Mode) -> bool {
-        matches!(
-            (self, other),
-            (Mode::All, Mode::NoDelHome | Mode::Read) | (Mode::NoDelHome, Mode::Read)
-        )
+        matches!((self, other), (Mode::All, Mode::Read))
     }
 }
 
@@ -323,18 +334,14 @@ pub fn changed_notice(prompts: &crate::prompts::Prompts, tool: &str, changed: &[
 ///
 /// # Invariant
 ///
-/// One template per shape the notice has: `read` stands alone, and the two
-/// writing modes share one text that names which of them took force, because
-/// what differs between them is one right -- deletion -- and a session keeps the
-/// bytes it already sent.
+/// One template per shape the notice has: `read` is a jail, and a writing mode
+/// says only that nothing is reported any more.
 pub fn mode_notice(prompts: &crate::prompts::Prompts, mode: Mode) -> String {
     match mode {
         Mode::Read => {
             crate::prompts::harness_wrap(prompts.render(crate::prompts::EXPLORE_NOTICE, &[]))
         }
-        Mode::All | Mode::NoDelHome => crate::prompts::harness_wrap(
-            prompts.render(crate::prompts::WORK_NOTICE, &[("mode", mode.as_str())]),
-        ),
+        Mode::All => crate::prompts::harness_wrap(prompts.render(crate::prompts::WORK_NOTICE, &[])),
     }
 }
 
@@ -400,7 +407,7 @@ fn tell(store: &Store, session: &str, message: &str) -> anyhow::Result<i64> {
 /// The watch a session reads with, when every write is someone else's.
 pub fn watch_of(mode: Mode) -> Option<std::sync::Arc<Watch>> {
     match mode {
-        Mode::All | Mode::NoDelHome => None,
+        Mode::All => None,
         Mode::Read => Some(std::sync::Arc::new(Watch::default())),
     }
 }

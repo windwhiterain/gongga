@@ -84,6 +84,14 @@ pub const EXPLORE_CHANGED: &str = "explore_changed";
 /// Why a write-shaped call was refused while the session reads. `{{tool}}`.
 pub const EXPLORE_REFUSAL: &str = "explore_refusal";
 
+/// Why a call was refused for the command it was about to run: its words look like a
+/// recursive delete of the home. `{{command}}`.
+///
+/// In [`REQUIRED`]: this refusal is the only thing that stands between a program and
+/// the home it runs in, and a home whose content cannot say it would refuse a call
+/// without telling the caller why.
+pub const HOME_DELETE_REFUSAL: &str = "home_delete_refusal";
+
 /// How a finished job is announced. Placeholders: `{{job}}`, `{{tool}}`, `{{spent}}`.
 pub const JOB_REPORT_FINISHED: &str = "job_report_finished";
 
@@ -200,6 +208,7 @@ pub const REQUIRED: &[&str] = &[
     WORK_NOTICE,
     EXPLORE_CHANGED,
     EXPLORE_REFUSAL,
+    HOME_DELETE_REFUSAL,
     JOB_REPORT_FINISHED,
     JOB_REPORT_FAILED,
     JOB_LOST,

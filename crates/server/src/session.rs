@@ -615,7 +615,7 @@ impl SessionHandle {
             crate::explore::Mode::Read => {
                 held.watch.take().or_else(|| crate::explore::watch_of(mode))
             }
-            crate::explore::Mode::All | crate::explore::Mode::NoDelHome => None,
+            crate::explore::Mode::All => None,
         };
         held.mode = mode;
     }
@@ -1436,8 +1436,8 @@ impl SessionManager {
                 live_compact_interval_tokens: None,
                 live_compact_mode: None,
                 prefix_cache_plan: None,
-                // Born in the home's `[session] mode`, or `no-del-home` when it
-                // states none; `set_session` moves it in the same command.
+                // Born in the home's `[session] mode`, or `all` when it states none;
+                // `set_session` moves it in the same command.
                 mode: self.config.now().session.mode,
                 worktree: worktree.map(str::to_string),
                 // A worktree is made at the main line's commit and touches nothing.

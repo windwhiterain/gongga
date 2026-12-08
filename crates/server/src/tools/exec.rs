@@ -191,6 +191,22 @@ impl Cmd for ExecTool {
                         )
                     });
                 }
+                // The home this program runs in is not one it may delete by a shape
+                // this build can read. See `tools::destructive`.
+                let mut said = String::with_capacity(words.iter().map(String::len).sum());
+                said.push_str(&bin);
+                for word in &words {
+                    said.push(' ');
+                    said.push_str(word);
+                }
+                if let Some(refusal) = crate::tools::destructive::refuses(
+                    crate::prompts::shared(),
+                    &ctx.home,
+                    Some(&cwd),
+                    &said,
+                ) {
+                    return ToolOutcome::err(refusal);
+                }
                 if let Err(why) = ctx
                     .channels
                     .start(
@@ -214,12 +230,26 @@ impl Cmd for ExecTool {
             if self.stateless {
                 return read_to_end(ctx, &id, tail.as_ref()).await;
             }
+            // What a call writes into a running program is the same question as what it
+            // starts one with: a line here is a command too. The channel's own
+            // directory is not known to this call, so a relative path is not placed.
+            let input = args.get("input").and_then(Value::as_str);
+            if let Some(input) = input
+                && let Some(refusal) = crate::tools::destructive::refuses(
+                    crate::prompts::shared(),
+                    &ctx.home,
+                    None,
+                    input,
+                )
+            {
+                return ToolOutcome::err(refusal);
+            }
             let outcome = ctx
                 .channels
                 .talk(
                     &ctx.session,
                     &id,
-                    args.get("input").and_then(Value::as_str),
+                    input,
                     wait_of(&args, self.wait.default),
                     args.get("until").and_then(Value::as_str),
                     Some(&ctx.cancel),

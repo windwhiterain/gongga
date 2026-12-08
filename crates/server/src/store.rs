@@ -345,10 +345,7 @@ impl Store {
                 "cache_keepalive",
                 "CASE WHEN ?4 IS NULL THEN cache_keepalive ELSE 0 END",
             ),
-            (
-                "mode",
-                "CASE WHEN ?4 IS NULL THEN mode ELSE 'no-del-home' END",
-            ),
+            ("mode", "CASE WHEN ?4 IS NULL THEN mode ELSE 'all' END"),
             // Placement and lineage belong to the source: a branch has one session.
             ("target", "NULL"),
             ("worktree", "NULL"),

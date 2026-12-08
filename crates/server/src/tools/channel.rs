@@ -326,10 +326,9 @@ impl Channels {
                  {path}` ends it"
             ));
         }
-        // The mode whose account this channel runs as: the session's own, read
-        // from the row a launch can see. A caller that is nobody -- the harness
-        // itself -- takes the default mode, which is what a session that never
-        // asked gets.
+        // The mode this channel runs under: the session's own, read from the row a
+        // launch can see. A caller that is nobody -- the harness itself -- takes the
+        // default mode, which is what a session that never asked gets.
         let mode = match session {
             Some(name) => self
                 .store
@@ -528,10 +527,10 @@ impl Channels {
             .root
             .join(format!("ch-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).map_err(|e| format!("could not make {dir:?}: {e}"))?;
-        // The read account's one writable face: granted once the directory
+        // The reading account's one writable face: granted once the directory
         // exists and before anything runs in it, so the relay's first `status`
-        // lands in a directory that already takes it. The writing modes' accounts
-        // hold the home tree by their own ACLs and need no grant here.
+        // lands in a directory that already takes it. `all` runs as this server,
+        // which needs no grant here.
         #[cfg(windows)]
         {
             if let Some(account) = &account
@@ -632,30 +631,26 @@ impl Channels {
         mode: crate::explore::Mode,
         account: Option<&crate::config::ExecAccount>,
     ) -> Result<(u32, RelayId), Refused> {
-        let (pid, started_at, held) = match account {
-            Some(account) => self.launch_as_account(account, relay, place, log, words)?,
-            // `all` is this server and the default mode with no `[exec]` table has
-            // no other identity: both run the relay as this process, with exactly
-            // this user's rights. A `read` channel with no table is the one refusal:
-            // it promised a jail and has no account to hold it.
-            None if mode != crate::explore::Mode::Read => {
-                self.launch_as_server(relay, place, log, words)?
-            }
-            None => {
+        let (pid, started_at, held) = match (account, mode) {
+            (Some(account), _) => self.launch_as_account(account, relay, place, log, words)?,
+            // `all` names no account: it is this server, so the relay runs as this
+            // process, with exactly this user's rights.
+            (None, crate::explore::Mode::All) => self.launch_as_server(relay, place, log, words)?,
+            // The one refusal: a `read` channel with no table promised a jail and
+            // has no account to hold it.
+            (None, crate::explore::Mode::Read) => {
                 return Err(Refused {
                     code: None,
                     repair: false,
                     words: format!(
                         "mode {} names no account: this home has no {} table, and a channel \
                          running as this server would hold rights the mode refuses -- name \
-                         user and password_file there, or ask the operator for a mode this \
-                         home can run",
+                         user and password_file there",
                         mode.as_str(),
                         crate::config::Exec::table_of(mode)
                     ),
                 });
             }
-            Some(account) => self.launch_as_account(account, relay, place, log, words)?,
         };
         let relay_id = RelayId { pid, started_at };
         self.await_status(place, &log.display().to_string(), held)

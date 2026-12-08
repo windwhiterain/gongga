@@ -31,9 +31,10 @@ machine spelled it; only that machine can say whether it exists. And because `ex
 back to the session's directory, `exec` refuses an unusable one *itself*, by name, before
 anything is started: a directory is never reported as a program that could not run.
 
-Whose process it is depends on the session's mode: `all` is this server's own process,
-while `no-del-home` and `read` start the relay as the account their tables name
-(`[exec]`, `[exec.read]`), so the program inherits those rights instead of this user's.
+Whose process it is depends on the session's mode: `all`, the default, is this
+server's own process, and what it may not do is a shape `tools::destructive` refuses;
+`read` starts the relay as the account `[exec.read]` names, so the program inherits
+those rights instead of this user's.
 A mode whose account is pending -- `[exec.setup] create = true` and a missing local
 user, password file or setup stamp -- runs the content's `exec-setup` skill before the
 channel directory exists; a declined setup fails the channel. A `read` channel's
