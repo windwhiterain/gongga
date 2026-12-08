@@ -48,7 +48,8 @@ from the call until the first fire**, and the row stores `now + time`: `fire_at`
 milliseconds, not a delay. That distinction is what makes the job durable. A delay
 re-armed at every start would restart its wait from zero, so a server restarted more
 often than the delay would never fire; an instant re-armed at every start waits whatever
-is left, and a fire already overdue fires at once.
+is left, and a fire already overdue fires at once -- while its interval is still open,
+which is the next section.
 
 `days = 0` is a one-shot: the row is deleted as it fires, so it is never re-armed and
 never listed again. A negative `time` or `days` is refused rather than clamped -- nothing
@@ -56,12 +57,39 @@ about "-5 days" means anything a caller could have wanted.
 
 ## No catching up
 
-A repeating job's next fire is a period after the fire that happened, measured from
-`max(fire_at, now)`. A home that was down for a month owes its daily job **one** fire,
+A repeating job's next fire is a period after the instant the row named, never after the
+moment a fire happened. A home that was down for a month owes its daily job **one** fire,
 not thirty: a burst of backlogged runs is not what "every day" described, and nothing in
-the row says which of them a person would have wanted. A missed fire is not recorded as
-missed -- the record says what ran, and inventing rows for what did not would be the
-server speaking for a run it never made.
+the row says which of them a person would have wanted. A fire that did not happen is not
+recorded as missed -- the record says what ran, and inventing rows for what did not would
+be the server speaking for a run it never made.
+
+## The instant is an interval, and a wake outside it is not a fire
+
+A machine that sleeps at the instant -- every Modern Standby machine does, because the
+Desktop Activity Moderator pauses a desktop process for the whole of standby -- wakes with
+the row already overdue. Whether that late wake still owes the fire is a question about
+the job, not about the machine, so the caller states it: `window` is how far past `fire_at`
+the fire is still owed, and the fire's interval is `[fire_at, fire_at + window]`.
+
+- **Inside the interval** the fire runs, late, and the log line says how late; the next
+  fire still keeps its own instant, so lateness never moves the anchor.
+- **Outside it** the fire is dropped. Nothing runs, the one-shot's row goes, and a
+  repeating job moves to the first period whose own interval is still open -- counted from
+  the row's instant, so a machine that slept through three days of a daily job wakes to the
+  fourth period, not to a burst.
+- **No `window` at all** is a fire owed however late it is woken, which is what every row
+  written before there was a window carries (`window_ms` NULL). Nothing here invents a
+  bound on the caller's behalf: an unstated window is the absence of one, not a default.
+
+The judgement is `schedule::is_closed`, and it is the whole of the rule: the interval is
+stated once per statement, and both the drop and the skip-after-a-fire walk by
+`schedule::next_open`, so there is no second place that could disagree about when a
+period stops being owed.
+
+`days = 0` is a one-shot: a fire deletes the row, so it is never re-armed and never
+listed again -- and a one-shot whose interval closed while the machine slept is dropped
+the same way, because a job stated for an instant that has gone by is not owed later.
 
 ## Whose commands they are
 

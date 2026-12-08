@@ -341,6 +341,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     session    TEXT NOT NULL,
     generation INTEGER NOT NULL,
     fire_at    INTEGER NOT NULL,
+    window_ms  INTEGER,
     days       INTEGER NOT NULL,
     cmds       TEXT NOT NULL,
     created_at INTEGER NOT NULL,

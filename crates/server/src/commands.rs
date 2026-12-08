@@ -942,9 +942,10 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             name: "set_schedule".into(),
             description: "State a job that runs commands at a wall-clock instant, and again \
                       every `days`. The id is the job: calling this again with the same id \
-                      states that job again rather than adding a second one. The job \
-                      outlives this call, a restart and a `cancel`, until `del_schedule` \
-                      stops it. SPEC's `## Server Cmd`."
+                      states that job again rather than adding a second one. `window` says how \
+                      long past that instant the fire may still run. The job outlives this \
+                      call, a restart and a `cancel`, until `del_schedule` stops it. SPEC's \
+                      `## Server Cmd`."
                 .into(),
             args: vec![
                 pos(
@@ -968,6 +969,16 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                     "The period in whole days. `0` fires once and the job is done.",
                     true,
                     Some("days"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "window",
+                    "Milliseconds past the instant a fire is still owed: the fire's interval is \
+                     `[fire, fire + window]`, and waking outside it drops that fire -- nothing \
+                     runs, and a repeating job's next fire keeps its own instant. Omitted is no \
+                     bound, so the fire runs however late the machine wakes.",
+                    false,
+                    Some("ms"),
                     CompletionSource::None,
                 ),
                 pos(
@@ -4120,10 +4131,10 @@ async fn del_subscription(d: &Dispatch, args: &Args, caller: Option<&str>) -> Ou
 /// # Invariant
 ///
 /// The id is the job: a second call with the same id states the same job again -- new
-/// `time`, `days` and `cmds` -- and never adds a second row, which is what `set_` means
-/// across this catalog. The row is written before the wait is armed, so a stop between
-/// the two loses no job. The commands run in the caller's session, because a command
-/// runs as somebody and the caller is who asked.
+/// `time`, `window`, `days` and `cmds` -- and never adds a second row, which is what `set_`
+/// means across this catalog. The row is written before the wait is armed, so a stop
+/// between the two loses no job. The commands run in the caller's session, because a
+/// command runs as somebody and the caller is who asked.
 async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     let name = match caller_session("set_schedule", args, origin.session()) {
         Ok(name) => name,
@@ -4147,6 +4158,17 @@ async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
             "`time` counts forward from this call, and {time} milliseconds is before it"
         ));
     }
+    let window = match count_of(args, "window") {
+        Ok(Some(window)) if window < 0 => {
+            return Outcome::err(format!(
+                "`window` is how long past the instant a fire is still owed, and {window} \
+                 milliseconds is before it"
+            ));
+        }
+        Ok(Some(window)) => Some(window),
+        Ok(None) => None,
+        Err(e) => return Outcome::err(format!("--window: {e}")),
+    };
     let days = match count_of(args, "days") {
         Ok(Some(days)) => days,
         Ok(None) => return Outcome::err("set_schedule needs `days`: 0 fires once, 1 fires daily"),
@@ -4164,7 +4186,8 @@ async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         },
         None => {
             return Outcome::err(format!(
-                "set_schedule runs commands: `set_schedule <id> <time> <days> <cmds>` in {name}"
+                "set_schedule runs commands: `set_schedule <id> <time> <days> <cmds> \
+                 [--window <ms>]` in {name}"
             ));
         }
     };
@@ -4180,7 +4203,7 @@ async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         Err(e) => return Outcome::err(format!("could not read schedule {id:?}: {e}")),
     };
     let fire_at = crate::store::now_millis().saturating_add(time);
-    let job = match d.schedules.set(&name, &id, fire_at, days, &action) {
+    let job = match d.schedules.set(&name, &id, fire_at, window, days, &action) {
         Ok(job) => job,
         Err(e) => return Outcome::err(e),
     };
@@ -4191,6 +4214,7 @@ async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
             "id": job.id,
             "session": job.session,
             "fire_at": job.fire_at,
+            "window": job.window_ms,
             "days": job.days,
             "restated": restated,
         }),
@@ -4207,9 +4231,13 @@ async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     } else {
         format!("every {days} day(s)")
     };
+    let open = match job.window_ms {
+        Some(window) => format!("owed until {window} ms past it"),
+        None => "owed however late the machine wakes".to_string(),
+    };
     Outcome::ok_with(
         format!(
-            "schedule {:?} {}: a fire runs {what} in {}, first at {when}, {repeat}",
+            "schedule {:?} {}: a fire runs {what} in {}, first at {when}, {open}, {repeat}",
             job.id,
             if restated { "restated" } else { "set" },
             job.session

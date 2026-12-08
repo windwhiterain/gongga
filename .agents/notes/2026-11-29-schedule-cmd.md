@@ -53,8 +53,9 @@ table in `store.rs`, and the three handlers in `commands.rs`.
    that name no session, which is nearly none. This is the one place the implementation
    adds something the literal wording did not say.
 4. **No catching up.** A fire missed while the server was down is one fire, and the next
-   one is a period after the fire that happens (`max(fire_at, now) + days`), so a month
-   of downtime does not produce thirty runs.
+   one is a period after the instant the row named (`fire_at + days`), so a month of
+   downtime does not produce thirty runs. Since 2026-12-08 that fire is also owed only
+   while its interval is open -- see "The interval" below.
 5. ~~`ls_schedule(path)` filters by owning session; `del_schedule(id)` takes a row id.~~
    Superseded by the verdict: both take the job's own path id, `ls_` below it and `del_`
    at it.
@@ -94,3 +95,27 @@ Three findings the script produced, and their fixes:
   prints;
 - a re-stated job needed a generation on the row (verdict 6): the first pass fired the old
   wait and the new one for the same id.
+
+## The interval (2026-12-08)
+
+Superior's request: "给 schedule 的时间改成时间区间，若迟到超过区间则不触发". Context: this
+machine only offers Modern Standby (S0ix), the Desktop Activity Moderator pauses a desktop
+process for the whole of standby, and no in-machine timer can wake it, so a schedule on a
+sleeping machine is always late -- the question became how late is still a fire.
+
+Shape and semantics, all carried in SPEC and `docs/notes/server-schedule.md`:
+
+1. **`window: optional[time] = none` is a new argument of the job, not a new type.** The
+   interval is `[fire_at, fire_at + window]`; a span plus an instant is the same interval
+   written smaller than a `{begin, end}` pair, and SPEC's `time` stays one shape.
+2. **Dropped, not fired late.** A wake outside the interval runs nothing. A one-shot's row
+   goes; a repeating job moves to the first period whose own interval is open
+   (`schedule::next_open`), counted from the row's instant.
+3. **No window means no bound, and that is not a default.** The column is NULL for every
+   row stated before this version, so an old job keeps the behaviour it was given; nothing
+   here invents a number for a caller who did not state one.
+4. **One judgement, one walk.** `schedule::is_closed` is the whole rule and `next_open`
+   is the only walk over periods, so a fire's own advance and a drop cannot disagree.
+5. **Schema.** `schedules.window_ms INTEGER` (NULL = unbounded), version 16 -> 17, and the
+   migrator ship in the content repository (`ship/migrate/16-to-17.py`) -- it only adds
+   the column, so the content is inert to any build that never asks for it.

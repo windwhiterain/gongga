@@ -3716,24 +3716,26 @@ impl Store {
     /// bumped by every statement, which is what tells a wait already sleeping for this id
     /// that the row it was armed for is gone; `created_at` stays the first statement's.
     /// The commands are the one column `cmds` holds, so the row is the whole of what a
-    /// fire needs.
+    /// fire needs. `window_ms` is stored beside the instant it opens, and `None` is a job
+    /// that never says when the fire stops being owed.
     pub fn set_schedule(
         &self,
         session: &str,
         id: &str,
         fire_at: i64,
+        window_ms: Option<i64>,
         days: i64,
         action: &crate::subscriptions::Action,
     ) -> anyhow::Result<crate::schedule::ScheduleRow> {
         let cmds = serde_json::to_string(action)?;
         let now = now_millis();
         self.lock().execute(
-            "INSERT INTO schedules (id, session, generation, fire_at, days, cmds, \
+            "INSERT INTO schedules (id, session, generation, fire_at, window_ms, days, cmds, \
              created_at, updated_at)
-             VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?6)
+             VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?7)
              ON CONFLICT (id) DO UPDATE SET session = ?2, generation = generation + 1, \
-             fire_at = ?3, days = ?4, cmds = ?5, updated_at = ?6",
-            params![id, session, fire_at, days, cmds, now],
+             fire_at = ?3, window_ms = ?4, days = ?5, cmds = ?6, updated_at = ?7",
+            params![id, session, fire_at, window_ms, days, cmds, now],
         )?;
         self.schedule(id)?
             .ok_or_else(|| anyhow::anyhow!("schedule {id:?} was written and is not there"))
@@ -3743,7 +3745,7 @@ impl Store {
     pub fn schedules(&self) -> anyhow::Result<Vec<crate::schedule::ScheduleRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, generation, fire_at, days, cmds, created_at, updated_at
+            "SELECT id, session, generation, fire_at, window_ms, days, cmds, created_at, updated_at
                FROM schedules ORDER BY fire_at, id",
         )?;
         let rows = stmt
@@ -3756,7 +3758,7 @@ impl Store {
     pub fn schedule(&self, id: &str) -> anyhow::Result<Option<crate::schedule::ScheduleRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, generation, fire_at, days, cmds, created_at, updated_at
+            "SELECT id, session, generation, fire_at, window_ms, days, cmds, created_at, updated_at
                FROM schedules WHERE id = ?1",
         )?;
         Ok(stmt.query_row(params![id], schedule_row).optional()?)
@@ -3903,10 +3905,11 @@ fn schedule_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::schedule::Sc
         session: row.get(1)?,
         generation: row.get(2)?,
         fire_at: row.get(3)?,
-        days: row.get(4)?,
-        cmds: row.get(5)?,
-        created_at: row.get(6)?,
-        updated_at: row.get(7)?,
+        window_ms: row.get(4)?,
+        days: row.get(5)?,
+        cmds: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
     })
 }
 

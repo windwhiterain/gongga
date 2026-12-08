@@ -199,12 +199,19 @@ fn subscribe(id: option[Subscription] = none, pattern: Pattern, cmds: list[Cmd],
 fn del_subscription(path: path, session: Session = caller())
 fn ls_subsscription(path: path, session: Session = caller())
 Schedule := path
-fn set_schedule(id: path, time: time, days: int, cmds: list[Cmd]) -> Schedule
+fn set_schedule(id: path, time: time, days: int, cmds: list[Cmd],
+                window: optional[time] = none) -> Schedule
   # `id` is the job's own name: a second call with it states that job again -- a new
-  # `time`, `days` and `cmds` -- and never adds a second one.
+  # `time`, `window`, `days` and `cmds` -- and never adds a second one.
   # `time` is milliseconds from this call until the first fire; the row stores the instant
   # it names, so a restart waits what is left of it and a fire missed while the server was
   # down is owed one fire, not one per period.
+  # `window` is how long that instant stays open: a fire's interval is
+  # `[fire_at, fire_at + window]`, and a wake outside it drops that fire -- nothing runs,
+  # and a repeating job's next fire is measured from the instant, not from the wake. A
+  # one-shot whose interval closed before the machine woke is dropped, not kept.
+  # Omitted is no window, and then the fire runs however late it is woken -- what a job
+  # stated before there was a window does.
   # `days` is the period in whole days; `days = 0` fires once and the job is done.
   # A fire runs `cmds` in the caller's session, in order, stopping at the first refusal --
   # the same rule `subscribe` gives its own list. The job belongs to the caller, so an
