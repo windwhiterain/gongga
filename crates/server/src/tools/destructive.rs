@@ -18,15 +18,25 @@ use crate::prompts::Prompts;
 ///
 /// One table, read one way. A name this table does not carry is a shape this build
 /// does not know, which is what "may be mistaken" means.
-const RECURSIVE: &[(&str, Flag)] = &[
-    ("rm", Flag::Short("r")),
-    ("rmdir", Flag::Either),
-    ("rd", Flag::Either),
-    ("del", Flag::Slash('s')),
-    ("erase", Flag::Slash('s')),
-    ("remove-item", Flag::Powershell("recurse")),
-    ("ri", Flag::Powershell("recurse")),
+const RECURSIVE: &[(&str, Flag, Where)] = &[
+    ("rm", Flag::Short("r"), Where::After),
+    ("rmdir", Flag::Either, Where::After),
+    ("rd", Flag::Either, Where::After),
+    ("del", Flag::Slash('s'), Where::After),
+    ("erase", Flag::Slash('s'), Where::After),
+    ("remove-item", Flag::Powershell("recurse"), Where::After),
+    ("ri", Flag::Powershell("recurse"), Where::After),
+    ("find", Flag::Literal("-delete"), Where::BeforeSwitches),
 ];
+
+/// Where a program's own paths stand in its words.
+#[derive(Debug, Clone, Copy)]
+enum Where {
+    /// Every word after the program: `rm -rf ~`.
+    After,
+    /// The words before the program's first switch: `find ~ -name x -delete`.
+    BeforeSwitches,
+}
 
 /// How a program spells "recursive".
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +49,8 @@ enum Flag {
     Slash(char),
     /// PowerShell's `-Recurse`, which any unambiguous prefix of names.
     Powershell(&'static str),
+    /// The switch itself is the delete: find's `-delete`.
+    Literal(&'static str),
 }
 
 impl Flag {
@@ -60,6 +72,7 @@ impl Flag {
             Flag::Powershell(name) => {
                 lower.len() > 2 && lower.starts_with('-') && name.starts_with(&lower[1..])
             }
+            Flag::Literal(name) => lower == *name,
         }
     }
 
@@ -131,16 +144,26 @@ pub fn matched(words: &str, cwd: Option<&Path>, guarded: &[PathBuf]) -> Option<S
     while index < tokens.len() {
         let table = RECURSIVE
             .iter()
-            .find(|(name, _)| names(&tokens[index], name));
-        let Some((program, flag)) = table else {
+            .find(|(name, _, _)| names(&tokens[index], name));
+        let Some((program, flag, window)) = table else {
             index += 1;
             continue;
         };
         let end = segment_end(&tokens, index + 1);
-        let operands = &tokens[index + 1..end];
-        if flag.holds_on(operands) && operands.iter().any(|token| reaches(token, cwd, guarded)) {
+        let said = &tokens[index + 1..end];
+        let operands = match window {
+            Where::After => said,
+            Where::BeforeSwitches => {
+                let cut = said
+                    .iter()
+                    .position(|token| token.starts_with('-'))
+                    .unwrap_or(said.len());
+                &said[..cut]
+            }
+        };
+        if flag.holds_on(said) && operands.iter().any(|token| reaches(token, cwd, guarded)) {
             let mut command = (*program).to_string();
-            for token in operands {
+            for token in said {
                 command.push(' ');
                 command.push_str(token);
             }
@@ -260,10 +283,32 @@ fn reaches(token: &str, cwd: Option<&Path>, guarded: &[PathBuf]) -> bool {
     let asked = components(&whole);
     guarded.iter().any(|directory| {
         let directory = components(directory);
-        !directory.is_empty()
-            && directory.len() >= asked.len()
-            && directory[..asked.len()] == asked[..]
+        if directory.is_empty() || asked.is_empty() {
+            return false;
+        }
+        // The directory itself, or one above it; a bare glob is any one name.
+        let shared = asked.len().min(directory.len());
+        let above = asked.len() <= directory.len()
+            && (0..shared).all(|at| covers(&asked[at], &directory[at]));
+        // Everything inside it: one bare glob below, `~/*` and `~/*.*`.
+        let inside = asked.len() == directory.len() + 1
+            && (0..directory.len()).all(|at| asked[at] == directory[at])
+            && is_glob(&asked[directory.len()]);
+        above || inside
     })
+}
+
+/// Whether a word of the command accounts for one word of the directory.
+fn covers(asked: &str, held: &str) -> bool {
+    asked == held || is_glob(asked)
+}
+
+/// Whether a word is nothing but glob: `*`, `.*`, `*.*`.
+fn is_glob(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .chars()
+            .all(|character| character == '*' || character == '.')
 }
 
 /// A token as this machine spells a path: Git Bash hands out `/c/Users`, and a
@@ -353,7 +398,7 @@ fn expand(token: &str) -> String {
                 .map(|offset| start + offset),
             false => characters[start..]
                 .iter()
-                .position(|c| !c.is_alphanumeric() && *c != '_')
+                .position(|c| !c.is_alphanumeric() && *c != '_' && *c != ':')
                 .map(|offset| start + offset)
                 .or(Some(characters.len())),
         };
@@ -363,6 +408,12 @@ fn expand(token: &str) -> String {
             continue;
         };
         let name: String = characters[start..end].iter().collect();
+        // PowerShell's `$env:NAME` is the same NAME under another sigil.
+        let name = name
+            .split_once(':')
+            .filter(|(head, _)| head.eq_ignore_ascii_case("env"))
+            .map(|(_, tail)| tail.to_string())
+            .unwrap_or(name);
         match std::env::var(&name) {
             Ok(value) => expanded.push_str(&value),
             Err(_) => expanded.extend(&characters[index..=end]),

@@ -48,10 +48,11 @@ cache 都是新洞，每个洞既可能是通道清不掉的目录，也可能�
 - `mbx build`：exit 0；`mbx fmt --check`：exit 0。
 - `15-to-16.py` 对真库副本跑：live `gongga.db` 拷贝里种一行 `no-del-home`，第一次改写 1 行、
   第二次 0 行（幂等），`sessions.mode` 变成 `('all', 8)`。
-- `scripts/destructive_selftest.sh`：`PASS · 34s · be188219`——真服务端、真通道，17 个断言。
-  `rm -rf <home>`、上一级目录、`/`、`~`、`$HOME`、`%USERPROFILE%`、`rd /s /q`、
-  包一层 `bash -lc '…'` 全部被拒；`rm -rf` 一个无关 scratch 树、`rm -f` 一个文件照跑；
-  写进运行中通道的同一行也被拒；home 与假 profile 都在。
+- `scripts/destructive_selftest.sh`：`PASS · 19s · ef3b6d8d`——真服务端、真通道，21 个断言。
+  被拒：`rm -rf <home>`、上一级目录、`/`、`~`、`$HOME`、`%USERPROFILE%`、`$env:USERPROFILE`、
+  `rd /s /q`、`find <home> -delete`、`<home>/*`、`<home>/.*`、上一级写一个 `*`（空变量留下的
+  `rm -rf $var/*`）、cwd 在 home 里时的 `rm -rf *`、`bash -lc 'rm -rf <home>/..'`、
+  写进运行中通道的同一行；照跑：`rm -rf <home>/sub/*`、一个无关 scratch 树、`rm -f` 一个文件。
   场景里的 profile 是临时目录（`USERPROFILE`/`HOME` 都指给它），所以没有一条场景可能碰到真的 `~`。
 - `scripts/relay_account_selftest.sh` / `channel_selftest.sh` / `tool_selftest.sh` 在这个
   会话里**跑不了**：本会话的通道以 `gongga-agent` 身份跑（正是被删的模式），它写不进 uv 的 cache

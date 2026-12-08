@@ -37,16 +37,33 @@ how work gets done.
 
 One table, `RECURSIVE`:
 
-| program | recursive when |
-| --- | --- |
-| `rm` | a short cluster carrying `r`, or `--recursive` |
-| `rmdir`, `rd` | the same, or cmd's `/s` |
-| `del`, `erase` | `/s` |
-| `Remove-Item`, `ri` | `-Recurse` or an unambiguous prefix of it (`-rec`) |
+| program | recursive when | paths are |
+| --- | --- | --- |
+| `rm` | a short cluster carrying `r`, or `--recursive` | after it |
+| `rmdir`, `rd` | the same, or cmd's `/s` | after it |
+| `del`, `erase` | `/s` | after it |
+| `Remove-Item`, `ri` | `-Recurse` or an unambiguous prefix of it (`-rec`) | after it |
+| `find` | `-delete` | before its first switch |
 
 A program's *last path component* is its name, with `.exe` dropped, so
 `C:/Program Files/Git/usr/bin/rm.exe` is `rm`. Every token after it is read both as a
 flag and as a path, so `rm -rf ~` and `rm ~ -rf` are one command.
+
+## Names that empty a directory instead of deleting it
+
+`rm -rf ~/*` names no directory the match guards — every word it names is *inside* one,
+and on Windows that takes `Desktop`, `Documents` and `AppData` all the same. So a word
+that is nothing but glob (`*`, `.*`, `*.*`) is read as any one name, which makes three
+shapes the same answer:
+
+- `<home>/*` — everything inside the home;
+- `<home>/.*` — the dot entries, which on Windows is `.ssh`, `.agents` and `.gongga`;
+- `C:/*` — where a name above the home stands, which is what `rm -rf $var/*` becomes
+  when `$var` was empty. That is the shape a shell script's unset variable leaves
+  behind, and it is refused for the same reason `rm -rf /c/Users` is.
+
+The glob rule stops at one level: `rm -rf ~/.cache/*` and `rm -rf <workspace>/target/*`
+are how a session cleans up, and neither is refused.
 
 ## How the text is read
 
@@ -58,9 +75,9 @@ the start of a segment, so `bash -lc "rm -rf ~"`, `sudo rm -rf ~` and `cmd /c rd
 %USERPROFILE%` are all read.
 
 A token is expanded the way the shell would: `~` at the front is the profile, `$NAME`
-runs to the end of the name, and `${NAME}` and `%NAME%` between their own delimiters are
-the environment's values. A name the environment does not state is left as written,
-which reaches nothing.
+runs to the end of the name, `$env:NAME` is PowerShell's spelling of the same name, and
+`${NAME}` and `%NAME%` between their own delimiters are the environment's values. A name
+the environment does not state is left as written, which reaches nothing.
 
 Nothing is canonicalized on disk, and nothing is asked of the filesystem: the directory
 may be one the command has already deleted, and `icacls` is not the answer to "what does
@@ -87,10 +104,18 @@ a running channel's own directory is not what the call knows, and a guess that c
 place a path has nothing to say. So `rm -rf .` inside a channel that happens to be
 standing in `~` is not caught — an honest hole in a mechanism that is a guess.
 
-Two more, so nobody mistakes the match for a boundary: a path a script file names, and a
-shape the table does not carry (`git clean -xdf`, `find … -delete`, a program of the
-caller's own) both get through. What is refused is the shape a session most often
-reaches for when it destroys the tree it runs in.
+## What an agent reaches for
+
+| shape | answer |
+| --- | --- |
+| `rm -rf ~`, `$HOME`, `%USERPROFILE%`, `$env:USERPROFILE`, `/c/Users/…` | refused |
+| `rm -rf ~/x/nope/..` — a child that does not exist, then `..` | refused: `..` is folded in the words, which is what Windows does with it too |
+| `rm -rf ..` or `rm -rf *` standing in the home | refused, when the call states a `cwd` the home contains |
+| `rm -rf ~/*`, `~/.{*}`-style globs, `C:/*` (an empty variable) | refused |
+| `rd /s /q`, `del /s`, `Remove-Item -Recurse`, `find … -delete` | refused on a guarded path |
+| a subdirectory, a file, an unrelated tree | runs |
+| `~/link` where `link` is a junction, `C:/Users/1712~1` (8.3), `~/x/back/sub` through a link | **not caught**: the match never asks the filesystem |
+| `git clean -xdf`, `mv ~ …`, a delete inside a script file | **not caught**: no such shape in the table, or no delete word at all |
 
 The words themselves come from the content (`home_delete_refusal`, in `[prompt]`), and
 the template is in `prompts::REQUIRED`: a home that cannot say why it refused would

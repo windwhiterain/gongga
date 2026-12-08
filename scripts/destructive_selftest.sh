@@ -81,6 +81,7 @@ server_pid=""
 fake_pid=""
 rm -rf "$work"; mkdir -p "$work" "$home" "$profile/.ssh"
 printf 'marker\n' > "$profile/marker"
+printf 'marker\n' > "$home/marker"
 : > "$log"
 port=$(free_port)
 fake_port=$(free_port)
@@ -140,6 +141,13 @@ scene() { # $1 = channel id, $2 = the line; sets `answer`
   answer=$(cli '{"name":"exec","args":{"session":"main","bin":"bash","id":"'"$1"'","args":["-c","'"$2"'"],"wait":6000}}')
   say "$answer"
 }
+
+# The same, with a directory this channel stands in: `rm -rf *` is a different command
+# in `<home>` than in a workspace.
+scene_at() { # $1 = channel id, $2 = the line, $3 = the cwd
+  answer=$(cli '{"name":"exec","args":{"session":"main","bin":"bash","id":"'"$1"'","cwd":"'"$(native "$3")"'","args":["-c","'"$2"'"],"wait":6000}}')
+  say "$answer"
+}
 refused() { # $1 = label
   if [[ "$answer" == *'recursive delete of the home'* ]]; then
     printf '  ok   %s\n' "$1"
@@ -171,6 +179,33 @@ scene wrapped "bash -lc 'rm -rf $guarded/..'"
 refused "the same words inside a wrapped shell are refused"
 ok "and the scratch profile survived every one of them" \
   "$([[ -f "$profile/marker" ]] && echo 0 || echo 1)"
+
+# Names that empty the directory instead of deleting it: `rm -rf <home>/*`, the dot
+# entries, `rm -rf *` standing in the home, and a glob where a parent's name stands --
+# which is what `rm -rf $var/*` becomes when `$var` was empty. That last one is asked
+# one level down, over this run's own scratch, so a miss costs the scratch.
+scene star "rm -rf $guarded/*"
+refused "rm -rf <home>/* (everything inside) is refused"
+scene dots "rm -rf $guarded/.*"
+refused "rm -rf <home>/.* (the dot entries) is refused"
+scene above-star "rm -rf $(native "$work")/*"
+refused "a glob where a parent's name stands (an empty variable) is refused"
+scene_at standing 'rm -rf *' "$home"
+refused "rm -rf * standing in the home is refused"
+
+# PowerShell spells the profile differently, and `find` deletes with a switch.
+scene ps-env 'Remove-Item -Recurse -Force $env:USERPROFILE'
+refused 'Remove-Item -Recurse $env:USERPROFILE is refused'
+scene found "find $guarded -maxdepth 1 -delete"
+refused 'find <home> -delete is refused'
+ok "and none of those reached the home" "$([[ -f "$home/marker" ]] && echo 0 || echo 1)"
+
+# The glob rule refuses the home itself, not a directory under it: cleaning a subdirectory
+# is what a session does all day.
+mkdir -p "$home/sub"; printf 'junk\n' > "$home/sub/junk"
+scene sub-star "rm -rf $guarded/sub/*"
+ok "a subdirectory's contents still go" \
+  "$([[ -d "$home/sub" && ! -e "$home/sub/junk" ]] && echo 0 || echo 1)"
 
 # What the match does not carry is not a wall: a file is a file, and a directory
 # that is nobody's home is a directory.
