@@ -2145,45 +2145,25 @@ impl Agent {
         let printed_on = self.tools().machine_of(&tool, &arguments, &ctx);
         // Held for the whole run: the table a call started in is the one it finishes in.
         let table = self.tools();
-        let builtin = if table.get(&tool).is_some() {
-            None
-        } else {
-            llm.projected_builtin(&tool)
-        };
-        let outcome = if let Some(projection) = builtin.as_ref() {
-            let max = arguments
-                .get("max_output")
-                .and_then(serde_json::Value::as_u64)
-                .map(|value| value as usize)
-                .unwrap_or(self.config.now().tools.max_output_chars);
-            let description = arguments
-                .get("description")
-                .and_then(serde_json::Value::as_str);
-            match llm.run_builtin(projection, &arguments, cancel).await {
-                Ok(output) => crate::tools::ToolOutcome {
-                    output: ctx.cap(printed_on, &tool, description, output, max),
-                    ok: true,
-                    end_turn: false,
-                    result_index: None,
-                },
-                Err(error) => crate::tools::ToolOutcome {
-                    output: format!("provider builtin `{}` failed: {error}", tool),
-                    ok: false,
-                    end_turn: false,
-                    result_index: None,
-                },
+        let outcome = if table.get(&tool).is_none() && llm.handed_back(&tool) {
+            // The provider owns this tool and did not run it: the call came back to a
+            // server that must never answer it. Say so, and never assemble a result
+            // that reads like one. See `docs/notes/server-tools.md`.
+            crate::tools::ToolOutcome {
+                output: format!(
+                    "provider builtin `{tool}` was handed back to this server, not run: the provider declared it and did not execute it"
+                ),
+                ok: false,
+                end_turn: false,
+                result_index: None,
             }
         } else {
             table.run(&tool, arguments, &ctx).await
         };
         let run_ms = run_started.elapsed().as_millis() as u64;
         let attach_started = std::time::Instant::now();
-        let scanned = if builtin.is_some() {
-            Vec::new()
-        } else {
-            self.attach_references(&ctx, printed_on, &outcome.output)
-                .await
-        };
+        let scanned = self.attach_references(&ctx, printed_on, &outcome.output)
+            .await;
         let attach_ms = attach_started.elapsed().as_millis() as u64;
         // The call layer capped this answer: nothing is done to it again, since a second
         // cap is a second answer.

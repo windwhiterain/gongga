@@ -852,162 +852,6 @@ impl LlmClient {
         rx
     }
 
-    /// Runs a projected builtin in a builtin-only request.
-    ///
-    /// # Invariant
-    ///
-    /// A completed response without a provider call item is a failure.
-    pub async fn run_builtin(
-        &self,
-        projection: &BuiltinProjection,
-        arguments: &Value,
-        cancel: &CancellationToken,
-    ) -> anyhow::Result<String> {
-        if !matches!(
-            self.face,
-            Face::Responses | Face::Anthropic | Face::ChatCompletions
-        ) {
-            anyhow::bail!("projected builtin execution is not supported for this face");
-        }
-        let mut attempt = 0;
-        loop {
-            match self.run_builtin_once(projection, arguments, cancel).await {
-                Ok(output) => return Ok(output),
-                Err((message, again)) => {
-                    if !again || !retryable(attempt, self.max_retries) || cancel.is_cancelled() {
-                        return Err(anyhow::anyhow!(message));
-                    }
-                    attempt += 1;
-                    let delay = protocol::retry::after(self.retry_base, attempt);
-                    tracing::warn!(
-                        attempt,
-                        delay_ms = delay.as_millis() as u64,
-                        tool = %projection.tool_type,
-                        "provider builtin gave no usable result; retrying"
-                    );
-                    tokio::select! {
-                        _ = cancel.cancelled() => return Err(anyhow::anyhow!("cancelled")),
-                        _ = protocol::retry::sleep(delay) => {}
-                    }
-                }
-            }
-        }
-    }
-
-    async fn run_builtin_once(
-        &self,
-        projection: &BuiltinProjection,
-        arguments: &Value,
-        cancel: &CancellationToken,
-    ) -> Result<String, (String, bool)> {
-        let prompt = builtin_prompt(projection, arguments).map_err(|error| (error, false))?;
-        let (body, url) = match self.face {
-            Face::Responses => (
-                json!({
-                    "model": self.model_name,
-                    "input": [{
-                        "role": "user",
-                        "content": [{"type": "input_text", "text": prompt}]
-                    }],
-                    "tools": [{"type": projection.tool_type}],
-                    "store": false,
-                    "stream": true
-                }),
-                format!("{}/responses", self.base_url),
-            ),
-            Face::Anthropic => (
-                json!({
-                    "model": self.model_name,
-                    "max_tokens": self.max_output_tokens.max(1),
-                    "messages": [{"role": "user", "content": prompt}],
-                    "tools": [{
-                        "type": builtin_native_type(Face::Anthropic, &projection.tool_type),
-                        "name": builtin_native_name(Face::Anthropic, &projection.tool_type)
-                    }],
-                    "stream": true
-                }),
-                format!("{}{}", self.base_url, crate::anthropic::PATH),
-            ),
-            Face::ChatCompletions => (
-                json!({
-                    "model": self.model_name,
-                    "max_tokens": self.max_output_tokens.max(1),
-                    "messages": [{"role": "user", "content": prompt}],
-                    "tools": [{"type": projection.tool_type}],
-                    "stream": true,
-                    "stream_options": {"include_usage": true}
-                }),
-                format!("{}{}", self.base_url, crate::chat::PATH),
-            ),
-        };
-        let bytes = serde_json::to_vec(&body).map_err(|error| (error.to_string(), false))?;
-        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let probe = crate::probe::AttemptProbe::new(0, 0, bytes.len());
-        let mut rx = stream_once(
-            self.face,
-            &self.http,
-            &url,
-            &self.api_key,
-            crate::body::Body::from_bytes(bytes),
-            counter,
-            self.headers_timeout,
-            self.idle_timeout,
-            cancel.clone(),
-            probe,
-            Vec::new(),
-            None,
-        )
-        .await;
-
-        let mut calls = Vec::new();
-        let mut streamed = String::new();
-        let mut output = String::new();
-        let mut completed = false;
-        while let Some(event) = rx.recv().await {
-            match event {
-                LlmEvent::BuiltinCall { item, .. } => calls.push(item),
-                LlmEvent::Delta {
-                    part: ResponsePart::Output,
-                    text,
-                    ..
-                } => streamed.push_str(&text),
-                LlmEvent::Output { text, .. } => output = text,
-                LlmEvent::Failed { message, retryable } => {
-                    return Err((message, retryable));
-                }
-                LlmEvent::Cancelled => return Err(("cancelled".to_string(), false)),
-                LlmEvent::Completed { .. } => completed = true,
-                _ => {}
-            }
-        }
-        if !completed {
-            return Err(("provider stream ended before completion".to_string(), true));
-        }
-        if calls.is_empty() {
-            return Err((
-                format!(
-                    "provider builtin `{}` did not produce a call item",
-                    projection.tool_type
-                ),
-                true,
-            ));
-        }
-        let answer = if output.trim().is_empty() {
-            streamed
-        } else {
-            output
-        };
-        let mut result = format!("provider builtin `{}` ran\n", projection.tool_type);
-        for item in calls {
-            result.push_str(&builtin_item_text(&item));
-        }
-        if !answer.trim().is_empty() {
-            result.push_str("\n\n");
-            result.push_str(&answer);
-        }
-        Ok(result)
-    }
-
     /// The tool block this client sends, rendered once for the session's record.
     ///
     /// # Invariant
@@ -1064,96 +908,38 @@ impl LlmClient {
                     .collect()
             })
             .unwrap_or_default();
-        match self.face {
-            Face::Responses => {
-                for projection in self.builtin_projections() {
-                    if offered.iter().any(|entry| {
-                        entry.get("name").and_then(Value::as_str)
-                            == Some(projection.definition.name.as_str())
-                    }) {
-                        continue;
-                    }
-                    let tool = &projection.definition;
-                    offered.push(json!({
-                        "type": "function",
-                        "name": tool.name,
-                        "description": tool.description,
-                        "parameters": tool.parameters,
-                    }));
-                }
+        // Verbatim: the roster knows each provider's spelling, not this server. A
+        // builtin is the provider's own tool, so a request declares its type and
+        // nothing else -- no schema, no dispatch, no result assembled here. See
+        // `docs/notes/server-tools.md`.
+        for tool_type in &self.builtin_tools {
+            let native = builtin_native_type(self.face, tool_type);
+            let name = builtin_native_name(self.face, tool_type);
+            if offered
+                .iter()
+                .any(|entry| entry.get("name").and_then(Value::as_str) == Some(name))
+            {
+                continue;
             }
-            Face::ChatCompletions => {
-                for projection in self.builtin_projections() {
-                    if offered.iter().any(|entry| {
-                        entry.get("name").and_then(Value::as_str)
-                            == Some(projection.definition.name.as_str())
-                            || entry
-                                .get("function")
-                                .and_then(|function| function.get("name"))
-                                .and_then(Value::as_str)
-                                == Some(projection.definition.name.as_str())
-                    }) {
-                        continue;
-                    }
-                    let tool = &projection.definition;
-                    offered.push(crate::chat::tool(
-                        &tool.name,
-                        &tool.description,
-                        &tool.parameters,
-                    ));
-                }
-            }
-            Face::Anthropic => {
-                for projection in self.builtin_projections() {
-                    if offered.iter().any(|entry| {
-                        entry.get("name").and_then(Value::as_str)
-                            == Some(projection.definition.name.as_str())
-                    }) {
-                        continue;
-                    }
-                    let tool = &projection.definition;
-                    offered.push(crate::anthropic::tool(
-                        &tool.name,
-                        &tool.description,
-                        &tool.parameters,
-                    ));
-                }
-            }
+            offered.push(match self.face {
+                Face::Anthropic => json!({ "type": native, "name": name }),
+                Face::Responses | Face::ChatCompletions => json!({ "type": native }),
+            });
         }
         offered
     }
 
-    /// The provider builtin tools projected for the model serving this request.
-    pub fn builtin_projections(&self) -> Vec<BuiltinProjection> {
+    /// Whether a name is a provider builtin this request declared.
+    ///
+    /// # Invariant
+    ///
+    /// A builtin executes on the provider's side and this server never answers it.
+    /// A call that comes back for one is a provider miss to report, never work to do
+    /// here. See `docs/notes/server-tools.md`.
+    pub fn handed_back(&self, name: &str) -> bool {
         self.builtin_tools
             .iter()
-            .map(|tool_type| BuiltinProjection {
-                tool_type: tool_type.clone(),
-                definition: ToolDefinition {
-                    name: tool_type.clone(),
-                    description: match &self.provider {
-                        Some(provider) => {
-                            format!("Use {provider}'s builtin `{tool_type}` tool.")
-                        }
-                        None => format!("Use the provider builtin `{tool_type}` tool."),
-                    },
-                    parameters: builtin_parameters(tool_type),
-                },
-            })
-            .collect()
-    }
-
-    /// The projected builtin a model call names, if this provider declares one.
-    pub fn projected_builtin(&self, name: &str) -> Option<BuiltinProjection> {
-        if !matches!(
-            self.face,
-            Face::Responses | Face::Anthropic | Face::ChatCompletions
-        ) {
-            return None;
-        }
-        self.builtin_projections()
-            .into_iter()
-            .find(|projection| projection.definition.name == name)
+            .any(|tool_type| builtin_native_name(self.face, tool_type) == name)
     }
 
     /// The stored tool in the current face's spelling.
@@ -1534,15 +1320,6 @@ pub struct ToolDefinition {
     pub parameters: Value,
 }
 
-/// A provider builtin projected into a function the model can call.
-#[derive(Debug, Clone)]
-pub struct BuiltinProjection {
-    /// The provider-native tool type sent in the builtin-only request.
-    pub tool_type: String,
-    /// The function schema the main agent sees.
-    pub definition: ToolDefinition,
-}
-
 fn builtin_native_type(face: Face, tool_type: &str) -> String {
     match face {
         Face::Anthropic if tool_type.contains("search") => "web_search_20250305".to_string(),
@@ -1555,107 +1332,6 @@ fn builtin_native_name(face: Face, tool_type: &str) -> &str {
         Face::Anthropic if tool_type.contains("search") => "web_search",
         _ => tool_type,
     }
-}
-
-fn builtin_parameters(tool_type: &str) -> Value {
-    let mut properties = serde_json::Map::new();
-    properties.insert(
-        "description".to_string(),
-        json!({"type": "string", "description": "One sentence saying what this call is for."}),
-    );
-    properties.insert(
-        "max_output".to_string(),
-        json!({"type": "integer", "description": "Optional output cap for this call."}),
-    );
-    let required = if tool_type.contains("search") {
-        properties.insert(
-            "query".to_string(),
-            json!({"type": "string", "description": "The search query."}),
-        );
-        "query"
-    } else if tool_type.contains("read") || tool_type.contains("fetch") {
-        properties.insert(
-            "url".to_string(),
-            json!({"type": "string", "description": "The HTTP or HTTPS URL to read."}),
-        );
-        "url"
-    } else {
-        properties.insert(
-            "input".to_string(),
-            json!({"type": "string", "description": "Input for the provider builtin tool."}),
-        );
-        "input"
-    };
-    json!({
-        "type": "object",
-        "properties": properties,
-        "required": [required, "description"],
-        "additionalProperties": false
-    })
-}
-
-fn builtin_prompt(projection: &BuiltinProjection, arguments: &Value) -> Result<String, String> {
-    let name = &projection.definition.name;
-    if name.contains("search") {
-        let query = arguments
-            .get("query")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|query| !query.is_empty())
-            .ok_or_else(|| format!("{name} requires a non-empty query"))?;
-        Ok(format!(
-            "Use the provider builtin search to search for {query:?}. Return a concise answer with source URLs, titles, and snippets."
-        ))
-    } else if name.contains("read") || name.contains("fetch") {
-        let url = arguments
-            .get("url")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|url| !url.is_empty())
-            .ok_or_else(|| format!("{name} requires a non-empty url"))?;
-        Ok(format!(
-            "Use the provider builtin read/fetch tool to read {url}. Return the page content and source URL."
-        ))
-    } else {
-        Ok(format!(
-            "Use the provider builtin tool `{name}` with these arguments: {}",
-            arguments
-        ))
-    }
-}
-
-fn builtin_item_text(item: &Value) -> String {
-    let mut out = String::new();
-    if let Some(sources) = item["action"]["sources"].as_array() {
-        for (index, source) in sources.iter().enumerate() {
-            let title = source["title"].as_str().unwrap_or("(untitled)");
-            let url = source["url"].as_str().unwrap_or_default();
-            out.push_str(&format!("{}. {title}\n   {url}\n", index + 1));
-            if let Some(snippet) = source["snippet"].as_str() {
-                for line in snippet.lines().take(6) {
-                    out.push_str("   ");
-                    out.push_str(line);
-                    out.push('\n');
-                }
-            }
-        }
-    }
-    if let Some(page) = item.get("page").filter(|page| !page.is_null()) {
-        let title = page["title"].as_str().unwrap_or("(untitled)");
-        let url = page["url"].as_str().unwrap_or_default();
-        out.push_str(&format!("page: {title}\n{url}\n"));
-        if let Some(content) = page["content"].as_str() {
-            for line in content.lines().take(20) {
-                out.push_str("   ");
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-    }
-    if out.is_empty() {
-        out.push_str(&serde_json::to_string_pretty(item).unwrap_or_default());
-    }
-    out
 }
 
 /// When one attempt's stream began to speak, and when it stopped saying anything.

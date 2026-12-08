@@ -176,22 +176,6 @@ impl ToolContext {
     pub(crate) fn session_dir(&self) -> PathBuf {
         self.cwd.clone()
     }
-
-    /// Caps one command's output, spilling the rest to a file named after it.
-    pub(crate) fn cap(
-        &self,
-        machine: Machine,
-        shell: &str,
-        description: Option<&str>,
-        text: String,
-        max: usize,
-    ) -> String {
-        let label = spill_label(&self.session, shell, description, &self.call_id);
-        // An answer on an endpoint session is not spilled here: a path on this machine
-        // is not a path the reader can open.
-        let dir = (!self.on_endpoint(machine)).then_some(self.output_dir.as_path());
-        crate::tools::spill::cap_output(crate::prompts::shared(), &text, max, dir, &label)
-    }
 }
 
 /// Where a program this machine starts stands, when the session cannot say.
