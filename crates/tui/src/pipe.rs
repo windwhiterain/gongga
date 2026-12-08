@@ -78,12 +78,18 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
         anyhow::Ok(())
     });
 
+    // The deadline is the loop's, not the turn's: a sleep made fresh on every turn
+    // is pushed back by whatever else the loop waited for, and a stream of frames
+    // arriving inside one tenth of a second then holds the row still for as long as
+    // it lasts. See `docs/notes/tui-pipe.md`.
+    let mut next_tick = tokio::time::Instant::now() + CLOCK;
     let result = 'events: loop {
         tokio::select! {
             biased;
             _ = closing::asked() => break Ok(()),
             // A running tool's clock is the one row that moves with no event.
-            _ = tokio::time::sleep(CLOCK), if tui.is_running() => {
+            _ = tokio::time::sleep_until(next_tick), if tui.is_running() => {
+                next_tick = tokio::time::Instant::now() + CLOCK;
                 tui.tick();
                 if let Err(e) = tui.draw() {
                     break Err(e);
