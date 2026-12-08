@@ -129,10 +129,9 @@ impl RequestBody {
                 let message = crate::anthropic::item(&stored).map_err(IoError::other)?;
                 // One assistant message holds a step's blocks in the order they came:
                 // a call, and the server tool that ran beside it.
-                if matches!(
-                    stored.get("type").and_then(Value::as_str),
-                    Some("function_call") | Some("web_search_call") | Some("web_fetch_call")
-                ) {
+                if stored.get("type").and_then(Value::as_str) == Some("function_call")
+                    || stored.get("native").is_some()
+                {
                     self.group_call(message, "content");
                     return Ok(());
                 }
