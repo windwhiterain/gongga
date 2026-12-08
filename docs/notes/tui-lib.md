@@ -39,8 +39,9 @@ message rather than merely the newest object already held.
 ## Path completion
 
 A path candidate is compared with the text it replaces, ignoring surrounding
-quotes. An equal target moves the caret after the quote; a different target keeps
-it inside. The comparison happens when the candidate is applied, so an already
-closed JSON string follows the same rule as one still being typed.
+quotes. An equal target moves the caret after the quote; a different target leaves
+the string open with the caret at its end. The comparison happens when the
+candidate is applied, so an already closed JSON string follows the same rule as one
+still being typed.
 
 See `tui-panes.md`, `tui-log.md` and `client-render-wire.md`.

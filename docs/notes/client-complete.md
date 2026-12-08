@@ -53,8 +53,9 @@ nonempty path-like fragment, the current fragment is the first candidate even wh
 the source publishes no children. At application time the TUI compares the
 candidate with the text actually being replaced, ignoring surrounding quotes. An
 equal target finishes the string with the caret after the quote; a different target
-keeps the caret inside, so a directory can still be descended into. A child is only
-the next existing component, never a deeper full path.
+leaves the string open with the caret at its end, so a directory can still be
+descended into. A child is only the next existing component, never a deeper full
+path.
 
 ## Where the cursor stands: json_place.rs
 

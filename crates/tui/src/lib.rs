@@ -2426,15 +2426,10 @@ fn path_target_is_current(completion: &Completion, item: &Item) -> bool {
     let Some(current) = completion.line.get(start..end) else {
         return false;
     };
-    let current = current
-        .strip_prefix('"')
-        .and_then(|text| text.strip_suffix('"'))
-        .unwrap_or(current);
-    let target = item
-        .label
-        .strip_prefix('"')
-        .and_then(|text| text.strip_suffix('"'))
-        .unwrap_or(&item.label);
+    let current = current.strip_prefix('"').unwrap_or(current);
+    let current = current.strip_suffix('"').unwrap_or(current);
+    let target = item.label.strip_prefix('"').unwrap_or(&item.label);
+    let target = target.strip_suffix('"').unwrap_or(target);
     current == target
 }
 

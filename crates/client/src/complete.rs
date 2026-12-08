@@ -90,7 +90,12 @@ impl Item {
 
     /// Moves a path snippet's caret past its closing quote.
     pub fn close_path(&mut self) {
+        if !self.new_text.starts_with('"') {
+            return;
+        }
         if let Some(held) = self.new_text.strip_suffix("$0\"") {
+            self.new_text = format!("{held}\"$0");
+        } else if let Some(held) = self.new_text.strip_suffix("$0") {
             self.new_text = format!("{held}\"$0");
         }
     }

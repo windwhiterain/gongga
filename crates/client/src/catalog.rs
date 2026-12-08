@@ -1399,7 +1399,12 @@ fn values(
                 true => model_value(&item.label)?,
                 false => leaf.token(&item.label),
             };
-            let mut written = written(&caret(leaf, &value), range, value, &item.detail);
+            let whole = if path_like {
+                open_caret(leaf, &value)
+            } else {
+                caret(leaf, &value)
+            };
+            let mut written = written(&whole, range, value, &item.detail);
             written.path = path_like;
             Some(written)
         })
@@ -1418,6 +1423,17 @@ fn caret(leaf: Leaf, token: &str) -> String {
     match leaf {
         Leaf::Text => match token.strip_suffix('"') {
             Some(held) => format!("{held}$0\""),
+            None => format!("{token}$0"),
+        },
+        Leaf::Switch | Leaf::Other => format!("{token}$0"),
+    }
+}
+
+/// A path token with its closing quote left for the equal-target Tab.
+fn open_caret(leaf: Leaf, token: &str) -> String {
+    match leaf {
+        Leaf::Text => match token.strip_suffix('"') {
+            Some(held) => format!("{held}$0"),
             None => format!("{token}$0"),
         },
         Leaf::Switch | Leaf::Other => format!("{token}$0"),
