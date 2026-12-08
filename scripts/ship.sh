@@ -2,7 +2,7 @@
 # Publish the shipped content: personal commits rebased onto the official branch.
 #
 #   scripts/ship.sh -m "handoff: name the mentor in the guide"   # commit, rebase, push
-#   scripts/ship.sh --check                                   # would this build read it?
+#   scripts/ship.sh --check                                   # readable, published, served
 #   scripts/ship.sh --dry-run -m "..."                        # what would happen
 #   scripts/ship.sh --check --local                           # the same, minus the remote
 #
@@ -11,9 +11,10 @@
 # and which two branches it publishes between. What stays here is the content's own
 # half: its flags, and the exit codes a caller depends on.
 #
-#   0  the content speaks this build's protocol, and is published
-#   1  it does not, or the checkout is not on the official or the personal branch, or
-#      the push failed: a real disagreement, refuse it
+#   0  the content speaks this build's protocol, is published, and this checkout's
+#      `main` -- the branch a home pointed at this path reads -- is that commit
+#   1  it does not, or that branch lags it, or the checkout is not on the official or
+#      the personal branch, or the push failed: a real disagreement, refuse it
 #   2  usage
 #   3  the remote could not be reached, so whether that commit is published is still
 #      the open question. Nothing else disagreed.

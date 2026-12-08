@@ -346,6 +346,30 @@ ship() { bash "$tool/scripts/ship.sh" "$@"; }
 ship --check >"$work/check-agree.txt" 2>&1; rc=$?
 ok "--check agrees on content this build can read (exit $rc)" $rc
 
+# A home whose `[ship] url` names this path fetches this checkout's branches, so the
+# official branch is the content it installs -- an unpublished one is content nobody
+# gets. Both manifests still agree, which is exactly why no other question here sees it.
+ahead=$work/tool-ahead
+git clone -q "$toolremote" "$ahead" 2>/dev/null
+printf 'marker published\n' > "$ahead/skills/marker/SKILL.md"
+git -C "$ahead" commit -q -am "upstream: the content moves on"
+git -C "$ahead" push -q origin main
+git -C "$tool/ship" fetch -q origin
+
+ship --check --local >"$work/check-serving-local.txt" 2>&1; rc=$?
+[[ $rc == 1 ]]; rc=$?
+ok "--check --local refuses an official branch behind the remote as last fetched" $rc
+ship --check >"$work/check-serving.txt" 2>&1; rc=$?
+[[ $rc == 1 ]]; rc=$?
+ok "--check refuses an official branch that is not what is published" $rc
+grep -q "STALE refs/heads/main" "$work/check-serving.txt"; rc=$?
+ok "and names the branch a home would read" $rc
+
+# The repair is the fetch a publish does for itself, not a rewrite of the branch.
+git -C "$tool/ship" fetch -q origin "+refs/heads/main:refs/heads/main"
+ship --check >"$work/check-serving-fixed.txt" 2>&1; rc=$?
+ok "fetching that branch into place settles it (exit $rc)" $rc
+
 ship --push-main >"$work/check-pushmain.txt" 2>&1; rc=$?
 [[ $rc == 2 ]]; rc=$?
 ok "--push-main is refused as usage, not silently accepted" $rc

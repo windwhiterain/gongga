@@ -36,9 +36,10 @@ The harness enforces no policy of its own here. Which files the account may read
 and delete is its ACLs, which is the point: the rule is on the directory, so `icacls`
 states it, `icacls` changes it, and nothing has to be re-taught to a program.
 
-This machine's rule is "read and write, never delete" over `~`, with three exceptions
-that must be able to clean up after themselves — `~\.cargo`, `~\AppData\Local\Temp`,
-`~\AppData\Local\mbx`. The home itself sits inside the grant since 2026-12-04, when the
+This machine's rule is "read and write, never delete" over `~`. A cache gets no ACE of
+its own: the three literal `(M)` exceptions are gone, and what is left is the hole
+mechanism above — a holed subtree is one the profile's inheritable ACE never enters. The
+home itself sits inside the grant since 2026-12-04, when the
 user withdrew the read-only corner: the account can edit the config that names it,
 which "cannot delete ≠ cannot destroy" already allowed — the one file kept outside the
 grant is the password file, whose DACL names no account at all.
@@ -146,25 +147,26 @@ call. Measured 2026-12-04 on this machine, one new account cost 201 s, of which
   skips `icacls` when the account already holds exactly the rights the mode asks for,
   inheritance and propagation included. So the account's own re-runs cost seconds, and
   the `ERROR_DIRECTORY` retry above does not pay again.
-- **Other applications' data is a hole; their configuration is not.** Before the
-  profile grant, `setup.ps1` turns inheritance off (`icacls /inheritance:d`, which
-  copies the inherited ACEs as explicit, so the operator's own access is unchanged) on
-  the directories a channel never opens and that hold no settings or credentials:
-  `xwechat_files`, `AppData\LocalLow`, `AppData\Local\Tencent`, `AppData\Local\Steam`,
+- **One Windows path is skipped.** Before the profile grant, `setup.ps1` turns
+  inheritance off (`icacls /inheritance:d`, which copies the inherited ACEs as
+  explicit, so the operator's own access is unchanged) on `AppData\LocalLow` — the
+  low-integrity location Windows itself creates for a profile, where nothing a channel
+  runs keeps its settings. The inheritable ACE is then never written into that subtree.
+  The list used to hold a dozen more entries: `xwechat_files`,
   `AppData\Roaming\Tencent|QQ|QQEX|qq_guild|NVIDIA|Image-Line|Thrive`,
-  `AppData\Local\NVIDIA Corporation`, `.thumbnails` — chat history, game data, logs,
-  caches. Three rules bound the list: nothing that holds a directory on the server's
-  `PATH` (the channel inherits that `PATH`), nothing a build tool reads (`.cargo`,
-  `.rustup`, `AppData`'s pnpm/npm/uv/pdm/npm-cache/node-gyp/zig/pypa/`mbx`/Temp), and
-  nothing that is an application's settings or credentials — `Roaming\Code`,
-  `Local\Zed`, `.trae-cn`, `.workbuddy`, `Roaming\TRAE SOLO`, `Roaming\mimocode` and the
-  rest stay out, because a channel may run those programs and they must find their
-  config. A hole is skipped at runtime when a `PATH` entry sits under it, so a machine
-  that puts a bin there keeps the directory. Measured with this list: a new account's
-  first setup is 89 s (201 s with no holes); the live accounts' re-runs 0.9–8 s. The
-  grant does not enter a protected subtree, and the directory loop does not hand one
-  back. The holes are a machine-level fact, not account state: `-Remove` leaves them,
-  and any later account inherits the same exclusions.
+  `AppData\Local\Tencent|Steam|NVIDIA Corporation`, `.thumbnails`. Those are names the
+  application made up, and Windows does not know them: a name spelled as a full path is
+  still a name, so they are gone. The `PATH` guard that used to sit in
+  `Set-CacheHoles` — a hole holding a `PATH` entry was not made — is gone too: it was
+  added on 2026-12-04 (`195fd97`) after the first, name-based list holed
+  `AppData\Local\Microsoft`, `.moon`, `.vscode` and `GitHubDesktop` and the channel's
+  `rg` answered `Access is denied`. With `%LOCALAPPDATA%` as the hole, that guard is
+  what stops the hole, so it was deleted on the operator's word: a hole now removes the
+  account's ACE whatever is under it, which means the twelve `PATH` directories below
+  `%LOCALAPPDATA%` (`mbx`, its `cargo.exe` shim, `pnpm`, `dotnet`, `WindowsApps`, the
+  WinGet packages) stop resolving for a channel. The holes are a machine-level fact,
+  not account state: `-Remove` leaves them, and any later account inherits the same
+  exclusions.
 
 The server allows one setup per mode at a time, so two channels that meet the same
 pending account wait on one prompt. A setup that is declined or fails is the channel's

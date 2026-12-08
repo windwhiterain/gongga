@@ -138,5 +138,45 @@ Remove-LocalUser gongga-agent
   `id_ed25519` 等密钥文件只有 `17124:(R)`——OpenSSH 拒绝别人可读的密钥。
 - 实测（真 relay + 真 gongga-agent 的 `cmd /c`，2026-12-04）：`channels/` 下写文件 OK、
   `del` → Access denied、`type ~\.ssh\config` 可读（按现行特例预期）。
-- **动机**：撤掉 relay 必须留在 17124 的假前提，让 relay 直接以账户身份跑（server 用 seclogon
+- **不枚举（同一轮，用户裁定）**：`setup.ps1` 不再列任何子目录。`$CacheHoles` 与 `Set-CacheHoles`
+  整个删掉，`Grant-Profile` / `Remove-Rights` 的 `Get-ChildItem` 循环也删掉——现在只有四条
+  `icacls` 语句、四条固定 Windows 路径（`~`、`%LOCALAPPDATA%`、`<home>`、`.ssh`），靠继承铺下去。
+  `.ssh` 改用 `/inheritance:d` 把继承来的 ACE 变成自己的，再用 `/grant:r (R)` 替掉账户那条，
+  所以窄授权不再与继承的 `(RX,W)` 叠加。代价：新账户首次 setup 付满传播（实测 201 s），重跑靠
+  `Test-Grant` 仍是秒级；洞原本买的是 89 s 和更窄的可达范围，而"不可删"本身没变。
+- **缓存被挪出 home（2026-12-08 最终口径）**：不用 profile 的分区当可删面（那会把 `Local\Programs`
+  里的程序也变可删）。改为用 Windows 自己那两个变量把缓存/临时指向 home：server 起通道时设
+  `LOCALAPPDATA=<home>\cache\local-app-data`、`TEMP`/`TMP=<home>\cache\temp`，`exec-setup` 只给
+  `<home>\cache` 一条 `(OI)(CI)(M)`。于是任何工具（不管叫什么）写的缓存都落在可删的那一格，
+  profile 里什么也不变：程序、`.cargo`、`target` 都保持原规则。不认工具名字、不枚举。
   起它，命令行本来就短），从而把账户子进程的命令行上限从 1023 提到 32767。
+
+## 2026-12-08 — uv 的缓存删不掉：不新加机制，只把跳过清单写成 Windows 路径
+
+触发：`no-del-home` 下 uv 报 `failed to remove file …: 拒绝访问。(os error 5)`——cache 的提交是
+「解包到 `.tmpXXXX` → rename」，rename/remove 都要 `DELETE`，而 `~` 的 `(RX,W)` 没有。
+
+相对 HEAD 的最终改动只有这些：
+
+1. `Grant-Profile` / `Remove-Rights` 里那三条 `(M)` 字面量删除（`.cargo`、`AppData\Local\Temp`、
+   `AppData\Local\mbx`）——那是“给缓存设权限”，用户不许；`Grant-Profile` 里对应 `.cargo` 的
+   豁免一并删掉（它只为保住那条 `(M)`）。
+2. `<home>` 的定点 `(OI)(CI)(RX)` 删除——2026-12-04 的裁定就是“home 的定点 RX 撤销”。
+3. `$CacheHoles` 只剩**一条 Windows 自己定义的位置**：`$ProfileRoot\AppData\LocalLow`（低完整性位置）。
+   原先那 12 条（`xwechat_files`、`Roaming\Tencent|QQ|QQEX|qq_guild|NVIDIA|Image-Line|Thrive`、
+   `Local\Tencent|Steam|NVIDIA Corporation`、`.thumbnails`）删掉：它们是应用自己起的名字，
+   Windows 不知道 QQ 是什么，拼成完整路径仍然是名字。`Set-CacheHoles` 直接循环这份路径表，
+   `Grant-Profile` 的过滤器改比 `$_.FullName`。
+
+用户原话依次是：「不能靠名字，必须靠 windows 路径」「不允��枚举」「原来不是有跳过吗，你怎么又新���
+逻辑」「我不是说了只能用 windows 路径吗」。中间我加的 guard、`Skip-CachePartition`、`lib.rs` 里的
+`LOCALAPPDATA`/`TEMP` 重指、`<home>\cache` 授权，全部撤回（`lib.rs` 无 diff）。
+
+结论：uv 在通道里依旧不能删它自己的缓存——缓存不在跳过清单里，所以它跟其他目录一样吃 `(RX,W)`。
+要改只有两条，都要用户点头：把缓存路径作为 Windows 路径加进跳过清单，或给某条路径写 `(M)`。
+
+- **最终（同日）**：`$CacheHoles` 改为两个 Windows 环境变量（`%LOCALAPPDATA%`、
+  `%USERPROFILE%\AppData\LocalLow`），没有应用名；`Set-CacheHoles` 里的 PATH 守卫
+  （`195fd97` 加的）按用户“删了”删除。后果：挖洞会真搞掉账户的 ACE，`%LOCALAPPDATA%`
+  下那 12 条 PATH 目录（`mbx`、`mbx\bin\cargo.exe`、`pnpm`、`dotnet`、`WindowsApps`、
+  WinGet 包）在通道里将不可达。

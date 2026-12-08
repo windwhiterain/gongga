@@ -18,16 +18,19 @@
 # Exit codes
 #
 #   0  agreed, and published
-#   1  a real disagreement: protocol drift, a branch that may not publish, a push
-#      that failed. Refuse the next step on it.
+#   1  a real disagreement: protocol drift, a served branch that lags what is
+#      published, a branch that may not publish, a push that failed. Refuse the next
+#      step on it.
 #   2  usage
 #   3  the remote did not answer, so whether it is published is still open. Not a
 #      disagreement -- the same call may be fine once the network is back.
 #
-# `--check` answers two questions together: does what this checkout would publish
-# agree with the build that reads it (a protocol, where the repository has one), and
-# is that commit published. `--local` asks the first only, which is the half a commit
-# is allowed to depend on -- scripts/hooks/pre-commit.
+# `--check` answers three questions together: does what this checkout would publish
+# agree with the build that reads it (a protocol, where the repository has one), is
+# that commit published, and -- where a reader may fetch this path -- does the branch
+# it would read name that commit. `--local` asks the protocol question and the branch
+# one against what was last fetched, which is the half a commit is allowed to depend
+# on -- scripts/hooks/pre-commit.
 #
 # Every git call here names its git dir and its work tree. `git -C` answers for the
 # repository *above* a directory whose `.git` git cannot read -- an interrupted clone
@@ -64,6 +67,11 @@ repo_config() {
       publishes=1
       check_protocol=1
       has_personal=1
+      # A home's `[ship] url` may name this path, and then it reads this checkout's own
+      # `refs/heads/<official>` -- so that branch is content a reader gets, not a
+      # personal convenience. The community roster is read through the *server's* clone,
+      # whose `main` the server fast-forwards itself, so it is nobody's serving branch.
+      check_serving=1
       ;;
     agents)
       repo_path=${GONGGA_AGENTS_PATH:-$HOME/.agents/gongga-agents}
@@ -73,6 +81,7 @@ repo_config() {
       # here for a protocol to disagree about.
       check_protocol=0
       has_personal=1
+      check_serving=0
       ;;
     source)
       repo_path=$root
@@ -80,6 +89,7 @@ repo_config() {
       publishes=0
       check_protocol=0
       has_personal=0
+      check_serving=0
       ;;
     *)
       disagree "unknown repository: $1 (want one of: content agents source)"
@@ -146,6 +156,7 @@ if [[ $mode == where ]]; then
   printf 'personal=%s\n' "$personal_here"
   printf 'remote=%s\n' "$remote"
   printf 'protocol=%s\n' "$check_protocol"
+  printf 'serving=%s\n' "$check_serving"
   printf 'publishes=%s\n' "$publishes"
   exit 0
 fi
@@ -258,6 +269,29 @@ verify() { # 0 agreed and published, 1 disagreement, 3 remote silent
       disagree "MISMATCH the content speaks protocol $content_protocol; this build reads $local_protocol"
       disagree "         a server walks back to the newest commit it can read, or refuses to start"
       drifted=1
+    fi
+  fi
+  # What a home pointed at this path reads is the official branch's own ref in this
+  # checkout, never the remote-tracking one: a branch left behind what is published
+  # serves the old content to every such home -- quietly, until a protocol moves and
+  # the server refuses to start -- and no question above asks it. See AGENTS.md,
+  # "发布".
+  if [[ $check_serving == 1 ]]; then
+    served=$(g rev-parse --verify -q "refs/heads/$official" || true)
+    if [[ -n $served ]]; then
+      wanted=$remote_sha
+      named="$remote/$official"
+      if [[ -z $wanted ]]; then
+        wanted=$(g rev-parse --verify -q "refs/remotes/$remote/$official" || true)
+        named="$remote/$official, as last fetched"
+      fi
+      if [[ -n $wanted && $served != "$wanted" ]]; then
+        disagree "STALE refs/heads/$official is $(g rev-parse --short "$served"); $named is $(g rev-parse --short "$wanted")"
+        disagree "      a home that fetches this checkout reads that branch, so it installs what the branch says,"
+        disagree "      not what is published; fetch it into place:"
+        disagree "      git -C <checkout> fetch $remote +refs/heads/$official:refs/heads/$official"
+        drifted=1
+      fi
     fi
   fi
   if [[ $local_only == 1 ]]; then
