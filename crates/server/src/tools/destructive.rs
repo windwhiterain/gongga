@@ -190,8 +190,7 @@ fn tokenize(words: &str) -> Vec<String> {
     let mut quoted: Option<char> = None;
     for character in words.chars() {
         match quoted {
-            // A quoted run ends a word on its own, and what it held is read again:
-            // `cmd /c "rd /s /q %USERPROFILE%"` is words inside a word.
+            // A quoted run is words inside a word: `cmd /c "rd /s /q %USERPROFILE%"`.
             Some(close) if character == close => {
                 quoted = None;
                 tokens.extend(tokenize(&std::mem::take(&mut current)));
