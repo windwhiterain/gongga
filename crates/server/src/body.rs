@@ -143,6 +143,13 @@ impl RequestBody {
                 if stored.get("type").and_then(Value::as_str) == Some("function_call")
                     || stored.get("native").is_some()
                 {
+                    // A stored step may be sequential (call, result, call, result) or
+                    // parallel (call, call, result, result). A new call ends the
+                    // previous result group in either shape; keeping it pending would
+                    // put a later assistant before an earlier call's output.
+                    if let Some(results) = self.results.take() {
+                        self.hold(results);
+                    }
                     self.group_call(message, "content");
                     return Ok(());
                 }
