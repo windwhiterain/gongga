@@ -13,10 +13,9 @@
 # and does not build one (docs/notes/server-remote.md).
 #
 # `crates/bundle/build.rs` runs this script and embeds what its manifest names,
-# so the file `cargo bundle` produces carries both sets. The peer set keeps this host's
-# architecture and changes only the operating system: a peer of the same architecture is
-# the one a payload can be placed on, whatever desktop it runs. `--targets` takes a
-# comma- or space-separated list and replaces it.
+# so the file `cargo bundle` produces carries both sets. The default target is the
+# *other* desktop: a Windows host builds the Linux peer, a Linux host builds the
+# Windows peer. `--targets` takes a comma- or space-separated list.
 #
 # The build runs in a side target directory of its own (`--target-dir`), because a
 # nested cargo waiting for the target directory its parent holds deadlocks the
@@ -66,30 +65,11 @@ suffix=""
 [[ "$host_platform" == "windows" ]] && suffix=".exe"
 
 if [[ -z "$targets" ]]; then
-  # A peer runs this host's architecture: what changes across a desktop is the operating
-  # system, not the CPU, so only the OS part of each triple is decided here. The spelling
-  # is per OS: MinGW for an x86 Windows target, the LLVM-target flavour for an ARM one,
-  # and musl for Linux, whose libc is static and needs nothing from the peer. See
-  # `docs/notes/server-remote.md`.
-  arch="${host%%-*}"
-  # The Windows spelling of the peer triple: MinGW for the x86 architectures, whose
-  # import libraries rust ships in the toolchain. An ARM Windows target
-  # (`*-pc-windows-gnullvm`) links against a MinGW aarch64 library set rust does not
-  # ship -- measured, its `self-contained` directory holds `crt2.o` and `dllcrt2.o`
-  # only, and zig carries no aarch64 Windows libraries either -- so it is built only
-  # when `--targets` names it on a machine that has them.
-  windows_triple=""
-  case "$arch" in
-    x86_64 | i686) windows_triple="$arch-pc-windows-gnu" ;;
-  esac
   case "$host_platform" in
-    windows) targets="$arch-unknown-linux-musl" ;;
-    linux) targets="$windows_triple" ;;
-    macos) targets="$arch-unknown-linux-musl${windows_triple:+,$windows_triple}" ;;
+    windows) targets="x86_64-unknown-linux-musl" ;;
+    linux) targets="x86_64-pc-windows-gnu" ;;
+    macos) targets="x86_64-unknown-linux-musl,x86_64-pc-windows-gnu" ;;
   esac
-  if [[ -z "$targets" ]]; then
-    echo "no peer this host can build for its architecture; --targets names one" >&2
-  fi
 fi
 IFS=', ' read -r -a target_list <<<"$targets"
 [[ ${#target_list[@]} -eq 1 && -z "${target_list[0]}" ]] && target_list=()
@@ -203,8 +183,6 @@ PY
     local underscored="${target//-/_}"
     local zig_target="${target/-unknown-/-}"
     zig_target="${zig_target/-pc-/-}"
-    # `gnullvm` is Rust's spelling of an LLVM-target Windows build; zig calls it `gnu`.
-    zig_target="${zig_target/-gnullvm/-gnu}"
     case "$target" in
       *-linux-*) peer_os="linux" ;;
       *-windows-*) peer_os="windows" ;;
