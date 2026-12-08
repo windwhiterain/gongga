@@ -280,6 +280,27 @@ ok "both matches ran the command it carries" \
   "$([[ "$twice" == 2 ]] && echo 0 || echo 1)"
 say "subscription rows: $(printf '%s' "$ran" | head -c 300)"
 
+# 9. The home a command names is not deleted by it: the words are matched before the
+#    program is made, so the refusal arrives with no process behind it and the home is
+#    still there. A file is still a file -- `rm -f` is not what the match refuses.
+opened=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash"}}' 2>&1)
+guarded_id=$(field "$opened" id)
+guarded=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"guarded","args":["-c","rm -rf '"$(native "$home")"'"],"wait":8000}}' 2>&1)
+say "$guarded"
+ok "a recursive delete of the home is refused" \
+  "$(has "$guarded" 'recursive delete of the home' && echo 0 || echo 1)"
+ok "and the home is still there" "$([[ -d "$home" ]] && echo 0 || echo 1)"
+wrote=$("${cli[@]}" '{"name":"input_channel","args":{"session":"main","id":"'"$guarded_id"'","input":"rm -rf '"$(native "$home")"'\n","wait":2000}}' 2>&1)
+say "$wrote"
+ok "the same words written into a running channel are refused" \
+  "$(has "$wrote" 'recursive delete of the home' && echo 0 || echo 1)"
+printf 'probe\n' > "$work/channel-probe"
+plain=$("${cli[@]}" '{"name":"input_channel","args":{"session":"main","id":"'"$guarded_id"'","input":"rm -f '"$(native "$work/channel-probe")"'\n","wait":3000}}' 2>&1)
+say "$plain"
+ok "a file is still a file: rm -f goes through" \
+  "$([[ ! -e "$work/channel-probe" ]] && echo 0 || echo 1)"
+"${cli[@]}" '{"name":"del_channel","args":{"session":"main","id":"'"$guarded_id"'"}}' >/dev/null 2>&1
+
 took=$(( $(date +%s) - began ))
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [[ $fails == 0 ]]; then

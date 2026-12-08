@@ -230,9 +230,8 @@ impl Cmd for ExecTool {
             if self.stateless {
                 return read_to_end(ctx, &id, tail.as_ref()).await;
             }
-            // What a call writes into a running program is the same question as what it
-            // starts one with: a line here is a command too. The channel's own
-            // directory is not known to this call, so a relative path is not placed.
+            // A line written to a running program is a command too; an unknown cwd
+            // leaves a relative path unplaced.
             let input = args.get("input").and_then(Value::as_str);
             if let Some(input) = input
                 && let Some(refusal) = crate::tools::destructive::refuses(

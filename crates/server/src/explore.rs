@@ -2,16 +2,11 @@
 //!
 //! # Invariant
 //!
-//! A mode is what it says, at the account level: `read` names an account the home
-//! states, the server logs the relay on as it, and the rights that account holds
-//! are the rights a program has. `all` names no account: it is this server, and
-//! what keeps a program under it from deleting the home it runs in is
-//! `tools::destructive` -- a match on the command's shape, not a wall. `read` is a jail, not a reminder -- the harness's
-//! own parts are a second belt, not the wall: the write-shaped tools are refused
-//! outright, and a program's change is still reported, because a directory the
-//! account may write sits outside no account's reach (a workspace on `C:\resource`
-//! is not `~`). Nothing is undone -- reverting would delete work that is the
-//! operator's. See `docs/notes/server-explore.md` and `docs/notes/server-exec.md`.
+//! `read` names an account the home states, and its rights are a program's rights.
+//! `all` is this server, and what keeps a program from deleting the home is
+//! `tools::destructive` -- a match, not a wall. The write-shaped tools are refused
+//! and a program's change is reported, because a workspace may sit outside `~`.
+//! See `docs/notes/server-explore.md` and `docs/notes/server-exec.md`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
