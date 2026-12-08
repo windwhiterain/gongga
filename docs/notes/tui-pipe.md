@@ -88,14 +88,22 @@ on the slimmed build: the final 30-row terminal grids were identical.
 Machine-readable records: `.dev/verify/<sha>-a3.json`,
 `.dev/verify/<sha>-multi-client.json`, `.dev/verify/<sha>-a4-step2.json`.
 
-## The clock branch — one frame no event caused (2026-11-19)
+## The clock branch — one frame no event caused (2026-11-19, repaired 2026-12-08)
 
 A running call's duration changes with no event behind it, so the loop waits on a
-third thing beside the window's input and the client's frames: a 100ms sleep, disabled
-unless `Tui::is_running`. Shorter than the tenth of a second the duration prints, so no
-number is drawn late; behind the other two arms, so a key or a frame is never waited
-beyond; and gone entirely when nothing runs, so an idle window is the event-driven
-loop it was.
+third thing beside the window's input and the client's frames: a 100ms deadline,
+disabled unless `Tui::is_running`. Shorter than the tenth of a second the duration
+prints, so no number is drawn late; and gone entirely when nothing runs, so an idle
+window is the event-driven loop it was.
+
+The deadline belongs to the loop, not to a turn of it: `sleep(CLOCK)` made fresh on
+every turn is pushed back by whatever else the loop waited for, so while frames arrive
+more often than one every 100ms the clock branch never fires. Measured on a tool that
+printed for 3.5s: the row read `⠧ 1.0s` for the whole burst and jumped to `⠋ 4.3s` when
+the output stopped — the spinner standing still exactly while the operator watches it.
+`sleep_until(next_tick)` with the deadline re-armed when the tick fires is what keeps
+the row moving under any arrival rate; a deadline left in the past by an idle window
+fires at once when a call opens, which is a frame the stream needed anyway.
 
 The branch calls `tui.tick()` and then `tui.draw()`, and `draw` already returns early
 when nothing is dirty: a tick that changed no word paints nothing even though it ran.
