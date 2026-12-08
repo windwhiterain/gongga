@@ -2162,7 +2162,8 @@ impl Agent {
         };
         let run_ms = run_started.elapsed().as_millis() as u64;
         let attach_started = std::time::Instant::now();
-        let scanned = self.attach_references(&ctx, printed_on, &outcome.output)
+        let scanned = self
+            .attach_references(&ctx, printed_on, &outcome.output)
             .await;
         let attach_ms = attach_started.elapsed().as_millis() as u64;
         // The call layer capped this answer: nothing is done to it again, since a second

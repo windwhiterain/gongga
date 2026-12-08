@@ -188,7 +188,11 @@ fn server_tool_item(server: &Value, result: &Value) -> Value {
         _ => json!({ "type": "server_tool_call", "id": id }),
     };
     if let Some(object) = item.as_object_mut() {
-        let status = if is_error_result(result) { "error" } else { "completed" };
+        let status = if is_error_result(result) {
+            "error"
+        } else {
+            "completed"
+        };
         object.insert("status".to_string(), json!(status));
         object.insert(
             "native".to_string(),
@@ -266,7 +270,11 @@ pub fn item(stored: &Value) -> Result<Value, String> {
         // This face's own server tool, sent back as the blocks it arrived in: the
         // result carries the page content encrypted in its `signature`, so a prose
         // rendering would lose what the model already fetched.
-        _ if stored.get("native").and_then(|native| native.get("result")).is_some() => {
+        _ if stored
+            .get("native")
+            .and_then(|native| native.get("result"))
+            .is_some() =>
+        {
             let native = &stored["native"];
             let mut blocks: Vec<Value> = Vec::new();
             if let Some(use_block) = native.get("tool_use") {
