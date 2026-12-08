@@ -177,6 +177,22 @@ pub fn item(stored: &Value) -> Result<Value, String> {
             "type": "text",
             "text": summary_of(stored),
         })])),
+        // This face's own server tool, sent back as the blocks it arrived in: the
+        // result carries the page content encrypted in its `signature`, so a prose
+        // rendering would lose what the model already fetched.
+        Some("web_search_call") | Some("web_fetch_call")
+            if stored.get("native").and_then(|native| native.get("result")).is_some() =>
+        {
+            let native = &stored["native"];
+            let mut blocks: Vec<Value> = Vec::new();
+            if let Some(use_block) = native.get("tool_use") {
+                blocks.push(use_block.clone());
+            }
+            if let Some(result) = native.get("result") {
+                blocks.push(result.clone());
+            }
+            Ok(assistant(blocks))
+        }
         // A provider-side tool item has no block here either: it is what the provider
         // did, and this face is told it in prose.
         Some(other) => Ok(assistant(vec![json!({
@@ -492,6 +508,19 @@ impl Stream {
                                 "type": "search",
                                 "query": server["input"]["query"],
                                 "sources": sources
+                            },
+                            // The pair as this face sent it: it replays its own server
+                            // tool with these blocks, and the page content rides
+                            // encrypted in the result block's `signature`. See
+                            // `docs/notes/server-anthropic.md`.
+                            "native": {
+                                "tool_use": {
+                                    "type": "server_tool_use",
+                                    "id": server["id"],
+                                    "name": server["name"],
+                                    "input": server["input"]
+                                },
+                                "result": block.native.clone()
                             }
                         });
                         out.send(LlmEvent::Delta {
@@ -526,7 +555,18 @@ impl Stream {
                             "id": server["id"].as_str().unwrap_or(tool_use_id),
                             "status": "completed",
                             "action": {"type": "open_page", "url": url},
-                            "page": {"url": url, "title": title, "content": content}
+                            "page": {"url": url, "title": title, "content": content},
+                            // The same reason as a search: this face replays what it
+                            // received, not a summary of it.
+                            "native": {
+                                "tool_use": {
+                                    "type": "server_tool_use",
+                                    "id": server["id"],
+                                    "name": server["name"],
+                                    "input": server["input"]
+                                },
+                                "result": block.native.clone()
+                            }
                         });
                         out.send(LlmEvent::Delta {
                             part: ResponsePart::Activity,
