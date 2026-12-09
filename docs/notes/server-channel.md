@@ -177,18 +177,14 @@ write = "{{input}}\necho {{sentinel}}$?\n"
 until = "{{sentinel}}"
 ```
 
-`powershell` and `pwsh` have the same framing with their interactive prompt:
+`pwsh` is an alias of `powershell`, so both names share the same interactive prompt framing:
 
 ```toml
 [channel.powershell]
 spawn = ["-NoLogo", "-NoProfile"]
 write = "{{input}}\n"
 until = "PS "
-
-[channel.pwsh]
-spawn = ["-NoLogo", "-NoProfile"]
-write = "{{input}}\n"
-until = "PS "
+alias = ["pwsh"]
 ```
 
 `alias` gives other program names the same row. `python3` is an alias of `python`,
