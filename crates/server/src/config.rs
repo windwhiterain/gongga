@@ -358,6 +358,42 @@ pub struct ToolsConfig {
     pub channels: std::collections::BTreeMap<String, crate::tools::spec::ChannelSpec>,
 }
 
+/// Adds the configured channel names and persistent-shell contract to every exec row.
+///
+/// # Invariant
+///
+/// The names come from the same expanded channel table the runner reads, so an alias
+/// is advertised exactly when it can be started. `examples` does not restrict `bin`:
+/// a caller may still name any program or path.
+fn expand_exec_schema(
+    rows: &mut std::collections::BTreeMap<String, crate::tools::spec::ToolSpec>,
+    channels: &std::collections::BTreeMap<String, crate::tools::spec::ChannelSpec>,
+) {
+    let names = channels.keys().cloned().collect::<Vec<_>>();
+    for row in rows.values_mut().filter(|row| row.cmd == "exec") {
+        if let Some(bin) = row.parameters.iter_mut().find(|arg| arg.name == "bin") {
+            bin.examples = names.clone();
+            if !names.is_empty() {
+                let sentence = bin.sentence.get_or_insert_with(String::new);
+                if !sentence.contains("Configured channel names:") {
+                    sentence.push_str(" Configured channel names: ");
+                    sentence.push_str(&names.join(", "));
+                    sentence.push('.');
+                }
+            }
+        }
+        let summary = row.summary.get_or_insert_with(String::new);
+        if !summary.contains("Persistent shell:") {
+            summary.push_str(
+                " Persistent shell: start an interactive configured channel (for example `bash`) \
+                 with no `args`, then send later commands with the same `id` and `input`; omit \
+                 `bin` on later calls. The process, cwd and environment persist until `del_channel` \
+                 or the server ends it.",
+            );
+        }
+    }
+}
+
 /// Expands channel aliases once, when the config is read.
 ///
 /// # Invariant
@@ -1051,6 +1087,9 @@ impl Config {
             ),
         };
 
+        let channels = channel_specs(file.channel.unwrap_or_default())?;
+        let mut rows = file.tool.unwrap_or_default();
+        expand_exec_schema(&mut rows, &channels);
         let tools = ToolsConfig {
             max_output_chars: tools_file
                 .max_output_chars
@@ -1072,8 +1111,8 @@ impl Config {
                 })
                 .or_else(|| env_or("GONGGA_MAX_OUTPUT_CHARS").and_then(|v| v.parse().ok()))
                 .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS),
-            rows: file.tool.unwrap_or_default(),
-            channels: channel_specs(file.channel.unwrap_or_default())?,
+            rows,
+            channels,
         };
 
         let scripts_file = file.scripts.unwrap_or_default();

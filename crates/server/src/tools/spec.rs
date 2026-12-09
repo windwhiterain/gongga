@@ -52,6 +52,9 @@ pub struct Argument {
     /// What a front-end completes this value against.
     #[serde(default)]
     pub completion: Completion,
+    /// Example values, when the schema publisher supplies them.
+    #[serde(default)]
+    pub examples: Vec<String>,
     /// What the model reads about this argument.
     #[serde(default)]
     pub sentence: Option<String>,
@@ -232,6 +235,9 @@ impl ToolSpec {
                         stated => stated,
                     },
                     sentence: said.and_then(|said| said.sentence.clone()),
+                    examples: said
+                        .map(|said| said.examples.clone())
+                        .unwrap_or_default(),
                 }
             })
             .collect();
@@ -276,6 +282,9 @@ impl ToolSpec {
             }
             if let Some(sentence) = &argument.sentence {
                 property["description"] = Value::String(sentence.clone());
+            }
+            if !argument.examples.is_empty() {
+                property["examples"] = json!(argument.examples);
             }
             properties.insert(argument.name.clone(), property);
             if argument.required {

@@ -399,6 +399,7 @@ fn argument_of(signature: &Signature) -> Row {
         positional: None,
         hint: None,
         completion: Default::default(),
+        examples: Vec::new(),
         sentence: None,
     }
 }

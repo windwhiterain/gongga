@@ -202,6 +202,17 @@ Explicit `[channel.<name>]` rows and aliases cannot collide. A config that gives
 one alias name to two rows, or aliases a name that already has an explicit row, is
 refused.
 
+## What `exec` advertises
+
+Every `exec` row's `bin` schema publishes the configured channel names as `examples`,
+including aliases, and repeats them in its description. The examples are suggestions,
+not a closed set: `bin` still accepts any program name or path.
+
+The same schema explains the persistent-shell contract: start an interactive configured
+channel without `args`, then call `exec` again with the same `id` and `input`, omitting
+`bin`. The process, working directory and environment persist until `del_channel` or
+the server ends the channel.
+
 `spawn` is what the program starts with when a call gives no words of its own;
 `write` and `until` are the framing, and `exit_from_marker` says the marker's tail
 carries the status. The marker rides on a line of its own, never glued after the input
