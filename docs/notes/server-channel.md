@@ -177,6 +177,15 @@ write = "{{input}}\necho {{sentinel}}$?\n"
 until = "{{sentinel}}"
 ```
 
+`powershell` has the same framing with its interactive prompt:
+
+```toml
+[channel.powershell]
+spawn = ["-NoLogo", "-NoProfile"]
+write = "{{input}}\n"
+until = "PS "
+```
+
 `spawn` is what the program starts with when a call gives no words of its own;
 `write` and `until` are the framing, and `exit_from_marker` says the marker's tail
 carries the status. The marker rides on a line of its own, never glued after the input
