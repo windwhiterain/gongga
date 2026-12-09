@@ -191,6 +191,21 @@ write = "{{input}}\n"
 until = "PS "
 ```
 
+`alias` gives other program names the same row. `python3` is an alias of `python`,
+so both names start interactively and end a reply at the same prompt:
+
+```toml
+[channel.python]
+spawn = ["-u", "-i"]
+write = "{{input}}\n"
+until = ">>> "
+alias = ["python3"]
+```
+
+Explicit `[channel.<name>]` rows and aliases cannot collide. A config that gives
+one alias name to two rows, or aliases a name that already has an explicit row, is
+refused.
+
 `spawn` is what the program starts with when a call gives no words of its own;
 `write` and `until` are the framing, and `exit_from_marker` says the marker's tail
 carries the status. The marker rides on a line of its own, never glued after the input

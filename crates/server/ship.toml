@@ -55,6 +55,9 @@
 # and `home_delete_refusal` is a template this build requires. A protocol-24 build knows
 # the old word, renders the placeholder and has no such template, so it must keep the
 # last content that speaks 24.
+# 26: `[channel.<name>] alias` shares one channel grammar across program names.
+# A protocol-25 build refuses the unknown `alias` field, so it must keep the last
+# content that speaks 25.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 25
+protocol = 26

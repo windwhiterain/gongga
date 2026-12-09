@@ -125,6 +125,9 @@ impl Side {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelSpec {
+    /// Other program names that use this row's spawning and framing.
+    #[serde(default)]
+    pub alias: Vec<String>,
     /// The words the program is started with, when a call gives no `args` of its own.
     #[serde(default)]
     pub spawn: Vec<String>,

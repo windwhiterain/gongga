@@ -358,6 +358,50 @@ pub struct ToolsConfig {
     pub channels: std::collections::BTreeMap<String, crate::tools::spec::ChannelSpec>,
 }
 
+/// Expands channel aliases once, when the config is read.
+///
+/// # Invariant
+///
+/// Explicit channel names and aliases cannot collide, and one alias has one owner.
+/// A conflict is a refused config rather than a name whose framing depends on map
+/// iteration order.
+fn channel_specs(
+    mut channels: std::collections::BTreeMap<String, crate::tools::spec::ChannelSpec>,
+) -> anyhow::Result<std::collections::BTreeMap<String, crate::tools::spec::ChannelSpec>> {
+    let explicit = channels
+        .keys()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut aliases = std::collections::BTreeMap::new();
+    for (name, spec) in &channels {
+        for alias in &spec.alias {
+            let alias = alias.trim();
+            if alias.is_empty() {
+                anyhow::bail!("[channel.{name}] has an empty alias");
+            }
+            if alias == name {
+                anyhow::bail!("[channel.{name}] lists itself as an alias");
+            }
+            if explicit.contains(alias) {
+                anyhow::bail!("[channel.{name}] alias {alias:?} is already an explicit channel");
+            }
+            if let Some(owner) = aliases.insert(alias.to_string(), name.clone()) {
+                anyhow::bail!(
+                    "channel alias {alias:?} is claimed by both [channel.{owner}] and [channel.{name}]"
+                );
+            }
+        }
+    }
+    for (alias, name) in aliases {
+        let spec = channels
+            .get(&name)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("channel alias {alias:?} has no owner"))?;
+        channels.insert(alias, spec);
+    }
+    Ok(channels)
+}
+
 /// What a conversation with a peer costs when the peer is silent.
 ///
 /// # Invariant
@@ -1029,7 +1073,7 @@ impl Config {
                 .or_else(|| env_or("GONGGA_MAX_OUTPUT_CHARS").and_then(|v| v.parse().ok()))
                 .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS),
             rows: file.tool.unwrap_or_default(),
-            channels: file.channel.unwrap_or_default(),
+            channels: channel_specs(file.channel.unwrap_or_default())?,
         };
 
         let scripts_file = file.scripts.unwrap_or_default();
