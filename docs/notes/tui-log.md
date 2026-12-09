@@ -55,6 +55,12 @@ follow-newest mode. A wheel scroll stores a concrete row, so streaming no longer
 pulls the operator back to the bottom on the next token. `Ctrl+Down` and the
 reservation's own bottom hint restore follow-newest mode.
 
+History and streaming are independent widgets. Their rectangles are disjoint and
+include the separator in the streaming rectangle; hit-testing, copy and drawing use
+the same split. A wheel over streaming changes only the shown entry's `inner` row,
+including on its separator, margins and rules, and reaching either scroll bound
+never passes that gesture to history. History keeps its pane offset.
+
 ## Blocks and drawing
 
 `Entry` caches wrapped row starts and the last row's display width, so an append
@@ -81,7 +87,8 @@ the history or in the streaming reservation.
 
 `Log::visible` maps the history viewport's signed positions to the first and last
 object ordinals it shows. `Panes` reports those ordinals and `follows` to the
-client. The log never reports a transcript row and never asks for a page.
+client. The log never reports a transcript row and never asks for a page. The
+streaming widget has its own viewport and is not part of this interval.
 
 The old journal, row stamps, `held`, `mark`, `rewind` and row-range trim paths are
 gone. The client's interval is the only statement of which rows a window has.

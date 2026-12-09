@@ -441,24 +441,27 @@ impl Screen {
         self.panes.scroll_by(name, rows);
     }
 
-    /// Scrolls the item under a pointer, or its pane when there is no open item.
+    /// Scrolls the widget under a pointer, never handing its wheel to the other one.
     ///
     /// # Invariant
     ///
-    /// What is under the pointer decides, once: a box with hidden rows takes the
-    /// wheel, and a box that cannot move lets the same event reach the pane. The
-    /// history and the streaming reservation use this one path. A box's margin and
-    /// rules are the pane's. See `docs/notes/tui-log.md`.
+    /// History and streaming own disjoint rectangles and disjoint offsets. Reaching
+    /// either widget's scroll bound consumes the gesture instead of passing it to the
+    /// other widget. A box's margin and rules scroll that same widget.
     pub fn scroll_at(&mut self, width: u16, height: u16, column: u16, row: u16, rows: i64) -> bool {
         let Some(hit) = self.session_at_row(width, height, column, row) else {
             return false;
         };
         if hit.part == Part::Pane
+            && let Some(cell) = self.cell_at(width, height, column, row)
+            && cell.tail_row.is_some()
+        {
+            self.panes
+                .scroll_streaming(&cell.name, cell.width, rows, cell.tail_height);
+            return true;
+        }
+        if hit.part == Part::Pane
             && let Some((at, body)) = self.box_at(width, height, column, row)
-            // A box takes the gesture only while it has somewhere to go. One already
-            // at its end -- a running stream's newest row above all -- lets the pane
-            // have it, or the wheel over the region would be a wheel that does
-            // nothing and history could never be scrolled back down.
             && self.panes.scroll_block(at, rows, body)
         {
             return true;

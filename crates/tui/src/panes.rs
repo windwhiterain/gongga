@@ -848,6 +848,25 @@ impl Panes {
         }
     }
 
+    /// Scrolls the streaming widget without moving the history viewport.
+    pub fn scroll_streaming(
+        &mut self,
+        window: &str,
+        width: usize,
+        rows: i64,
+        height: usize,
+    ) -> bool {
+        self.resize(window, width);
+        if self
+            .get(window)
+            .is_some_and(|pane| pane.kind == Kind::Shown)
+        {
+            self.log.scroll_streaming(window, width, rows, height)
+        } else {
+            false
+        }
+    }
+
     /// Toggles the fixed streaming region, including when it is empty.
     pub fn toggle_streaming(&mut self, window: &str) -> bool {
         self.log.toggle_streaming(window)

@@ -2267,10 +2267,7 @@ impl Log {
             .views
             .get(window)
             .is_some_and(|ledger| ledger.streaming_expanded);
-        // Two fixed states, and never a third: folded is one row, expanded is
-        // `block_size`. It is a widget beside the history, at the same level as the
-        // scrolling one, so its height is its own and no block in the history is
-        // moved by it -- the history is drawn from its offset downwards and clipped.
+        // Folded is one row; expanded is `block_size`. Each widget owns its rectangle and scroll row.
         if !expanded {
             return usize::from(height > 0);
         }
@@ -2310,6 +2307,25 @@ impl Log {
         }
     }
 
+    /// Scrolls only the streaming widget, positive into its past.
+    pub fn scroll_streaming(
+        &mut self,
+        window: &str,
+        width: usize,
+        rows: i64,
+        height: usize,
+    ) -> bool {
+        self.lay_out(window, width);
+        let Some(block) = self
+            .ledger(window)
+            .and_then(|ledger| ledger.viewed.or(ledger.streaming))
+        else {
+            return false;
+        };
+        let body = self.streaming_height(window, height);
+        self.scroll_block(block, rows, body)
+    }
+
     /// Toggles the streaming reservation, even when it holds no active block.
     pub fn toggle_streaming(&mut self, window: &str) -> bool {
         let Some(ledger) = self.views.get_mut(window) else {
@@ -2323,19 +2339,20 @@ impl Log {
         true
     }
 
-    /// Rows reserved for streaming and its history separator.
+    /// Rows reserved for the streaming widget, including its separator.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
         self.lay_out(window, width);
         let tail = self.streaming_height(window, height);
         tail + usize::from(tail > 0 && tail < height)
     }
 
-    /// One pane as two frames: history scrolls below a fixed streaming reservation.
+    /// One pane as two independent frames, each clipped to its own rectangle.
     pub fn split(&mut self, window: &str, width: usize, height: usize, offset: i64) -> Split<'_> {
         self.lay_out(window, width);
         let tail_height = self.streaming_height(window, height);
         let separator = tail_height > 0 && tail_height < height;
-        let history_height = height.saturating_sub(tail_height + usize::from(separator));
+        let tail_rows = tail_height + usize::from(separator);
+        let history_height = height.saturating_sub(tail_rows);
         let history = self.history_window(window, history_height, offset);
         let tail = self.streaming_frame(window, width, tail_height, separator);
         Split {
@@ -2502,7 +2519,9 @@ impl Log {
         if ledger.blocks.is_empty() {
             return (0, 0);
         }
-        let height = height.saturating_sub(self.streaming_height(window, height));
+        let tail = self.streaming_height(window, height);
+        let tail_rows = tail + usize::from(tail > 0 && tail < height);
+        let height = height.saturating_sub(tail_rows);
         let first = self.entries[&ledger.blocks[0]].top;
         let total = ledger.blocks.last().map_or(first, |at| {
             self.entries[at].top + self.entries[at].rows() as i64
