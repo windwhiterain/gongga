@@ -2315,15 +2315,15 @@ pub(crate) async fn deliver(
 /// # Invariant
 ///
 /// A monitor's session comes into being here and nowhere else, so it starts on the
-/// model, the tier and the tuning a session a person named starts on: this is
-/// `set_session` with a name and, when the caller drew one, a model -- never a second
-/// creation path that a later change to one of them would leave behind.
+/// model and tuning a person named session starts on, except that monitoring dreams
+/// by default. This is `set_session` with a name, a model when the caller drew one,
+/// and that one default -- never a second creation path.
 pub(crate) async fn create_session(
     d: &Dispatch,
     name: &str,
     model: Option<&str>,
 ) -> Result<(), String> {
-    tuned_session(d, name, model).await
+    tuned_session(d, name, model, Some(true)).await
 }
 
 /// Applies `model` to a session that already exists, through the same command.
@@ -2333,14 +2333,22 @@ pub(crate) async fn create_session(
 /// One door: a model a caller drew takes exactly the checks `--model` takes, because
 /// it is the same body reading it.
 pub(crate) async fn retune_session(d: &Dispatch, name: &str, model: &str) -> Result<(), String> {
-    tuned_session(d, name, Some(model)).await
+    tuned_session(d, name, Some(model), None).await
 }
 
-async fn tuned_session(d: &Dispatch, name: &str, model: Option<&str>) -> Result<(), String> {
-    let config = match model {
+async fn tuned_session(
+    d: &Dispatch,
+    name: &str,
+    model: Option<&str>,
+    dream: Option<bool>,
+) -> Result<(), String> {
+    let mut config = match model {
         Some(model) => serde_json::json!({ "model_config": { "model": model } }),
         None => serde_json::json!({}),
     };
+    if let Some(dream) = dream {
+        config["dream"] = serde_json::json!(dream);
+    }
     let mut args = Args::new();
     args.insert("id", name.to_string());
     args.insert("config", config);

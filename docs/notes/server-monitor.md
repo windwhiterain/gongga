@@ -87,15 +87,15 @@ needs quoting. The references a message carries are `@image(...)`, `@skill(...)`
 `@file(...)` -- prefixes with an opening parenthesis -- so a bare
 `@monitor/providers` is never read as one (`meta::mentions`).
 
-Creation is `commands::create_session`: `set_session` with a name and, when the caller
-has one, a model. A monitor comes into being exactly where a session a person named
-would -- the server's own directory as its cwd, the default tuning -- and its model
-is drawn once, immediately afterwards, by `model_pool` (see the section below). An
-existing row is never written here.
+Creation is `commands::create_session`: `set_session` with a name, `dream = true`,
+and, when the caller has one, a model. A monitor otherwise comes into being exactly
+where a session a person named would -- the server's own directory as its cwd and
+the default tuning -- and its model is drawn once, immediately afterwards, by
+`model_pool` (see the section below). An existing row is never written here.
 
 Its configuration is the ordinary command, and it is the whole of it:
 
-    gongga-cli '{"name":"set_session","args":{"id":"@monitor/disk","model":"openai/gpt-5","cwd":"C:/work"}}'
+    gongga-cli '{"name":"set_session","args":{"id":"@monitor/disk","config":{"model_config":{"model":"openai/gpt-5"},"workspace":{"cwd":"C:/work"}}}}'
 
 Nothing re-tunes the session on a later handover, so the model, the tier, the cwd,
 the keep-alive and the compaction settings are the operator's and stay. The report

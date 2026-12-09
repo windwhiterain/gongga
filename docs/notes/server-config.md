@@ -379,7 +379,8 @@ at 50) sets where in the tier's window the next heartbeat fires:
 
 Whether a session has a heartbeat at all is the session's own state, not a
 machine setting: `set_session <name> --config '{"dream":true}'` turns it on; `false`
-turns it off. The default is `true`. A fire of a new checkpoint first dreams, the second
+turns it off. The default is `false`; server-created monitor sessions default to
+`true`. A fire of a new checkpoint first dreams, the second
 fire of that checkpoint asks for handoff, and no more arrive until a new user
 prompt; a fire with no generation stage to advance sends `(time notice: ...)`.
 The tier is likewise the session's: `set_session <name> --cache_tier <name>` fixes

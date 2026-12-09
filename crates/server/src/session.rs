@@ -1429,7 +1429,7 @@ impl SessionManager {
                 usage: protocol::Usage::default(),
                 remote: recorded.clone(),
                 cache_tier: None,
-                cache_keepalive: true,
+                cache_keepalive: false,
                 // A session that stated nothing reads the home's `[agent]` setting,
                 // which is what the NULL columns mean.
                 live_compact_enabled: None,

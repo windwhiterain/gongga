@@ -266,7 +266,7 @@ impl Store {
                                    updated_at, remote, worktree, worktree_merged, worktree_changed,
                                    cache_keepalive)
              VALUES ('gongga-' || lower(hex(randomblob(16))), ?1, 'idle', ?2, ?3, ?4, ?5, ?5,
-                     ?6, ?7, ?8, ?9, 1)",
+                     ?6, ?7, ?8, ?9, 0)",
             params![
                 name,
                 model,

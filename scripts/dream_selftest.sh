@@ -204,7 +204,7 @@ start_server || exit 1
 say "server=$server_pid fake=$fake_pid port=$port"
 
 # --- (a) a fire asks, and asks only ---
-cli '{"name":"set_session","args":{"id":"dream/a","config":{"model_config":{"model":"fake/flash-fake","cache_tier":"2s"}}}}' >/dev/null
+cli '{"name":"set_session","args":{"id":"dream/a","config":{"model_config":{"model":"fake/flash-fake","cache_tier":"2s"},"dream":true}}}' >/dev/null
 cli '{"name":"send_message","args":{"session":"dream/a","message":"the source says hello"}}' >/dev/null
 notice="select m.content from messages m join sessions s on m.session_id = s.id where s.name = 'dream/a' and m.content like '%keepalive notice%'"
 poll "$notice" "keepalive notice"

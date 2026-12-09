@@ -158,7 +158,7 @@ Workspace := { # sticky
 SessionConfig := { # sticky
   model_config: ModelConfig = gongga_free_default(),
   workspace: Workspace = default(),
-  dream: bool = true, # if auto send message to interrup waiting when approaching the cache alive deadline.
+  dream: bool = false, # if auto send message to interrup waiting when approaching the cache alive deadline.
 }
 LiveCompact := { # sticky; the opt-in is a switch, never a token count
   enabled: bool = default(), # unset follows the home's [agent] live_compact_enabled

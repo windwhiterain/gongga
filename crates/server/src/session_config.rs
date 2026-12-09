@@ -336,7 +336,7 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         default: Some("none"),
         ..Default::default()
     };
-    // SPEC: `dream: bool = true`.
+    // SPEC: `dream: bool = false`.
     let dream = Field {
         description: "Whether the session periodically considers dreaming when its cached context is near expiry.",
         spelling: "bool",
@@ -345,7 +345,7 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
             "true".to_string(),
             "false".to_string(),
         ])),
-        default: Some("true"),
+        default: Some("false"),
         ..Default::default()
     };
     let prefix_cache_plan = Field {

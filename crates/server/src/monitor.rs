@@ -316,9 +316,9 @@ where
 /// # Invariant
 ///
 /// No creation path of its own: `commands::create_session` is `set_session` with a
-/// name and nothing else, so a monitor comes into being the way a session a person
-/// named does. The model is drawn once, right after creation, and an existing one
-/// is never written to here.
+/// name and the monitor's `dream` default, so a monitor otherwise comes into being
+/// the way a session a person named does. The model is drawn once, right after
+/// creation, and an existing one is never written to here.
 async fn ensure(d: &Dispatch, kind: Kind) -> Result<String, String> {
     let found = d
         .store

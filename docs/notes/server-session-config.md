@@ -34,9 +34,10 @@ carries the one-shot meta plan. `false` keeps a small-context session's head min
 is read when the head is stamped, so a delta changes only sessions that have no head
 yet; `None` follows the home's `[agent] prefix_cache_plan`.
 
-`dream` is a plain `bool` leaf, default `true`: whether the session periodically
-considers dreaming when its cached context is near expiry. Dream clones explicitly
-turn it off; existing rows keep the value they already stored.
+`dream` is a plain `bool` leaf, default `false`: whether the session periodically
+considers dreaming when its cached context is near expiry. Server-created monitor
+sessions override that default to `true`; dream clones explicitly turn it off.
+Existing rows keep the value they already stored.
 
 `live_compact` and `prefix_cache_plan` sit under `model_config`, not beside it, because
 they describe how one model is asked rather than what the session is for: a checkpoint's
@@ -76,7 +77,7 @@ the entries it stated. `config_arg` is the one place that
 decides which, so the two commands cannot disagree about what `--config` is.
 
 Each leaf also states its **default**, in SPEC's own spelling (`provider_default()`,
-`70%`, `none`, `.`, `true`), and a field without one states nothing. The client uses
+`70%`, `none`, `.`, `false`), and a field without one states nothing. The client uses
 that as the fallback after sticky entries: an entry may fill a defaulted field, and the
 default applies only when no entry supplies it. `defaulted` is the one place a field is
 marked, so a default SPEC states and a default this schema forgets cannot drift apart
