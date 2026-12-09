@@ -179,6 +179,68 @@ impl ToolContext {
     }
 }
 
+/// Where a channel starts, with every relative directory read from the session's.
+///
+/// # Invariant
+///
+/// The relay starts under the home's channel directory, never beside the session: a
+/// relative `cwd` must become absolute here, before validation and before it is written
+/// to the relay's command. A peer's relative path is joined in that peer's spelling.
+pub(crate) fn channel_directory(
+    stated: Option<&str>,
+    session_remote: Option<&str>,
+    session_cwd: &std::path::Path,
+) -> Result<(Option<String>, std::path::PathBuf, bool), String> {
+    let stated = stated.map(str::trim).filter(|text| !text.is_empty());
+    let Some(text) = stated else {
+        return Ok(if session_cwd.as_os_str().is_empty() {
+            (
+                session_remote.map(str::to_string),
+                std::path::PathBuf::from("."),
+                false,
+            )
+        } else {
+            (
+                session_remote.map(str::to_string),
+                session_cwd.to_path_buf(),
+                true,
+            )
+        });
+    };
+    let stated = crate::space::stated(text)?;
+    let remote = stated.peer().map(str::to_string);
+    let (cwd, from_session) = match stated.directory() {
+        Some(directory) if remote.as_deref() == session_remote => {
+            if crate::space::is_whole(directory) {
+                (std::path::PathBuf::from(directory), false)
+            } else if session_cwd.as_os_str().is_empty() {
+                return Err(format!(
+                    "{directory:?} is relative, and this session has no directory to read it \
+                     from; state an absolute `cwd`"
+                ));
+            } else if session_remote.is_some() {
+                let base = session_cwd.to_string_lossy();
+                let base = base.trim_end_matches('/');
+                (
+                    std::path::PathBuf::from(format!("{base}/{directory}")),
+                    false,
+                )
+            } else {
+                (
+                    crate::session::stated_directory(directory, session_cwd),
+                    false,
+                )
+            }
+        }
+        Some(directory) => (std::path::PathBuf::from(directory), false),
+        None if remote.as_deref() == session_remote && !session_cwd.as_os_str().is_empty() => {
+            (session_cwd.to_path_buf(), true)
+        }
+        None => (std::path::PathBuf::from("."), false),
+    };
+    Ok((remote, cwd, from_session))
+}
+
 /// Where a program this machine starts stands, when the session cannot say.
 ///
 /// # Invariant

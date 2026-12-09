@@ -1068,7 +1068,8 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 arg(
                     "cwd",
                     "Where its program runs, and so which machine: a `remote://<name>/<path>` \
-                     there, a bare or omitted one the session's own directory.",
+                     there, a bare or omitted one the session's own directory. A relative \
+                     directory is read from the session's directory.",
                     false,
                     Some("path"),
                     CompletionSource::Paths,
@@ -3302,19 +3303,13 @@ async fn new_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
     };
     // The machine is the `cwd`'s: a channel runs where the call says, and a bare or omitted
     // `cwd` is the session's own.
-    let (remote, cwd) = match args.word("cwd").map(str::trim).filter(|c| !c.is_empty()) {
-        None => (handle.remote_name(), handle.cwd()),
-        Some(text) => match crate::space::stated(text) {
-            Ok(stated) => {
-                let peer = stated.peer().map(str::to_string);
-                match stated.directory() {
-                    Some(directory) => (peer, std::path::PathBuf::from(directory)),
-                    None if peer == handle.remote_name() => (peer, handle.cwd()),
-                    None => (peer, std::path::PathBuf::from(".")),
-                }
-            }
-            Err(why) => return Outcome::err(why),
-        },
+    let (remote, cwd, _) = match crate::tools::channel_directory(
+        args.word("cwd"),
+        handle.remote_name().as_deref(),
+        &handle.cwd(),
+    ) {
+        Ok(directory) => directory,
+        Err(why) => return Outcome::err(why),
     };
     match d
         .agent

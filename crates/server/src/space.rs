@@ -173,7 +173,7 @@ pub fn stated(path: &str) -> Result<Stated<'_>, String> {
 /// Both spellings are accepted because a peer's platform is the peer's fact: a Windows
 /// peer's `/c:/…` and a POSIX peer's `/home/…` are the same shape here, and only the
 /// machine that holds the path can say more.
-fn is_whole(path: &str) -> bool {
+pub(crate) fn is_whole(path: &str) -> bool {
     let path = path.replace('\\', "/");
     path.starts_with('/')
         || path

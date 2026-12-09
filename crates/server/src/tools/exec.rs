@@ -150,31 +150,13 @@ impl Cmd for ExecTool {
                 let (remote, cwd, from_session) = if command_route {
                     (None, ctx.home.clone(), false)
                 } else {
-                    match stated_cwd {
-                        Some(text) => match crate::space::stated(text) {
-                            Ok(stated) => {
-                                let peer = stated.peer().map(str::to_string);
-                                match stated.directory() {
-                                    Some(directory) => {
-                                        (peer, std::path::PathBuf::from(directory), false)
-                                    }
-                                    // The machine and no directory: the machine's own, or the
-                                    // session's when it is the session's machine.
-                                    None if peer == ctx.remote
-                                        && !ctx.cwd.as_os_str().is_empty() =>
-                                    {
-                                        (peer, ctx.cwd.clone(), true)
-                                    }
-                                    None => (peer, std::path::PathBuf::from("."), false),
-                                }
-                            }
-                            Err(why) => return ToolOutcome::err(why),
-                        },
-                        // Omitted: the session's own machine and directory, when it has one.
-                        None if !ctx.cwd.as_os_str().is_empty() => {
-                            (ctx.remote.clone(), ctx.cwd.clone(), true)
-                        }
-                        None => (ctx.remote.clone(), std::path::PathBuf::from("."), false),
+                    match crate::tools::channel_directory(
+                        stated_cwd,
+                        ctx.remote.as_deref(),
+                        &ctx.cwd,
+                    ) {
+                        Ok(directory) => directory,
+                        Err(why) => return ToolOutcome::err(why),
                     }
                 };
                 // `is_dir` is this machine's: a peer's directory is the peer's to refuse.

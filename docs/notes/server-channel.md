@@ -31,6 +31,12 @@ machine spelled it; only that machine can say whether it exists. And because `ex
 back to the session's directory, `exec` refuses an unusable one *itself*, by name, before
 anything is started: a directory is never reported as a program that could not run.
 
+Both `exec` and `new_channel` resolve a relative `cwd` against the session's directory
+before either validation or launch. The relay starts under `<home>/channels`, so writing
+a relative path unchanged would place it against that directory instead. A relative
+path on the session's peer is joined in the peer's spelling, never with the Windows
+host's separator.
+
 Whose process it is depends on the session's mode: `all`, the default, is this
 server's own process, and what it may not do is a shape `tools::destructive` refuses;
 `read` starts the relay as the account `[exec.read]` names, so the program inherits
