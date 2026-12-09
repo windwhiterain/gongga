@@ -9,17 +9,18 @@ accepted has to write back what it stated. Both used to live in
 meaning.
 
 `sync` is one place setting seven things, in this order: the state-file settings
-(`show_state`), the client's sticky vocabulary, the shown sessions, the sessions
-that belong to this client, the completion vocabulary built by `Window::refresh`,
-the front-end's completion refresh, and finally the lines a `Client::refresh`
-produces. A front-end that set half of them would draw one state and complete
-against another.
+(`show_state`), the sticky entries and the values each kind was used with before
+them, the shown sessions, the sessions that belong to this client, the completion
+vocabulary built by `Window::refresh`, the front-end's completion refresh, and
+finally the lines a `Client::refresh` produces. A front-end that set half of them
+would draw one state and complete against another.
 
 `settle` walks `take_settled()` and only writes back for an *accepted* command: a
 refusal leaves `client.toml` as it was, which is why nothing was written when the
-line was sent. It writes the sticky entries the line stated, and marks the session
-that command created as this client's own. `command::follows` then forgets what
-follows a changed model unless the command stated it too (SPEC's `sticky to xxx`).
+line was sent. It writes the sticky entries the line stated -- each one a use, so
+it also takes the newest place in that kind's history -- and marks the session that
+command created as this client's own. `command::follows` then forgets what follows
+a changed model unless the command stated it too (SPEC's `sticky to xxx`).
 
 ## WindowView
 

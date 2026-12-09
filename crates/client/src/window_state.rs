@@ -5,13 +5,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use serde_json::{Map, Value};
 
-use crate::leaf::Leaf;
 use crate::protocol::{self, ArgSpec, Args, CommandSpec};
+use crate::sticky_value::{Entries, prune, value_of};
+use crate::used::Used;
 
 /// How many wrapped rows one block may fill. Client-side only.
 ///
@@ -382,6 +384,9 @@ const OLD_STICKY_KEY: &str = "persistant_cmd_arguments";
 struct File {
     #[serde(default)]
     sticky_cmd_arguments: Vec<Entry>,
+    /// The values each sticky kind was used with before the one in force.
+    #[serde(default)]
+    used_cmd_arguments: Vec<Entry>,
     #[serde(default)]
     block_size: Option<String>,
     /// `set_render --box_edge`: the columns a box leaves to its pane on each side.
@@ -415,34 +420,59 @@ struct Entry {
     value: String,
 }
 
-/// The sticky entries the window remembers, keyed by argument *kind*.
+/// A section's rows as the pairs the state reads.
+fn pairs(entries: Vec<Entry>) -> Vec<(String, String)> {
+    entries
+        .into_iter()
+        .map(|entry| (entry.name, entry.value))
+        .collect()
+}
+
+/// The rows a section is written from.
+fn entries<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<Entry> {
+    pairs
+        .map(|(name, value)| Entry {
+            name: name.to_string(),
+            value: value.to_string(),
+        })
+        .collect()
+}
+
+/// The sticky entries the window remembers, keyed by kind, and the values used
+/// before them.
 pub struct Sticky {
     path: PathBuf,
-    args: BTreeMap<String, String>,
+    args: Entries,
+    used: Arc<Used>,
 }
 
 impl Sticky {
     /// Loads from `client_home/client.toml`; a missing file yields none.
     pub fn load(client_home: &Path) -> Self {
         let path = client_home.join("client.toml");
-        let args = read_file(&path)
-            .sticky_cmd_arguments
-            .into_iter()
-            .map(|e| (e.name, e.value))
-            .collect();
-        Self { path, args }
+        let file = read_file(&path);
+        Self {
+            path,
+            args: pairs(file.sticky_cmd_arguments).into_iter().collect(),
+            used: Arc::new(Used::load(&pairs(file.used_cmd_arguments))),
+        }
     }
 
+    /// Writes both sections from what this holds: one writer for the entries and
+    /// for the values used before them.
     fn save(&self) -> anyhow::Result<()> {
         let mut file = read_file(&self.path);
-        file.sticky_cmd_arguments = self
-            .args
-            .iter()
-            .map(|(name, value)| Entry {
-                name: name.clone(),
-                value: value.clone(),
-            })
-            .collect();
+        file.sticky_cmd_arguments = entries(
+            self.args
+                .iter()
+                .map(|(kind, value)| (kind.as_str(), value.as_str())),
+        );
+        file.used_cmd_arguments = entries(
+            self.used
+                .entries()
+                .iter()
+                .map(|(kind, value)| (kind.as_str(), value.as_str())),
+        );
         write_file(&self.path, &file)
     }
 
@@ -488,60 +518,13 @@ impl Sticky {
     /// of sent empty.
     fn fill_struct(&self, a: &ArgSpec, schema: &Value, args: &mut Args) {
         let stated = args.get(&a.name).cloned();
-        let Some(value) = self.value_of(schema, a.kind.as_deref(), stated.as_ref()) else {
+        let Some(value) = value_of(&self.args, schema, a.kind.as_deref(), stated.as_ref()) else {
             return;
         };
         if stated.as_ref() == Some(&value) {
             return;
         }
         args.insert(a.name.clone(), value);
-    }
-
-    /// One value of a structured type: the entry its kind names, under what the line
-    /// stated.
-    fn value_of(
-        &self,
-        schema: &Value,
-        kind: Option<&str>,
-        stated: Option<&Value>,
-    ) -> Option<Value> {
-        let mut object = kind
-            .and_then(|kind| self.object_of(kind, schema))
-            .unwrap_or_default();
-        let stated_object = stated.and_then(Value::as_object);
-        for (name, property) in protocol::argschema::properties(schema)
-            .into_iter()
-            .flatten()
-        {
-            let stated_field = stated_object.and_then(|object| object.get(name));
-            if protocol::argschema::is_struct(property) {
-                if let Some(filled) =
-                    self.value_of(property, protocol::argschema::kind(property), stated_field)
-                {
-                    object.insert(name.clone(), filled);
-                }
-                continue;
-            }
-            if let Some(stated_field) = stated_field {
-                object.insert(name.clone(), stated_field.clone());
-                continue;
-            }
-            if let Some(value) =
-                protocol::argschema::kind(property).and_then(|kind| self.args.get(kind))
-            {
-                object.insert(name.clone(), leaf_value(property, value));
-            }
-        }
-        (!object.is_empty()).then_some(Value::Object(object))
-    }
-
-    /// One entry as an object of this shape; anything else is not one.
-    fn object_of(&self, kind: &str, schema: &Value) -> Option<Map<String, Value>> {
-        let text = self.args.get(kind)?;
-        let Value::Object(object) = serde_json::from_str(text).ok()? else {
-            return None;
-        };
-        Some(prune(schema, object))
     }
 
     /// What a line stated, as the entries its types keep.
@@ -629,17 +612,30 @@ impl Sticky {
         }
     }
 
-    pub fn names(&self) -> Vec<String> {
-        self.args.keys().cloned().collect()
+    /// The entries in force, keyed by kind.
+    pub fn entries(&self) -> &Entries {
+        &self.args
+    }
+
+    /// The values each kind was used with before the one in force.
+    pub fn used(&self) -> Arc<Used> {
+        Arc::clone(&self.used)
     }
 
     pub fn get(&self, kind: &str) -> Option<&str> {
         self.args.get(kind).map(String::as_str)
     }
 
+    /// States an entry without using it: `set_sticky` sets one by hand.
     pub fn set(&mut self, kind: &str, value: &str) -> anyhow::Result<()> {
         self.args.insert(kind.to_string(), value.to_string());
         self.save()
+    }
+
+    /// Makes a value the entry of its kind because a line or a click used it.
+    fn use_value(&mut self, kind: &str, value: &str) -> anyhow::Result<()> {
+        Arc::make_mut(&mut self.used).remember(kind, value);
+        self.set(kind, value)
     }
 
     /// Returns false when there was nothing to remove.
@@ -649,36 +645,6 @@ impl Sticky {
             None => Ok(false),
         }
     }
-}
-
-/// What an object may keep: every field the schema knows, at every depth.
-///
-/// # Invariant
-///
-/// A sticky value precedes a default, so a stated default is kept. A member the
-/// schema does not know is dropped: an entry may not invent a field. See
-/// `docs/notes/tui-state.md`.
-fn prune(schema: &Value, object: Map<String, Value>) -> Map<String, Value> {
-    let mut kept = Map::new();
-    for (name, property) in protocol::argschema::properties(schema)
-        .into_iter()
-        .flatten()
-    {
-        let Some(value) = object.get(name) else {
-            continue;
-        };
-        if protocol::argschema::is_struct(property) {
-            if let Value::Object(map) = value {
-                let pruned = prune(property, map.clone());
-                if !pruned.is_empty() {
-                    kept.insert(name.clone(), Value::Object(pruned));
-                }
-            }
-        } else {
-            kept.insert(name.clone(), value.clone());
-        }
-    }
-    kept
 }
 
 /// One object laid over another: what both name is merged, and the newer wins.
@@ -691,21 +657,6 @@ fn overlay(into: &mut Map<String, Value>, from: &Map<String, Value>) {
             }
         }
     }
-}
-
-/// One stored entry as the value a structured leaf takes.
-///
-/// # Invariant
-///
-/// The stated type decides what the text is on the wire, through the reading the
-/// completion writes with (`Leaf`): a switch is a boolean, a string keeps the word.
-/// A model is the object SPEC spells, or its flat `provider/model` word.
-/// See `docs/notes/tui-state.md`.
-fn leaf_value(property: &Value, text: &str) -> Value {
-    if protocol::argschema::model_ref(property) {
-        return serde_json::from_str(text).unwrap_or(Value::String(text.to_string()));
-    }
-    Leaf::from_schema(property).value(text)
 }
 
 /// What an accepted command writes back: the sticky entries it stated, and the
@@ -827,8 +778,15 @@ impl State {
         &self.home
     }
 
+    /// Makes a value the sticky one because a line or a click used it.
+    ///
+    /// # Invariant
+    ///
+    /// Every caller is a use: a session a command or a click named, a setting an
+    /// accepted command stated. An entry `set_sticky` states by hand was not used, so
+    /// it is not remembered behind the entry in force. See `docs/notes/tui-state.md`.
     pub fn set_sticky(&mut self, kind: &str, value: &str) -> anyhow::Result<()> {
-        self.sticky.set(kind, value)
+        self.sticky.use_value(kind, value)
     }
 
     /// Writes one entry and answers whether it was a change.

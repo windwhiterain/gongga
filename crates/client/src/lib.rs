@@ -16,8 +16,10 @@ pub mod notice;
 pub mod render_wire;
 pub mod runtime;
 pub mod server;
+pub mod sticky_value;
 pub mod store;
 pub mod terminal_text;
+pub mod used;
 pub mod window_command;
 pub mod window_index;
 pub mod window_input;
@@ -33,6 +35,7 @@ pub use crate::server::{ensure, spawn, starts_here, stop};
 pub use protocol;
 
 use crate::store::Store;
+use crate::used::Used;
 
 use std::collections::{HashMap, HashSet};
 
@@ -1331,10 +1334,16 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// Two facts and no third: the sticky argument names, and the session a bare
-    /// message goes to. This layer stores neither; it answers from them.
-    pub fn set_sticky_vocabulary(&self, names: &[String], message_session: Option<&str>) {
-        self.catalog.set_sticky_names(names);
+    /// Three facts and no fourth: the sticky entries, the values used before them,
+    /// and the session a bare message goes to. This layer stores neither; it answers
+    /// from them.
+    pub fn set_sticky_vocabulary(
+        &self,
+        entries: &sticky_value::Entries,
+        used: Arc<Used>,
+        message_session: Option<&str>,
+    ) {
+        self.catalog.set_sticky(entries, used);
         self.catalog.set_message_session(message_session);
     }
 

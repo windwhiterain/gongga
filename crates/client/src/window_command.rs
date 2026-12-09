@@ -610,7 +610,8 @@ impl Window {
 
     /// Tells the completion what the window's own state is now.
     pub fn refresh(&self, client: &crate::Client, state: &State) {
-        self.own.set_sticky_names(&state.sticky().names());
+        self.own
+            .set_sticky(state.sticky().entries(), state.sticky().used());
         self.own.set_message_session(state.sticky().get("session"));
         self.own.set_sessions(client.sessions().to_vec());
         self.own

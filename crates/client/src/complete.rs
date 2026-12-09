@@ -4,6 +4,34 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Where one candidate stands in the popup's order.
+///
+/// # Invariant
+///
+/// The operator's order (2026-12-09): what is special to the place -- the value
+/// already typed, a prefix that names a machine -- then the sticky value, then the
+/// values used recently, newest first, then whatever the source lists in its own
+/// order. A list is handed to a front-end already in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Rank {
+    Special,
+    Sticky,
+    Recent,
+    #[default]
+    Source,
+}
+
+impl Rank {
+    /// What the popup's right-hand column calls a candidate of this rank.
+    pub fn detail(self) -> &'static str {
+        match self {
+            Rank::Special | Rank::Source => "",
+            Rank::Sticky => "sticky",
+            Rank::Recent => "recent",
+        }
+    }
+}
+
 /// One completion option: what the popup shows, and the text it writes.
 ///
 /// # Invariant
@@ -34,6 +62,14 @@ pub struct Item {
     /// Whether this item completes a path value.
     #[serde(default)]
     pub path: bool,
+    /// Where this item sorts among the answer's.
+    ///
+    /// # Invariant
+    ///
+    /// The client's own: it decides the order the list is handed over in, and a
+    /// front-end never reads it. See `docs/notes/client-complete.md`.
+    #[serde(skip)]
+    pub rank: Rank,
 }
 
 impl Item {
@@ -61,7 +97,14 @@ impl Item {
             snippet: false,
             range: None,
             path: false,
+            rank: Rank::default(),
         }
+    }
+
+    /// Puts this candidate where `rank` says, among the answer's.
+    pub fn ranked(mut self, rank: Rank) -> Self {
+        self.rank = rank;
+        self
     }
 
     /// An item that writes a whole token by itself, over its own range.
@@ -85,6 +128,7 @@ impl Item {
             snippet,
             range: Some(range),
             path: false,
+            rank: Rank::default(),
         }
     }
 

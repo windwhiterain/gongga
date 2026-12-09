@@ -39,7 +39,11 @@ pub fn sync(
     view: &mut dyn WindowView,
 ) {
     view.show_state(state);
-    client.set_sticky_vocabulary(&state.sticky().names(), state.sticky().get("session"));
+    client.set_sticky_vocabulary(
+        state.sticky().entries(),
+        state.sticky().used(),
+        state.sticky().get("session"),
+    );
     client.set_shown(state.shown_names());
     client.set_client_sessions(state.client_names());
     window.refresh(client, state);
@@ -75,7 +79,9 @@ pub fn settle(
         let written: Vec<String> = follow.sticky.iter().map(|(kind, _)| kind.clone()).collect();
         let mut changed: Vec<String> = Vec::new();
         for (kind, value) in &follow.sticky {
-            if state.change_sticky(kind, value).unwrap_or(false) {
+            // A use: the entry states it, and it is the newest value of its kind.
+            let before = state.sticky().get(kind).map(str::to_string);
+            if state.set_sticky(kind, value).is_ok() && before.as_deref() != Some(value.as_str()) {
                 changed.push(kind.clone());
             }
         }

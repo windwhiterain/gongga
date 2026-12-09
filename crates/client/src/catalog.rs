@@ -6,9 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use crate::complete::{Completer, Item, Offered, token_bounds};
+use crate::complete::{Completer, Item, Offered, Rank, token_bounds};
 use crate::json_place::{self, Read};
 use crate::leaf::Leaf;
+use crate::sticky_value::{Entries, Slot};
+use crate::used::Used;
 use protocol::{Args, CommandSpec, CompletionSource, ModelInfo, Reference, SessionInfo};
 use serde_json::Value;
 
@@ -40,9 +42,8 @@ struct Inner {
     /// The server's, not this process's: a value completed here is resolved there,
     /// and two directories that agree only by luck is what this file keeps apart.
     server_cwd: PathBuf,
-    /// The sticky argument names the front-end holds, for the source it names but
-    /// cannot fill in.
-    sticky_names: Vec<String>,
+    /// What the window remembers for the sticky kinds, as it last said so.
+    remembered: Arc<Remembered>,
     /// The models a request could run on here, and what each of them takes.
     models: Vec<ModelInfo>,
     /// The model this server runs a session on when nothing names one.
@@ -99,7 +100,7 @@ impl Default for Inner {
             message_session: None,
             home: PathBuf::new(),
             server_cwd: std::env::current_dir().unwrap_or_default(),
-            sticky_names: Vec::new(),
+            remembered: Arc::default(),
             models: Vec::new(),
             default_model: None,
             remote_paths: HashMap::new(),
@@ -230,7 +231,7 @@ impl Catalog {
         // Filed here under the path asked, the next keystroke's key; an empty tail holds
         // the machine's starting directory alone.
         let held = match typed.is_empty() {
-            true => vec![Item::path(read.clone(), "start")],
+            true => vec![Item::path(read.clone(), "start").ranked(Rank::Special)],
             false => named.clone(),
         };
         let asked_at = std::time::Instant::now();
@@ -310,12 +311,12 @@ impl Catalog {
 
     /// Everything a completion reads, for a line whose words are already split.
     fn snapshot(&self, words: &[String]) -> Snapshot {
-        let (all, sessions, sticky, models, default_model, message_session) = {
+        let (all, sessions, remembered, models, default_model, message_session) = {
             let inner = self.read();
             (
                 inner.all(),
                 inner.sessions.clone(),
-                inner.sticky_names.clone(),
+                Arc::clone(&inner.remembered),
                 inner.models.clone(),
                 inner.default_model.clone(),
                 inner.message_session.clone(),
@@ -324,7 +325,7 @@ impl Catalog {
         Snapshot {
             all,
             sessions,
-            sticky,
+            remembered,
             models,
             default_model,
             message_session,
@@ -403,9 +404,13 @@ impl Catalog {
         }
     }
 
-    /// The sticky arguments that exist, for the source the server names.
-    pub fn set_sticky_names(&self, names: &[String]) {
-        self.write().sticky_names = names.to_vec();
+    /// What the window remembers: the sticky entries in force, and the values each
+    /// kind was used with before them.
+    pub fn set_sticky(&self, entries: &Entries, used: Arc<Used>) {
+        self.write().remembered = Arc::new(Remembered {
+            entries: entries.clone(),
+            used,
+        });
     }
 
     /// The models a request could run on here, as the greeting published them.
@@ -487,11 +492,20 @@ impl Catalog {
     }
 }
 
+/// The sticky entries in force and the values used before them, as the window
+/// last stated them.
+#[derive(Default)]
+struct Remembered {
+    entries: Entries,
+    used: Arc<Used>,
+}
+
 /// What a value may be completed against, snapshotted so no lock is held --
 /// except the listing cache.
 struct Ctx<'a> {
     sessions: &'a [SessionInfo],
-    sticky: &'a [String],
+    /// What the window remembers for the sticky kinds.
+    remembered: &'a Remembered,
     /// The models a request could run on here, and the server's own default.
     models: &'a [ModelInfo],
     default_model: Option<&'a str>,
@@ -508,7 +522,7 @@ struct Ctx<'a> {
 struct Snapshot {
     all: Vec<CommandSpec>,
     sessions: Vec<SessionInfo>,
-    sticky: Vec<String>,
+    remembered: Arc<Remembered>,
     models: Vec<ModelInfo>,
     default_model: Option<String>,
     message_session: Option<String>,
@@ -519,7 +533,7 @@ impl Snapshot {
     fn ctx<'a>(&'a self, catalog: &'a Catalog) -> Ctx<'a> {
         Ctx {
             sessions: &self.sessions,
-            sticky: &self.sticky,
+            remembered: &self.remembered,
             models: &self.models,
             default_model: self.default_model.as_deref(),
             message_session: self.message_session.as_deref(),
@@ -675,7 +689,7 @@ fn path_value(ctx: &Ctx, token: &str) -> Vec<Item> {
     if prefix.starts_with(token) && token != prefix {
         items.insert(
             0,
-            Item::path(prefix.to_string(), "another machine's".to_string()),
+            Item::path(prefix.to_string(), "another machine's".to_string()).ranked(Rank::Special),
         );
     }
     items
@@ -730,6 +744,7 @@ fn published(
     ctx: &Ctx,
     words: &[String],
     model: Option<&str>,
+    named: Option<&str>,
     depth: u8,
 ) -> Vec<Item> {
     if let Some(accepts) = accepts {
@@ -747,9 +762,11 @@ fn published(
         }
         // The token decides first: a `remote://` prefix in it names the machine to list.
         CompletionSource::Paths => path_value(ctx, token),
-        CompletionSource::StickyArguments => {
-            pick(ctx.sticky.iter().map(String::as_str), token, "argument")
-        }
+        CompletionSource::StickyArguments => pick(
+            ctx.remembered.entries.keys().map(String::as_str),
+            token,
+            "argument",
+        ),
         CompletionSource::Models => pick(
             ctx.models.iter().map(|model| model.model.as_str()),
             token,
@@ -761,33 +778,12 @@ fn published(
             pick(catalog.remotes.iter().map(String::as_str), token, "remote")
         }
         CompletionSource::Skills => narrowed(&ctx.catalog.skills(&ctx.place), token),
-        // The type the first word names; its value completes like that
+        // The type the line names; its value completes like that
         // type's argument. See `docs/notes/cli-catalog.md`.
         CompletionSource::OfNamedArgument if depth < 2 => {
-            let named = first_positional(ctx, words);
-            let Some(named) = named else {
-                return Vec::new();
-            };
-            let shaped: Vec<&protocol::ArgSpec> = ctx
-                .all
-                .iter()
-                .flat_map(|c| c.args.iter())
-                .filter(|a| {
-                    a.kind.as_deref() == Some(named)
-                        && (a.accepts.is_some()
-                            || !matches!(
-                                a.completions,
-                                CompletionSource::None | CompletionSource::OfNamedArgument
-                            ))
-                })
-                .collect();
             // The required spelling of a name is its remote: that is what a
             // mirrored value completes against.
-            match shaped
-                .iter()
-                .find(|a| a.required)
-                .or_else(|| shaped.first())
-            {
+            match named.and_then(|named| shaped(ctx, named)) {
                 Some(arg) => published(
                     &arg.completions,
                     arg.accepts.as_ref(),
@@ -796,6 +792,7 @@ fn published(
                     ctx,
                     words,
                     model,
+                    None,
                     depth + 1,
                 ),
                 None => Vec::new(),
@@ -805,13 +802,54 @@ fn published(
     }
 }
 
-/// The first positional word on the line, when the command keeps one.
-fn first_positional<'a>(ctx: &Ctx<'_>, words: &'a [String]) -> Option<&'a str> {
+/// The type a `OfNamedArgument` value mirrors.
+///
+/// # Invariant
+///
+/// It is the sibling the command binds by position, read off the object being typed:
+/// a value still being typed leaves the line unreadable as a whole, and the members
+/// already finished are what it states.
+fn positional_sibling(
+    ctx: &Ctx<'_>,
+    words: &[String],
+    place: &json_place::Place,
+) -> Option<String> {
     let spec = words
         .first()
         .map(|c| c.trim_start_matches('/'))
         .and_then(|c| ctx.all.iter().find(|s| s.name == c))?;
-    positional_tokens(spec, words, None).first().copied()
+    let positional = spec.args.iter().find(|a| a.positional)?;
+    let (_, read) = place
+        .levels
+        .first()?
+        .iter()
+        .find(|(name, _)| *name == positional.name)?;
+    match read {
+        Read::Text(text) if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// The argument whose kind is `named`: the list a free-form value mirrors.
+fn shaped<'a>(ctx: &Ctx<'a>, named: &str) -> Option<&'a protocol::ArgSpec> {
+    let shaped: Vec<&protocol::ArgSpec> = ctx
+        .all
+        .iter()
+        .flat_map(|c| c.args.iter())
+        .filter(|a| {
+            a.kind.as_deref() == Some(named)
+                && (a.accepts.is_some()
+                    || !matches!(
+                        a.completions,
+                        CompletionSource::None | CompletionSource::OfNamedArgument
+                    ))
+        })
+        .collect();
+    shaped
+        .iter()
+        .find(|a| a.required)
+        .or_else(|| shaped.first())
+        .copied()
 }
 
 /// How long an answer stands before the same directory is asked for again.
@@ -902,33 +940,6 @@ fn accepted_values(accepts: &protocol::Accepts, model: Option<&str>) -> Vec<Stri
             None => accepts.union(),
         },
     }
-}
-
-/// The bare words of a command line, in order; `skip` is the cursor's
-/// word. A known flag consumes the next.
-fn positional_tokens<'a>(
-    spec: &CommandSpec,
-    words: &'a [String],
-    skip: Option<usize>,
-) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    let mut i = 1;
-    while i < words.len() {
-        if Some(i) == skip {
-            i += 1;
-            continue;
-        }
-        let word = &words[i];
-        if let Some(flag) = word.strip_prefix("--") {
-            let name = flag.split('=').next().unwrap_or(flag);
-            let known = spec.args.iter().any(|a| a.name == name);
-            i += if known && !flag.contains('=') { 2 } else { 1 };
-        } else {
-            out.push(word.as_str());
-            i += 1;
-        }
-    }
-    out
 }
 
 /// The machine a path on the line names, when this server configures it.
@@ -1335,76 +1346,310 @@ fn keys(
         .collect()
 }
 
-/// The values one leaf field of a structured object offers.
+/// The values one leaf field offers, in the popup's order (`Rank`).
 ///
 /// # Invariant
 ///
-/// A model is read from the object being typed before the line is asked: `accepts`
-/// is keyed by model, and another model's levels are a list the server refuses.
-/// What a value is written as is its leaf's type's decision (`Leaf`), so one list
-/// of texts offers `"70%"` and `true` without spelling either.
+/// What is special to the place comes first, then the window's sticky value, then
+/// the values used before it, then the source's own list. A model is read from the
+/// object being typed before the line is asked, and a value is written as its
+/// leaf's type decides (`Leaf`). See `docs/notes/client-catalog.md`.
 fn values(
     property: &Value,
     place: &json_place::Place,
     ctx: &Ctx,
     words: &[String],
     range: (usize, usize),
+    schema: &Value,
 ) -> Vec<Item> {
     let model = named_model(&place.fields).or_else(|| model_named(ctx, words));
     let hint = protocol::argschema::hint(property);
     let leaf = Leaf::from_schema(property);
-    // A closed set is the standard's `enum`, and nothing else has to be asked.
-    if let Some(values) = property.get("enum").and_then(Value::as_array) {
-        let offered: Vec<Item> = values
-            .iter()
-            .filter_map(Value::as_str)
-            .filter_map(|value| {
-                let text = match protocol::argschema::model_ref(property) {
-                    true => model_value(value)?,
-                    false => leaf.token(value),
-                };
-                Some(written(&caret(leaf, &text), range, text.clone(), &hint))
-            })
-            .collect();
-        if !offered.is_empty() {
-            return offered;
+    let token = |text: &str| -> Option<String> {
+        match protocol::argschema::model_ref(property) {
+            true => model_value(text),
+            false => Some(leaf.token(text)),
         }
-    }
+    };
+    // A closed set is the standard's `enum`, and nothing else has to be asked.
+    let closed = property
+        .get("enum")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|value| token(value).is_some())
+                .map(|value| Item::word(value, hint.clone()))
+                .collect::<Vec<Item>>()
+        })
+        .unwrap_or_default();
     let source = protocol::argschema::source(property).unwrap_or_default();
-    let mut offered = published(
-        &source,
-        protocol::argschema::accepts(property).as_ref(),
-        &hint,
-        &place.fragment,
-        ctx,
-        words,
-        model.as_deref(),
-        0,
-    );
+    let accepts = protocol::argschema::accepts(property);
+    // A value mirroring a named type reads that type off the object being typed.
+    let named = match source {
+        CompletionSource::OfNamedArgument => positional_sibling(ctx, words, place),
+        _ => None,
+    };
+    // A value mirroring a type remembers what that type does; any other remembers
+    // along the fields it sits under.
+    let slots: Vec<Slot> = match named.as_deref() {
+        Some(kind) => vec![Slot {
+            property,
+            kind: Some(kind),
+            below: &[],
+        }],
+        None => lineage(schema, &place.path, &place.levels).unwrap_or_default(),
+    };
+    let mut listed = match closed.is_empty() {
+        false => closed,
+        true => published(
+            &source,
+            accepts.as_ref(),
+            &hint,
+            &place.fragment,
+            ctx,
+            words,
+            model.as_deref(),
+            named.as_deref(),
+            0,
+        ),
+    };
     let path_like = hint == "path"
         || matches!(
             &source,
             CompletionSource::Paths | CompletionSource::Sessions
         );
-    if offered.is_empty() && !(path_like && !place.fragment.is_empty()) {
-        return owed(property, leaf, place, ctx, range);
+    let fragment = place.fragment.as_str();
+    // What is offered goes through one writing: a raw label becomes the token
+    // the leaf takes, over the token's whole range.
+    let mut candidates: Vec<Item> = Vec::new();
+    let mut items: Vec<Item> = Vec::new();
+    if path_like && !fragment.is_empty() {
+        // The path already typed comes before its children.
+        candidates.push(Item::path(fragment, "path").ranked(Rank::Special));
+    } else if listed.is_empty() {
+        items.extend(owed(property, leaf, place, ctx, range));
     }
-    if path_like && !place.fragment.is_empty() {
-        offered.insert(0, Item::path(place.fragment.clone(), "path"));
-    }
-    offered
-        .into_iter()
-        .filter_map(|item| {
-            let value = match protocol::argschema::model_ref(property) {
-                true => model_value(&item.label)?,
-                false => leaf.token(&item.label),
+    let remembered = remembered(&slots, &ctx.remembered);
+    if !remembered.is_empty() {
+        let names = members(
+            &source,
+            accepts.as_ref(),
+            ctx,
+            model.as_deref(),
+            named.as_deref(),
+        );
+        let names = names
+            .as_ref()
+            .map(|names| names.iter().map(String::as_str).collect::<HashSet<_>>());
+        let mut seen: HashSet<String> = candidates
+            .iter()
+            .chain(items.iter())
+            .map(written_value)
+            .collect();
+        for (rank, value) in remembered {
+            let Some(raw) = raw_of(property, &value) else {
+                continue;
             };
-            let whole = caret(leaf, &value);
-            let mut written = written(&whole, range, value, &item.detail);
-            written.path = path_like;
-            Some(written)
-        })
-        .collect()
+            // The source says what is worth offering: a value it cannot name is
+            // not one, however well the window remembers it.
+            if names
+                .as_ref()
+                .is_some_and(|names| !names.contains(raw.as_str()))
+            {
+                continue;
+            }
+            if !seen.insert(raw.clone()) {
+                continue;
+            }
+            let listed_at = listed
+                .iter()
+                .position(|item| item.rank == Rank::Source && item.label == raw);
+            let text = match &value {
+                Value::Object(_) => Some(value.to_string()),
+                _ => token(&raw),
+            };
+            let Some(text) = text else {
+                continue;
+            };
+            match listed_at {
+                // A remembered value takes the place of the source's own candidate.
+                Some(at) => {
+                    let item = &mut listed[at];
+                    item.rank = rank;
+                    item.detail = rank.detail().to_string();
+                }
+                None => {
+                    if !answers(fragment, path_like, &raw) {
+                        continue;
+                    }
+                    let mut item = written(&caret(leaf, &text), range, text, rank.detail());
+                    item.path = path_like;
+                    items.push(item.ranked(rank));
+                }
+            }
+        }
+    }
+    candidates.extend(listed);
+    items.extend(candidates.into_iter().filter_map(|item| {
+        let value = token(&item.label)?;
+        let mut written = written(&caret(leaf, &value), range, value, &item.detail);
+        written.path = path_like;
+        written.rank = item.rank;
+        Some(written)
+    }));
+    items.sort_by_key(|item| item.rank);
+    items
+}
+
+/// The values the window remembers for this place: the sticky one, then the ones
+/// used before it, newest first.
+///
+/// # Invariant
+///
+/// The slot nearest the value decides -- the leaf's own kind, else the nearest field
+/// above it that states one -- and an outer slot is asked only while the nearer
+/// ones state nothing here. That is the fill's own precedence, the narrower entry
+/// first. See `docs/notes/tui-state.md`.
+fn remembered(slots: &[Slot], remembered: &Remembered) -> Vec<(Rank, Value)> {
+    let kinds = || {
+        slots
+            .iter()
+            .filter_map(|slot| slot.kind.map(|kind| (slot, kind)))
+    };
+    let mut found = Vec::new();
+    for (slot, kind) in kinds() {
+        let Some(value) = remembered
+            .entries
+            .get(kind)
+            .and_then(|text| slot.stated(text))
+        else {
+            continue;
+        };
+        found.push((Rank::Sticky, value));
+        break;
+    }
+    for (slot, kind) in kinds() {
+        let used: Vec<Value> = remembered
+            .used
+            .of(kind)
+            .filter_map(|text| slot.stated(text))
+            .collect();
+        if used.is_empty() {
+            continue;
+        }
+        found.extend(used.into_iter().map(|value| (Rank::Recent, value)));
+        break;
+    }
+    found
+}
+
+/// The slots from the value being completed up to the root argument, nearest first.
+fn lineage<'a>(
+    schema: &'a Value,
+    path: &'a [String],
+    levels: &[Vec<(String, Read)>],
+) -> Option<Vec<Slot<'a>>> {
+    let mut slots = Vec::with_capacity(path.len());
+    for depth in 0..path.len() {
+        let object = match depth {
+            0 => schema,
+            _ => schema_at(schema, &path[..depth], levels)?,
+        };
+        let property = protocol::argschema::properties(object)?.get(&path[depth])?;
+        slots.push(Slot {
+            property,
+            kind: protocol::argschema::kind(property),
+            below: &path[depth + 1..],
+        });
+    }
+    slots.reverse();
+    Some(slots)
+}
+
+/// Every value one source can name; `None` when it lists a place rather than a set.
+fn members(
+    source: &CompletionSource,
+    accepts: Option<&protocol::Accepts>,
+    ctx: &Ctx,
+    model: Option<&str>,
+    named: Option<&str>,
+) -> Option<Vec<String>> {
+    if let Some(accepts) = accepts {
+        return Some(accepted_values(accepts, model));
+    }
+    match source {
+        CompletionSource::None | CompletionSource::Paths => None,
+        CompletionSource::Sessions => Some(
+            ctx.sessions
+                .iter()
+                .map(|session| session.name.clone())
+                .collect(),
+        ),
+        CompletionSource::Static(values) => Some(values.clone()),
+        CompletionSource::Arguments => Some(crate::commands::sticky_kinds(ctx.all)),
+        CompletionSource::StickyArguments => Some(ctx.remembered.entries.keys().cloned().collect()),
+        CompletionSource::Models => Some(ctx.models.iter().map(|row| row.model.clone()).collect()),
+        CompletionSource::Remotes => Some(ctx.catalog.read().remotes.iter().cloned().collect()),
+        CompletionSource::Skills => Some(
+            ctx.catalog
+                .skills(&ctx.place)
+                .into_iter()
+                .map(|item| item.label)
+                .collect(),
+        ),
+        CompletionSource::OfNamedArgument => named
+            .and_then(|named| shaped(ctx, named))
+            .and_then(|arg| members(&arg.completions, arg.accepts.as_ref(), ctx, model, None)),
+    }
+}
+
+/// A remembered value as the text a source's own candidate spells it: a model as
+/// the roster's `<provider>/<model>`.
+fn raw_of(property: &Value, value: &Value) -> Option<String> {
+    if protocol::argschema::model_ref(property) {
+        return spelled(&read_of(value));
+    }
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Bool(on) => Some(on.to_string()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Object(_) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+/// A JSON value as what a finished member reads as.
+fn read_of(value: &Value) -> Read {
+    match value {
+        Value::Object(object) => Read::Object(
+            object
+                .iter()
+                .map(|(name, value)| (name.clone(), read_of(value)))
+                .collect(),
+        ),
+        Value::String(text) => Read::Text(text.clone()),
+        other => Read::Text(other.to_string()),
+    }
+}
+
+/// What a candidate already built names, as its value: a finished token read
+/// back, a path taken as it stands.
+fn written_value(item: &Item) -> String {
+    match serde_json::from_str::<Value>(&item.label) {
+        Ok(Value::String(text)) => text,
+        Ok(other) => other.to_string(),
+        Err(_) => item.label.clone(),
+    }
+}
+
+/// Whether a remembered value answers the typed fragment, by the source's match rule.
+fn answers(fragment: &str, path_like: bool, raw: &str) -> bool {
+    match path_like {
+        true => raw.starts_with(fragment),
+        false => raw.contains(fragment),
+    }
 }
 
 /// A written token with the caret still inside it.
@@ -1469,7 +1714,7 @@ fn owed(
         .into_iter()
         .filter_map(|whole| {
             let label = whole.replace("$0", "");
-            Some(written(&whole, range, label, &hint))
+            Some(written(&whole, range, label, &hint).ranked(Rank::Special))
         })
         .collect()
 }
@@ -1645,12 +1890,15 @@ fn object_completion(
                 return Offered::default();
             };
             let hint = protocol::argschema::hint(property);
-            let mut items = match protocol::argschema::enters(property) {
-                // An object field holds an object: its value is the brace its
-                // members go inside, and the caret lands in it.
-                true => vec![written("{$0}", range, "{}".to_string(), &hint)],
-                false => values(property, &place, ctx, words, range),
-            };
+            let mut items = values(property, &place, ctx, words, range, schema);
+            if protocol::argschema::enters(property) {
+                // An object field's own candidate: the brace its members go
+                // inside, ahead of what the window remembers.
+                items.insert(
+                    0,
+                    written("{$0}", range, "{}".to_string(), &hint).ranked(Rank::Special),
+                );
+            }
             if comma {
                 // The member's own comma, so the caret lands after the separator.
                 for item in &mut items {

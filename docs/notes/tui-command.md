@@ -64,9 +64,9 @@ stays the command layer's.
 The completion wrapper. A line whose head is a client command is completed from the
 window's own catalog -- the one seeded with `protocol::client_commands()` -- and every
 other line is the server's completer's business. `refresh` pushes the state the
-completion needs (sticky names, the session a bare message goes to, the live session
-list, the roots) after any change, so a popup and the line it completes never
-disagree.
+completion needs (the sticky entries and the values used before them, the session a
+bare message goes to, the live session list, the roots) after any change, so a popup
+and the line it completes never disagree.
 
 The command word itself is neither side's: `/set` is the server's `set_session` and
 this window's `set_render`, so `Window::complete` answers that word from both

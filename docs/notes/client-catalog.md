@@ -17,10 +17,11 @@ A command the *server* runs still needs a greeting: with no link there is no spe
 for it, and `submit_tokens` says "not connected" instead of "unknown command".
 
 What a front-end does own is the *state* those specs point at, and it pushes it in
-rather than keeping it here. `set_sticky <type>` completes the sticky argument names
-(`Client::set_sticky_vocabulary`), and a bare message completes `@skill(...)` against the
-session the front-end says it goes to: the server names the source, the side that owns
-it fills it in, the same way `sessions` and `paths` already worked.
+rather than keeping it here. The sticky entries and the values each kind was used
+with before them arrive together (`Client::set_sticky_vocabulary`), a bare message
+completes `@skill(...)` against the session the front-end says it goes to: the
+server names the source, the side that owns it fills it in, the same way
+`sessions` and `paths` already worked.
 
 Values complete from whatever the spec says can be enumerated -- the live
 session list, a fixed set, the argument types the catalog declares, the
@@ -200,11 +201,44 @@ remembered default and a statement, and only the statement is worth a refusal.
 ## resolve
 
 `depth` exists for the single case that points back into the catalog: a value
-completed the way another argument's values are. The type the line's first word
-names -- `set_sticky <type> <value>` in the window's own catalog completes the value
-as arguments of that type complete, `session` offering sessions. One hop is enough for the shape the
-client actually declares; the second is allowed only so a chain that names itself
-is cut off rather than followed forever.
+completed the way another argument's values are. `set_sticky`'s `value` completes
+as its `type` does -- `session` offering sessions -- and the type is the sibling
+bound by position, read off the object being typed (`positional_sibling`): a value
+still being typed leaves the line unreadable as a whole, and the members already
+finished are what it states. One hop is enough for the shape the client actually
+declares; the second is allowed only so a chain that names itself is cut off
+rather than followed forever.
+
+## The order of a leaf's candidates
+
+The operator's order (2026-12-09): what is special to the place, then the sticky
+value, then the values used before it, newest first, then the source's own list.
+`Item::rank` carries it and `values` sorts by it once, stably; a front-end is
+handed an ordered list and reads no rank.
+
+- **Special** is the place's own: the path already typed, the `remote://` prefix
+  beside a path, a machine's starting directory, the `{}` an object field opens
+  with, and what a leaf with no list owes (`""`, `true`/`false`).
+- **The sticky value** is the entry of the type that governs the leaf: the leaf's
+  own kind, else the nearest field above it that states one (`model` under
+  `model_config`, `cwd` under `workspace`), and an outer slot is asked only while
+  the nearer ones state nothing here. That is the fill's precedence, so the popup
+  offers what a fill would write. A whole structured value is remembered whole:
+  at `config`'s own value place, `{}` is first and the sticky object follows.
+- **Recently used** is `used::Used`: the values a use gave each kind before the
+  entry in force, newest first (`docs/notes/tui-state.md`).
+
+A remembered value never overrides the source. Where the source names a set
+(sessions, models, a static list, `accepts`), `members` is the set it can name and
+a remembered value stands only as one of its candidates -- it moves that candidate
+up, and a session that is gone or a model the roster retired is not offered. Where
+the source lists a place (paths, nothing), a remembered value is a candidate of
+its own, and answers the typed fragment the way that source's candidates do: a
+path by its front, anything else anywhere in it.
+
+`values` writes every candidate through the one writing: a raw label becomes the
+token the leaf takes, over the token's whole range, so a remembered value and a
+source candidate are inserted the same way.
 
 ## flags_on_line
 
@@ -267,11 +301,10 @@ server's -- never relative to this process; `~` is expanded because
 Their arguments complete against the sticky arguments that exist right now, so
 the specs are rebuilt on change rather than patched.
 
-Two states feed it, and both rebuild the whole list: the sticky arguments for
-`del_persistant_cmd_argument --name`, and the event filters for
-`del_event_filter --name`. Keeping one setter would make each change erase the
-other's candidates, so `set_sticky_names` and `set_filter_names` each write only
-their own field and re-derive from both.
+Two states feed it, and both rebuild the whole list: the sticky entries for
+`del_sticky --type`, and the event filters for `del_event_filter --name`. Keeping
+one setter would make each change erase the other's candidates, so `set_sticky`
+and `set_filter_names` each write only their own field and re-derive from both.
 
 `set_event_filter --name` offers the wire's field vocabulary instead of the
 catalog's argument names, because it names an *event* field. Its `--value`

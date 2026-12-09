@@ -57,6 +57,16 @@ keeps the closing quote and the caret inside it, so a directory can still be
 descended into without consuming following JSON punctuation. A child is only the
 next existing component, never a deeper full path.
 
+**The candidates come in the operator's order.** Every `Item` carries a `Rank`:
+what is *special* to the place (the path already typed, the `remote://` prefix, a
+machine's starting directory, the `{}` an object field opens with, what a leaf with
+no list owes), then the *sticky* value of the type that governs the place, then the
+values it was *recently used* with, newest first, then the *source's* own list in its
+own order. `catalog::values` sorts by it once, stably, so a front-end is handed an
+ordered list and never reads the rank (it is not serialized). The right-hand column
+says `sticky` or `recent` for the two remembered ranks. See
+`docs/notes/client-catalog.md` for what is remembered and when it is not offered.
+
 ## Where the cursor stands: json_place.rs
 
 `close` writes what a half-typed line still owes — the closing quote, `:null`
@@ -135,7 +145,8 @@ states its own: a value inside `model_config` reads the `model` its enclosing
 object already carries before the line's model or the server's default is asked.
 
 **Sticky.** The JSON form fills sticky entries by the same rule as the flag form
-(`window_input::sticky_additions`).
+(`window_input::sticky_additions`), and offers the sticky value and the values used
+before it as the answer's second and third ranks.
 
 ## Where the shape comes from
 

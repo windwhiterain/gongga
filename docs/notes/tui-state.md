@@ -5,8 +5,9 @@ keeps its name because it is about the window's state, not about a crate.
 
 The window's own state, in `<client-home>/client.toml` -- by default
 `~/.gongga-client/client.toml`. Everything the operator sets once and expects to find
-again lives here: the sticky entries, which sessions are drawn, the block size and the
-box edge, and the address `connect_server` last pointed at.
+again lives here: the sticky entries and the values they were used with before, which
+sessions are drawn, the block size and the box edge, and the address
+`connect_server` last pointed at.
 
 It lives in the client home, not the harness home, because it is the window's and each
 window has its own home: two windows shared one file only because they shared a
@@ -34,6 +35,10 @@ Each structure reads the file, replaces its own key, and writes it back, so a
 `set_render` never clobbers the sticky entries it just read past. That is also why
 the file is not rewritten from a single in-memory copy: a stray second writer -- a
 build from another worktree, a hand edit -- would be silently dropped.
+
+`Sticky` owns the section's two keys -- `sticky_cmd_arguments` and
+`used_cmd_arguments` -- and writes them in one save: they are one subject (what a
+kind states, and what it was used with before), and a use changes both.
 
 A missing or unreadable file is never fatal. A client that cannot remember its
 defaults is still usable, and refusing to start over a corrupt `client.toml` would make
@@ -89,6 +94,22 @@ because it is already in the file.
 `commands::sticky_kinds` is the one list of types that can fill, and `set_sticky`'
 refusal, `--type`'s completion and the write-back all read it, so an entry nobody
 could set is never recorded either.
+
+### What a use remembers
+
+`used_cmd_arguments[{name, value}]`, newest first within each kind, is the history
+of the entries above: a value enters it when a line or a click *uses* it, which in
+SPEC's words is what sets the sticky value -- a session a command or a click named,
+a setting an accepted `set_session` / `new_session` stated. `set_sticky` states an
+entry by hand and is not a use, so what it sets is not remembered behind the entry
+in force; `del_sticky` forgets the entry and keeps the history, because a value
+that was used is still one that was used.
+
+No cap: an entry leaves when the file is edited, never because a newer one crowded
+it out. `used::Used` keeps each kind as a range of `(kind, newest first)` places,
+so one kind's list is a range read and a repeated use moves one value instead of
+scanning. The completion offers them after the sticky value
+(`docs/notes/client-catalog.md`).
 
 ## Sticky to xxx
 

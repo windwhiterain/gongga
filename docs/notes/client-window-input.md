@@ -68,6 +68,10 @@ and merging each stated value into the entry of its own type. A value the entrie
 supplied is not written back, because it is already in the file. A struct *update*
 (`set_session`) is never filled; a value (`new_session`) is.
 
+A session any command names is drawn, becomes the sticky one, and is the newest use
+of `session` (`docs/notes/tui-state.md`); the settings commands' stated values are
+the newest uses of their kinds once the server accepted them.
+
 The same accepted command marks a session it *created* as this client's own: the
 name is one the server's table did not hold when the line was sent, so joining an
 existing session -- another client's, a subagent's -- writes no mark. Both halves
