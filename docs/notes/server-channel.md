@@ -177,10 +177,15 @@ write = "{{input}}\necho {{sentinel}}$?\n"
 until = "{{sentinel}}"
 ```
 
-`powershell` has the same framing with its interactive prompt:
+`powershell` and `pwsh` have the same framing with their interactive prompt:
 
 ```toml
 [channel.powershell]
+spawn = ["-NoLogo", "-NoProfile"]
+write = "{{input}}\n"
+until = "PS "
+
+[channel.pwsh]
 spawn = ["-NoLogo", "-NoProfile"]
 write = "{{input}}\n"
 until = "PS "
