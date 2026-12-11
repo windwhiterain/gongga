@@ -664,6 +664,7 @@ impl Stream {
                 out.send(LlmEvent::Failed {
                     message: message.to_string(),
                     retryable: retryable(d),
+                    quota: crate::llm::error_exhausted(d),
                 })
                 .await?;
             }

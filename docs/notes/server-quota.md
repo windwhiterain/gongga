@@ -190,3 +190,75 @@ comparison: SPEC's monitor picks a flash model by what each provider still allow
 The table is in memory only. A reading is a measurement of a moment, not a fact
 about a home, so it is not written anywhere and a restarted server learns them
 again at the next step end.
+
+## A request the reader answers
+
+The block above is a report. This is the same reading answering a question:
+the provider refused a request outright because the account cannot pay for it,
+and the reader is the only thing that knows when it can. `llm::wait_for_allowance`
+asks here, waits, and sends the request again -- the request stays one request,
+and `Retrying`'s attempt ladder keeps the rung it had, because an empty account
+is not the provider's bad minute.
+
+It is asked with `interval` of zero: what is being decided is now, so a reading
+kept from the step before is the wrong answer to it. It publishes nothing -- the
+row is the step end's to update, and a wait is no step.
+
+Three answers, and the third is why this is not a retry ladder:
+
+- the reader states a reset instant for the window that is spent: wait for it.
+- it states none: read it again once an hour until it shows allowance. A
+  cadence, never a budget -- the caller's cancel is the only end.
+- the roster publishes no reader at all: the turn stops. A request sent again
+  and again for an allowance nobody can measure is the one outcome this cannot
+  have, and the monitor is told so by the turn's own failure.
+
+## spent_reset
+
+A reset instant belongs to a window, and only a window that reads as spent can
+say when the refusal ends. The instant of a window that still has room says when
+that room is replaced -- a monthly cap refilling in twenty days is not what a
+pent five-hour window is waiting for, and the other way round.
+
+When several windows are spent, every one of them has to come back, so the latest
+instant is the one to wait for. A spent window whose provider stated no instant
+leaves the others to answer: a reading that names one clock is worth more than a
+reader asked again for the clock it declined to name.
+
+Wallets -- `credit`, `money` -- have no window and so no instant. A reader that
+reports only a balance is the hourly-poll case rather than the timed one.
+
+## has_balance
+
+Whether there is anything to spend right now: money in the wallet, a credit count
+above zero, or any window with a share left. One of them being spendable is
+enough, because a provider refuses only on the one it counts the request against.
+
+It is asked in exactly one place -- a reading taken right after a refusal that
+shows allowance. That reading contradicts the provider, so it buys the request
+one more send and no more: after it, every send waits for a poll, which is what
+keeps a stale or wrong-account reader from turning the wait into a request per
+second.
+
+## reset_after
+
+A reader's instant arrives in its own ISO 8601 spelling, and this decides how long
+a request sleeps, so it is read strictly and refused rather than guessed:
+
+- an offset is required. A wall clock with no zone names no instant, and reading
+  it as UTC would be this server inventing one -- the poll then answers instead.
+- `Z`, `+08:00` and `+0800` are the three spellings accepted; fractional seconds
+  are dropped, because when a window comes back is not a millisecond question.
+- an instant in the past is not a zero wait. A reader that keeps printing the
+  instant of a reset that already happened would otherwise turn the wait into a
+  loop that never sleeps, which is the one failure mode of this path that costs
+the provider requests rather than time.
+
+`days_from_civil` is Howard Hinnant's inverse of `clock::civil`, which is the only
+date arithmetic this repository has: an instant is a number of seconds, and the
+civil calendar is only its spelling.
+
+`RESET_SLACK` is added to every wait. The provider's clock and this one are not
+the same clock, so a window that resets exactly when its stamp says is asked a
+moment later rather than a moment before.
+

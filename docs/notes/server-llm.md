@@ -186,6 +186,14 @@ The previous attempt produced nothing usable and another one is coming after
 `delay`. Announced rather than hidden so a stalled turn reads as "retrying"
 instead of "thinking".
 
+## LlmEvent::Waiting
+
+The allowance is spent and nothing is sent until `after` says so. It is not a
+retry: `Retrying` counts an attempt and names the ladder's next rung, this one
+leaves the rung where it was, because how long an account takes to refill is not
+the request's problem. The agent prints it as a parked request rather than a
+failed one -- see `server-quota.md`.
+
 ## retryable
 
 Whether another attempt is worth making.
@@ -250,6 +258,14 @@ all. Never empty, and there is a test for each of the three.
 The three parts of "was that a bad minute or a refusal": an HTTP status, the
 kind a streamed `error` event names, and the sentence a size refusal needs
 added because the provider stops at "too long".
+
+`error_exhausted` is the third answer to that question and the reason
+`insufficient_quota` left `REFUSED_KINDS`: a spent allowance is refused by the
+provider but is nobody's bad minute, and the retry it gets is the account's
+clock rather than this ladder's. It is asked where the provider's own kind,
+status or body still exists -- `Failed.quota` is stated there and never read
+back out of prose later. `exhausted_words` deliberately leaves out the bare
+`quota exceeded`, which several providers use for a per-minute rate limit.
 
 `stated_status` is the bridge between the first two. A streamed failure has no
 status of its own, so the one a provider writes inside it -- `code` as a number,

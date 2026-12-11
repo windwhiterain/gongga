@@ -511,6 +511,7 @@ impl Stream {
                     .unwrap_or("the provider reported an error")
                     .to_string(),
                 retryable: crate::llm::error_retryable(d),
+                quota: crate::llm::error_exhausted(d),
             })
             .await?;
             return Ok(());

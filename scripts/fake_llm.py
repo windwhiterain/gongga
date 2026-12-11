@@ -40,9 +40,15 @@ Knobs, all environment variables:
   `result`, which is what a provider-side image generation looks like -- and the
   one kind of item whose payload must not reach the transcript.
 - `FAKE_LLM_STATUS=<code>`: answer that HTTP status to every request, with an
-error body. A 5xx is what a provider's bad minute looks like, so the harness
-retries it -- the way to watch a retry ladder instead of avoiding one.
-- `FAKE_LLM_FAIL_MODEL=<model id>`: answer `400` to any request whose `model`
+  error body. A 5xx is what a provider's bad minute looks like, so the harness
+  retries it -- the way to watch a retry ladder instead of avoiding one.
+- `FAKE_LLM_STATUS_TIMES=<n>`: answer that status to the first `n` requests and
+  serve the rest. A refusal that goes away is what a spent allowance looks like
+  once its window refills, and the way to watch a wait end without waiting an
+  hour for a real one.
+- `FAKE_LLM_MESSAGE` / `FAKE_LLM_ERROR_TYPE`: the sentence and the kind that
+  error body carries, so a provider's own spelling of "the account is empty"
+  can be reproduced.- `FAKE_LLM_FAIL_MODEL=<model id>`: answer `400` to any request whose `model`
   names it, and serve everything else. A 4xx is what a provider says about a
   request rather than a minute, so the harness does not retry it -- which makes
   this the way to reach a failed turn in one step instead of after a backoff.
@@ -72,6 +78,11 @@ FAIL_MODEL = os.environ.get("FAKE_LLM_FAIL_MODEL") or ""
 # The status this endpoint answers instead of serving, which is how a retryable
 # failure is produced: a 5xx is a bad minute, not a refusal of the request.
 STATUS = int(os.environ.get("FAKE_LLM_STATUS") or 0)
+# How many requests that status answers; 0 means every one of them.
+STATUS_TIMES = int(os.environ.get("FAKE_LLM_STATUS_TIMES") or 0)
+# The words that status carries, so a provider's own spelling can be reproduced.
+STATUS_MESSAGE = os.environ.get("FAKE_LLM_MESSAGE") or f"this endpoint is answering {STATUS} on purpose"
+STATUS_TYPE = os.environ.get("FAKE_LLM_ERROR_TYPE") or "server_error"
 # What the fake claims the request cost, so a threshold can be crossed on purpose.
 INPUT_TOKENS = int(os.environ.get("FAKE_LLM_INPUT_TOKENS") or 0)
 
@@ -186,6 +197,8 @@ IMAGE_GEN = os.environ.get("FAKE_LLM_IMAGE_GEN") == "1"
 
 _lock = threading.Lock()
 _requests = 0
+# How many requests this endpoint has refused with `STATUS`.
+_refusals = 0
 _uploads = 0
 # The file ids this fake is holding. `FAKE_LLM_FORGET_FILES_AFTER=n` drops all of them
 # after the n-th /responses request, which is how a provider expiring a file is modeled.
@@ -341,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
             self.rfile.read(2)
 
     def do_POST(self):  # noqa: N802
-        global _requests
+        global _requests, _refusals
         if FORGET_AFTER and _requests == FORGET_AFTER:
             UPLOADED.clear()
         raw = self.request_body()
@@ -425,12 +438,15 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if STATUS:
+        if STATUS and (not STATUS_TIMES or _refusals < STATUS_TIMES):
+            # Counted here, because the serving counter below is never reached by a
+            # request this endpoint refuses.
+            _refusals += 1
             body = json.dumps(
                 {
                     "error": {
-                        "message": f"this endpoint is answering {STATUS} on purpose",
-                        "type": "server_error",
+                        "message": STATUS_MESSAGE,
+                        "type": STATUS_TYPE,
                     }
                 }
             ).encode()

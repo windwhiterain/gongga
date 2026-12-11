@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use protocol::Quota;
 use serde_json::Value;
@@ -18,6 +18,15 @@ use crate::bus::EventBus;
 /// A hang guard, not a budget: the script is bounded so a dead endpoint cannot
 /// keep a child process alive for the life of the server.
 const READER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long past a stated reset instant a request waits before it is sent again.
+///
+/// # Invariant
+///
+/// The provider's clock and this one are not the same clock, so a window that
+/// resets exactly when its stamp says is asked again a moment later rather than
+/// a moment before.
+const RESET_SLACK: Duration = Duration::from_secs(5);
 
 /// Every provider's newest reading, the order they were asked in, and what each
 /// endpoint last said.
@@ -541,4 +550,157 @@ fn currency_of(unit: &str) -> Option<&'static str> {
         "usd" => Some("$"),
         _ => None,
     }
+}
+
+/// When a request refused for a spent allowance may be sent again, from the
+/// provider's own reading.
+///
+/// # Invariant
+///
+/// Only a spent window counts: a window with room left states when that room is
+/// replaced, not when the refusal ends. Every spent window has to come back, so
+/// the latest of their instants is the one to wait for.
+///
+/// See `docs/notes/server-quota.md`.
+pub fn spent_reset(quota: &Quota) -> Option<Duration> {
+    let windows = [
+        (quota.month_percent, quota.month_resets_at.as_deref()),
+        (quota.week_percent, quota.week_resets_at.as_deref()),
+        (
+            quota.five_hour_percent,
+            quota.five_hour_resets_at.as_deref(),
+        ),
+    ];
+    let mut latest: Option<Duration> = None;
+    for (percent, stamp) in windows {
+        if !percent.is_some_and(|left| left <= 0.0) {
+            continue;
+        }
+        let Some(ahead) = stamp.and_then(reset_after) else {
+            continue;
+        };
+        latest = Some(latest.map_or(ahead, |kept| kept.max(ahead)));
+    }
+    latest
+}
+
+/// Whether the reading says there is allowance to spend right now.
+///
+/// # Invariant
+///
+/// A wallet with money in it, a credit count above zero, or any window with a
+/// share left: one of them being spendable is enough, because a provider refuses
+/// only on the one it counts the request against. See `docs/notes/server-quota.md`.
+pub fn has_balance(quota: &Quota) -> bool {
+    let spendable = |left: Option<f64>| left.is_some_and(|left| left > 0.0);
+    spendable(quota.month_percent)
+        || spendable(quota.week_percent)
+        || spendable(quota.five_hour_percent)
+        || spendable(quota.credit)
+        || spendable(quota.money)
+}
+
+/// How long until the instant `stamp` names, when that instant is still ahead.
+///
+/// # Invariant
+///
+/// A stamp this cannot read, and one naming a moment that has passed, are both
+/// `None`: the answer decides how long a request waits, so a guess is a request
+/// that waits for the wrong thing. A passed instant is not a zero wait either --
+/// a reader repeating the instant of a reset that already happened would
+/// otherwise turn the wait into a loop that never sleeps.
+fn reset_after(stamp: &str) -> Option<Duration> {
+    let at = epoch_seconds(stamp)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let ahead = at.checked_sub(i64::try_from(now).ok()?)?;
+    if ahead <= 0 {
+        return None;
+    }
+    Duration::from_secs(u64::try_from(ahead).ok()?).checked_add(RESET_SLACK)
+}
+
+/// The epoch second an ISO 8601 stamp names: `2026-12-11T07:34:00.000Z`,
+/// `2026-12-11 15:34:00+08:00`.
+///
+/// # Invariant
+///
+/// An offset is required. A stamp that names a wall clock and no zone names no
+/// instant, and reading it as UTC would be this server inventing one.
+fn epoch_seconds(stamp: &str) -> Option<i64> {
+    let text = stamp.trim();
+    let bytes = text.as_bytes();
+    let field = |start: usize, end: usize| -> Option<i64> {
+        let digits = text.get(start..end)?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    };
+    if bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || !matches!(bytes.get(10), Some(b'T' | b't' | b' '))
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+    {
+        return None;
+    }
+    let (year, month, day) = (field(0, 4)?, field(5, 7)?, field(8, 10)?);
+    let (hour, minute, second) = (field(11, 13)?, field(14, 16)?, field(17, 19)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    // Fractional seconds say nothing about when a window comes back.
+    let mut rest = text.get(19..)?;
+    if let Some(fraction) = rest.strip_prefix('.') {
+        rest = fraction.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    let offset = offset_seconds(rest)?;
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second - offset)
+}
+
+/// The seconds an offset spelled `Z`, `+08:00` or `+0800` adds to UTC.
+fn offset_seconds(rest: &str) -> Option<i64> {
+    if rest.eq_ignore_ascii_case("Z") {
+        return Some(0);
+    }
+    let sign = match rest.as_bytes().first()? {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let body = rest.get(1..)?;
+    let (hours, minutes) = match body.len() {
+        5 if body.as_bytes().get(2) == Some(&b':') => (body.get(..2)?, body.get(3..)?),
+        4 => (body.get(..2)?, body.get(2..)?),
+        _ => return None,
+    };
+    let digits = |text: &str| -> Option<i64> {
+        text.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| text.parse().ok())
+            .flatten()
+    };
+    let (hours, minutes) = (digits(hours)?, digits(minutes)?);
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(sign * (hours * 3_600 + minutes * 60))
+}
+
+/// The day count from 1970-01-01: Howard Hinnant's `days_from_civil`, the inverse
+/// of `clock::civil`.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let month_index = (month + 9) % 12;
+    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }

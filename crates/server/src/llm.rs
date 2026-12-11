@@ -521,6 +521,8 @@ impl LlmClient {
             let mut encrypted_reasoning = true;
             // Counted on its own: a moderation verdict is retried under a small budget.
             let mut moderation_retries: u32 = 0;
+            // Whether a reading that shows allowance may be acted on at once, once.
+            let mut free_look = true;
             loop {
                 // The body belongs to the model it was built for: never sent again.
                 if model.changed() {
@@ -552,10 +554,10 @@ impl LlmClient {
                         probe.outcome("transcript_open_failed");
                         let _ = tx.send(LlmEvent::Attempt { probe }).await;
                         let _ = tx
-                            .send(LlmEvent::Failed {
-                                message: format!("could not read the transcript: {e}"),
-                                retryable: false,
-                            })
+                            .send(LlmEvent::failed(
+                                format!("could not read the transcript: {e}"),
+                                false,
+                            ))
                             .await;
                         return;
                     }
@@ -610,7 +612,7 @@ impl LlmClient {
                 let mut cancelled = false;
                 // Held back, not forwarded: if a retry follows, this error is
                 // that retry's `reason` rather than the answer.
-                let mut failure: Option<(String, bool)> = None;
+                let mut failure: Option<Failure> = None;
 
                 // What this attempt saw of the wait.
                 let mut answer_wait: Option<u64> = None;
@@ -637,8 +639,16 @@ impl LlmClient {
                             }
                         }
                         LlmEvent::Cancelled => cancelled = true,
-                        LlmEvent::Failed { message, retryable } => {
-                            failure = Some((message.clone(), *retryable));
+                        LlmEvent::Failed {
+                            message,
+                            retryable,
+                            quota,
+                        } => {
+                            failure = Some(Failure {
+                                message: message.clone(),
+                                retryable: *retryable,
+                                quota: *quota,
+                            });
                             continue;
                         }
                         _ => {}
@@ -663,7 +673,11 @@ impl LlmClient {
                 // No completion, no failure: the read stopped short or died, and a
                 // retry needs a reason to announce.
                 if !completed && failure.is_none() {
-                    failure = Some((retry_reason(&None, false, produced), true));
+                    failure = Some(Failure {
+                        message: retry_reason(None, false, produced),
+                        retryable: true,
+                        quota: false,
+                    });
                 }
                 // The endpoint rejected encrypted reasoning: rebuild once without it.
                 // The stored transcript stays unchanged.
@@ -671,7 +685,7 @@ impl LlmClient {
                     && encrypted_reasoning
                     && failure
                         .as_ref()
-                        .is_some_and(|(message, _)| encrypted_reasoning_refusal(message))
+                        .is_some_and(|failure| encrypted_reasoning_refusal(&failure.message))
                 {
                     encrypted_reasoning = false;
                     head = client.build_head(
@@ -698,7 +712,7 @@ impl LlmClient {
                 if !recovered_file
                     && failure
                         .as_ref()
-                        .is_some_and(|(message, _)| dead_file(message))
+                        .is_some_and(|failure| dead_file(&failure.message))
                 {
                     recovered_file = true;
                     let forgotten =
@@ -712,19 +726,19 @@ impl LlmClient {
                     continue;
                 }
                 // A misfire worth sending again; its budget is its own. `docs/notes/server-llm.md`.
-                if let Some((message, again)) = failure.as_mut()
-                    && !*again
+                if let Some(failure) = failure.as_mut()
+                    && !failure.retryable
                     && moderation_retries < MODERATION_RETRIES
-                    && moderation_refusal(message)
+                    && moderation_refusal(&failure.message)
                 {
                     moderation_retries += 1;
-                    *again = true;
+                    failure.retryable = true;
                 }
                 // Output reservation, not a view overflow: the same body with a smaller answer budget fits.
-                if let Some((message, again)) = failure.as_mut() {
+                if let Some(failure) = failure.as_mut() {
                     // The named input still leaves room for an answer, so a smaller budget fits by construction.
                     if !output_corrected
-                        && let Some(input) = reserved_output_refusal(message)
+                        && let Some(input) = reserved_output_refusal(&failure.message)
                         && input < client.unmasked_context().unwrap_or(u64::MAX)
                     {
                         output_corrected = true;
@@ -753,7 +767,7 @@ impl LlmClient {
                     // The window holds neither half: halve the answer and resend.
                     if halvings < MAX_HALVINGS
                         && answer > MIN_ANSWER_TOKENS
-                        && context_overflow_refusal(message)
+                        && context_overflow_refusal(&failure.message)
                     {
                         halvings += 1;
                         answer = (answer / 2).max(MIN_ANSWER_TOKENS);
@@ -780,36 +794,58 @@ impl LlmClient {
                         continue;
                     }
                     // Any other capacity refusal is the agent's (halve, evict): resending unchanged can never fit.
-                    if capacity_refusal(message) {
-                        *again = false;
+                    if capacity_refusal(&failure.message) {
+                        failure.retryable = false;
                     }
                 }
                 // A shrunk budget that completed empty is the view's refusal, not a bad
                 // minute. `docs/notes/server-llm.md`.
                 if output_corrected && completed && !produced {
                     let _ = tx
-                        .send(LlmEvent::Failed {
-                            message: with_size_hint(
+                        .send(LlmEvent::failed(
+                            with_size_hint(
                                 crate::prompts::shared(),
                                 "unmasked input left no room for an answer: the output \
                                  reservation was already shrunk to fit and the response \
                                  completed empty"
                                     .to_string(),
                             ),
-                            retryable: false,
-                        })
+                            false,
+                        ))
                         .await;
                     return;
                 }
+                // A spent allowance is neither: the wait is the account's own
+                // clock. See `docs/notes/server-quota.md`.
+                if failure.as_ref().is_some_and(|failure| failure.quota) {
+                    let refused = failure
+                        .as_ref()
+                        .map(|failure| failure.message.clone())
+                        .unwrap_or_default();
+                    if !wait_for_allowance(
+                        client.provider(),
+                        &cancel,
+                        &mut model,
+                        &tx,
+                        &refused,
+                        &mut free_look,
+                    )
+                    .await
+                    {
+                        return;
+                    }
+                    continue;
+                }
                 // Empty completion or cut-short stream: both are retryable, so
                 // long as nothing said this attempt can never work.
-                let refused = failure.as_ref().is_some_and(|(_, again)| !*again);
+                let refused = failure.as_ref().is_some_and(|failure| !failure.retryable);
                 if refused || !retryable(attempt, max_retries) || cancel.is_cancelled() {
-                    if let Some((message, again)) = failure {
+                    if let Some(failure) = failure {
                         let _ = tx
                             .send(LlmEvent::Failed {
-                                message: with_size_hint(crate::prompts::shared(), message),
-                                retryable: again,
+                                message: with_size_hint(crate::prompts::shared(), failure.message),
+                                retryable: failure.retryable,
+                                quota: false,
                             })
                             .await;
                     }
@@ -818,7 +854,7 @@ impl LlmClient {
 
                 attempt += 1;
                 let delay = protocol::retry::after(retry_base, attempt);
-                let reason = retry_reason(&failure, completed, produced);
+                let reason = retry_reason(failure.as_ref(), completed, produced);
                 tracing::warn!(
                     attempt,
                     delay_ms = delay.as_millis() as u64,
@@ -1474,6 +1510,16 @@ pub enum LlmEvent {
         message: String,
         /// Whether resending this request could succeed at all.
         retryable: bool,
+        /// Whether the provider refused for a spent allowance, not a bad minute.
+        ///
+        /// # Invariant
+        ///
+        /// Stated by the site that still held the provider's own kind and status
+        /// line, never inferred from the message's prose further up. A spent
+        /// allowance is neither a refusal nor a bad minute: how long to wait is a
+        /// fact about the account, and it is read from the provider's reader.
+        /// See `docs/notes/server-quota.md`.
+        quota: bool,
     },
     Cancelled,
     /// The session's model changed: it ends here, and the request is sent again.
@@ -1491,6 +1537,41 @@ pub enum LlmEvent {
         /// Why that attempt gave nothing; the first failure's only record.
         reason: String,
     },
+    /// The allowance is spent: nothing is sent until `after` says so.
+    ///
+    /// # Invariant
+    ///
+    /// Not a retry. The request is the same one, the attempt ladder keeps its rung,
+    /// and the wait is the account's own clock rather than a provider's bad minute.
+    /// See `docs/notes/server-quota.md`.
+    Waiting {
+        /// How long this wait lasts; the next look happens when it ends.
+        after: Duration,
+        /// What the provider's reader said, in this server's words.
+        reason: String,
+    },
+}
+
+impl LlmEvent {
+    /// A failure this attempt cannot recover from by itself: the caller states
+    /// what the provider said about the allowance.
+    fn failed(message: String, retryable: bool) -> Self {
+        LlmEvent::Failed {
+            message,
+            retryable,
+            quota: false,
+        }
+    }
+}
+
+/// One attempt's failure, and the two questions a retry asks of it.
+struct Failure {
+    /// The provider's own words, or this server's when it wrote none.
+    message: String,
+    /// Whether resending this request could succeed at all.
+    retryable: bool,
+    /// Whether the allowance is spent, which is neither of the above.
+    quota: bool,
 }
 
 /// Anything the caller was handed to read, as opposed to the provider's own
@@ -1557,6 +1638,124 @@ const MODERATION_RETRIES: u32 = 2;
 /// See `docs/notes/server-llm.md`.
 fn retryable(attempt: u32, max_retries: u32) -> bool {
     max_retries == 0 || attempt < max_retries
+}
+
+/// How often a reading that states no reset instant is read again while the
+/// allowance stays spent.
+///
+/// # Invariant
+///
+/// A cadence, not a budget: it says how often the question is asked, never how
+/// long the wait may last -- the caller's cancel is the only end. A billing
+/// endpoint asked per attempt is what a provider rate-limits.
+const ALLOWANCE_POLL: Duration = Duration::from_secs(3_600);
+
+/// Waits until the account can pay for this request, and says whether to send it.
+///
+/// # Invariant
+///
+/// The provider's reader is the only source: a stated reset instant is waited
+/// for, a reading stating none is read again every `ALLOWANCE_POLL`, and a
+/// provider publishing no reader stops the turn rather than being retried blind.
+///
+/// `free_look` lets a reading that contradicts the refusal buy one resend, never
+/// a loop. See `docs/notes/server-quota.md`.
+async fn wait_for_allowance(
+    provider: Option<&str>,
+    cancel: &CancellationToken,
+    model: &mut crate::session::ModelWatch,
+    tx: &mpsc::Sender<LlmEvent>,
+    refused: &str,
+    free_look: &mut bool,
+) -> bool {
+    loop {
+        if cancel.is_cancelled() {
+            let _ = tx.send(LlmEvent::Cancelled).await;
+            return false;
+        }
+        // The reader is a child process, so even this question is interruptible.
+        let reading = tokio::select! {
+            reading = crate::quota::read(provider.unwrap_or_default(), Duration::ZERO) => reading,
+            _ = cancel.cancelled() => {
+                let _ = tx.send(LlmEvent::Cancelled).await;
+                return false;
+            }
+            _ = model.wait() => {
+                let _ = tx.send(LlmEvent::ModelChanged).await;
+                return false;
+            }
+        };
+        let Some(quota) = reading else {
+            let _ = tx
+                .send(LlmEvent::failed(
+                    format!(
+                        "the provider refused this request for a spent allowance and its roster \
+                         entry publishes no quota reader, so when it could be sent again is \
+                         unknown; the turn stops ({refused})"
+                    ),
+                    false,
+                ))
+                .await;
+            return false;
+        };
+        if let Some(after) = crate::quota::spent_reset(&quota) {
+            let reason =
+                format!("the allowance is spent; the window it counts against resets in {after:?}");
+            tracing::warn!(provider = provider.unwrap_or_default(), wait = ?after, %reason, "model request: waiting for a spent allowance");
+            let _ = tx.send(LlmEvent::Waiting { after, reason }).await;
+            return waited(cancel, model, tx, after).await;
+        }
+        if crate::quota::has_balance(&quota) && *free_look {
+            *free_look = false;
+            return true;
+        }
+        let reason = match &quota.note {
+            Some(note) => format!(
+                "the allowance is spent and the reader states no reset ({note}); asking again \
+                 every {ALLOWANCE_POLL:?}"
+            ),
+            None => format!(
+                "the allowance is spent and the reader states no reset; asking again every \
+                 {ALLOWANCE_POLL:?}"
+            ),
+        };
+        tracing::warn!(provider = provider.unwrap_or_default(), %reason, "model request: waiting for a spent allowance");
+        let _ = tx
+            .send(LlmEvent::Waiting {
+                after: ALLOWANCE_POLL,
+                reason,
+            })
+            .await;
+        if !waited(cancel, model, tx, ALLOWANCE_POLL).await {
+            return false;
+        }
+    }
+}
+
+/// Spends one wait, and says whether the request may still be sent.
+///
+/// # Invariant
+///
+/// A cancel and a model change end the stream here exactly as they end the retry
+/// ladder's own wait: the delay is never something the operator cannot interrupt,
+/// however many hours of it are left. See `docs/notes/protocol-retry.md`.
+async fn waited(
+    cancel: &CancellationToken,
+    model: &mut crate::session::ModelWatch,
+    tx: &mpsc::Sender<LlmEvent>,
+    after: Duration,
+) -> bool {
+    tokio::select! {
+        _ = cancel.cancelled() => {
+            let _ = tx.send(LlmEvent::Cancelled).await;
+            false
+        }
+        _ = protocol::retry::sleep(after) => true,
+        _ = model.wait() => {
+            let _ = tx.send(LlmEvent::ModelChanged).await;
+            false
+        }
+    }
 }
 
 /// Whether the provider is refusing a picture's file rather than the request.
@@ -1671,12 +1870,17 @@ fn event_error(d: &Value) -> &Value {
 
 /// The kinds a provider names for a request it will never accept; the `invalid*`
 /// family is caught by prefix instead.
+///
+/// # Invariant
+///
+/// `insufficient_quota` is not one of them: a spent allowance is
+/// `error_exhausted`'s to name, and the wait after it is the account's rather
+/// than this request's.
 const REFUSED_KINDS: &[&str] = &[
     "context_length_exceeded",
     "authentication_error",
     "permission_error",
     "not_found_error",
-    "insufficient_quota",
 ];
 
 /// Whether a streamed `error` event describes a bad minute or a refusal.
@@ -1703,6 +1907,89 @@ pub(crate) fn error_retryable(d: &Value) -> bool {
         Some(status) => status_retryable(status),
         None => true,
     }
+}
+
+/// Whether the provider refused because the account's allowance is spent.
+///
+/// # Invariant
+///
+/// Read where the provider's own spelling still exists -- its stated kind, its
+/// status, or the body it wrote -- never from prose this server composed. A rate
+/// limit is not a spent allowance: one is a wait of seconds, the other a wait
+/// until a window refills or money arrives, and the two are answered by different
+/// clocks. See `docs/notes/server-quota.md`.
+pub(crate) fn error_exhausted(d: &Value) -> bool {
+    let error = event_error(d);
+    let kind = error["type"]
+        .as_str()
+        .or_else(|| error["code"].as_str())
+        .unwrap_or_default();
+    if exhausted_kind(kind) {
+        return true;
+    }
+    if stated_status(error, d) == Some(reqwest::StatusCode::PAYMENT_REQUIRED) {
+        return true;
+    }
+    let said = error["message"]
+        .as_str()
+        .or_else(|| d["message"].as_str())
+        .unwrap_or_default();
+    exhausted_words(said)
+}
+
+/// The same question about the body a refused request came back with.
+fn exhausted_body(text: &str) -> bool {
+    match serde_json::from_str::<Value>(text) {
+        Ok(value) => error_exhausted(&value),
+        // Not JSON, so the body itself is all the provider gave.
+        Err(_) => exhausted_words(text),
+    }
+}
+
+/// The kinds a provider names for an allowance that is spent.
+fn exhausted_kind(kind: &str) -> bool {
+    let kind = kind.to_ascii_lowercase();
+    const KINDS: &[&str] = &[
+        "insufficient_quota",
+        "insufficient_user_quota",
+        "insufficient_balance",
+        "credit_balance_too_low",
+        "billing_hard_limit_reached",
+    ];
+    KINDS.contains(&kind.as_str())
+}
+
+/// The words providers use in a message for an allowance that is spent.
+///
+/// # Invariant
+///
+/// Every entry names an account and its money, never a rate: `quota exceeded`
+/// alone is a request-per-minute limit on more than one provider, so it is not
+/// here. See `docs/notes/server-quota.md`.
+fn exhausted_words(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    const WORDS: &[&str] = &[
+        // OpenAI's kind, and the sentence it opens with.
+        "insufficient_quota",
+        "insufficient quota",
+        "insufficient_user_quota",
+        "exceeded your current quota",
+        // DeepSeek's wallet.
+        "insufficient_balance",
+        "insufficient balance",
+        // Anthropic's credit line.
+        "credit balance is too low",
+        // A plan window that has nothing left.
+        "quota exhausted",
+        "quota is exhausted",
+        "quota has been exhausted",
+        // The same statement in the language the reader's provider writes it in.
+        "余额不足",
+        "余额已用尽",
+        "额度不足",
+        "额度已用尽",
+    ];
+    WORDS.iter().any(|word| said.contains(word))
 }
 
 /// The status a provider stated in the failure itself, when it stated one.
@@ -1767,9 +2054,9 @@ fn with_size_hint(prompts: &crate::prompts::Prompts, message: String) -> String 
 ///
 /// Never empty: a retry that names no cause is the line this replaces, and it
 /// left "why did it fail" unanswerable once the retry succeeded.
-fn retry_reason(failure: &Option<(String, bool)>, completed: bool, produced: bool) -> String {
-    if let Some((message, _)) = failure {
-        return message.clone();
+fn retry_reason(failure: Option<&Failure>, completed: bool, produced: bool) -> String {
+    if let Some(failure) = failure {
+        return failure.message.clone();
     }
     if completed {
         // Acknowledged, then said nothing.
@@ -1826,10 +2113,10 @@ async fn stream_once(
             let message = crate::agent::panic_message(&*payload);
             tracing::error!(error = %message, "model request: reading the stream panicked");
             let _ = tx
-                .send(LlmEvent::Failed {
-                    message: format!("reading the response panicked: {message}"),
-                    retryable: true,
-                })
+                .send(LlmEvent::failed(
+                    format!("reading the response panicked: {message}"),
+                    true,
+                ))
                 .await;
         }
     });
@@ -2000,12 +2287,7 @@ async fn read_stream_inner(
         Ok(Err(e)) => {
             probe.outcome("send_failed");
             tracing::warn!(error = %e, elapsed = ?started.elapsed(), "model request: send failed");
-            let _ = tx
-                .send(LlmEvent::Failed {
-                    message: format!("{e}"),
-                    retryable: true,
-                })
-                .await;
+            let _ = tx.send(LlmEvent::failed(format!("{e}"), true)).await;
             return;
         }
         Err(_) => {
@@ -2016,10 +2298,10 @@ async fn read_stream_inner(
                 "model request: no answer"
             );
             let _ = tx
-                .send(LlmEvent::Failed {
-                    message: format!("no response headers within {headers_timeout:?}"),
-                    retryable: true,
-                })
+                .send(LlmEvent::failed(
+                    format!("no response headers within {headers_timeout:?}"),
+                    true,
+                ))
                 .await;
             return;
         }
@@ -2043,6 +2325,9 @@ async fn read_stream_inner(
             .send(LlmEvent::Failed {
                 message: format!("HTTP {status}: {}", shorten_body(&text)),
                 retryable: status_retryable(status),
+                // The status and the body are both here: one of the two places
+                // that can tell a spent allowance from a bad minute.
+                quota: status == reqwest::StatusCode::PAYMENT_REQUIRED || exhausted_body(&text),
             })
             .await;
         return;
@@ -2072,10 +2357,12 @@ async fn read_stream_inner(
             _ = &mut idle => {
                 probe.outcome("idle_timeout");
                 tracing::warn!(idle = ?idle_timeout, elapsed = ?started.elapsed(), "model request: no content");
-                let _ = out.send(LlmEvent::Failed {
-                    message: format!("nothing said for {idle_timeout:?}"),
-                    retryable: true,
-                }).await;
+                let _ = out
+                    .send(LlmEvent::failed(
+                        format!("nothing said for {idle_timeout:?}"),
+                        true,
+                    ))
+                    .await;
                 return;
             }
             next = stream.next() => {
@@ -2116,7 +2403,9 @@ async fn read_stream_inner(
                     }
                     Err(e) => {
                         probe.outcome("stream_error");
-                        let _ = out.send(LlmEvent::Failed { message: format!("{e}"), retryable: true }).await;
+                        let _ = out
+                            .send(LlmEvent::failed(format!("{e}"), true))
+                            .await;
                         return;
                     }
                 }
@@ -3049,6 +3338,7 @@ async fn handle(
             out.send(LlmEvent::Failed {
                 message,
                 retryable: error_retryable(d),
+                quota: error_exhausted(d),
             })
             .await?;
         }

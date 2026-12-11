@@ -38,6 +38,7 @@ save a copy of the server states.
 standard OpenAI Response API/Anthropic API.
 - images: File API.
 - auto validate and fix the latest saved step that counld be a half step that been interrupted.
+- a refusal for a spent allowance is neither a bad minute nor a refusal to retry: the roster's quota reader is asked, the reset instant it states for the spent window is waited for, and a reading stating none is re-read once an hour until it shows allowance. A provider whose roster entry publishes no quota reader ends the turn instead of waiting.
 
 **Invariant: everything must store and send**
 

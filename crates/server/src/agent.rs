@@ -1841,6 +1841,15 @@ impl Agent {
                         session: Some(name.to_string()),
                     });
                 }
+                // A spent allowance parks the request on the account's own clock.
+                LlmEvent::Waiting { after, reason } => {
+                    self.bus.publish(Event::Log {
+                        index: None,
+                        level: LogLevel::Warn,
+                        message: wait_notice(&reason, after),
+                        session: Some(name.to_string()),
+                    });
+                }
                 // SPEC: nothing a cancel interrupts is lost. The chunks were
                 // already handed to the reader, so the store gets them too.
                 LlmEvent::Cancelled => {
@@ -2702,6 +2711,17 @@ fn retry_warning(attempt: u32, max: u32, delay: std::time::Duration, reason: &st
         format!("of {max}")
     };
     format!("model request failed ({reason}); retry {attempt} {of} in {delay:?}")
+}
+
+/// The operator-facing line for a request parked on a spent allowance.
+///
+/// # Invariant
+///
+/// Names the wait's length: a turn that stalls for hours is otherwise
+/// indistinguishable from one the harness has hung on. See
+/// `docs/notes/server-quota.md`.
+fn wait_notice(reason: &str, after: std::time::Duration) -> String {
+    format!("model request parked ({reason}); nothing is sent for another {after:?}")
 }
 
 /// The operator-facing line for a request the session's own model change ended.
