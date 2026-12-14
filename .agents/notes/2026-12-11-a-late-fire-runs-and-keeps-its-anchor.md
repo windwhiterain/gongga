@@ -52,3 +52,22 @@ is what makes the next fire a new day's papers rather than a shift of the clock.
 `crates/server/src/schedule.rs` (`is_closed`, `drop_fire`, `next_open`), the "window"
 section of `docs/notes/server-schedule.md`, and the absent `window` argument in the
 `set_schedule` call that stated `research/daily`.
+
+## A fire that lands inside the period is a no-op (2026-12-14)
+
+The 03:00 fire arrived at 09:38:50 local (`late_ms=23930444`, 6h38m) and `daily()`
+answered `not due` for all four topics -- 7,772 to 7,933 seconds left of the 86,400-second
+period. Nothing was polled, no paper entered the queue, and the round did nothing. The
+watermarks say why: the last real poll was 2026-12-13 11:48-11:51, so the fire landed
+21.8 hours later.
+
+The skill's tolerance is `EARLY = 600` seconds -- ten minutes, from when a fire could arrive
+a few minutes before its period. A wake that is routinely six to seven hours late needs a
+tolerance of the same order, or the two facts cancel: a fire less than a period after the
+last poll is a no-op, and the next fire lands a period and a half after it and does the
+work. On this machine the cadence therefore degrades to roughly every second fire, which is
+what 12-14 shows.
+
+The fix is one line -- make the tolerance the lateness a wake can carry (or let a fire poll
+regardless of `due`) -- and it is not applied here: which of those the pipeline should have
+is the owner's call, not a nightly round's.
