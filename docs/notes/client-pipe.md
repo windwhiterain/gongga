@@ -59,6 +59,19 @@ the pipe exists. See `client-frame.md`.
 - **`serde_json` escapes newlines inside strings**, so a `Submit` holding whole
   paragraphs and a `Note` echoing it back are each exactly one frame.
 
+## Hidden sessions stay in the copy, not on the render pipe
+
+`Client` applies every server event to its SQLite state copy. `PipeFrontend::send`
+then declines per-session render frames for windows the current `Layout` does not
+show. Control frames, the command window, and explicit `Forget`/`Clear` cleanup
+still cross the pipe.
+
+The filter is after `WireSink` has updated the front-end's own stream and document
+state, so no text is lost from the client. When a session is shown again, the
+normal interval refill sends its stored rows as `Replace`/`Older`/`Newer` frames.
+This keeps a TUI with hundreds of sessions from serializing and painting events
+nobody has asked to see.
+
 ## Terminal text is data
 
 `PipeSink` strips terminal control sequences before text reaches a renderer.

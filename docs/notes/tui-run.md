@@ -178,27 +178,23 @@ trying; Ctrl+Q leaves`. It is the same words every time, so the outage is not
 narrated twice -- one line replaces the last, it does not add to it.
 
 
-## the loop (input has priority over the next event)
+## the loop (a burst is one frame)
 
-One decoded server message is one loop step. The next `select!` is biased toward
-the front-end, so a key that arrived while the previous message was decoded is
-handled before another event. Draining a fixed burst inside the wire branch used
-to postpone that return: with many sessions streaming, typing waited for the
-whole burst even though the server had already accepted the command.
+The wire branch clears a bounded burst before returning to the loop, and one
+frame covers it. The transport is one ordered channel: each collected message
+returns receive window, while a streaming answer does not turn every delta into
+a full repaint.
 
-The transport still gets its receive window back one collected message at a
-time. The front-end owns frame coalescing; the client does not hold a keyboard
-behind an arbitrary number of events to save a paint.
+Only shown session windows and the command area cross the pipe. Hidden-session
+events still update the client's SQLite copy, but they do not spend serialization,
+pipe bandwidth or TUI draw time. Showing a session refills it from that copy.
 
-A hole is also seen after one decoded message, and a hole is answered by dialing
-again. The bus drops events for a connection that falls behind, and what it drops
-is not one session's rows: a deletion is published as one name, and a name the
-client never received is a session it believes is still there. `Client::take_hole`
-says so once, the link is dropped, and the next dial's greeting is the whole list
-again -- the same announcement that emptied a deleted session's window in the
-first place (`docs/notes/client-lib.md`). Nothing of the operator's is lost with
-it: a line the server has not answered comes back through `set_offline`, the way
-it does when a link ends.
+A hole is seen after a burst and answered by dialing again. The bus drops events
+for a connection that falls behind, and what it drops is not one session's rows:
+a deletion is published as one name, and a name the client never received is a
+session it believes is still there. `Client::take_hole` says so once, the link is
+dropped, and the next dial's greeting is the whole list again. Nothing of the
+operator's is lost with it: an unanswered line comes back through `set_offline`.
 
 The window draws the session a command names, and works it out for itself: before
 the command goes out, `Client::show_named_session` reads the catalog's kind and shows

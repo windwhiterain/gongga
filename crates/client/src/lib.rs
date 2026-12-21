@@ -1983,11 +1983,9 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// Nothing here is dropped for belonging to a hidden session:
-    /// `set_render_session` changes what a frame draws, never what the client is
-    /// told. A front-end that records what it is handed -- the TUI's journal --
-    /// therefore keeps a hidden session's rows, and showing it again draws them.
-    /// See `docs/notes/client-lib.md`.
+    /// Every event is applied to the client's state copy, including a hidden
+    /// session's rows. A front-end may decline to render a hidden window; showing
+    /// it again refills that window from the copy. See `docs/notes/client-lib.md`.
     pub(crate) fn handle_event(&mut self, event: Event, sink: &mut dyn Sink) {
         self.handle_event_from(event, sink, EventSource::Live);
     }

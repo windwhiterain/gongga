@@ -237,6 +237,32 @@ pub enum RenderMessage {
     },
 }
 
+impl RenderMessage {
+    /// The session window this frame draws, when it belongs to one.
+    ///
+    /// # Invariant
+    ///
+    /// Control frames have no window. A front-end can therefore filter hidden
+    /// session drawings without suppressing layout, status or command answers.
+    pub fn window(&self) -> Option<&str> {
+        match self {
+            Self::Line { window, .. }
+            | Self::Stream { window, .. }
+            | Self::Replace { window, .. }
+            | Self::Drop { window, .. }
+            | Self::Document { window, .. }
+            | Self::Rewrite { window, .. }
+            | Self::ToolCall { window, .. }
+            | Self::Relabel { window, .. }
+            | Self::Forget { window, .. }
+            | Self::Clear { window, .. }
+            | Self::Older { window, .. }
+            | Self::Newer { window, .. } => Some(window),
+            _ => None,
+        }
+    }
+}
+
 /// One finished object of an interval change: a call, a line, or an ended block.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "row", rename_all = "snake_case")]
