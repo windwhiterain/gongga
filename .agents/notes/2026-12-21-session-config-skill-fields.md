@@ -108,3 +108,32 @@ A skill's `schema.json` gains two top-level members:
 
 - server: everything under `crates/server` + `crates/server/ship.toml`.
 - content + SPEC: `ship/` and `SPEC.md`.
+
+## Status (done)
+
+- server: `a8e53ff1` (merged to main as `f72291aa`), worktree and branch deleted.
+  `extensions.rs` (registry, `Patch`, `patched`, `spread`), `json_schema.rs` (deep
+  validation of the closed keyword subset, `$ref` in `#/$defs`), `session_config.rs`
+  (`flatten` returns the declared patch, `schema` appends the declared fields and
+  hoists `$defs`), `commands.rs` (`config_arg` names them, `set_session` patches
+  `extensions`, `session_config` spreads it), `store.rs`, `schema_tables.sql`,
+  `migrate.rs` `VERSION` 20, `crates/server/ship.toml` protocol 29.
+- content: `7461950` on the content main (published at protocol 29).
+  `gongga_skill.py` (`value_schema`, `object_schema`, `session_config_schema`:
+  TypedDict -> `$defs`/`$ref`, recursion by ref), `schemas.py` emits `session_config`
+  and `$defs`, `gongga_types.py` passes published skill keys through
+  `config_of_session`, `skills/subagent` declares `SubagentConfig` and
+  `SESSION_CONFIG` and calls `set_session`/`self_config` instead of the state table,
+  `migrate/19-to-20.py`, `ship/ship.toml` protocol 29.
+- SPEC: `b6f73898` -- `SessionConfig` carries skill-declared fields; `SubagentConfig`
+  stated.
+- tests: `bash scripts/subagent_selftest.sh` -> `PASS · subagent-skill · f72291aa`
+  (49.5 s): the declared field lands in `sessions.extensions`, a key the declared
+  `SubagentConfig` does not have is refused, a field no installed skill declares is
+  refused, the notice names the role, a role's model wins, unknown role refused.
+  `19-to-20.py` run twice on a synthetic version-19 database (one session row moved,
+  the instance-scoped row left, second run a no-op), exit 0 both times.
+- gates: `mbx build` 0, `mbx fmt --check` 0, `comments-check` 0, `test-layout-check` 0,
+  `scripts/skill_contract.sh` 0, `scripts/ship.sh --check` 0.
+- open, named and not done here: the client completion does not follow `$ref` yet, so
+  a declared field completes as one object leaf.

@@ -21,6 +21,11 @@ harness instance, so it lives in that instance's `gongga.db`.
 
 ## First user: the subagent skill
 
+Moved again on 2026-12-21: `subagent_config` is now a `SessionConfig` field the skill
+declares (`sessions.extensions`), not a state row -- see
+`2026-12-21-session-config-skill-fields.md`. The table stays, generic, with no user in
+the shipped content.
+
 - `set_subagent_config(session, config, roles)` stores `config` at the target session's
   key `subagent_config` and sends that session a prompt that tells it how to call
   `new_configured_subagent` (the roles table and the `name` parameter came later:

@@ -82,3 +82,42 @@ that as the fallback after sticky entries: an entry may fill a defaulted field, 
 default applies only when no entry supplies it. `defaulted` is the one place a field is
 marked, so a default SPEC states and a default this schema forgets cannot drift apart
 unnoticed.
+
+## Fields a skill declares
+
+A `SessionConfig` also carries the fields installed skills declare for it: the server
+spells none of their names. A package skill's generated `schema.json` states them
+under `session_config` (`ship/python/schemas.py`), the owner's schema beside it, and
+`$defs` for whatever that schema names.
+
+`extensions::Registry::load` reads them from every package skill of the harness and
+machine layers -- the layers `skill::Roots::all` reads, not a project layer, because a
+session setting does not come from one checkout. The first skill to declare a name
+owns it; a second is refused a warning, and a name the server gives a session
+(`model_config`, `workspace`, `dream`) is no skill's to add.
+
+A declared value is validated **deep** against the declaring skill's schema
+(`json_schema.rs`): `type`, `properties`, `required`, `additionalProperties`, `items`,
+`enum`, `anyOf`, and `$ref` local to `#/$defs/<Name>`. The keyword set is closed, and an
+unsupported keyword is a refusal by name rather than a silent pass, for the reason the
+built-in objects are hand-typed: a key that landed one level too deep must say so.
+`$ref` is what lets a type name itself -- `SessionConfig` states the skill's field, the
+field's type states a `SessionConfig` -- and the validator walks a value rather than a
+type, so the recursion ends where the value does.
+
+A declared field is stored in one column, `sessions.extensions`: a JSON object keyed by
+field name, `NULL` when the session holds none. A skill adding a field needs no
+migration. Sticky per field: a delta naming it replaces that key, one that names
+something else keeps it, `null` drops it. `session_config` spreads the object into the
+published `config` (`SessionInfo.config`), and `gongga_types.config_of_session` passes
+any key it does not know through, so a skill reads its own field back through
+`self_config()`.
+
+`schema` appends the declared fields, as their owners state them, and hoists the
+registry's `$defs` into the document; `config_arg`'s description names each declared
+field and the skill that declares it. The client does not follow `$ref` yet, so a
+declared field completes as one object leaf.
+
+Content step `19-to-20.py` adds the column and moves the subagent skill's kept
+`subagent_config` rows out of the `state` table into it -- that table stays, as the
+generic envelope it is, with no user in the shipped content.
