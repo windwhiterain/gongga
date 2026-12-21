@@ -160,7 +160,10 @@ SessionConfig := { # sticky
   model_config: ModelConfig = gongga_free_default(),
   workspace: Workspace = default(),
   dream: bool = false, # if auto send message to interrup waiting when approaching the cache alive deadline.
+  # plus the fields installed skills declare for it: a package skill's schema.json
+  # states them under `session_config`, and the server spells no skill's field itself.
 }
+SubagentConfig := {config: SessionConfig, roles: dict[str, SessionConfig]} # the subagent skill's field `subagent_config`
 LiveCompact := { # sticky; the opt-in is a switch, never a token count
   enabled: bool = default(), # unset follows the home's [agent] live_compact_enabled
   interval_tokens: int = default(), # the threshold only; [agent] live_compact_interval_tokens
