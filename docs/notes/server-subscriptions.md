@@ -168,3 +168,48 @@ can always read the log row it was told about.
 The task lags like any other subscriber, and says so: a matcher that missed events
 cannot know which patterns they would have matched, and silence would look like
 "nothing happened".
+
+## A `when` narrows the match
+
+The pattern names the event; an action may also carry `when`, an object of event
+field to the value it must equal. Every stated field must match the referent (the
+event with a `Record`'s payload lifted to the top level), and a field the event does
+not have fails the match. Absent `when` fires every match of the pattern, which is
+what every row armed before it existed does. The turn-end `Record` carries the
+session's `mode`, so a watch can act only on a turn that ended `done` in `all` mode
+without the matcher knowing anything about modes.
+
+## Subscriptions a skill declares
+
+A package skill may publish a `subscriptions` member in its `schema.json`, beside
+`functions` and `session_config`. Each entry is a template:
+
+- `event`: the event kind to watch (`turn_end`).
+- `function`: the function of the declaring skill a match runs.
+- `args`: the arguments template, with the same `{event.*}` expansion a hand-armed
+  subscription uses.
+- `when`: optional event-field conditions, as above.
+- `enabled_by`: the dotted path of the boolean session-config field that enables the
+  watch (a field the same skill declares under `session_config`).
+
+The server reads these generically (`declared_subscriptions.rs`) and spells no
+skill's field or behavior. When a session's config is written (`new_session` /
+`set_session`) and at boot, it reconciles: for each template whose `enabled_by`
+resolves to `true` in the session's config it arms a persistent subscription named
+`declared/<skill>/<name>`, anchored to that session alone (`^<event>:<session>$`);
+when the field is falsy it disarms that name. Only names under `declared/` are
+touched, so a session's own subscriptions are never disturbed.
+
+A declared watch is a subscription like any other: it is visible to
+`ls_subscription`, durable across a restart, and fired by the one matcher. Arming is
+independent of the session's current mode -- `when` gates firing, so a watch armed
+while the session is in `read` simply does not fire until a turn ends in `all`. This
+is how the `reviewer` skill reviews each done turn.
+
+A declared watch fires **immediately** on a matching event. It has no delay, no
+fire window and no supersession, so it does not express the `dream` keepalive timer:
+that fires only inside a model-derived cache band `[lower, upper)` measured from the
+arming turn, and a newer turn or checkpoint retires the pending fire (epoch and
+generation stamped at arm, re-checked at wake), under a claimed gate, with mute and
+live-dream ownership. Moving dream onto this engine would mean adding deferred,
+superseding fires to it first -- not a relabel of the existing branches.

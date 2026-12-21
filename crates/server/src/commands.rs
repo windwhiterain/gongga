@@ -1110,6 +1110,16 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                             .collect(),
                     ),
                 ),
+                arg(
+                    "when",
+                    "Extra conditions on the matched event, an object of event field to \
+                     the value it must equal -- `{\"outcome\": \"done\", \"mode\": \"all\"}` \
+                     fires only for a turn that ended done in all mode. Every stated field \
+                     must match; a field the event does not have fails the match.",
+                    false,
+                    Some("object"),
+                    CompletionSource::None,
+                ),
             ],
         },
         CommandSpec {
@@ -3192,6 +3202,7 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             tracing::warn!(session = %name, error = %e, "could not say the session's mode");
         }
     }
+    crate::declared_subscriptions::reconcile(d, &name).await;
     publish_sessions(d);
     // No arm here: a heartbeat is owed only at a turn's end, and this is a config write.
 
@@ -4209,6 +4220,20 @@ async fn subscribe(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
             ));
         }
     };
+    let action = match args.value("when") {
+        Some(raw) => match raw.as_object() {
+            Some(map) => crate::subscriptions::Action {
+                when: Some(map.clone()),
+                ..action
+            },
+            None => {
+                return Outcome::err(
+                    "`when` is an object of event field to the value it must equal".to_string(),
+                );
+            }
+        },
+        None => action,
+    };
     let persistent = match flag_of(args, "persistant") {
         Ok(value) => value.unwrap_or(false),
         Err(_) => {
@@ -4288,7 +4313,7 @@ fn parse_cmds(value: &serde_json::Value) -> Result<crate::subscriptions::Action,
         }
         one => vec![parse_one_cmd(one)?],
     };
-    Ok(crate::subscriptions::Action { cmds })
+    Ok(crate::subscriptions::Action { cmds, when: None })
 }
 
 /// A job's commands, with the session they belong to named where a command leaves it out.
@@ -5920,7 +5945,7 @@ pub fn publish_sessions(d: &Dispatch) {
 /// has touched since this process started has no handle, and then the row is the
 /// only record of what it was told: reading `Tuning::default()` there reports a
 /// session that runs on no model at all.
-fn stated_tuning(
+pub(crate) fn stated_tuning(
     live: Option<crate::session::Tuning>,
     row: &crate::store::SessionRow,
 ) -> crate::session::Tuning {
@@ -5941,7 +5966,7 @@ fn stated_tuning(
 }
 
 /// SPEC's `SessionConfig` from the session's live tuning, stored row and declared fields.
-fn session_config(
+pub(crate) fn session_config(
     row: &crate::store::SessionRow,
     tuning: &crate::session::Tuning,
 ) -> serde_json::Value {
