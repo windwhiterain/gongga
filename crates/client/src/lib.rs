@@ -886,6 +886,17 @@ pub struct Client {
     client_sessions: Vec<String>,
     /// Calls that streamed their arguments, by id: their structure fills that block.
     calls: HashSet<String>,
+    /// Calls whose verdict has not arrived, by id, as the live stream gave them.
+    ///
+    /// # Invariant
+    ///
+    /// A page carries finished rows only, so a call still running has no result block
+    /// in one: `settle_fill` re-opens the placeholder for these. A call met only in a
+    /// page is never here -- that page's own verdict decides whether it ran. See
+    /// `docs/notes/client-lib.md`.
+    running: HashSet<String>,
+    /// Whether the events being handled are a page's rows rather than the live stream.
+    filling: bool,
     /// Commands whose answers are still on their way.
     outstanding: HashSet<u64>,
     /// The structured command currently shown in the non-session area.
@@ -1447,6 +1458,8 @@ impl Client {
             unconfirmed: Vec::new(),
             last_command: None,
             calls: HashSet::new(),
+            running: HashSet::new(),
+            filling: false,
             sessions: Vec::new(),
             seeded: Vec::new(),
             model: "-".to_string(),
@@ -2193,6 +2206,9 @@ impl Client {
         let key = format!("{CALL_KEY}{}", e.call_id);
         let first = self.calls.insert(e.call_id.clone());
         let streamed = !first;
+        if !self.filling {
+            self.running.insert(e.call_id.clone());
+        }
         sink.tool_call(&e.session, &key, &e.head, streamed, e.started_at);
         if first {
             // Argument streaming is over; open the running result now.
@@ -2210,7 +2226,7 @@ impl Client {
     /// is output, not a failed call. The label is the verdict alone, because the
     /// call's summary is the row above and a result that repeated it would say the
     /// same tool twice.
-    fn handle_tool_answer(&self, e: ToolAnswerEvent, sink: &mut dyn Sink) {
+    fn handle_tool_answer(&mut self, e: ToolAnswerEvent, sink: &mut dyn Sink) {
         let key = format!("{RESULT_KEY}{}", e.call_id);
         let (kind, done) = match &e.head {
             Some(head) if e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX) => {
@@ -2225,6 +2241,9 @@ impl Client {
             // Output chunks keep the running result's label and kind.
             None => (LineKind::System, false),
         };
+        if done {
+            self.running.remove(&e.call_id);
+        }
         let outcome = match &e.head {
             Some(head) => head_label(head),
             // Keep the placeholder's label while output arrives.
@@ -2511,9 +2530,11 @@ impl Client {
             _ => Interval::default(),
         };
         let mut page = Page::default();
+        self.filling = true;
         for (_, event) in returned {
             self.handle_event(event, &mut page);
         }
+        self.filling = false;
         let whole = through == last;
         {
             let Some(window) = self.windows.get_mut(&name) else {
@@ -2552,6 +2573,19 @@ impl Client {
                 .is_some_and(|owed| window.held.contains_all(owed))
             {
                 window.owed = None;
+            }
+        }
+        // A call still running has no block in a page: open its placeholder again.
+        for row in &page.rows {
+            let crate::render_wire::PastRow::Call { key, .. } = row else {
+                continue;
+            };
+            let Some(call_id) = key.strip_prefix(CALL_KEY) else {
+                continue;
+            };
+            if self.running.contains(call_id) {
+                let result = format!("{RESULT_KEY}{call_id}");
+                sink.stream(&name, &result, LineKind::System, "⠋", "", false);
             }
         }
         if whole {
