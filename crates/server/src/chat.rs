@@ -166,13 +166,12 @@ pub fn item(stored: &Value) -> Result<Value, String> {
         })),
         Some("reasoning") => Ok(json!({
             "role": "assistant",
-            // An empty string, not null: strict endpoints refuse a null content here.
-            "content": "",
+            "content": null,
             "reasoning_content": summary_of(stored)
         })),
         Some("thinking") | Some("redacted_thinking") => Ok(json!({
             "role": "assistant",
-            "content": "",
+            "content": null,
             "reasoning_content": stored["thinking"]
                 .as_str()
                 .or_else(|| stored["text"].as_str())

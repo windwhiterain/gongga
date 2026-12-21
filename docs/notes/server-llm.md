@@ -15,10 +15,10 @@ tool-call arguments to the UI as they arrive.
 everything else keeps the Responses shape. The face decides the URL, request
 body, stored-row conversion, usage mapping, and stream parser together.
 
-Chat Completions normally carries Step 5 reasoning in `reasoning_content` or
-`reasoning`; stored reasoning is attached to the assistant message of the same step.
-An assistant message of its own with empty `content` makes the model answer with reasoning
-only, which the harness resumes; a reasoning-only half-step is still sent that way. Some long Step 5 responses instead put reasoning in `content` and
+Chat Completions carries a turn's reasoning in `reasoning_content` (or `reasoning`).
+A stored assistant turn is one Chat Completions assistant message: its `content`, its
+`reasoning_content` and its `tool_calls` sit on that one message, as the providers'
+Chat Completions documents specify. Some long Step 5 responses instead put reasoning in `content` and
 close it with `</think_<hash>>`. The Chat stream filters those markers while
 streaming and, at completion, moves a marked reasoning prefix into the reasoning
 item. A leading marker is only removed, so the answer after it remains text.
@@ -301,9 +301,9 @@ retained for execution. Search-like types get a `query`, read/fetch-like types
 get a `url`, and an unknown type gets a generic `input` object.
 
 Chat normalizes `delta.server_tool_calls[].calls[]` into the same `web_search_call`
-item and reads `delta.annotations` as citations. Stored reasoning rides on the assistant
-message of its step as `reasoning_content`; only a reasoning-only half-step is sent as
-its own empty-`content` message.
+item and reads `delta.annotations` as citations. Stored reasoning is `reasoning_content`
+on its assistant message, with that turn's `content` and `tool_calls`; it is not a message
+of its own.
 
 No provider vocabulary table lives here. The roster still owns the provider's
 spelling; the projection only gives that declared type a shape the model can call.

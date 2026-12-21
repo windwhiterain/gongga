@@ -83,29 +83,26 @@ Recovery therefore happens where the row is written, not where the request is bu
   `agent::answer_interrupted` at the moment the answer is known to be missing. The row
   says the outcome is unknown, and it is a row like any other.
 - **A step is stored as its calls run** -- `call, output, call, output`.
-  `Transcript` moves that step's outputs behind its calls, and the Chat
-  Completions body joins those adjacent calls into one assistant message with one
-  `tool_calls` array. Separate assistant messages would put the second call before
-  the first call's tool output, which the provider refuses.
+  `Transcript` moves that step's outputs behind its calls, and the Chat Completions
+  body joins a step's assistant rows into its one assistant message (`content`,
+  `reasoning_content`, `tool_calls`), followed by the tool messages. Separate assistant
+  messages would put the second call before the first call's tool output, which the
+  provider refuses.
 - **A result whose call is missing** cannot arise from this server any more; if one
   does, it is a row it did not write, and it is sent as stored. Leaving a row out of a
   request is a silent rewrite of every item behind it.
 
 ## Chat Completions keeps one assistant turn per step
 
-The walk can yield `call, call, output, output` for a step whose calls ran as
-`call, output, call, output`. Chat Completions cannot carry that as two assistant
-messages: the first assistant `tool_calls` message must be followed by its tool
-messages before another assistant turn. `RequestBody` therefore holds adjacent
-`function_call` rows and emits them as one assistant message whose `tool_calls`
-array contains every call, then emits the held tool outputs. The stored rows are
+Chat Completions represents one assistant turn as one message object, with `content`,
+`reasoning_content` and `tool_calls` at its top level, and requires an assistant
+`tool_calls` message to be followed by its tool messages before the next assistant turn.
+The walk yields a step's rows separately (`reasoning, text, call, output`), so
+`RequestBody` holds every assistant-side row of a step and emits one assistant message:
+text joins `content`, reasoning joins `reasoning_content`, and calls merge into
+`tool_calls` (with `content: null` for a call-only turn and `""` when a reasoning-only
+half-step has no answer). Then it emits the held tool outputs. The stored rows are
 unchanged; only this face's message grouping is decided while the body is written.
-
-The same grouping folds a step's `reasoning` rows into the assistant message of that
-step as `reasoning_content`. A standalone assistant message with empty `content` and
-a `reasoning_content` makes the model answer with reasoning alone and no action, which
-the harness then resumes; only a reasoning-only half-step has no message to ride on
-and is emitted on its own.
 
 ## the sent shape is decided once
 

@@ -63,8 +63,8 @@ pub struct RequestBody {
     /// becomes one user message per step, not one user message per result. See
     /// `docs/notes/server-anthropic.md`.
     results: Option<Value>,
-    /// Reasoning held for the Chat Completions message of the same assistant turn.
-    reasoning: Option<Value>,
+    /// The assistant message Chat Completions is building for one turn.
+    assistant: Option<Value>,
 }
 
 impl RequestBody {
@@ -91,7 +91,7 @@ impl RequestBody {
             held: None,
             calls: None,
             results: None,
-            reasoning: None,
+            assistant: None,
         }
     }
 
@@ -128,39 +128,12 @@ impl RequestBody {
                 let stored = serde_json::from_str::<Value>(&item)
                     .map_err(|e| IoError::other(format!("a stored row is not JSON: {e}")))?;
                 let message = crate::chat::item(&stored).map_err(IoError::other)?;
-                if matches!(
-                    stored.get("type").and_then(Value::as_str),
-                    Some("reasoning" | "thinking" | "redacted_thinking")
-                ) {
-                    if let Some(calls) = self.calls.take() {
-                        self.emit(calls.to_string());
-                    }
-                    self.hold_reasoning(message);
+                if message.get("role").and_then(Value::as_str) == Some("assistant") {
+                    self.merge_assistant(message);
                     return Ok(());
                 }
-                let mut message = message;
-                if let Some(reasoning) = self.reasoning.take() {
-                    if message.get("role").and_then(Value::as_str) == Some("assistant") {
-                        let text = reasoning["reasoning_content"].as_str().unwrap_or_default();
-                        if !text.is_empty() {
-                            let joined = match message["reasoning_content"].as_str() {
-                                Some(existing) if !existing.is_empty() => {
-                                    format!("{text}\n{existing}")
-                                }
-                                _ => text.to_string(),
-                            };
-                            message["reasoning_content"] = json!(joined);
-                        }
-                    } else {
-                        self.emit(reasoning.to_string());
-                    }
-                }
-                if stored.get("type").and_then(Value::as_str) == Some("function_call") {
-                    self.group_call(message, "tool_calls");
-                    return Ok(());
-                }
-                if let Some(calls) = self.calls.take() {
-                    self.emit(calls.to_string());
+                if let Some(assistant) = self.assistant.take() {
+                    self.emit(finish_assistant(assistant).to_string());
                 }
                 self.emit(message.to_string());
             }
@@ -203,21 +176,38 @@ impl RequestBody {
         Ok(())
     }
 
-    /// Adds one reasoning item to the message held for the same assistant turn.
-    fn hold_reasoning(&mut self, message: Value) {
-        let text = message["reasoning_content"].as_str().unwrap_or_default();
-        if let Some(pending) = self.reasoning.as_mut() {
-            let existing = pending["reasoning_content"].as_str().unwrap_or_default();
-            let joined = if existing.is_empty() {
-                text.to_string()
-            } else if text.is_empty() {
-                existing.to_string()
-            } else {
-                format!("{existing}\n{text}")
+    /// Merges one assistant-side message into the Chat Completions turn being built.
+    fn merge_assistant(&mut self, message: Value) {
+        let Some(pending) = self.assistant.as_mut() else {
+            self.assistant = Some(message);
+            return;
+        };
+        if let Some(content) = message
+            .get("content")
+            .filter(|content| !content.is_null())
+            .cloned()
+        {
+            match pending.get_mut("content") {
+                Some(existing) if !existing.is_null() => merge_content(existing, content),
+                _ => pending["content"] = content,
+            }
+        }
+        if let Some(text) = message
+            .get("reasoning_content")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+        {
+            let joined = match pending.get("reasoning_content").and_then(Value::as_str) {
+                Some(existing) if !existing.is_empty() => format!("{existing}\n{text}"),
+                _ => text.to_string(),
             };
             pending["reasoning_content"] = json!(joined);
-        } else {
-            self.reasoning = Some(message);
+        }
+        if let Some(calls) = message.get("tool_calls").and_then(Value::as_array).cloned() {
+            match pending.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                Some(existing) => existing.extend(calls),
+                None => pending["tool_calls"] = Value::Array(calls),
+            }
         }
     }
 
@@ -232,8 +222,8 @@ impl RequestBody {
         if let Some(results) = self.results.take() {
             self.emit(results.to_string());
         }
-        if let Some(reasoning) = self.reasoning.take() {
-            self.emit(reasoning.to_string());
+        if let Some(assistant) = self.assistant.take() {
+            self.emit(finish_assistant(assistant).to_string());
         }
     }
 
@@ -412,6 +402,38 @@ enum Step {
 
 /// A resolution in progress: owned, because a `Pending` poll cannot lend `self` out.
 type Next = std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send>>;
+
+/// Joins two content values of the same Chat Completions assistant turn.
+fn merge_content(existing: &mut Value, incoming: Value) {
+    match (existing, incoming) {
+        (Value::String(a), Value::String(b)) => a.push_str(&b),
+        (Value::Array(a), Value::Array(b)) => a.extend(b),
+        (existing, incoming) => {
+            let old = std::mem::replace(existing, Value::Null);
+            let mut parts = Vec::new();
+            for value in [old, incoming] {
+                match value {
+                    Value::String(text) => parts.push(json!({"type": "text", "text": text})),
+                    Value::Array(items) => parts.extend(items),
+                    other => parts.push(other),
+                }
+            }
+            *existing = Value::Array(parts);
+        }
+    }
+}
+
+/// Finishes a Chat assistant message: empty content without calls, null with calls.
+fn finish_assistant(mut message: Value) -> Value {
+    if message.get("content").is_none_or(Value::is_null) {
+        if message.get("tool_calls").is_some() {
+            message["content"] = Value::Null;
+        } else {
+            message["content"] = json!("");
+        }
+    }
+    message
+}
 
 /// One stored row as a request reads it: the item, and the pictures it named.
 pub struct Stored {
