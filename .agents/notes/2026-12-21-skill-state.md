@@ -21,11 +21,12 @@ harness instance, so it lives in that instance's `gongga.db`.
 
 ## First user: the subagent skill
 
-- `set_subagent_config(session, config)` stores `config` at the target session's key
-  `subagent_config`, and on the first set sends that session a prompt that tells it
-  how to call `new_configured_subagent`.
-- `new_configured_subagent(role)` reads the caller's `subagent_config` and calls
-  `new_subagent(config, role)`; the parent agent passes no config at all.
+- `set_subagent_config(session, config, roles)` stores `config` at the target session's
+  key `subagent_config` and sends that session a prompt that tells it how to call
+  `new_configured_subagent` (the roles table and the `name` parameter came later:
+  2026-12-21-subagent-name-and-roles.md).
+- `new_configured_subagent(name, role)` reads the caller's `subagent_config` and calls
+  `new_subagent(config, name)`; the parent agent passes no config at all.
 - So a user who fixed a subagent config injects less prose into the parent session.
 
 ## Changes

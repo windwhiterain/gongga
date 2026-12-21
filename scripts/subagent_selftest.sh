@@ -6,14 +6,15 @@
 #   0  the head is stamped with the session's first message, and only that
 #   A  `new_subagent` makes a session under the caller's name and arms `turn_end`
 #   B  a taken name becomes a new segment, never somebody else's transcript
-#   C  a multi-segment role is refused, and nothing is created
+#   C  a multi-segment name is refused, and nothing is created
 #   D  no `GONGGA_SESSION` is refused
 #   E  a caller that is not a session is refused, and nothing is left behind
 #   F  the child's brief keeps its `@file:`/`@skill:` spellings, in its first row
 #   G  the child's turn end reaches the parent's transcript as a subscription notice
 #   H  a later message's reference does not join the stamped head
-#   I  the skill is a package: its API is `new_subagent(config, role)`, beside `self_config`
+#   I  the skill is a package: its API is `new_subagent(config, name)`, beside `self_config`
 #   K  deleting a session takes the subtree under it, subscriptions and all
+#   N  the configured path: a role overrides the kept config, and the notice names it
 #
 # One server lifecycle, one fake endpoint, one temporary home. `--keep` leaves the
 # home for a failing run; the default removes it.
@@ -116,6 +117,7 @@ EOF
 # fixtures below are written into it.
 [[ -d "$home/ship/.git" ]] || git clone -q "${GONGGA_SHIP_URL:-$root/ship}" "$home/ship"
 mkdir -p "$home/ship/skills"
+rm -rf "$home/ship/skills/subagent"
 cp -r "$skill" "$home/ship/skills/subagent"
 cp -r "$root/ship/config/config.toml" "$home/config.toml" 2>/dev/null
 
@@ -174,6 +176,7 @@ key_env = "FAKE_API_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 
 # A second endpoint, whose fake calls `wait` on the first request of its own process:
 # the one request in a run that opens by waiting for news.
@@ -193,6 +196,7 @@ key_env = "WAIT_API_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/subagent-roster.toml"
 export FAKE_API_KEY=sk-fake
@@ -224,18 +228,18 @@ first = text.splitlines()[0] if text.strip() else ""
 sys.stdout.write(first)'
 }
 
-"${cli[@]}" '{"name":"set_session","args":{"id":"probe","model":"fake/flash-fake","cwd":"'"$(native "$project")"'","ctx_limit":"20%"}}' >"$work/parent.out" 2>&1
+"${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"model_config":{"model":"fake/flash-fake","ctx_limit":"20%"},"workspace":{"cwd":"'"$(native "$project")"'"}}}}' >"$work/parent.out" 2>&1
 
 # The parent speaks first, and this one message is what its head will carry for
 # ever: `prompt_in_force` writes prose and index once and returns the row after.
 "${cli[@]}" '{"name":"send_message","args":{"session":"probe","message":"Start here with @file(early.md) please."}}' >"$work/parent-first.out" 2>&1
 await probe 1 || hard "the parent's first turn never ended"
-rooted=$(query "select json_extract(display,'\$.rooted') from messages where session_id=(select id from sessions where name='probe') and kind='system'")
+rooted=$(query "select json_extract(display,'$.rooted') from messages where session_id=(select id from sessions where name='probe') and kind='index'")
 [[ "$rooted" == '["@file(early.md)"]' ]]
 ok "0 the parent's head is stamped with its first message's references: $rooted" $?
 
 # --- A: one spawn, one session under the caller's name, one subscription ---------
-# SPEC's subagent skill publishes `self_config()` and `new_subagent(config, role)`: a
+# SPEC's subagent skill publishes `self_config()` and `new_subagent(config, name)`: a
 # child's settings are the caller's own row with the keys it varies set on it, so the
 # test reads that row first instead of spelling a SessionConfig by hand.
 subagent() ( export GONGGA_SESSION="$1"; "${cli[@]}" "{\"skill\":\"subagent\",${2#\{}"; )
@@ -250,8 +254,8 @@ print(json.dumps(config))
 INNER
 )
 
-name=$(subagent probe '{"name":"new_subagent","args":{"config":'"$config"',"role":"impl"}}' 2>"$work/spawn-a.err" | answer)
-[[ "$name" == "probe/impl" ]]; ok "A a spawn names the session <caller>/<role>: $name" $?
+name=$(subagent probe '{"name":"new_subagent","args":{"config":'"$config"',"name":"impl"}}' 2>"$work/spawn-a.err" | tee "$work/spawn-a.out" | answer)
+[[ "$name" == "probe/impl" ]]; ok "A a spawn names the session <caller>/<name>: $name" $?
 armed=$(query "select session, pattern, persistent from subscriptions")
 [[ "$armed" == 'probe|^turn_end:probe/impl$|1' ]]
 ok "A and arms ^turn_end:probe/impl\$ for probe, persistently: $armed" $?
@@ -261,8 +265,8 @@ taken_ctx=$(query "select context_limit from sessions where name='probe/impl'")
 [[ "$taken_ctx" == "20" ]]
 ok "A its --context_limit was taken: $taken_ctx" $?
 
-# --- B: the same role twice is a new segment, never a shared transcript ----------
-second=$(subagent probe '{"name":"new_subagent","args":{"config":'"$config"',"role":"impl"}}' 2>"$work/spawn-b.err" | answer)
+# --- B: the same name twice is a new segment, never a shared transcript ------------
+second=$(subagent probe '{"name":"new_subagent","args":{"config":'"$config"',"name":"impl"}}' 2>"$work/spawn-b.err" | answer)
 # The label is built before the check, never inside it: a command substitution
 # among `ok`'s arguments runs first and leaves its own status where the check's
 # was, so every check below reads `$?` into a variable and prints that.
@@ -273,11 +277,11 @@ ok "B a taken name becomes a new segment: $second $b_said" $?
 ok "B and it is separately subscribed" $?
 
 # --- C: the refusal, and nothing left behind ------------------------------------
-subagent probe '{"name":"new_subagent","args":{"config":'"$config"',"role":"a/b"}}' >"$work/spawn-c.out" 2>"$work/spawn-c.err"; c=$?
+subagent probe '{"name":"new_subagent","args":{"config":'"$config"',"name":"a/b"}}' >"$work/spawn-c.out" 2>"$work/spawn-c.err"; c=$?
 c_said=$(answer < "$work/spawn-c.out")
 grep -q 'one segment' "$work/spawn-c.out" "$work/spawn-c.err"; c_refused=$?
 [[ $c == 1 && $c_refused == 0 ]]
-ok "C a multi-segment role is refused: $c_said" $?
+ok "C a multi-segment name is refused: $c_said" $?
 [[ "$(query "select count(*) from sessions where name like 'probe/a%'")" == "0" ]]
 ok "C and nothing is created" $?
 
@@ -288,7 +292,7 @@ ok "C and nothing is created" $?
 # nothing half-made is left behind. (The create-then-subscribe rollback has no
 # reachable trigger left: with the caller's row present, only the server can make
 # `subscribe` fail, and `spawn` names every argument it passes.)
-subagent ghost '{"name":"new_subagent","args":{"config":'"$config"',"role":"lost"}}' >"$work/spawn-e.out" 2>"$work/spawn-e.err"; e=$?
+subagent ghost '{"name":"new_subagent","args":{"config":'"$config"',"name":"lost"}}' >"$work/spawn-e.out" 2>"$work/spawn-e.err"; e=$?
 e_said=$(answer < "$work/spawn-e.out")
 grep -q 'no session named' "$work/spawn-e.out" "$work/spawn-e.err"; e_refused=$?
 [[ $e == 1 && $e_refused == 0 ]]
@@ -302,7 +306,7 @@ await probe/impl 1 || hard "the child's turn never ended"
 kept=$(query "select json_extract(display,'\$.text') from messages where session_id=(select id from sessions where name='probe/impl') and kind='text' and display like '%@file%'" | head -1)
 [[ "$kept" == *"@file(early.md)"* && "$kept" == *"@skill(late)"* ]]
 ok "F the brief keeps both spellings in its stored row" $?
-child_index=$(query "select length(json_extract(display,'\$.index')) from messages where session_id=(select id from sessions where name='probe/impl') and kind='system'")
+child_index=$(query "select length(json_extract(display,'$.plan')) from messages where session_id=(select id from sessions where name='probe/impl') and kind='index'")
 [[ "${child_index:-0}" -gt 100 ]]
 ok "F and the child's index carries their bodies: $child_index bytes" $?
 await probe 2 || hard "the notice never woke the parent"
@@ -326,7 +330,7 @@ import json, sqlite3, sys
 db = sqlite3.connect("file:%s/gongga.db?mode=ro" % sys.argv[1], uri=True)
 row = db.execute(
     "select display from messages where session_id=(select id from sessions where name='probe') "
-    "and kind='system' order by [index] limit 1").fetchone()
+    "and kind='info' order by [index] limit 1").fetchone()
 card = (json.loads(row[0]).get("tail") or "").strip()
 last = [json.loads(line) for line in open(sys.argv[2], encoding="utf-8") if line.strip()][-1]
 if not card:
@@ -357,7 +361,7 @@ print("      last request's head carries:", carried)
 sys.exit(0 if carried == ["EARLY file named"] else 1)
 INNER
 ok "H so the head still carries only what the first message named" $?
-[[ "$(query "select count(*) from messages where session_id=(select id from sessions where name='probe') and kind='system'")" == "1" ]]
+[[ "$(query "select count(*) from messages where session_id=(select id from sessions where name='probe') and kind in ('instructions','tools','agents_md','index','info')")" == "5" ]]
 ok "H and one request later there is still exactly one head row" $?
 
 # --- J: the pattern is anchored, so a grandchild's turn is not the grandparent's --
@@ -366,9 +370,9 @@ ok "H and one request later there is still exactly one head row" $?
 # The child reads its own row back and hands that on, which is what a caller does:
 # `new_subagent` copies nothing itself, so `self_config` is the first half of a spawn.
 child_config=$(subagent probe/impl '{"name":"self_config"}' 2>/dev/null | answer)
-grand=$(subagent probe/impl '{"name":"new_subagent","args":{"config":'"${child_config:-{\}}"',"role":"review"}}' 2>/dev/null | answer)
+grand=$(subagent probe/impl '{"name":"new_subagent","args":{"config":'"${child_config:-{\}}"',"name":"review"}}' 2>/dev/null | answer)
 [[ "$grand" == "probe/impl/review" ]]
-ok "J the caller is the parent, so a grandchild is <child>/<role>: $grand" $?
+ok "J the caller is the parent, so a grandchild is <child>/<name>: $grand" $?
 "${cli[@]}" '{"name":"send_message","args":{"session":"'"$grand"'","message":"Answer with one word."}}' >"$work/grand.out" 2>&1
 await "$grand" 1 || hard "the grandchild's turn never ended"
 sleep 1
@@ -391,7 +395,7 @@ ok "K and the child under it went with it, as del_channel takes a path's channel
 # --- L: `wait` waits for the NEXT thing, and no subscription means it sits ------
 # 2.5 s is the bound the fake asks for, so a timeout is 2.5 s of wall clock and an
 # early answer is not: the two are told apart by time as well as by the words.
-"${cli[@]}" '{"name":"set_session","args":{"id":"alone","model":"waitfake/wait-fake"}}' >"$work/alone.out" 2>&1
+"${cli[@]}" '{"name":"set_session","args":{"id":"alone","config":{"model_config":{"model":"waitfake/wait-fake"}}}}' >"$work/alone.out" 2>&1
 started=$(date +%s%3N)
 "${cli[@]}" '{"name":"send_message","args":{"session":"alone","message":"open by waiting"}}' >"$work/alone-msg.out" 2>&1
 await alone 1 || hard "the waiting session's turn never ended"
@@ -411,7 +415,7 @@ ok "L with no subscription, wait sits to its timeout: $spent ms, '$waits'" $?
 start_wait_fake
 alone_config=$(subagent alone '{"name":"self_config"}' 2>/dev/null | answer)
 [[ -n "$alone_config" ]] || hard "the second parent's self_config read nothing"
-child_from_alone=$(subagent alone '{"name":"new_subagent","args":{"config":'"$alone_config"',"role":"impl"}}' 2>/dev/null | answer)
+child_from_alone=$(subagent alone '{"name":"new_subagent","args":{"config":'"$alone_config"',"name":"impl"}}' 2>/dev/null | answer)
 [[ "$child_from_alone" == "alone/impl" ]]; ok "M a second parent gets its own child: $child_from_alone" $?
 "${cli[@]}" '{"name":"send_message","args":{"session":"alone","message":"wait while the child works"}}' >"$work/alone-wait.out" 2>&1
 for _ in $(seq 1 100); do
@@ -429,13 +433,53 @@ last_s=$(printf '%s' "$last" | head -1 | sed -n 's/^\([0-9][0-9]*\)\.[0-9]*s$/\1
 [[ -n "$last_s" && $last_s -lt 2 ]]
 ok "M the child's turn end interrupts it: '$last'" $?
 
-# --- I: the skill is a package whose API is `new_subagent(config, role)` --------
+# --- N: the configured path: a role overrides the kept config ------------------
+# `set_subagent_config` keeps one config per session plus a table of roles. A role's
+# entry overrides the kept config at the top-level keys it states, and the notice sent
+# to the session names every role, because that notice is the only place it hears them.
+roles='{"flash": {"model_config": {"model": {"provider": "waitfake", "model": "wait-fake"}}}}'
+subagent probe '{"name":"set_subagent_config","args":{"session":"probe","config":'"$config"',"roles":'"$roles"'}}' >"$work/setcfg.out" 2>&1; n=$?
+n_said=$(answer < "$work/setcfg.out")
+[[ $n == 0 ]]
+ok "N set_subagent_config takes a roles table: $n_said" $?
+told=0
+for _ in $(seq 1 50); do
+  told=$(query "select count(*) from messages where session_id=(select id from sessions where name='probe') and kind='text' and display like '%keys it states: flash%'")
+  [[ "${told:-0}" -ge 1 ]] && break
+  sleep 0.2
+done
+[[ "${told:-0}" == "1" ]]
+ok "N the notice names the role the table holds" $?
+named=$(subagent probe '{"name":"new_configured_subagent","args":{"name":"cfg","role":"flash"}}' 2>"$work/cfg-role.err" | answer)
+[[ "$named" == "probe/cfg" ]]
+ok "N new_configured_subagent(name, role) names the child <parent>/<name>: $named" $?
+role_model=$(query "select model from sessions where name='probe/cfg'")
+[[ "$role_model" == "waitfake/wait-fake" ]]
+ok "N the role's own model_config won: $role_model" $?
+role_cwd=$(query "select cwd from sessions where name='probe/cfg'")
+[[ "${role_cwd//\\//}" == "$(native "$project")" ]]
+ok "N and the kept config kept the key the role did not state: $role_cwd" $?
+plain=$(subagent probe '{"name":"new_configured_subagent","args":{"name":"plain"}}' 2>"$work/cfg-plain.err" | answer)
+[[ "$plain" == "probe/plain" ]]
+ok "N new_configured_subagent takes a name alone: $plain" $?
+plain_model=$(query "select model from sessions where name='probe/plain'")
+[[ "$plain_model" == "fake/flash-fake" ]]
+ok "N and that child runs the kept config's model: $plain_model" $?
+subagent probe '{"name":"new_configured_subagent","args":{"name":"nope","role":"nobody"}}' >"$work/cfg-nope.out" 2>"$work/cfg-nope.err"; np=$?
+nope_said=$(answer < "$work/cfg-nope.out")
+grep -q "holds no subagent role 'nobody'" "$work/cfg-nope.out" "$work/cfg-nope.err"; np_refused=$?
+[[ $np == 1 && $np_refused == 0 ]]
+ok "N an unknown role is refused and lists the ones it has: $nope_said" $?
+[[ "$(query "select count(*) from sessions where name='probe/nope'")" == "0" ]]
+ok "N and nothing is created under it" $?
+
+# --- I: the skill is a package whose API is `new_subagent(config, name)` --------
 here=$("${cli[@]}" '{"name":"ls_skill","args":{"session":"probe"}}' 2>/dev/null)
 [[ "$here" == *"subagent"* && "$here" == *"SKILL.md"* ]]
 ok "I ls_skill names the subagent, and the SKILL.md the package sits beside: $(printf '%s' "$here" | head -c 160)" $?
 asked=$(GONGGA_SESSION=probe "${cli[@]}" '{"name":"no_such_function","skill":"subagent","args":{}}' 2>&1)
-[[ "$asked" == *"publishes: self_config, new_subagent"* ]]
-ok "I the package publishes what it names: self_config and new_subagent" $?
+[[ "$asked" == *"publishes: self_config, set_subagent_config, new_configured_subagent, new_subagent"* ]]
+ok "I the package publishes what it names: self_config, set_subagent_config, new_configured_subagent, new_subagent" $?
 wrong=$(GONGGA_SESSION=probe "${cli[@]}" '{"name":"new_subagent","skill":"subagent","args":{}}' 2>&1)
 # The package runner reads the refusal off Python's own bind: the parameter named, and
 # the signature it is missing from.
