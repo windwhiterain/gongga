@@ -5,7 +5,8 @@ dangerous band, the server sends one notice and stops there. The receiving agent
 decides whether to spawn a dreamer, hand off, continue the current work, or mute the
 timer. The server no longer forks a dream and no longer hands off on its own; the
 model owns those decisions through `@skill(dreamer)` and `@skill(handoff)`, while
-continuing needs no tool call.
+continuing needs no tool call. A dream-triggered handoff passes `continue = false` so
+the handoff does not start another turn.
 
 ## The timer
 
@@ -25,7 +26,8 @@ content predates it. The notice lands as a fresh turn (`turn_under_gate`) or is
 dropped: a busy session never receives it as an inbox injection mid-turn. It names
 the choices and nothing else happens server-side; what the agent calls is its own
 decision. Continuing the current work calls neither skill, and the turn's epilogue
-re-arms the timer.
+re-arms the timer. Handing off passes `continue = false`, as SPEC's dream contract
+requires.
 
 ## Mute
 
