@@ -1146,12 +1146,13 @@ impl LlmClient {
             );
             head.push(',');
         }
+        // Input messages spell text `input_text` (docs/notes/server-llm.md).
         if !framing.separator.is_empty() && plan.is_some() {
             let separator = &framing.separator;
             head.push_str(
                 &json!({
                     "role": "assistant",
-                    "content": [{"type": "output_text", "text": separator}],
+                    "content": [{"type": "input_text", "text": separator}],
                 })
                 .to_string(),
             );
@@ -1178,7 +1179,7 @@ impl LlmClient {
                     PlanTurn::Assistant(text) => head.push_str(
                         &json!({
                             "role": "assistant",
-                            "content": [{"type": "output_text", "text": text}],
+                            "content": [{"type": "input_text", "text": text}],
                         })
                         .to_string(),
                     ),

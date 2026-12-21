@@ -103,7 +103,10 @@ missing answer is a request that can invent a different one later.
 
 One row's answer to "what do I send": a standard Responses input item, computed as
 the row is written and stored beside the payload the reader reads. A request writes
-those bytes and parses none of them, which is what lets it stream.
+those bytes and parses none of them, which is what lets it stream. An assistant
+message's text part is `input_text` -- the part an input message's content array
+admits -- never `output_text`, which strict Responses endpoints refuse outside a
+full output message.
 
 `error` is trajectory audit data: the operator and later readers can find why a
 turn failed, but the model never receives it as context. It therefore joins the
