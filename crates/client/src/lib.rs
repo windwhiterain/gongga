@@ -1922,23 +1922,11 @@ impl Client {
             }
             return;
         }
-        let joining = match window.held.is_empty() {
-            true => row == 1,
-            false => row > window.held.hi,
-        };
-        let gap = match (joining, window.held.is_empty()) {
-            (true, false) if row > window.held.hi + 1 => Some((window.held.hi + 1, row)),
-            _ => None,
-        };
+        let joining = row == window.held.hi + 1;
         if !joining {
             return;
         }
         let done = row_done(&event);
-        if let Some((first, last)) = gap {
-            for _missing in first..last {
-                sink.line(&name, LineKind::System, "");
-            }
-        }
         self.handle_event(event, sink);
         let Some(window) = self.windows.get_mut(&name) else {
             return;
@@ -2573,10 +2561,7 @@ impl Client {
             }
             returned.push((row, event));
         }
-        let returned = complete_rows(joinable_rows(returned), take, &name);
-        if !returned.is_empty() {
-            returned_ranges = vec![take];
-        }
+        let returned = joinable_rows(returned, kind, held);
         let joined = match (returned.first(), returned.last()) {
             (Some((first, _)), Some((last, _))) => Interval::span(*first, *last),
             _ => Interval::default(),
@@ -3527,40 +3512,39 @@ fn target_of(view: View, held: Interval, server: i64, room: i64, keep_rows: i64)
     Interval::span(top - above, bottom + below)
 }
 
-/// Replay order is preserved even when empty stored rows have no event.
-fn joinable_rows(rows: Vec<(i64, Event)>) -> Vec<(i64, Event)> {
-    rows
-}
-
-/// One object per transcript index keeps viewport ordinals equal to row numbers.
-fn complete_rows(rows: Vec<(i64, Event)>, range: Interval, session: &str) -> Vec<(i64, Event)> {
-    if rows.is_empty() || range.is_empty() {
+/// The returned rows that can join `held` without crossing a missing index.
+fn joinable_rows(mut rows: Vec<(i64, Event)>, kind: FillKind, held: Interval) -> Vec<(i64, Event)> {
+    if rows.is_empty() {
         return rows;
     }
-    let mut complete = Vec::with_capacity((range.hi - range.lo + 1) as usize);
-    let mut next = range.lo;
-    for (row, event) in rows {
-        while next < row {
-            complete.push((next, empty_row(session, next)));
-            next += 1;
+    match kind {
+        FillKind::Above if rows.last().map(|(row, _)| *row) != Some(held.lo - 1) => {
+            return Vec::new();
         }
-        complete.push((row, event));
-        next = row + 1;
+        FillKind::Below if rows.first().map(|(row, _)| *row) != Some(held.hi + 1) => {
+            return Vec::new();
+        }
+        _ => {}
     }
-    while next <= range.hi {
-        complete.push((next, empty_row(session, next)));
-        next += 1;
+    match kind {
+        FillKind::Below => {
+            let mut end = 1;
+            while end < rows.len() && rows[end].0 == rows[end - 1].0 + 1 {
+                end += 1;
+            }
+            rows.truncate(end);
+        }
+        FillKind::Replace | FillKind::Above => {
+            let mut start = 0;
+            for index in 1..rows.len() {
+                if rows[index].0 != rows[index - 1].0 + 1 {
+                    start = index;
+                }
+            }
+            rows.drain(..start);
+        }
     }
-    complete
-}
-
-fn empty_row(session: &str, index: i64) -> Event {
-    Event::Log {
-        level: LogLevel::Info,
-        message: String::new(),
-        session: Some(session.to_string()),
-        index: Some(index),
-    }
+    rows
 }
 
 /// Whether a live event is a whole row whose number the following transcript

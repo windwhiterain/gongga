@@ -4972,9 +4972,6 @@ fn transcript_outcome(name: &str, t: Transcript) -> Outcome {
 /// compile, so everything the transcript holds is drawn. `REPLAY_TURN` keeps a re-sent
 /// row out of the block a running turn is still writing.
 fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
-    if row.text.trim().is_empty() {
-        return None;
-    }
     let said = |part: ResponsePart, call_id: Option<String>| {
         Event::Response(ResponseEvent {
             session: name.to_string(),
