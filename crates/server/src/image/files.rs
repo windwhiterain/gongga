@@ -63,14 +63,14 @@ impl Files {
         if let Some(known) = known {
             let known = &known;
             return match known {
-                Some(id) => json!({"type": "input_image", "file_id": id}),
+                Some(id) => json!({"type": "input_image", "file_id": id, "detail": "auto"}),
                 None => self.inline(image, copy),
             };
         }
         match self.mint(copy).await {
             Some(id) => {
                 self.note(copy, Some(id.clone()));
-                json!({"type": "input_image", "file_id": id})
+                json!({"type": "input_image", "file_id": id, "detail": "auto"})
             }
             None => {
                 self.note(copy, None);
@@ -237,6 +237,7 @@ fn is_quota(detail: &str) -> bool {
 fn inline_bytes(image: &ImageRef, bytes: &[u8]) -> Value {
     json!({
         "type": "input_image",
+        "detail": "auto",
         "image_url": format!(
             "data:{};base64,{}",
             image.media_type,
