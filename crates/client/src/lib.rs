@@ -1922,15 +1922,23 @@ impl Client {
             }
             return;
         }
-        // Reserved indexes may leave gaps; a row above the run still joins it.
         let joining = match window.held.is_empty() {
             true => row == 1,
             false => row > window.held.hi,
+        };
+        let gap = match (joining, window.held.is_empty()) {
+            (true, false) if row > window.held.hi + 1 => Some((window.held.hi + 1, row)),
+            _ => None,
         };
         if !joining {
             return;
         }
         let done = row_done(&event);
+        if let Some((first, last)) = gap {
+            for _missing in first..last {
+                sink.line(&name, LineKind::System, "");
+            }
+        }
         self.handle_event(event, sink);
         let Some(window) = self.windows.get_mut(&name) else {
             return;
@@ -2565,7 +2573,10 @@ impl Client {
             }
             returned.push((row, event));
         }
-        let returned = joinable_rows(returned);
+        let returned = complete_rows(joinable_rows(returned), take, &name);
+        if !returned.is_empty() {
+            returned_ranges = vec![take];
+        }
         let joined = match (returned.first(), returned.last()) {
             (Some((first, _)), Some((last, _))) => Interval::span(*first, *last),
             _ => Interval::default(),
@@ -3519,6 +3530,37 @@ fn target_of(view: View, held: Interval, server: i64, room: i64, keep_rows: i64)
 /// Replay order is preserved even when empty stored rows have no event.
 fn joinable_rows(rows: Vec<(i64, Event)>) -> Vec<(i64, Event)> {
     rows
+}
+
+/// One object per transcript index keeps viewport ordinals equal to row numbers.
+fn complete_rows(rows: Vec<(i64, Event)>, range: Interval, session: &str) -> Vec<(i64, Event)> {
+    if rows.is_empty() || range.is_empty() {
+        return rows;
+    }
+    let mut complete = Vec::with_capacity((range.hi - range.lo + 1) as usize);
+    let mut next = range.lo;
+    for (row, event) in rows {
+        while next < row {
+            complete.push((next, empty_row(session, next)));
+            next += 1;
+        }
+        complete.push((row, event));
+        next = row + 1;
+    }
+    while next <= range.hi {
+        complete.push((next, empty_row(session, next)));
+        next += 1;
+    }
+    complete
+}
+
+fn empty_row(session: &str, index: i64) -> Event {
+    Event::Log {
+        level: LogLevel::Info,
+        message: String::new(),
+        session: Some(session.to_string()),
+        index: Some(index),
+    }
 }
 
 /// Whether a live event is a whole row whose number the following transcript
