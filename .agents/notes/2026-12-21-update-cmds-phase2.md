@@ -41,6 +41,16 @@ Parent duties at merge: extend SPEC `## Filesystem Refresh` with the four cmds; 
 `update_agents` → providers refresh; decide `live.rs` retirement; copy children's
 `.dev/verify/<sha>-update-<domain>.json` into the main checkout; squash per feature.
 
+## Decisions
+
+- 2026-12-21, config child asked whether to add `Event::Config` or per-tool deltas:
+  **protocol untouched**. Phase 1 precedent stands — the catalog is one derived artifact
+  and its unit of change is the whole `Commands` table. `update_config` republishes
+  `Commands` only when the refreshed catalog actually differs; unrelated tables are never
+  re-sent (that is what the brief's "not a whole-table re-send" meant). A protocol shape
+  change would raise `protocol` and is out of this phase's authorization. Any config-derived
+  client state beyond the catalog goes in the report, not into a new event.
+
 ## Status
 
 - 2026-12-21: briefs dispatched to all four; awaiting turn_end receipts.
