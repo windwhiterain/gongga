@@ -622,6 +622,12 @@ must be either still in the inbox or already in the transcript, never both
 transcript -- it was written when the turn began -- so handing it back here would
 append the operator's line a second time.
 
+## Store::pending_tasks_of
+
+One session's rows, read under the gate of the claim that asks: the snapshot an
+inbox sweep grouped was taken earlier, and the claim may not start a turn for a
+row a concurrent delivery or `finish_turn` already removed.
+
 ## Store::pending_injects_of
 
 A read, not a delivery: the `wait` tool asks what has arrived, and what a step

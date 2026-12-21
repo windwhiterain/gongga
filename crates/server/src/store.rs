@@ -3191,14 +3191,16 @@ impl Store {
         Ok(())
     }
 
-    /// Everything left undone, oldest first.
-    pub fn pending_tasks(&self) -> anyhow::Result<Vec<PendingTask>> {
-        let conn = self.lock();
-        let mut stmt = conn.prepare(
-            "SELECT id, session, kind, payload, created_at FROM pending_tasks ORDER BY id",
-        )?;
+    /// Reads pending rows by one SQL statement: the readers below differ only in the
+    /// filter they state.
+    fn read_pending(
+        conn: &rusqlite::Connection,
+        sql: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> anyhow::Result<Vec<PendingTask>> {
+        let mut stmt = conn.prepare(sql)?;
         let rows = stmt
-            .query_map([], |r| {
+            .query_map(params, |r| {
                 let payload: String = r.get(3)?;
                 Ok(PendingTask {
                     id: r.get(0)?,
@@ -3209,6 +3211,33 @@ impl Store {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Everything left undone, oldest first.
+    pub fn pending_tasks(&self) -> anyhow::Result<Vec<PendingTask>> {
+        let conn = self.lock();
+        Self::read_pending(
+            &conn,
+            "SELECT id, session, kind, payload, created_at FROM pending_tasks ORDER BY id",
+            &[],
+        )
+    }
+
+    /// Every pending row of one session, oldest first.
+    ///
+    /// # Invariant
+    ///
+    /// What a claim reads under the session's gate: the sweep that asked for it
+    /// grouped a snapshot taken earlier, which a concurrent delivery or `finish_turn`
+    /// may have emptied. See `claim_recovery`.
+    pub fn pending_tasks_of(&self, session: &str) -> anyhow::Result<Vec<PendingTask>> {
+        let conn = self.lock();
+        Self::read_pending(
+            &conn,
+            "SELECT id, session, kind, payload, created_at FROM pending_tasks
+              WHERE session = ?1 ORDER BY id",
+            &[&session],
+        )
     }
 
     /// The messages one session has waiting for it, oldest first.
@@ -3222,22 +3251,12 @@ impl Store {
     /// call. See `docs/notes/server-store.md`.
     pub fn pending_injects_of(&self, session: &str) -> anyhow::Result<Vec<PendingTask>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare(
+        Self::read_pending(
+            &conn,
             "SELECT id, session, kind, payload, created_at FROM pending_tasks
               WHERE session = ?1 AND kind = 'inject' ORDER BY id",
-        )?;
-        let rows = stmt
-            .query_map(params![session], |r| {
-                let payload: String = r.get(3)?;
-                Ok(PendingTask {
-                    id: r.get(0)?,
-                    session: r.get(1)?,
-                    kind: r.get(2)?,
-                    payload: serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null),
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
+            &[&session],
+        )
     }
 
     /// Drops the pending work of one session, i.e. the turn finished.
