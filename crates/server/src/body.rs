@@ -11,7 +11,7 @@ use std::io::Error as IoError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::image::{ImageRef, files::Files};
 use crate::llm::Face;
@@ -63,6 +63,8 @@ pub struct RequestBody {
     /// becomes one user message per step, not one user message per result. See
     /// `docs/notes/server-anthropic.md`.
     results: Option<Value>,
+    /// Reasoning held for the Chat Completions message of the same assistant turn.
+    reasoning: Option<Value>,
 }
 
 impl RequestBody {
@@ -89,6 +91,7 @@ impl RequestBody {
             held: None,
             calls: None,
             results: None,
+            reasoning: None,
         }
     }
 
@@ -125,6 +128,33 @@ impl RequestBody {
                 let stored = serde_json::from_str::<Value>(&item)
                     .map_err(|e| IoError::other(format!("a stored row is not JSON: {e}")))?;
                 let message = crate::chat::item(&stored).map_err(IoError::other)?;
+                if matches!(
+                    stored.get("type").and_then(Value::as_str),
+                    Some("reasoning" | "thinking" | "redacted_thinking")
+                ) {
+                    if let Some(calls) = self.calls.take() {
+                        self.emit(calls.to_string());
+                    }
+                    self.hold_reasoning(message);
+                    return Ok(());
+                }
+                let mut message = message;
+                if let Some(reasoning) = self.reasoning.take() {
+                    if message.get("role").and_then(Value::as_str) == Some("assistant") {
+                        let text = reasoning["reasoning_content"].as_str().unwrap_or_default();
+                        if !text.is_empty() {
+                            let joined = match message["reasoning_content"].as_str() {
+                                Some(existing) if !existing.is_empty() => {
+                                    format!("{text}\n{existing}")
+                                }
+                                _ => text.to_string(),
+                            };
+                            message["reasoning_content"] = json!(joined);
+                        }
+                    } else {
+                        self.emit(reasoning.to_string());
+                    }
+                }
                 if stored.get("type").and_then(Value::as_str) == Some("function_call") {
                     self.group_call(message, "tool_calls");
                     return Ok(());
@@ -173,6 +203,24 @@ impl RequestBody {
         Ok(())
     }
 
+    /// Adds one reasoning item to the message held for the same assistant turn.
+    fn hold_reasoning(&mut self, message: Value) {
+        let text = message["reasoning_content"].as_str().unwrap_or_default();
+        if let Some(pending) = self.reasoning.as_mut() {
+            let existing = pending["reasoning_content"].as_str().unwrap_or_default();
+            let joined = if existing.is_empty() {
+                text.to_string()
+            } else if text.is_empty() {
+                existing.to_string()
+            } else {
+                format!("{existing}\n{text}")
+            };
+            pending["reasoning_content"] = json!(joined);
+        } else {
+            self.reasoning = Some(message);
+        }
+    }
+
     /// Queues the item held back, without a breakpoint: it is the last one.
     fn flush_held(&mut self) {
         if let Some(held) = self.held.take() {
@@ -183,6 +231,9 @@ impl RequestBody {
         }
         if let Some(results) = self.results.take() {
             self.emit(results.to_string());
+        }
+        if let Some(reasoning) = self.reasoning.take() {
+            self.emit(reasoning.to_string());
         }
     }
 
