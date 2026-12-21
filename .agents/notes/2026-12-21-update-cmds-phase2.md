@@ -51,6 +51,30 @@ Parent duties at merge: extend SPEC `## Filesystem Refresh` with the four cmds; 
   change would raise `protocol` and is out of this phase's authorization. Any config-derived
   client state beyond the catalog goes in the report, not into a new event.
 
+## Incidents
+
+- **Disk full (C: 0 avail)** during the four cold builds plus other sessions' builds.
+  All four children paused builds/writes on parent notice; WIP committed first
+  (providers `6a45f602`, config `c882fb3f` minus config.rs/tools/mod.rs — pre-commit
+  forces cargo test on those paths, remotes `18e30425` minus lib.rs/tools/channel.rs,
+  agents `d155b88e`). Recovery: `mbx gc` (store 81.7 GiB vs 20 GiB budget) dropped one
+  over-budget 3.0 GiB target; one target could not be removed (held by another session's
+  build, os error 5 — left alone). Free went 0 → ~25 GiB. Builds resumed in two batches
+  (agents+config, then providers+remotes) with an 8 GiB floor check before each build.
+  Lesson: four cold worktree builds at once can fill the disk; stagger cold builds.
+- providers selftest false negative: readiness probed with TCP `connect_ex` but the
+  server listens UDP; fixed to UDP greeting retry (`gongga.connect`).
+
+## Remotes wire event (merge review)
+
+The remotes child added `Event::Remotes` (full `Vec<String>` of names, only when the set
+changes) and bumped wire `PROTOCOL_VERSION` 5→6. Verified the gap is real: the greeting
+carries `ServerInfo.remotes` once (`protocol/message.rs:390`) and no event could update
+the client's completion source; the catalog carries no remote names. The wire version is
+checked at handshake (`server/signal.rs:102`), so the bump is the right mechanism. This is
+the wire protocol, NOT the ship content protocol (31, unchanged). Accepted pending diff
+review at merge; note the branch also deletes `server/space.rs` (44 lines) — check why.
+
 ## Status
 
 - 2026-12-21: briefs dispatched to all four; awaiting turn_end receipts.
