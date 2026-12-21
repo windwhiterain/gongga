@@ -758,6 +758,185 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "set_state".into(),
+            description: "Keep one JSON document under a namespace and a key, for a skill \
+                      or another owner that has its own state: on a session, or on the \
+                      instance. A skill's namespace is `skill/<name>`. Every write bumps \
+                      the row's rev, which `rev` can pin as a compare-and-swap."
+                .into(),
+            args: vec![
+                pos(
+                    "namespace",
+                    "The owner's space: `skill/<name>` for a skill's own state.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "key",
+                    "The row's name inside the namespace, as `/`-separated segments: \
+                     `tabs/1` is a row of its own.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "value",
+                    "The document to keep, as any JSON value: an object, an array, a \
+                     string, a number, a boolean or null.",
+                    true,
+                    Some("json"),
+                    CompletionSource::None,
+                ),
+                kind_arg(
+                    "session",
+                    "The session the row belongs to. Omitted is the caller's own session.",
+                    false,
+                    "session",
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+                arg(
+                    "instance",
+                    "`true` keeps the row on the instance rather than on a session; \
+                     `session` must not be named with it.",
+                    false,
+                    Some("true|false"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "rev",
+                    "Compare-and-swap: write only while the row is at this rev. `0` \
+                     writes only while the key is not there yet.",
+                    false,
+                    Some("n"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "get_state".into(),
+            description: "Read one stored JSON document: the answer's `data` is \
+                      `{namespace, session, key, value, rev, updated_at}`. A key that \
+                      holds no row is refused, naming the scope."
+                .into(),
+            args: vec![
+                pos(
+                    "namespace",
+                    "The space to read from.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "key",
+                    "The row to read.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                kind_arg(
+                    "session",
+                    "The session whose row it is. Omitted is the caller's own session.",
+                    false,
+                    "session",
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+                arg(
+                    "instance",
+                    "`true` reads the instance's row instead of a session's.",
+                    false,
+                    Some("true|false"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "ls_state".into(),
+            description: "List the keys one namespace holds for a scope, in key order, as \
+                      `{key, rev, updated_at}` -- the values are `get_state`'s."
+                .into(),
+            args: vec![
+                pos(
+                    "namespace",
+                    "The space to list.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "prefix",
+                    "Only keys at or under this path; omitted lists every key of the scope.",
+                    false,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                kind_arg(
+                    "session",
+                    "The session whose rows to list. Omitted is the caller's own session.",
+                    false,
+                    "session",
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+                arg(
+                    "instance",
+                    "`true` lists the instance's rows instead of a session's.",
+                    false,
+                    Some("true|false"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "del_state".into(),
+            description: "Drop a key and everything under it, or the whole namespace for \
+                      one scope when no key is named. Rows of a session go with the \
+                      session too."
+                .into(),
+            args: vec![
+                pos(
+                    "namespace",
+                    "The space to drop from.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "key",
+                    "The key, or the path whose keys all go; omitted drops every key of \
+                     the namespace in that scope.",
+                    false,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                kind_arg(
+                    "session",
+                    "The session whose rows to drop. Omitted is the caller's own session.",
+                    false,
+                    "session",
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+                arg(
+                    "instance",
+                    "`true` drops the instance's rows instead of a session's.",
+                    false,
+                    Some("true|false"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "cancel".into(),
             description: "Interrupt every running turn and shut the server down at once. SPEC: \
                       every running session that is not waiting is flagged, and the next start 
@@ -1626,8 +1805,9 @@ fn arg_spec(
 fn type_of(name: &str) -> &'static str {
     match name {
         "dream" | "keep_alive" | "must_create" | "persistant" | "continue" | "replay"
-        | "enabled" => "bool",
-        "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" => "int",
+        | "enabled" | "instance" => "bool",
+        "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" | "rev" => "int",
+        "value" => "string | number | boolean | array | object",
         "cmd" => "Cmd",
         "ids" => "list[str]",
         "config" => "SessionConfig",
@@ -1815,6 +1995,10 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "set_goal" => set_goal(d, args, origin).await,
         "ls_goal" => ls_goal(d, args).await,
         "del_goal" => del_goal(d, args, origin).await,
+        "set_state" => crate::state::set_state(d, args, origin).await,
+        "get_state" => crate::state::get_state(d, args, origin).await,
+        "ls_state" => crate::state::ls_state(d, args, origin).await,
+        "del_state" => crate::state::del_state(d, args, origin).await,
         // Checkpoints are server cmds; the command commits and stores its own row.
         "live_compact" => crate::checkpoint_cmd::live_compact(d, args, origin).await,
         "memorize" => crate::checkpoint_cmd::memorize(d, args, origin).await,
@@ -2000,7 +2184,11 @@ pub(crate) fn trajectory_session(cmd: &protocol::Cmd, caller: Option<&str>) -> O
 /// names none acts on the session it runs from. One that has neither -- a window with
 /// no shell behind it, a signal -- is told so, rather than acting on the empty name.
 /// See `docs/notes/server-commands.md`.
-fn caller_session(name: &str, args: &Args, caller: Option<&str>) -> Result<String, Outcome> {
+pub(crate) fn caller_session(
+    name: &str,
+    args: &Args,
+    caller: Option<&str>,
+) -> Result<String, Outcome> {
     match session_of(args, caller) {
         Some(session) => Ok(session),
         None => Err(Outcome::err(format!(
@@ -3015,7 +3203,7 @@ fn resolve_model(d: &Dispatch, model: &str) -> Result<crate::providers::Entry, S
 ///
 /// A boolean is a boolean on the wire; the word is read only because a script's line
 /// spells its arguments as text. A stated `null` is the empty value of the type.
-fn flag_of(args: &Args, key: &str) -> Result<Option<bool>, String> {
+pub(crate) fn flag_of(args: &Args, key: &str) -> Result<Option<bool>, String> {
     match args.given(key) {
         protocol::Given::Nothing => Ok(None),
         protocol::Given::Null => Ok(Some(false)),
@@ -3028,7 +3216,7 @@ fn flag_of(args: &Args, key: &str) -> Result<Option<bool>, String> {
 }
 
 /// One count argument: a JSON number, or the digits a script's own line spells.
-fn count_of(args: &Args, key: &str) -> Result<Option<i64>, String> {
+pub(crate) fn count_of(args: &Args, key: &str) -> Result<Option<i64>, String> {
     match args.given(key) {
         protocol::Given::Nothing => Ok(None),
         protocol::Given::Null => Ok(Some(0)),
@@ -3151,7 +3339,7 @@ fn parse_index_slice(raw: &str, last_index: i64) -> Result<IndexWindow, String> 
 /// to that shape before it is compared or saved. SPEC spells the default channel
 /// `/{bin}/default`, and Git Bash rewrites a leading `/` into one of this machine's.
 /// This is the same reading `exec` gives its `id`.
-fn path_of(raw: &str) -> String {
+pub(crate) fn path_of(raw: &str) -> String {
     raw.trim().trim_matches('/').to_string()
 }
 
@@ -3181,7 +3369,7 @@ pub fn checked_path(what: &str, name: &str) -> Option<String> {
 ///
 /// A path is a component, not a string prefix: `a/b` is under `a`, and `ab` is not.
 /// Empty is every path, which is what "list them all" and "delete them all" mean.
-fn under(name: &str, path: &str) -> bool {
+pub(crate) fn under(name: &str, path: &str) -> bool {
     let path = path_of(path);
     path.is_empty()
         || name == path

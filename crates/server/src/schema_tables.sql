@@ -412,6 +412,21 @@ CREATE TABLE IF NOT EXISTS uploads (
 );
 CREATE INDEX IF NOT EXISTS uploads_by_id ON uploads(file_id);
 
+-- What a skill keeps for itself, under a namespace it names (`skill/<name>`), one
+-- row per (namespace, session, key): on a session, or on the instance (`session`
+-- ''). `value` is an opaque JSON document and `rev` the counter a conditional write
+-- compares; the server owns the envelope and nothing of a skill's schema.
+-- See `docs/notes/server-state.md`.
+CREATE TABLE IF NOT EXISTS state (
+    namespace  TEXT NOT NULL,
+    session    TEXT NOT NULL DEFAULT '',
+    key        TEXT NOT NULL,
+    value      TEXT NOT NULL,
+    rev        INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (namespace, session, key)
+);
+
 -- The window's interval is runtime, not state: a window is a thing the client
 -- draws, and a restart begins with none. Older copies kept a sync ledger here;
 -- nothing reads it now, so it goes with the build that stopped using it.

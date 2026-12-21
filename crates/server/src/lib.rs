@@ -49,6 +49,7 @@ mod ship;
 mod signal;
 mod skill_commands;
 mod space;
+mod state;
 mod store;
 mod subscriptions;
 pub mod supervise;

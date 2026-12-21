@@ -571,7 +571,7 @@ impl Store {
         // A draft left behind is settled at the next start into a row of a dead session.
         tx.execute("DELETE FROM drafts WHERE session_id = ?1", params![id])?;
         // The work it was owed, the jobs it started, and the answers it never read.
-        for table in ["pending_tasks", "detached_jobs", "schedules"] {
+        for table in ["pending_tasks", "detached_jobs", "schedules", "state"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE session = ?1"),
                 params![name],
@@ -3878,6 +3878,113 @@ impl Store {
             params![session_id],
         )?)
     }
+
+    // -- state -------------------------------------------------------------
+
+    /// Saves one state row, answering the rev it now holds, or `None` when
+    /// `expected` did not match the stored row.
+    ///
+    /// # Invariant
+    ///
+    /// `expected` is a compare-and-swap: `Some(rev)` writes only while the row is at
+    /// that rev, and `0` names a key that is not there yet. `None` writes always.
+    /// Every write bumps `rev`, so two writers cannot both pass the same check.
+    pub fn state_set(
+        &self,
+        namespace: &str,
+        session: &str,
+        key: &str,
+        value: &str,
+        expected: Option<i64>,
+    ) -> anyhow::Result<Option<i64>> {
+        let now = now_millis();
+        let conn = self.lock();
+        let rev = match expected {
+            None => conn.query_row(
+                "INSERT INTO state (namespace, session, key, value, rev, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5)
+                 ON CONFLICT (namespace, session, key) DO UPDATE SET
+                     value = excluded.value, rev = state.rev + 1,
+                     updated_at = excluded.updated_at
+                 RETURNING rev",
+                params![namespace, session, key, value, now],
+                |row| row.get::<_, i64>(0),
+            ),
+            Some(rev) => conn.query_row(
+                "INSERT INTO state (namespace, session, key, value, rev, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5)
+                 ON CONFLICT (namespace, session, key) DO UPDATE SET
+                     value = excluded.value, rev = state.rev + 1,
+                     updated_at = excluded.updated_at
+                 WHERE state.rev = ?6
+                 RETURNING rev",
+                params![namespace, session, key, value, now, rev],
+                |row| row.get::<_, i64>(0),
+            ),
+        }
+        .optional()?;
+        Ok(rev)
+    }
+
+    /// One state row, when the key holds one.
+    pub fn state_get(
+        &self,
+        namespace: &str,
+        session: &str,
+        key: &str,
+    ) -> anyhow::Result<Option<crate::state::Row>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT namespace, session, key, value, rev, updated_at FROM state
+              WHERE namespace = ?1 AND session = ?2 AND key = ?3",
+        )?;
+        let row = statement
+            .query_row(params![namespace, session, key], state_row)
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Every row one namespace holds for one scope, in key order.
+    pub fn state_rows(
+        &self,
+        namespace: &str,
+        session: &str,
+    ) -> anyhow::Result<Vec<crate::state::Row>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT namespace, session, key, value, rev, updated_at FROM state
+              WHERE namespace = ?1 AND session = ?2 ORDER BY key",
+        )?;
+        let rows = statement
+            .query_map(params![namespace, session], state_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Drops every row whose key is `key` or under it (`''` drops the namespace);
+    /// answers how many went.
+    pub fn state_delete(&self, namespace: &str, session: &str, key: &str) -> anyhow::Result<usize> {
+        let deleted = self.lock().execute(
+            "DELETE FROM state
+              WHERE namespace = ?1 AND session = ?2
+                AND (?3 = '' OR key = ?3
+                     OR substr(key, 1, length(?3) + 1) = ?3 || '/')",
+            params![namespace, session, key],
+        )?;
+        Ok(deleted)
+    }
+}
+
+/// One state row, as both readings of the table map it.
+fn state_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::state::Row> {
+    Ok(crate::state::Row {
+        namespace: row.get(0)?,
+        session: row.get(1)?,
+        key: row.get(2)?,
+        value: row.get(3)?,
+        rev: row.get(4)?,
+        updated_at: row.get(5)?,
+    })
 }
 
 /// One goal row, as both readings of the table map it.

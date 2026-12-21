@@ -63,6 +63,11 @@
 # the output was, what the cap was and where the whole of it was written. A
 # protocol-26 build fills `{{omitted}}` only, so it would print the braces into every
 # capped answer, and what it capped would still be a head and a tail of one.
+# 28: a skill keeps its runtime state in the server's `state` table (`set_state`,
+# `get_state`, `ls_state`, `del_state`), `18-to-19.py` creates that table, and the
+# subagent skill's `set_subagent_config` / `new_configured_subagent` call those
+# commands. A protocol-27 build has no table and no such commands, so it must keep
+# the last content that speaks 27.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 27
+protocol = 28

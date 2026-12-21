@@ -64,6 +64,8 @@ impl Skills {
                 lib.to_string_lossy().into_owned(),
             ));
         }
+        // Which skill is running: a state namespace is `skill/<name>` and a package cannot guess it.
+        env.push(("GONGGA_SKILL".to_string(), skill.name.clone()));
         // A function's arguments are keyword arguments: a call has a shape, not position.
         let arguments = match args {
             Value::Object(table) => Value::Object(table.clone()),
