@@ -1297,6 +1297,15 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "update_providers".into(),
+            description: "Re-read providers.toml and keys.toml, then republish the model \
+                      table and command catalog. Call it after editing either file."
+                .into(),
+            args: vec![],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "update_skills".into(),
             description: "Re-read the skill declarations and republish the command catalog. \
                       Call it after editing a skill; the harness calls it after it writes them."
@@ -2112,6 +2121,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "ls_schedule" => ls_schedule(d, args).await,
         "del_schedule" => del_schedule(d, args).await,
         "trigger_event" => trigger_event(d, args).await,
+        "update_providers" => update_providers(d).await,
         "update_skills" => update_skills(d).await,
         "update_ship" => update_ship(d).await,
         // SPEC's Goal: the standing instruction a session keeps answering.
@@ -4659,6 +4669,41 @@ async fn del_schedule(d: &Dispatch, args: &Args) -> Outcome {
         job.id,
         job.session,
         job.names().join(", ")
+    ))
+}
+
+/// Republishes the model table and the catalog arguments derived from it.
+///
+/// # Invariant
+///
+/// This is the one publication door for provider state, whether an explicit
+/// `update_providers` call or a finished discovery script asks for it.
+pub(crate) async fn republish_providers(d: &Dispatch) {
+    tracing::info!("provider roster republished");
+    d.bus.publish(protocol::Event::Models {
+        models: crate::providers::model_table(),
+    });
+    d.bus.publish(protocol::Event::Commands {
+        commands: d.catalog().await,
+    });
+}
+
+/// SPEC's `update_providers`: re-read the roster and keystore, then republish.
+async fn update_providers(d: &Dispatch) -> Outcome {
+    let joined = tokio::task::spawn_blocking(crate::providers::refresh).await;
+    let catalog = match joined {
+        Ok(catalog) => catalog,
+        Err(e) => return Outcome::err(format!("the provider refresh did not finish: {e}")),
+    };
+    republish_providers(d).await;
+    if let Some(problem) = catalog.problem() {
+        return Outcome::err(format!(
+            "the provider files still do not parse; the last good roster stays in force: {problem}"
+        ));
+    }
+    Outcome::ok(format!(
+        "providers and keys re-read at generation {}; models and commands were republished",
+        catalog.generation()
     ))
 }
 

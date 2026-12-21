@@ -11,8 +11,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::live::{Stamp, stamps};
-
 mod layers;
 
 #[cfg(test)]
@@ -1051,8 +1049,8 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(10);
 ///
 /// # Invariant
 ///
-/// A file, not a snapshot: the cached read is stamped, and a script that lands
-/// later replaces this value rather than writing beside it. See [`merge_scripted`].
+/// The current roster snapshot; discovery scripts can add rows without a
+/// filesystem read. See [`merge_scripted`].
 static LIVE: OnceLock<std::sync::RwLock<Live>> = OnceLock::new();
 
 /// Where the discovery scripts are, once per process.
@@ -1075,6 +1073,20 @@ static SCRIPTS: std::sync::OnceLock<std::sync::Mutex<Option<std::thread::JoinHan
 /// marker that outlives the catalog it was set for empties the provider for the
 /// life of the server.
 static SCRIPTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The server's one publisher for rows a discovery script added.
+///
+/// # Invariant
+///
+/// Script completion changes the roster snapshot but not its filesystem-read
+/// generation. It therefore announces itself through the same publication door
+/// as an explicit refresh without retiring a client that is already valid.
+static SCRIPT_PUBLISH: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Installs the server's publisher for asynchronously discovered model rows.
+pub fn on_scripted_models(publish: impl Fn() + Send + Sync + 'static) {
+    let _ = SCRIPT_PUBLISH.set(Box::new(publish));
+}
 
 /// Starts the discovery scripts the roster names, once per generation.
 fn spawn_scripts(catalog: &Arc<Catalog>) {
@@ -1112,10 +1124,13 @@ fn spawn_scripts(catalog: &Arc<Catalog>) {
 ///
 /// # Invariant
 ///
-/// A generation bump is what makes the server republish, so this is the only door
-/// scripted models come through. A static row naming the same id keeps every field
-/// it states and is handed the rest: that is how a relay sells a model whose facts
-/// the roster already carries, without a second copy of them.
+/// The one publication door for scripted model rows.
+///
+/// # Invariant
+///
+/// A static row naming the same id keeps every field it states and is handed the
+/// rest: that is how a relay sells a model whose facts the roster already
+/// carries, without a second copy of them.
 fn merge_scripted(provider: &str, scripted: Vec<Model>) {
     let Some(live) = LIVE.get() else {
         return;
@@ -1140,12 +1155,14 @@ fn merge_scripted(provider: &str, scripted: Vec<Model>) {
     if !merged {
         return;
     }
-    catalog.generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let generation = catalog.generation;
     guard.catalog = Arc::new(catalog);
     // These rows are in the roster in force: a reread has to start a new run.
     SCRIPTED.store(generation, std::sync::atomic::Ordering::SeqCst);
     drop(guard);
+    if let Some(publish) = SCRIPT_PUBLISH.get() {
+        publish();
+    }
     tracing::info!(provider = %provider, "the models a script names are in the roster");
 }
 
@@ -1336,26 +1353,24 @@ fn resolve_scripts(value: &mut toml::Value, dir: Option<&Path>) {
     }
 }
 
-/// The roster in force, and the files it came from.
+/// Serializes the first read with explicit refreshes so startup advances the
+/// generation exactly once.
+static READ: Mutex<()> = Mutex::new(());
+
+/// The roster in force, and the last read that parsed.
 struct Live {
-    /// Whether a read happened: no roster file is still an answer, and asking
-    /// twice must not re-read anything.
-    read: bool,
-    stamps: Vec<Option<Stamp>>,
     catalog: Arc<Catalog>,
     /// The last read that parsed: a broken edit leaves running sessions on the
     /// roster they already use.
     last_good: Option<Arc<Catalog>>,
 }
 
-/// A live view of the roster: every question asks the file first.
+/// The roster handle: reads are snapshots, never live filesystem views.
 ///
 /// # Invariant
 ///
-/// Nothing here holds a `Catalog`. Holding one would freeze the roster at the
-/// moment the server started -- which is exactly what a reload is meant to undo
-/// -- and the next `set_session --model` would refuse a model the user had just
-/// written into the file.
+/// The first question reads the roster; later questions use that snapshot until
+/// `update_providers` explicitly refreshes it. See SPEC `## Filesystem Refresh`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Handle;
 
@@ -1384,8 +1399,8 @@ static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 ///
 /// # Invariant
 ///
-/// `[keys]` maps a provider id to its key: `<id> = "sk-..."`. It is read on every
-/// roster generation, so an edit hot-updates the credential without a restart.
+/// `[keys]` maps a provider id to its key: `<id> = "sk-..."`. It is read at
+/// startup and by `update_providers`, so rotating a key is an explicit refresh.
 ///
 /// It is never committed: `~/.agents/` is not a repository, and the file is
 /// created `0600` where the platform honours that.
@@ -1421,15 +1436,7 @@ fn roster_paths() -> Vec<PathBuf> {
     }
 }
 
-impl Live {
-    /// Whether the roster on hand still matches the files it came from: the
-    /// roster, and the keystore beside it.
-    fn is_fresh(&self, paths: &[PathBuf]) -> bool {
-        self.read && self.stamps == stamps(paths)
-    }
-}
-
-/// One read of every roster file, stamped with the generation it belongs to.
+/// One explicit read of the roster and keystore.
 fn read_fresh(paths: &[PathBuf]) -> Catalog {
     let mut catalog = Catalog::load_file(&paths[0]);
     catalog.keys = read_keys();
@@ -1531,34 +1538,51 @@ pub fn tier_accepts() -> Option<protocol::Accepts> {
     Some(protocol::Accepts::PerModel(table))
 }
 
-/// The machine's roster, re-read whenever a file says it changed.
+/// The machine's current roster snapshot.
 ///
 /// # Invariant
 ///
-/// A caller keeps an `Arc`, never a `&'static`: a roster that is re-read must not
-/// leave the retired list in someone's hand. Which read produced a list is
+/// The first call reads once. Later calls do not touch the filesystem: only
+/// [`refresh`] replaces this snapshot. Which read produced it is
 /// [`Catalog::generation`], and that is what retires a cached client.
 pub fn roster() -> Arc<Catalog> {
     let live = LIVE.get_or_init(|| {
         std::sync::RwLock::new(Live {
-            read: false,
-            stamps: Vec::new(),
             catalog: Arc::new(Catalog::empty()),
             last_good: None,
         })
     });
-    // The keystore is watched as a file of its own: rotating a key is an edit
-    // to it and nothing else.
+    let _read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(guard) = live.read()
+        && guard.catalog.generation() != 0
+    {
+        return guard.catalog.clone();
+    }
+    refresh_locked(live)
+}
+
+/// Re-reads the roster and keystore through the one explicit refresh door.
+///
+/// # Invariant
+///
+/// Only this door advances a successful read's generation. A malformed roster
+/// keeps the last good snapshot and its generation, so an edit in flight cannot
+/// retire a working client. See SPEC `## Filesystem Refresh`.
+pub fn refresh() -> Arc<Catalog> {
+    let live = LIVE.get_or_init(|| {
+        std::sync::RwLock::new(Live {
+            catalog: Arc::new(Catalog::empty()),
+            last_good: None,
+        })
+    });
+    let _read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    refresh_locked(live)
+}
+
+fn refresh_locked(live: &std::sync::RwLock<Live>) -> Arc<Catalog> {
     let mut paths = roster_paths();
     paths.push(keys_path());
-    if let Ok(guard) = live.read() {
-        if guard.is_fresh(&paths) {
-            return guard.catalog.clone();
-        }
-    }
     let fresh = Arc::new(read_fresh(&paths));
-    // A file that stops parsing is an edit in flight: the last good list is
-    // still the best answer there is.
     let previous = live.read().ok().and_then(|guard| guard.last_good.clone());
     let fallback = match (fresh.problem(), previous) {
         (Some(problem), Some(good)) => Some(Arc::new(good.blaming(problem.to_string()))),
@@ -1569,8 +1593,6 @@ pub fn roster() -> Arc<Catalog> {
         None => (fresh, false),
     };
     if let Ok(mut guard) = live.write() {
-        guard.read = true;
-        guard.stamps = stamps(&paths);
         guard.catalog = catalog.clone();
         // Only a read that parsed may become the fallback: a blaming copy must
         // not replace the roster it came from.

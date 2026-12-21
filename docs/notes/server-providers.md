@@ -113,6 +113,21 @@ start, and every request goes out with no `Authorization` header at all
 (`with_bearer`). A route that names a variable still must have a value: sending
 the request unauthenticated would come back as a provider error nobody can read.
 
+## refresh
+
+The roster and `~/.agents/keys.toml` are read once at startup. After that they are
+snapshots, not live views: editing either file changes nothing until
+`update_providers` re-reads both. The command advances the roster generation only
+when the new roster parses, then republishes `Models` and the command catalog.
+A cached LLM client carries the generation it was built for, so the next request
+after a successful refresh builds a client from the new endpoint and credential.
+
+A malformed roster leaves the last good snapshot and its generation in force;
+`update_providers` reports the parse problem without retiring working clients.
+There is no stamp check, watcher or generation poll. Discovery scripts still
+announce rows when they finish, through the same publication door, but that
+announcement does not advance the filesystem-read generation.
+
 ## Catalog::load_file
 
 One file, read once. A missing roster is the normal case for a fresh machine and
@@ -153,11 +168,12 @@ to the roster -- no Python, a bad exit, a timeout, or bad JSON is a
 catalogue is momentarily unreachable still answers on every model it already had
 rather than coming up with none.
 
-A reread rebuilds the roster from the file, which states the static rows and
-nothing about the scripted ones -- so the rows a script found are gone the moment
-somebody edits the roster or rotates a key. The run is keyed to the generation it
-was started for (`SCRIPTED`), and a reread starts a new one. Starting it once per
-process instead would empty a scripted provider until a restart.
+A reread through `update_providers` rebuilds the roster from the file, which
+states the static rows and nothing about the scripted ones -- so the rows a
+script found are gone until that refresh's script run joins them again. The run
+is keyed to the generation it was started for (`SCRIPTED`), and a reread starts a
+new one. Starting it once per process instead would empty a scripted provider
+until a restart.
 
 ## QuotaQuery, resolve_scripts
 
