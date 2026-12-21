@@ -95,6 +95,13 @@ pub struct ToolContext {
     pub env: Vec<(String, String)>,
     /// What this turn's model can take in; a picture tool asks before sending one.
     pub vision: crate::llm::Vision,
+    /// The model cache window this call's wait may use, when the roster states one.
+    ///
+    /// # Invariant
+    ///
+    /// A wait is silently shortened to this window; `None` leaves it unchanged. This
+    /// is the selected model tier's lifetime, not a new configurable tool budget.
+    pub wait_limit: Option<Duration>,
     /// Whether a message arrived for this session that its turn cannot read yet.
     pub inbox: crate::session::InboxSignal,
     /// Whether a `cancel` is ending this turn, said where a tool call can hear it.
@@ -125,6 +132,15 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
+    /// # Invariant
+    ///
+    /// A stated or default wait is shortened to the model cache window when known.
+    /// Zero still means no wait.
+    pub(crate) fn wait(&self, stated: Option<u64>, default: Duration) -> Duration {
+        let wait = stated.map(Duration::from_millis).unwrap_or(default);
+        self.wait_limit.map_or(wait, |limit| wait.min(limit))
+    }
+
     /// Whether the session's work on `machine` is somewhere other than here.
     pub(crate) fn on_endpoint(&self, machine: Machine) -> bool {
         self.workspace
@@ -967,8 +983,8 @@ fn stopped(name: &str) -> ToolOutcome {
 /// # Invariant
 ///
 /// No clock of its own: how long a call waits is the call's to state (`exec`'s
-/// `wait`, `wait`'s `time`), and a number here would end waits nobody asked to
-/// end. See `docs/notes/server-tools-mod.md`.
+/// `wait`, `wait`'s `time`), shortened only by the model cache window in its context.
+/// See `docs/notes/server-tools-mod.md`.
 async fn waited(tool: &Arc<dyn Tool>, args: &Value, ctx: &ToolContext) -> ToolOutcome {
     let started = std::time::Instant::now();
     let mut job = ctx.clone();
@@ -1419,11 +1435,7 @@ impl Cmd for WaitTool {
     ) -> Pin<Box<dyn Future<Output = ToolOutcome> + Send + 'a>> {
         Box::pin(async move {
             // SPEC: "if none, wait default time, if 0, return immediately".
-            let wait = args
-                .get("time")
-                .and_then(Value::as_u64)
-                .map(Duration::from_millis)
-                .unwrap_or(self.timeout);
+            let wait = ctx.wait(args.get("time").and_then(Value::as_u64), self.timeout);
             // A cancel that finds this mark keeps the turn, and resumes this wait.
             let _waiting = ctx.stop.begin_wait(wait);
             let began = std::time::Instant::now();

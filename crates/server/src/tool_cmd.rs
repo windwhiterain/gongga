@@ -50,6 +50,15 @@ pub fn context(
     tool: &str,
 ) -> Result<crate::tools::ToolContext, String> {
     let handle = sessions.get(session).map_err(|e| e.to_string())?;
+    let tuning = handle.tuning();
+    let config = agent.config.now();
+    let model = tuning.model.clone().unwrap_or_else(|| config.model.model());
+    let tier = agent.cache_tier_for(
+        &model,
+        tuning.cache_tier.as_deref(),
+        config.model.cache_tier.as_deref(),
+    );
+    let wait_limit_ms = agent.cache_window_ms(&model, tier.as_deref());
     Ok(crate::tools::ToolContext {
         session: session.to_string(),
         call_id: format!("cmd-{}", uuid::Uuid::new_v4().simple()),
@@ -71,6 +80,7 @@ pub fn context(
             accepts_image: false,
             refusal: String::new(),
         },
+        wait_limit: (wait_limit_ms > 0).then(|| std::time::Duration::from_millis(wait_limit_ms)),
         inbox: handle.inbox_signal(),
         stop: handle.stop_signal(),
         closing: handle.closing_signal(),

@@ -93,7 +93,9 @@ fn gongga_cli(
   - when waiting timeout without util macthed, set the channel's wait flag.
   - `exec` will reset channel's wait flag.
   - when channel matched the util or finished, if there is wait flag, reset it and notice the session with `Result`.
-- wait: if none, wait default time, if 0, return immediately.
+- wait: if none, wait default time, if 0, return immediately. A tool's stated or default
+  wait is silently capped at the active model cache tier's window; a model with no stated
+  cache window leaves the wait unchanged.
 - util: wait util macthed certain string, config default value for channel based on its name.
 - id: in each session's namespace.
 - output: new output since last read.
