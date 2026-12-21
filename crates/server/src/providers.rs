@@ -17,7 +17,7 @@ mod layers;
 mod tests;
 
 /// Everything `providers.toml` says about one provider.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     pub id: String,
     pub name: String,
@@ -106,7 +106,7 @@ pub struct QuotaAccess {
     pub key: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Endpoint {
     /// The provider's own protocol label: `openai-completions`,
     /// `openai-responses`, `anthropic-messages`, ...
@@ -114,7 +114,7 @@ pub struct Endpoint {
     pub base_url: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Model {
     pub id: String,
     pub name: String,
@@ -535,6 +535,16 @@ impl Catalog {
         let mut copy = self.clone();
         copy.problem = Some(problem);
         copy
+    }
+
+    /// Whether two reads state the same roster facts: the providers and the keys.
+    ///
+    /// # Invariant
+    ///
+    /// The problem line is not a fact a client routes by: a broken edit keeps the
+    /// last good roster serving, and its blame does not retire a working client.
+    fn same_facts(&self, other: &Self) -> bool {
+        self.keys == other.keys && self.providers == other.providers
     }
 
     /// The files this list came from, which is what a reader has to edit.
@@ -1440,7 +1450,6 @@ fn roster_paths() -> Vec<PathBuf> {
 fn read_fresh(paths: &[PathBuf]) -> Catalog {
     let mut catalog = Catalog::load_file(&paths[0]);
     catalog.keys = read_keys();
-    catalog.generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     catalog
 }
 
@@ -1565,9 +1574,9 @@ pub fn roster() -> Arc<Catalog> {
 ///
 /// # Invariant
 ///
-/// Only this door advances a successful read's generation. A malformed roster
-/// keeps the last good snapshot and its generation, so an edit in flight cannot
-/// retire a working client. See SPEC `## Filesystem Refresh`.
+/// Only this door advances the generation, and only when the read states different
+/// facts. A malformed roster keeps the last good snapshot and its generation, so an
+/// edit in flight cannot retire a working client. See SPEC `## Filesystem Refresh`.
 pub fn refresh() -> Arc<Catalog> {
     let live = LIVE.get_or_init(|| {
         std::sync::RwLock::new(Live {
@@ -1592,6 +1601,16 @@ fn refresh_locked(live: &std::sync::RwLock<Live>) -> Arc<Catalog> {
         Some(cached) => (cached, true),
         None => (fresh, false),
     };
+    // A read that states the same facts keeps the generation in force: an explicit
+    // refresh retires cached clients only when the roster actually changed.
+    let installed = live.read().ok().map(|guard| guard.catalog.clone());
+    let generation = match installed {
+        Some(old) if old.generation() != 0 && old.same_facts(&catalog) => old.generation(),
+        _ => GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
+    };
+    let mut catalog = (*catalog).clone();
+    catalog.generation = generation;
+    let catalog = Arc::new(catalog);
     if let Ok(mut guard) = live.write() {
         guard.catalog = catalog.clone();
         // Only a read that parsed may become the fallback: a blaming copy must

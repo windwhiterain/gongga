@@ -115,13 +115,12 @@ there having already logged `server stopped`. The thread dies with the process.
 See `server-lib.md`.
 
 `update_agents` runs the same sync and link on a blocking task. Both paths call
-`commands::refresh_catalog` after linking, including after a failed sync that may
-still have linked the existing checkout. A running client therefore receives the
-new commands without reconnecting.
-
-Nothing waits on the startup thread. Provider roster refresh is a separate domain:
-after community sync changes `providers.toml`, the provider update command must
-refresh that roster; `update_agents` only owns community skills and their catalog.
+`commands::refresh_community` after linking, including after a failed sync that may
+still have linked the existing checkout. That door refreshes the provider roster
+through its own door — a sync may have rewritten the community `providers.toml` —
+republishing `Models` and the catalog only when the roster's facts changed, and
+always re-reads the skills, so a running client receives the new commands without
+reconnecting.
 
 ## What is not owned here
 

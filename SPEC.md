@@ -442,7 +442,12 @@ and republishes what changed:
 
 `update_skills` re-reads the skill declarations and republishes the command catalog;
 `update_ship` fetches and settles the shipped content, then refreshes the skills it
-installed. There is no periodic remote fetch: content arrives when `update_ship` is called.
+installed. `update_config` re-reads config.toml and installs the tool registry and prompt
+templates derived from it; `update_providers` re-reads the roster and keystore;
+`update_remotes` re-reads the remotes file; `update_agents` syncs the community checkout
+and links its skills. Each republishes only what changed. There is no periodic remote
+fetch: content arrives when `update_ship` is called, community content when
+`update_agents` is called.
 (Amended from "ALL Config File Must Be Live Tracked": live tracking by stamp check is
 replaced by the explicit cmd, by the user's verdict.)
 

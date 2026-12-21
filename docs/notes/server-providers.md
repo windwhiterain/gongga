@@ -118,9 +118,11 @@ the request unauthenticated would come back as a provider error nobody can read.
 The roster and `~/.agents/keys.toml` are read once at startup. After that they are
 snapshots, not live views: editing either file changes nothing until
 `update_providers` re-reads both. The command advances the roster generation only
-when the new roster parses, then republishes `Models` and the command catalog.
+when the read states different facts (the providers and the keys), and republishes
+`Models` and the command catalog only when the generation advanced. An unchanged
+refresh retires nothing and publishes nothing.
 A cached LLM client carries the generation it was built for, so the next request
-after a successful refresh builds a client from the new endpoint and credential.
+after a changed refresh builds a client from the new endpoint and credential.
 
 A malformed roster leaves the last good snapshot and its generation in force;
 `update_providers` reports the parse problem without retiring working clients.
@@ -458,8 +460,8 @@ is the one this server actually speaks.
 
 The keystore wins over the environment variable. A variable is copied into a
 process once, at creation, so a stale one would shadow every edit to the file
-and make a rotation need a restart; the keystore is read again on every roster
-generation, so an edit takes effect on the next request.
+and make a rotation need a restart; the keystore is re-read by `update_providers`,
+so a rotation takes effect on the next request after that explicit refresh.
 
 The environment is the second source: for a one-off (`FOO_KEY=... cmd`) or a
 machine that has not written a keystore.

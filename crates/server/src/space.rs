@@ -299,11 +299,6 @@ impl Space {
         }
     }
 
-    /// How long this space's peer may stay silent, as this home configures it.
-    fn answer_timeout(&self) -> std::time::Duration {
-        crate::remote::transport::DEFAULT_ANSWER_TIMEOUT
-    }
-
     /// The one path `named` means here, relative ones joined against `cwd`.
     ///
     /// # Invariant

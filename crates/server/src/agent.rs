@@ -55,8 +55,8 @@ pub struct Agent {
     pub store: Store,
     /// The sessions and their one explicitly refreshed remotes snapshot.
     pub sessions: crate::session::SessionManager,
-    /// The machine's roster, which `--model` names resolve against. A live view:
-    /// a reload reaches every later route.
+    /// The machine's roster, which `--model` names resolve against: the snapshot
+    /// an explicit `update_providers` installs.
     pub providers: providers::Handle,
     /// Clients for sessions that named their own model, by `provider/model_name`.
     ///
@@ -84,8 +84,8 @@ pub struct Agent {
     pub published: Arc<std::sync::Mutex<Vec<SessionInfo>>>,
     /// The home this call belongs to: what a worker needs to be started.
     pub home: PathBuf,
-    /// The home's config file as it is now: what a step reads, instead of what the
-    /// process started with.
+    /// The home's config as the explicit refresh door last installed it: what a
+    /// step reads, instead of what the process started with.
     pub config: Arc<crate::config::Current>,
     /// Where capped tool output is spilled; without it the tail is lost.
     pub output_dir: PathBuf,

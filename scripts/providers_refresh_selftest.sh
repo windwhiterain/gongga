@@ -4,6 +4,7 @@
 #   A  editing providers.toml does not change a running client's roster
 #   B  update_providers republishes Models and Commands to that client
 #   C  changing keys.toml and refreshing retires the cached LLM client
+#   D  an unchanged refresh keeps the generation and publishes nothing
 #
 # One server lifecycle, one temporary home, no real provider. `--keep` leaves it.
 set -uo pipefail
@@ -236,9 +237,16 @@ started = client.call("send_message", session="providers-refresh", message="seco
 assert started.ok, started
 assert turn_done("providers-refresh"), "second turn did not finish"
 print("C_REFRESH=True")
+
+reply = client.call("update_providers")
+assert reply.ok, reply
+assert "unchanged" in reply.message, reply.message
+quiet = pump_for(2.0)
+assert not [event for event in quiet if event.get("t") in ("models", "commands")], quiet
+print("D_UNCHANGED=True EVENTS=0")
 PY
 echo "  client exit=$status"
-ok "A/B/C explicit provider refresh scenarios" $status
+ok "A/B/C/D explicit provider refresh scenarios" $status
 python - "$headers" <<'PY'
 import json, sys
 rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]

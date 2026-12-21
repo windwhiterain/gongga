@@ -229,7 +229,7 @@ pub fn start(wake: Arc<crate::commands::Dispatch>, handle: tokio::runtime::Handl
                 "cannot refresh the community content"
             ),
         }
-        handle.spawn(async move { crate::commands::refresh_catalog(&wake).await });
+        handle.spawn(async move { crate::commands::refresh_community(&wake).await });
     });
 }
 

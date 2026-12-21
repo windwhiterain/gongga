@@ -24,7 +24,6 @@ mod goal;
 mod image;
 mod instance;
 mod json_schema;
-pub mod live;
 mod live_compact;
 mod llm;
 mod memory;

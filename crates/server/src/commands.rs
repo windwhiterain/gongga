@@ -4721,21 +4721,47 @@ pub(crate) async fn republish_providers(d: &Dispatch) {
 
 /// SPEC's `update_providers`: re-read the roster and keystore, then republish.
 async fn update_providers(d: &Dispatch) -> Outcome {
+    let before = crate::providers::roster().generation();
     let joined = tokio::task::spawn_blocking(crate::providers::refresh).await;
     let catalog = match joined {
         Ok(catalog) => catalog,
         Err(e) => return Outcome::err(format!("the provider refresh did not finish: {e}")),
     };
-    republish_providers(d).await;
+    let changed = catalog.generation() != before;
+    if changed {
+        republish_providers(d).await;
+    }
     if let Some(problem) = catalog.problem() {
         return Outcome::err(format!(
             "the provider files still do not parse; the last good roster stays in force: {problem}"
         ));
     }
     Outcome::ok(format!(
-        "providers and keys re-read at generation {}; models and commands were republished",
-        catalog.generation()
+        "providers and keys re-read at generation {}; models and commands {}",
+        catalog.generation(),
+        if changed {
+            "were republished"
+        } else {
+            "were unchanged"
+        }
     ))
+}
+
+/// The harness's refresh after it wrote community files: a sync may have changed
+/// the roster beside the skills, so both domains follow through their own doors.
+///
+/// # Invariant
+///
+/// The roster republishes only when its facts changed; the catalog always re-reads,
+/// because linking may have written skills even when the sync failed.
+pub(crate) async fn refresh_community(d: &Dispatch) {
+    let before = crate::providers::roster().generation();
+    if let Ok(catalog) = tokio::task::spawn_blocking(crate::providers::refresh).await
+        && catalog.generation() != before
+    {
+        republish_providers(d).await;
+    }
+    refresh_catalog(d).await;
 }
 
 /// Republishes the command catalog: the one door every catalog refresh goes through.
@@ -4880,8 +4906,9 @@ async fn update_agents(d: &Dispatch) -> Outcome {
         Ok(result) => result,
         Err(e) => return Outcome::err(format!("the community update did not finish: {e}")),
     };
-    // Linking may have changed the filesystem even when the network sync failed.
-    refresh_catalog(d).await;
+    // Linking may have changed the filesystem even when the network sync failed,
+    // and the sync may have rewritten the community roster beside the skills.
+    refresh_community(d).await;
     match result {
         Ok((sync, linked)) => Outcome::ok(format!(
             "community content {sync:?}; linked {linked} skills; the catalog was republished"
