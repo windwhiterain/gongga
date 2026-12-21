@@ -22,9 +22,10 @@ A row enters the run once:
 `Client::show_row` records every row in the copy, then draws it only if it is the
 interval's next row. A row already inside the interval is a second copy and is
 not drawn. This is the deduplication gate for live events, command answers and
-refills alike. A refill answer can be sparse while a head is being written;
-only its contiguous suffix for `Replace`/`Above`, or prefix for `Below`, joins
-`held`, and only when that edge is adjacent to the existing interval.
+refills alike. A refill answer can be sparse while a head is being written, or
+permanently sparse when an empty stored row has no replay event. Every returned
+row joins in transcript order; `held` spans the returned indexes rather than
+requiring the edge to be adjacent.
 
 An empty answer marks its asked range and transcript end in `Window::stalled`.
 The same empty question is not sent again on every frame: reserved head indexes
