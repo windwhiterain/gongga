@@ -29,7 +29,9 @@ the shipped content.
 - `set_subagent_config(session, config, roles)` stores `config` at the target session's
   key `subagent_config` and sends that session a prompt that tells it how to call
   `new_configured_subagent` (the roles table and the `name` parameter came later:
-  2026-12-21-subagent-name-and-roles.md).
+  2026-12-21-subagent-name-and-roles.md; the command itself was removed later still,
+  the prompt is now the sub-skill `subagent/config`, and an operator sets the field with
+  `set_session --config`).
 - `new_configured_subagent(name, role)` reads the caller's `subagent_config` and calls
   `new_subagent(config, name)`; the parent agent passes no config at all.
 - So a user who fixed a subagent config injects less prose into the parent session.

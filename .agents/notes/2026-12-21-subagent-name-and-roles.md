@@ -6,6 +6,11 @@ it says. Decision (user): the segment is `name`; a session's subagent config gai
 optional `roles` table; `set_subagent_config` may state a config per role, overriding
 the kept one; the prompt injected into the session names the roles the table holds.
 
+Changed again the same day: `set_subagent_config` and its injected notice are gone —
+the config is the session's `SessionConfig.subagent_config` field (set with
+`set_session --config`), and the prompt is the sub-skill `subagent/config`. See
+`2026-12-21-session-config-skill-fields.md`; what follows is what stood before that.
+
 ## What moved
 
 - `new_subagent(config, name="worker")` — `name` is one path segment, the child is

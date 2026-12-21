@@ -149,3 +149,15 @@ A skill's `schema.json` gains two top-level members:
   {"nope":1}` now refuses naming `model_config`, `workspace`, `dream`, `subagent_config`.
   An interactive channel (`hold`) was opened for `launch` and deleted after; `evolve.sh
   status` shows no successors.
+- later the same day (user): `set_subagent_config` is gone and its injected notice with
+  it. The config is the field, an operator sets it with `set_session --config`, and the
+  prompt is the sub-skill **`subagent/config`** (`ship/skills/subagent-config/SKILL.md`,
+  frontmatter `name: subagent/config`; discovery is one directory deep, so the dir name
+  is not the name). `new_configured_subagent` stays; a session that states no
+  `subagent_config` is refused naming `set_session --config`. Content `33aae93`, main
+  `d82de03e` (selftest). `bash scripts/subagent_selftest.sh` -> `PASS · subagent-skill ·
+  fc0d78a9`: N now sets the field with `set_session`, the deep-validation and
+  unknown-field refusals still hold, `ls_skill subagent` lists `subagent/config`, and
+  the package publishes three functions (no `set_subagent_config`). No protocol bump: a
+  protocol-29 build reads this content (a removed function and a prose skill need
+  nothing of the build).
