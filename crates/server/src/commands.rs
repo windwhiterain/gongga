@@ -406,22 +406,53 @@ async fn discard_dream(d: &Dispatch, session: &SessionHandle) {
     }
 }
 
+/// What makes a session owe a turn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    /// The inbox rows carry it.
+    Inbox,
+    /// SPEC's cancel flag.
+    Canceled,
+}
+
 /// Claims one idle session; an inject-only recovery gets a durable turn row before
 /// its inbox is delivered.
+///
+/// # Invariant
+///
+/// An `Inbox` claim acts on rows read after the gate is held, never on the sweep's
+/// snapshot: a delivery or `finish_turn` may have removed them, and a turn started
+/// for them would have nothing to read.
 fn claim_recovery(
     d: &Dispatch,
     session: crate::session::SessionHandle,
-    mut tasks: Vec<i64>,
-    owed: bool,
+    why: Recovery,
 ) -> Option<TurnWork> {
-    if !owed {
-        // Nothing a person is waiting for: the row waits for the next real turn.
-        return None;
-    }
     let epoch = session.cancel_epoch();
     let gate = session.try_claim()?;
     if session.is_deleted() {
         return None;
+    }
+    let mut tasks: Vec<i64> = Vec::new();
+    if why == Recovery::Inbox {
+        let kept = match d.store.pending_tasks_of(session.name()) {
+            Ok(kept) => kept,
+            Err(e) => {
+                tracing::warn!(
+                    session = %session.name(), error = %e,
+                    "could not read the pending work this claim would start"
+                );
+                return None;
+            }
+        };
+        if !owes_a_turn(&kept) {
+            return None;
+        }
+        tasks.extend(
+            kept.iter()
+                .filter(|task| task.kind == "turn")
+                .map(|task| task.id),
+        );
     }
     // SPEC: restart consumes the flag and continues -- this claim is that restart.
     if let Err(e) = d.store.record_stop(session.id(), false, None) {
@@ -5517,12 +5548,7 @@ pub fn nudge_inboxes(d: &Dispatch) -> usize {
             }
             continue;
         }
-        let owned = tasks
-            .iter()
-            .filter(|task| task.kind == "turn")
-            .map(|task| task.id)
-            .collect();
-        if let Some(work) = claim_recovery(d, session, owned, true) {
+        if let Some(work) = claim_recovery(d, session, Recovery::Inbox) {
             spawn_turn(d, work);
             started += 1;
         }
@@ -5645,12 +5671,7 @@ pub async fn resume_pending(d: &Dispatch) -> usize {
             }
             continue;
         }
-        let owned = kept
-            .iter()
-            .filter(|task| task.kind == "turn")
-            .map(|task| task.id)
-            .collect();
-        if let Some(work) = claim_recovery(d, session, owned, true) {
+        if let Some(work) = claim_recovery(d, session, Recovery::Inbox) {
             tracing::info!(session = %name, "replaying work left pending");
             spawn_turn(d, work);
             woken.insert(name);
@@ -5695,13 +5716,7 @@ pub async fn resume_pending(d: &Dispatch) -> usize {
             if session.busy() {
                 return;
             }
-            let rows = later.store.pending_tasks().unwrap_or_default();
-            let owned: Vec<i64> = rows
-                .iter()
-                .filter(|task| task.session == owed && task.kind == "turn")
-                .map(|task| task.id)
-                .collect();
-            if let Some(work) = claim_recovery(&later, session, owned, true) {
+            if let Some(work) = claim_recovery(&later, session, Recovery::Inbox) {
                 tracing::info!(
                     session = %owed,
                     waited_ms = left.max(0),
@@ -5723,7 +5738,7 @@ pub async fn resume_pending(d: &Dispatch) -> usize {
         if session.busy() {
             continue;
         }
-        if let Some(work) = claim_recovery(d, session, Vec::new(), true) {
+        if let Some(work) = claim_recovery(d, session, Recovery::Canceled) {
             tracing::info!(
                 session = %name, id,
                 "continuing the turn a stop interrupted"

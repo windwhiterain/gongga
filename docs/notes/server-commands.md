@@ -673,7 +673,11 @@ while the session was idle -- where the row would otherwise sit until the next
 `send_message`. A mailbox nobody checks is not delivery.
 
 Starting a second turn for a "turn" row would ask the model to continue for no
-reason.
+reason. That is why the sweep's grouping is a hint only: `claim_recovery` reads
+the session's rows again under its gate, because the turn that wrote a row can
+finish while the sweep walks the earlier sessions, and a claim of the snapshot's
+row would start exactly that second turn. The `cancel` flag's loop is the one
+claim that starts a turn with no row to find: the flag is the memory.
 
 A *notice* -- one of the server's own rows, `{"notice": "background"}` for a job
 that ended or `{"notice": "finished"}` for a command that outlived its wait -- is
