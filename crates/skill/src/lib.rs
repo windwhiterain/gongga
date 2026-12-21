@@ -75,23 +75,23 @@ impl Roots {
     }
 
     /// Every skill installed, in precedence order.
+    ///
+    /// # Invariant
+    ///
+    /// A skill is a directory that holds a `SKILL.md`, at any depth under a root: a skill
+    /// may keep a sub-skill inside its own directory (`subagent/config`), and a name is
+    /// the path from the root when the header names none. Each root walks in sorted
+    /// order, so a table drawn twice is the same table.
     pub fn all(&self) -> Vec<Skill> {
         let mut all = Vec::new();
         for bucket in Bucket::ALL {
             let Some(root) = self.dir(bucket) else {
                 continue;
             };
-            let Ok(entries) = std::fs::read_dir(root) else {
-                continue;
-            };
-            // Sorted, so a table drawn twice is the same table.
-            let mut dirs: Vec<PathBuf> = entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|dir| dir.join(SKILL).is_file())
-                .collect();
-            dirs.sort();
-            all.extend(dirs.iter().map(|dir| declared(bucket, dir)));
+            let mut found = Vec::new();
+            walk(root, root, &mut found);
+            found.sort();
+            all.extend(found.iter().map(|(dir, name)| declared(bucket, dir, name)));
         }
         all
     }
@@ -138,15 +138,50 @@ impl Skill {
     }
 }
 
-/// Reads one skill directory's frontmatter, falling back to its directory name.
-fn declared(bucket: Bucket, dir: &Path) -> Skill {
+/// Reads one skill directory's frontmatter, falling back to its path from the root.
+fn declared(bucket: Bucket, dir: &Path, relative: &str) -> Skill {
     let path = dir.join(SKILL);
-    let meta = frontmatter(&path);
+    let meta = frontmatter_text(&std::fs::read_to_string(&path).unwrap_or_default());
     Skill {
-        name: meta.name.unwrap_or_else(|| dir_name(dir)),
+        name: meta
+            .name
+            .unwrap_or_else(|| relative.trim_end_matches('/').to_string()),
         description: meta.description,
         path,
         bucket,
+    }
+}
+
+/// Every directory under a root that holds a `SKILL.md`, with the path that names it.
+///
+/// # Invariant
+///
+/// A symbolic link is a skill's whole directory, not a place to look inside: the
+/// machine's skills are links into its own clone, and a walk that followed them would
+/// read one skill twice and a loop forever.
+fn walk(root: &Path, at: &Path, out: &mut Vec<(PathBuf, String)>) {
+    let Ok(entries) = std::fs::read_dir(at) else {
+        return;
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.is_dir())
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        if dir.join(SKILL).is_file() {
+            let relative = dir
+                .strip_prefix(root)
+                .unwrap_or(&dir)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((dir.clone(), relative));
+        }
+        if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_symlink()) {
+            continue;
+        }
+        walk(root, &dir, out);
     }
 }
 
@@ -170,12 +205,6 @@ pub fn declared_of(text: &str, dir: &str) -> (String, String) {
     (name, meta.description)
 }
 
-fn dir_name(dir: &Path) -> String {
-    dir.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// What the header block declares: the two fields the index needs.
 #[derive(Debug, Default)]
 struct Meta {
@@ -190,14 +219,7 @@ struct Meta {
 /// Only top-level keys are read, and only these two: an indented line belongs to the key
 /// above it (`metadata:` and its fields), which is the reader's or another harness's, not
 /// this function's.
-fn frontmatter(file: &Path) -> Meta {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return Meta::default();
-    };
-    frontmatter_text(&text)
-}
-
-/// The same header block, from the file's own text.
+/// The same header block.
 fn frontmatter_text(text: &str) -> Meta {
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {

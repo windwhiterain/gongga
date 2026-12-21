@@ -75,6 +75,10 @@
 # rows there) and publishes them in the session's `config`. A protocol-28 build
 # refuses `subagent_config` in a `SessionConfig`, so it must keep the last content
 # that speaks 28.
+# 30: a sub-skill lives inside its skill's directory (`subagent/config`), so a root is
+# walked at any depth and a skill with no name in its header is named by its path from
+# that root. A protocol-29 build reads one level only, so it would not list such a
+# skill at all and must keep the last content that speaks 29.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 29
+protocol = 30

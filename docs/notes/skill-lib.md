@@ -35,7 +35,14 @@ table full of skills nobody installed.
 ## all, named, find
 
 `all` walks every layer and sorts each one's directories, so the same home draws the same
-table twice. `named` keeps every skill a name opens instead of the first one: `find` is
+table twice. The walk goes to any depth: a skill holds a `SKILL.md`, and a skill may
+keep a sub-skill in a directory of its own (`subagent/config`), which is a skill like
+any other -- `ls_skill subagent` lists both and `@skill(subagent/config)` opens it. A
+directory that holds no `SKILL.md` is passed through, and a symbolic link is a skill's
+whole directory rather than a place to look inside: the machine's skills are links into
+its own clone. A skill whose header names none is named by its path from the root
+(`subagent/config`), the top level's being just its directory name. `named` keeps every
+skill a name opens instead of the first one: `find` is
 what `@skill(...)` reads, and the rest is what the editor's completion reports as shadowed. A name in two layers is not an error -- the specification says the more
 specific layer wins and asks the implementation to say when it did -- but it is also not
 something to hide from the reader who typed the name.

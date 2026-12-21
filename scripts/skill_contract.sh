@@ -28,9 +28,10 @@ else
   # `C:\Windows\system32\find.exe`, which refuses these arguments -- and with its stderr
   # discarded that read as "no skills, nothing to check, PASS".
   files=()
-  shopt -s nullglob
-  for file in ship/skills/*/SKILL.md .agents/skills/*/SKILL.md; do files+=("$file"); done
-  shopt -u nullglob
+  # `**`, because a skill may keep a sub-skill in its own directory.
+  shopt -s nullglob globstar
+  for file in ship/skills/**/SKILL.md .agents/skills/**/SKILL.md; do files+=("$file"); done
+  shopt -u nullglob globstar
 fi
 
 failed=0
