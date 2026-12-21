@@ -28,8 +28,8 @@ separate, unexplained disappearance; session 545 re-cloned it at 13:51.)
 - `scripts/tui_live.py` no longer wipes `options.home` or
   `options.client_home`. The two `wipe(...)` operations are gone: an existing
   directory is reused, a missing one is created.
-- `--keep-home` / `--keep-client` are still accepted as before (keeping is now
-  the only behaviour); only their help text is corrected.
+- `--keep-home` / `--keep-client` are removed: there is no wipe left for them
+  to opt out of.
 - `wipe()` stays only for `seed_ship_checkout` inside a home's own `ship`
   checkout; no code deletes a home.
 - Module docstring: a home is never deleted.
@@ -46,3 +46,6 @@ separate, unexplained disappearance; session 545 re-cloned it at 13:51.)
   exit 0, both directories created.
 - CLI with `--home` / `--client-home` on scratch directories and missing
   binaries still exits 2 at the binary check as before.
+- `python scripts/tui_live.py --list-scenarios --keep-home`: argparse refuses
+  the unknown argument, exit 2; no `keep-home` / `keep-client` / `keep_home` /
+  `keep_client` string remains in `scripts/tui_live.py`.
