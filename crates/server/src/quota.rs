@@ -408,9 +408,7 @@ pub struct Window {
     pub remaining: f64,
     /// The window's size, when the provider states one; unscored otherwise.
     pub capacity: Option<f64>,
-    /// When this window resets, in the reader's own ISO 8601 spelling. Kept per
-    /// window: month, week and 5h reset at different times and one reading's
-    /// single resetsAt cannot describe all three.
+    /// The window's reset in the reader's ISO 8601 spelling. Month, week, and 5h windows reset at different times.
     pub resets_at: Option<String>,
 }
 

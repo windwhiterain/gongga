@@ -1088,11 +1088,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     }
     // One column short: a full-width row would otherwise be wrapped again.
     let width = area.width.saturating_sub(1).max(1) as usize;
-    // Two widgets, two rectangles: the scrolling history, and the streaming widget
-    // beside it. Each is rendered into its own area, so nothing the history draws can
-    // reach the widget -- with one paragraph holding both, a history window one row
-    // too long pushed the widget off the bottom of the area and the paragraph clipped
-    // it away.
+    // Give history and the streaming widget separate areas, so history cannot push or clip the widget.
 
     // A command area has no stream, so it must not lose rows to the reservation.
     let tail_height = match bottom {

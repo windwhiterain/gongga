@@ -235,8 +235,7 @@ fn local_payload(platform: &str) -> anyhow::Result<(std::path::PathBuf, std::pat
     let (runner, relay) = (beside("runner"), beside("relay"));
     for path in [&runner, &relay] {
         if !path.is_file() {
-            // Another platform's pair is built only under `remote`, so a missing one
-            // names the switch instead of leaving a bare path to be guessed at.
+            // Build another platform's pair only under `remote`. A missing pair names the switch, not a bare path to guess.
             let hint = match platform == native {
                 true => String::new(),
                 false => ", and this build carries no other platform's programs: \

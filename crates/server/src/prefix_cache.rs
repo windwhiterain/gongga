@@ -160,12 +160,7 @@ impl Rates {
     ///
     /// # Invariant
     ///
-    /// The plan compares a cache hit with a miss, and both sides of that comparison are
-    /// `input` and `cache_read`. A model that charges nothing for either gives no answer:
-    /// `0 < 0` is false, so a free model could never be planned for. A double zero is
-    /// therefore compared at [`Price::FREE`] -- a ratio, not a bill. `output` is not part
-    /// of the comparison and is never substituted; the roster's own numbers are used as
-    /// stated whenever `input` or `cache_read` is above zero.
+    /// Compare a cache hit with a miss using `input` and `cache_read`. A free model's `0 < 0` is false, so compare a double zero at [`Price::FREE`]: a ratio, not a bill. Output is not compared, and nonzero roster rates are used as stated.
     fn plan_price(&self) -> crate::providers::Price {
         if self.price.input > 0.0 || self.price.cache_read > 0.0 {
             self.price
@@ -174,8 +169,7 @@ impl Rates {
         }
     }
 
-    /// What one cached token is expected to cost: its price while the provider holds
-    /// it, and the fresh price once it has dropped.
+    /// A cached token's expected cost: its price while the provider holds it, then the fresh price after it drops.
     fn hit(&self) -> f64 {
         let price = self.plan_price();
         let invalid = self.invalid.clamp(0.0, 1.0);

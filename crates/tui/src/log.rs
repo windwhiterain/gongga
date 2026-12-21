@@ -224,9 +224,7 @@ impl Entry {
                 Some(beginning) => vec![cut(beginning, room)],
                 None => vec![String::new()],
             },
-            // SPEC's `toolcall{..}` and `tool_result{ok, time}` are one row each: a
-            // placed block's height may not depend on how long its label grew, or the
-            // clock of a running call would move every row under it once a second.
+            // TUI's call and result are one row each. Label growth cannot change height, or a running clock would move rows below.
             _ => vec![cut(&self.summary_text(), room)],
         }
     }
@@ -370,8 +368,7 @@ impl Entry {
             return;
         }
         let width = width.max(1);
-        // The label stays: the list keeps drawing this block's folded row, and the
-        // reservation reads the same label above the body.
+        // The label stays: the list keeps drawing this folded row, and the reservation reads the same label above the body.
         if self.call.is_some() {
             let label = self.call_label();
             self.tag = cut(&label, width.saturating_sub(self.kind.mark().width()));
@@ -808,14 +805,11 @@ pub struct Log {
     views: HashMap<Arc<str>, Ledger>,
     /// Open streams by window, then key; values are stable block identities.
     open: HashMap<Arc<str>, HashMap<String, BlockId>>,
-    /// Keys whose terminal frame has already been consumed. A late frame may not
-    /// reopen or rewrite a finished generation, even after its block leaves the run.
+    /// The terminal frame was consumed. A late frame cannot reopen a finished generation, even after its block leaves.
     completed: HashMap<Arc<str>, HashSet<String>>,
     /// How many rows one block may fill. See [`Log::set_block_size`].
     block_size: usize,
-    /// Rows a renderer keeps above or below what its pane draws.
-    /// Columns of a window a box leaves to the pane on each side. See
-    /// [`Log::set_box_edge`].
+    /// Columns a box leaves to its pane on each side, above or below its drawing. See [`Log::set_box_edge`].
     edge: usize,
 }
 
@@ -827,8 +821,7 @@ impl Default for Log {
             views: HashMap::new(),
             open: HashMap::new(),
             completed: HashMap::new(),
-            // SPEC's `RenderConfig.block_size`: the reservation's height. A window
-            // that never hears a configuration still reserves something.
+            // The reservation's height, like TUI's `RenderConfig.block_size`. Unconfigured windows still reserve something.
             block_size: 8,
             edge: protocol::DEFAULT_BOX_EDGE,
         }
@@ -1165,8 +1158,7 @@ impl Log {
                         .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
                 })
                 .unwrap_or(0);
-            // A page lands where it belongs and every block already drawn keeps its own
-            // position: the past goes below the first block, the rest above the insertion.
+            // Place the page without moving drawn blocks: the past goes below the first block, the rest above the insertion.
             let widths: Vec<i64> = ids
                 .iter()
                 .map(|at| self.entries[at].rows() as i64)
@@ -1203,8 +1195,7 @@ impl Log {
     /// One block of a page: finished, and stamped with the row it came from.
     fn page_entry(name: &str, row: &PastRow, width: usize) -> Entry {
         let mut entry = match row {
-            // A call is its own kind of item: it keeps its structure, so a page
-            // rebuilds the row a live `tool_call` draws. See `PastRow::Call`.
+            // A call keeps its structure as its own item kind, so a page rebuilds a live `tool_call` row. See `PastRow::Call`.
             PastRow::Call { key, head, .. } => {
                 let mut entry = Entry::with_tag(
                     name,
@@ -1303,8 +1294,7 @@ impl Log {
     /// one: each key keeps one writer block until its own completion. A sealed block
     /// is history, and a re-sent part must not pull it back out as though it were news.
     fn attach_stream(&mut self, at: BlockId) {
-        // A sealed block is history: a re-sent part must not pull it back into the
-        // region. A block still being written is the region's, whatever its kind.
+        // A sealed block is history and cannot be pulled back. A block still being written belongs to the region.
         if self.entries.get(&at).is_some_and(|entry| entry.sealed) {
             self.attach(at);
             return;
@@ -1475,8 +1465,7 @@ impl Log {
             return false;
         };
         let bound = entry.full_rows().saturating_sub(body);
-        // The stored row is the first one shown, so a notch into the past lowers it.
-        // `usize::MAX` is the follow-newest state of a running stream.
+        // The stored row is shown first, so a notch into the past lowers it. `usize::MAX` means a running stream follows newest.
         let current = if entry.inner == usize::MAX {
             bound
         } else {
@@ -1548,8 +1537,7 @@ impl Log {
         };
         if let Some(ledger) = self.views.get_mut(&window) {
             ledger.viewed = next;
-            // The widget shows what was opened, so opening it is what expands the
-            // widget -- and closing it folds it back to its one row.
+            // The widget shows what was opened, so opening expands it and closing folds it back to one row.
             ledger.streaming_expanded = next.is_some();
         }
         for (id, open) in [(previous, false), (next, true)] {
@@ -1689,9 +1677,7 @@ impl Log {
     ) -> Option<(BlockId, usize)> {
         let hit = self.streaming_hit(window, width, height, row, column)?;
         let entry = self.entries.get(&hit.block)?;
-        // SPEC's `box_edge`: the columns at each side of an opened block belong to
-        // the pane's wheel, which is how the operator reaches the window while the
-        // reservation covers it.
+        // Like TUI's `box_edge`, each open-block side belongs to the pane's wheel while the reservation covers it.
         let margin = box_margin(entry.width, self.edge);
         if column < margin || column + margin >= entry.width {
             return None;
@@ -2030,8 +2016,7 @@ impl Log {
         code_blocks: &[CodeBlock],
         done: bool,
     ) {
-        // A provider's terminal event may name a fresh row but carry no body. It
-        // closes only that key's open block, never another stream in the window.
+        // A terminal event may name a fresh row with no body. It closes only that key's open block, never another stream.
         if done
             && rows
                 .iter()
@@ -2665,9 +2650,7 @@ fn draw_blocks<'a>(
 /// One block a window is about to draw, and which of its rows.
 struct ShownBlock {
     block: BlockId,
-    /// The block's first row in the view, and the rows of it the view shows.
-    ///
-    /// Signed: a page of the past is placed below the first block.
+    /// The block's first row in the view and the rows shown. Signed: past pages sit below the first block.
     first: i64,
     top: i64,
     bottom: i64,

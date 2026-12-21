@@ -244,9 +244,7 @@ impl Agent {
         let mut step: u32 = 0;
         // The step whose refusal was already answered with a row.
         let mut repaired: Option<u32> = None;
-        // Reasoning-only half-steps since the last step that ran a tool: bounded so a model
-        // that never acts stops, reset by work so a turn that does act is not killed by its
-        // own hiccups.
+        // Reasoning-only half-steps since the last tool call. The bound stops endless reasoning; work resets it.
         let mut resumed: u32 = 0;
         // Read once, so a turn sends one tier on every step; a set_session that
         // lands mid-turn is meant for the next one.
@@ -498,9 +496,7 @@ impl Agent {
         tuning: &crate::session::Tuning,
     ) -> Option<u64> {
         let ceiling = self.unmasked_ceiling(llm, tuning)?;
-        // The request reserves its answer out of the same window, so the visible rows it
-        // may leave with are the ceiling minus that reservation. Masking to the ceiling
-        // itself sends a request that is refused for a budget it can never have.
+        // Visible rows get the ceiling minus the answer reservation. Masking to the ceiling exceeds the request's budget.
         let reserve = u64::from(llm.output_reserve(Some(ceiling)));
         match self.store.unmasked_ctx_limit(session_id, ceiling) {
             Ok(limit) => Some(limit.min(ceiling).saturating_sub(reserve).max(1)),
@@ -1382,8 +1378,7 @@ impl Agent {
             &tools.tools,
             effort,
             tier.as_deref(),
-            // The room the answer takes out of this window: exactly what the visible
-            // limit above left for it. Cut mode has no visible ceiling to take one from.
+            // The answer's room: what the visible limit left. Cut mode has no visible ceiling to subtract from.
             if compact_mode.uses_mask() {
                 llm.output_reserve(self.unmasked_ceiling(llm, &tuning))
             } else {
@@ -1601,9 +1596,7 @@ impl Agent {
                     self.settle_item(session, &item_id, turn, u64::from(step));
                     // One start for the row, the event and the timing.
                     let started_at = crate::store::now_millis();
-                    // Written first: the row's own index is what every window files
-                    // the block by, so the event cannot describe a row that does not
-                    // exist yet. See `ToolCallEvent::index`.
+                    // Write the row first: windows file by its index, so the event cannot name a missing row. See `ToolCallEvent::index`.
                     let call_row = self.store.append_message(
                         id,
                         Kind::ToolCall,
@@ -1741,9 +1734,7 @@ impl Agent {
                             measurement.gongga_unmasked_input_tokens.unwrap_or(0),
                         )?;
                     }
-                    // Two lengths, never one: the tape is every token the request carried,
-                    // the visible count is what a mask leaves in the provider's view. SPEC
-                    // states them separately and takes cache ratios off the tape.
+                    // Tape and visible lengths are separate. SPEC states both and takes cache ratios from the tape, not the masked view.
                     let tape = usage.as_ref().and_then(|u| u.input_tokens);
                     let reported = match compact_mode.uses_mask() {
                         true => usage.as_ref().and_then(|u| u.gongga_unmasked_input_tokens),
@@ -1751,11 +1742,7 @@ impl Agent {
                     };
                     let kept = self.store.context_tokens(id).ok().unwrap_or(0);
                     let kept_tape = self.store.measured_tape_tokens(id).ok().unwrap_or(kept);
-                    // Invariant: a measurement this body cannot hold is billed, never
-                    // stored. See `docs/notes/server-llm.md`.
-                    //
-                    // The body carries the whole tape, so the tape is what a bound on it
-                    // is measured against -- not the visible count a mask leaves behind.
+                    // An unheld measurement is billed, never stored. Bounds use the whole tape. See `docs/notes/server-llm.md`.
                     let suspect = tape.is_some_and(|tokens| {
                         provider_tool || (sent_bytes > 0 && tokens.saturating_mul(2) > sent_bytes)
                     });
@@ -2155,9 +2142,7 @@ impl Agent {
         // Held for the whole run: the table a call started in is the one it finishes in.
         let table = self.tools();
         let outcome = if table.get(&tool).is_none() && llm.handed_back(&tool) {
-            // The provider owns this tool and did not run it: the call came back to a
-            // server that must never answer it. Say so, and never assemble a result
-            // that reads like one. See `docs/notes/server-tools.md`.
+            // The provider owns this unrun tool. Refuse; never assemble a successful result. See `docs/notes/server-tools.md`.
             crate::tools::ToolOutcome {
                 output: format!(
                     "provider builtin `{tool}` was handed back to this server, not run: the provider declared it and did not execute it"

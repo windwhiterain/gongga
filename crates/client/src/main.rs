@@ -389,8 +389,7 @@ impl WindowView for PipeFrontend {
             self.sticky = name.clone();
             self.send(RenderMessage::StickySession { name });
         }
-        // `keep_rows` stays here: how many rows a window holds is the copy's
-        // decision, sent as a range rather than as a number for the drawing to apply.
+        // `keep_rows` is the copy's decision: send a range, not a number for the drawing to apply.
         let render = (state.block_size().0, state.box_edge().0);
         if self.render != Some(render) {
             self.render = Some(render);
@@ -519,13 +518,7 @@ impl Drop for PipeSink<'_> {
 impl Sink for PipeSink<'_> {
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
         let text = terminal_text(text);
-        // A line the client printed itself has no transcript index: only its journal
-        // can restore it.
-        //
-        // # Invariant
-        //
-        // A user message is not one: it is a transcript row, journaled as an `Event`
-        // and replayed from `events()`. Recording it here too drew it twice.
+        // A user message is a transcript row replayed from `events()`. Recording it here too drew it twice.
         if matches!(
             kind,
             LineKind::Command | LineKind::Result | LineKind::System | LineKind::Error

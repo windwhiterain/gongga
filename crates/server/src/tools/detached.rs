@@ -152,8 +152,7 @@ impl DetachedJob {
             const NEW_GROUP: u32 = 0x0000_0200;
             const BREAKAWAY: u32 = 0x0100_0000;
             const SUSPENDED: u32 = 0x0000_0004;
-            // No console window: this process writes to a log file, and a window that
-            // flashes for every channel is not something a background start may do.
+            // No console window: this process writes to a log, and a background start must not flash a window for every channel.
             const NO_WINDOW: u32 = 0x0800_0000;
             // Out of this server's job, and suspended: armed before the first fork.
             command.creation_flags(NEW_GROUP | BREAKAWAY | SUSPENDED | NO_WINDOW);
@@ -238,9 +237,7 @@ impl DetachedJob {
         // The job object is the tree: it ends every member, which the walk approximates.
         disarm_detached(self.pid);
         if let Some(child) = &mut self.child {
-            // An id is ours only while its handle lives: Windows cannot give the number
-            // to another process until the last handle closes, so this aim cannot name
-            // one: see `docs/notes/server-tools-detached.md`.
+            // An id is ours while its handle lives; Windows reuses it only after the last close.
             return match child.try_wait() {
                 Ok(None) => match Aimed::now(self.pid) {
                     Ok(Some(aim)) => kill_tree(aim).await && reap_child(child).await,
@@ -273,8 +270,7 @@ impl DetachedJob {
                 kill_tree(aim).await && matches!(process_started_at(self.pid), Ok(None))
             }
             Ok(None) => {
-                // Nothing holds the pid now, or something else does: no process this row
-                // names can be ended, so none is, and whatever the job left stays.
+                // Nothing holds the pid now, or something else does. End no process this row names, and leave whatever the job remains.
                 tracing::warn!(
                     pid = self.pid,
                     saved_started_at = self.started_at,
@@ -914,16 +910,10 @@ async fn stop_and_forget(store: &Store, jobs: Vec<DetachedJob>) -> (Stopped, Vec
     (out, retry)
 }
 
-/// A process this program is allowed to end: the pid, and the creation time that proves
-/// which process held it when the aim was taken.
-///
+/// A process this program may end: its pid and the creation time proving which process the aim captured.
 /// # Invariant
 ///
-/// A pid alone never authorizes a kill. Windows hands a number to a new process as soon
-/// as the last handle to the old one closes, so the pid that named our child a second ago
-/// can name the user's desktop shell now -- and a tree kill would then take every window
-/// that shell owns. Every verb below re-reads the creation time first and refuses on a
-/// mismatch, so a wrong aim costs a refusal that says so, never somebody else's process.
+/// A pid alone never authorizes a kill. Windows may reuse it as soon as the last handle closes, so our child's number can become the user's desktop shell, whose tree kill would take every window. Every verb re-reads the creation time and refuses a mismatch, so a wrong aim costs a refusal, never another process.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Aimed {
     pid: u32,
@@ -931,10 +921,7 @@ pub(crate) struct Aimed {
 }
 
 impl Aimed {
-    /// Aims at `pid` only while it is still the process that started at `started_at`.
-    ///
-    /// `Ok(None)` is a pid that holds nothing of ours now: there is nothing to end, and
-    /// nothing that could be mistaken for it.
+    /// Aim at `pid` only while it matches `started_at`. `Ok(None)` holds nothing of ours now: nothing to end.
     pub(crate) fn recorded(pid: u32, started_at: i64) -> anyhow::Result<Option<Self>> {
         if pid == 0 {
             return Ok(None);
@@ -1021,15 +1008,7 @@ fn process_image_name(_pid: u32) -> anyhow::Result<Option<String>> {
 ///
 /// # Invariant
 ///
-/// Nothing is ended by a pid alone, and `taskkill /T` is never used. `/T` resolves
-/// descendants by parent id at the instant it runs, and a parent id outlives its process:
-/// the number that named one of our children a minute ago can name the user's desktop
-/// shell now, whose children are every window they have open. So the tree is read here,
-/// each member is aimed at by the creation time that names it, and every kill re-reads
-/// that time first. A leader that had already ended before the first read leaves
-/// descendants this call cannot prove were its own: they are left, and so is said.
-///
-/// See `docs/notes/server-tools-detached.md`.
+/// Never end by pid alone or use `taskkill /T`. Parent ids outlive processes, so a recycled one could target the user's desktop shell. Read the tree here, aim at each member by creation time, and re-read that time before every kill. Descendants of a leader that ended before the first read cannot be proved ours and are left, with that reported. See `docs/notes/server-tools-detached.md`.
 pub(crate) async fn kill_tree(aim: Aimed) -> bool {
     let pid = aim.pid();
     if is_self_or_ancestor(pid) {
@@ -1067,8 +1046,7 @@ pub(crate) async fn kill_tree(aim: Aimed) -> bool {
                 return false;
             }
             for (member, started_at) in &aimed {
-                // Read again here, not only when the tree was listed: the gap between
-                // the two is exactly where a recycled pid would be somebody else's.
+                // Read again, not only when listing the tree: the gap between reads is where a recycled pid would be somebody else's.
                 if matches!(names_process(*member, *started_at), Ok(true)) {
                     let _ = Command::new("taskkill")
                         .args(["/PID", &member.to_string(), "/F"])
@@ -1168,9 +1146,7 @@ fn windows_process_pairs() -> anyhow::Result<Vec<(u32, u32)>> {
     }
 }
 
-/// The members of `known` that are still the processes they were read as, plus every live
-/// descendant of one, each recorded with the creation time read now.
-///
+/// The surviving `known` processes and live descendants, each with the creation time read now.
 /// # Invariant
 ///
 /// A descendant is collected only under a member this call still reads as the aimed

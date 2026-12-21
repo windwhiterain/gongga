@@ -146,16 +146,10 @@ pub struct Config {
 ///
 /// # Invariant
 ///
-/// `[exec.read]` is the `read` account. `all` is the default and names no table: it
-/// *is* this server, and a program under it runs with this user's own rights, the
-/// way every channel did before the modes. A mode whose table names no user has no
-/// account, and what that means is the mode's own -- `all` runs programs as this
-/// server, while `read` refuses its channels rather than run with rights it refuses.
-/// See [`SPEC`](SPEC.md), "Exec Account", and `docs/notes/server-exec.md`.
+/// `[exec.read]` names the `read` account. `all` is the default and runs as this server. A mode with no named account follows its own rule: `all` runs as this server, while `read` refuses channels rather than elevating them. See `SPEC.md`'s "Exec Account" and `docs/notes/server-exec.md`.
 #[derive(Debug, Clone, Default)]
 pub struct Exec {
-    /// The account mode `read` uses, whose only writable face is a channel's own
-    /// directory; `None` refuses the mode's channels.
+    /// The `read` account, whose only writable face is a channel directory. `None` refuses that mode's channels.
     pub read: Option<ExecAccount>,
     /// `[exec.setup]`: whether a pending account may be made when a channel needs it.
     pub setup: ExecSetup,
@@ -250,8 +244,7 @@ pub struct ModelConfig {
     pub api: String,
     /// Where a request's measured tokens are recorded, when a store exists.
     pub measure: Option<crate::store::Store>,
-    /// What the roster says this model charges, for the prefix cache's plan; `None` is
-    /// a model the roster does not know, and the plan stands down for it.
+    /// What the roster says this model charges for prefix-cache planning. An unknown model has `None` and stands down.
     pub price: Option<crate::providers::Price>,
     /// The cache tier to ask for; `None` sends no directive.
     pub cache_tier: Option<String>,
@@ -623,8 +616,7 @@ struct FileSession {
 /// `[exec]`, as a home states it: `[exec.read]`'s table, and the setup switch.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct FileExec {
-    /// The account the retired `no-del-home` mode ran as. Read only to refuse it:
-    /// no mode runs programs as an account of `[exec]` any more.
+    /// The retired `no-del-home` mode's account, read only to refuse it. No mode runs programs as an `[exec]` account now.
     user: Option<String>,
     /// The same table's password file, refused with it.
     password_file: Option<PathBuf>,
@@ -663,9 +655,7 @@ fn exec_accounts(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Exec> {
     let Some(file) = file else {
         return Ok(Exec::default());
     };
-    // A home that still names the removed mode's account is a config to fix, not a
-    // home that quietly runs it: nothing would log on as that user, and the `[exec]`
-    // table would read as though it still guarded something.
+    // A home naming the removed account needs repair: no mode uses that user, and `[exec]` would appear to guard it.
     let named = file
         .user
         .as_deref()

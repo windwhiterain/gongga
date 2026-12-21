@@ -2,29 +2,14 @@
 //!
 //! # Invariant
 //!
-//! The same two pipes a real client uses, and nothing else: frames as JSON Lines on
-//! stdout, intents read from stdin until it closes. A window cannot tell this program
-//! from `gongga-client`, so every drawing path and every gesture is exercised as it
-//! is in a live session -- with no endpoint, no server home, no model and no waiting
-//! on anything but the script.
+//! The same two pipes a real client uses: JSON Lines frames on stdout, intents read from stdin. A window cannot distinguish this program from `gongga-client`.
 //!
-//! The script is a text file, one directive per line:
-//!
-//! ```text
-//! # a comment
-//! #wait 40                       -- pause 40 ms before the next line
-//! {"type":"Layout","layout":...}  -- one frame, written verbatim
-//! ```
-//!
-//! A line that is not a directive is a frame and is forwarded unchanged, so a script
-//! is written in the wire's own words rather than in a second vocabulary.
+//! The script is one directive per line: `#` comments, `#wait <ms>` pauses, and any other line is a frame forwarded unchanged.
 
 use std::io::{BufRead, BufReader, Read, Write};
 
 fn main() -> std::process::ExitCode {
-    // The script comes from the environment and nowhere else: this program is
-    // started exactly as the real client is, with that client's own arguments, so
-    // an argument is not a place it can look for a path of its own.
+    // The script comes only from the environment, never the real client's arguments.
     let script = match std::env::var("GONGGA_MOCK_SCRIPT") {
         Ok(path) => path,
         Err(_) => {
@@ -32,9 +17,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
-    // Intents are read and dropped: the window's side of the conversation is not
-    // this program's subject. The same read is what keeps the stand-in alive after
-    // its last frame, because an ended stdout is the window reading "client gone".
+    // Read and drop intents. This also keeps the stand-in alive after its last frame until stdout closes.
     let mut sink = String::new();
 
     let file = match std::fs::File::open(&script) {
@@ -67,9 +50,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::SUCCESS;
         }
     }
-    // The window reads an ended stdout as the client going away, so the script's end
-    // is a pause, not an exit: the stand-in stays until the window itself closes the
-    // pipe. A replay must outlive the last frame it wrote.
+    // Ended stdout tells the window the client is gone. A replay outlives its last frame until the window closes the pipe.
     let _ = std::io::stdin().read_to_string(&mut sink);
     let _ = out.flush();
     std::process::ExitCode::SUCCESS

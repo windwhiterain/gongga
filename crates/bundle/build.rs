@@ -128,9 +128,7 @@ fn payload() -> Vec<(String, PathBuf)> {
         // The payload is built for this compile: inheriting the feature would
         // make the nested build a bundle too.
         .env_remove("CARGO_FEATURE_PAYLOAD")
-        // A build without `remote` carries this platform's programs only: the peer's
-        // pair needs a C cross compiler and a fetch, and a machine that never runs a
-        // remote session should not pay for them.
+        // Without `remote`, build only this platform's programs. The peer's pair needs a cross compiler and a fetch.
         .env_remove("CARGO_FEATURE_REMOTE");
     if std::env::var_os("CARGO_FEATURE_REMOTE").is_none() {
         cmd.arg("--local-only");

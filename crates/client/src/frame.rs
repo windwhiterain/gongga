@@ -1,8 +1,6 @@
-//! What the client knows about the windows it has drawn, and the copy of the
-//! server's state behind them.
+//! The client's drawn windows and their server-state copy.
 //!
 //! See `docs/notes/client-store.md`.
-//!
 //! # Invariant
 //!
 //! The rows are the server's, in the server's own table: a transcript row is written

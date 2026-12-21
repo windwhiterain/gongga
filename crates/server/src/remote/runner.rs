@@ -447,8 +447,7 @@ impl Runner {
         }
         let entry = self.shell(shell).await?;
         entry.open_for_work()?;
-        // Windows has no signal: the job that holds the shell is the only verb there, and
-        // it ends the tree without naming a pid that may already have been handed on.
+        // Windows has no signal. End the job holding the shell to end its tree without naming a possibly recycled pid.
         #[cfg(unix)]
         let delivered = send(entry.pid, signal).await;
         #[cfg(not(unix))]

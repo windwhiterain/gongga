@@ -74,10 +74,7 @@ pub const EXPLORE_NOTICE: &str = "explore_notice";
 /// The same when the mode becomes a writing one: it may write, nothing is reported.
 pub const WORK_NOTICE: &str = "work_notice";
 
-/// What a workspace a program's call changed is reported with, while the session
-/// reads.
-///
-/// Placeholders: `{{tool}}` and `{{changed}}`.
+/// Report a workspace change from a program's call while the session reads. Placeholders: `{{tool}}` and `{{changed}}`.
 pub const EXPLORE_CHANGED: &str = "explore_changed";
 
 /// Why a write-shaped call was refused while the session reads. `{{tool}}`.

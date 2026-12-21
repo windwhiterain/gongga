@@ -122,8 +122,7 @@ fn a_paid_row_is_planned_at_the_numbers_the_roster_stated() {
 
 #[test]
 fn a_serving_that_charges_nothing_is_still_a_model_a_session_can_name() {
-    // The shape the roster uses for the built-in default: one local route, one
-    // model, and a price that is three zeros because nothing is charged.
+    // The roster's built-in default shape: one local route, one model, and three-zero pricing because nothing is charged.
     let roster = r#"
 [[model]]
 id = "minicpm5-2b"

@@ -121,9 +121,7 @@ pub fn interrupted_call() -> String {
 
 /// The guards a new database carries from its first open.
 
-/// The whole schema, with `channels` between the tables it has always stood between.
-/// Every table, and the triggers that keep a stored row honest.
-///
+/// The whole schema, with `channels` in its established place. Every table and the triggers that keep stored rows honest.
 /// # Invariant
 ///
 /// One file each, so a client can open a database with the very same tables: its
@@ -145,8 +143,7 @@ fn schema() -> &'static str {
 /// What a character costs when nothing has been measured; see `docs/notes/server-store.md`.
 pub const CHARS_PER_TOKEN: f64 = 4.0;
 
-/// The head occupies indexes `1..=HEAD_SLOTS` (instructions, tools, agents_md, index,
-/// info); ordinary rows start after them.
+/// The head occupies indexes `1..=HEAD_SLOTS`: instructions, tools, agents_md, index, and info. Ordinary rows follow.
 pub const HEAD_SLOTS: i64 = 5;
 
 #[derive(Debug, Clone)]
@@ -3712,12 +3709,7 @@ impl Store {
     ///
     /// # Invariant
     ///
-    /// The id is the job, so this is an upsert and never a second row. `generation` is
-    /// bumped by every statement, which is what tells a wait already sleeping for this id
-    /// that the row it was armed for is gone; `created_at` stays the first statement's.
-    /// The commands are the one column `cmds` holds, so the row is the whole of what a
-    /// fire needs. `window_ms` is stored beside the instant it opens, and `None` is a job
-    /// that never says when the fire stops being owed.
+    /// The id is the job, so this is an upsert. Every statement bumps `generation`, telling a wait armed for the old row to stop; `created_at` keeps the first statement's value. `cmds` holds all the commands a fire needs. `window_ms` sits beside the instant it opens; `None` never stops owing the fire.
     pub fn set_schedule(
         &self,
         session: &str,

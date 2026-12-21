@@ -21,14 +21,10 @@ use crate::tools::ToolContext;
 /// them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
-    /// The mode of a session that never asked: every right this user has, deletion
-    /// included, because a program under `all` runs as this server, not as a second
-    /// account. See `tools::destructive` for the one shape refused.
+    /// The default mode has every user right because `all` runs as this server. See `tools::destructive`.
     #[default]
     All,
-    /// It reads: the account `[exec.read]` names, whose only writable surface
-    /// is a channel's own directory. The write-shaped tools are refused and a
-    /// program's change is reported.
+    /// This reads: `[exec.read]` can write only a channel directory. Refuse write-shaped tools and report a program's change.
     Read,
 }
 
@@ -97,9 +93,7 @@ impl Mode {
         }
     }
 
-    /// Whether `self` holds rights `other` does not: the direction a session
-    /// may not move its own mode in. `read` is the top of the ladder, `all` the
-    /// floor.
+    /// Whether `self` holds rights `other` lacks. A session cannot move its mode in that direction.
     pub fn looser_than(self, other: Mode) -> bool {
         matches!((self, other), (Mode::All, Mode::Read))
     }

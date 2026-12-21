@@ -569,9 +569,7 @@ impl Stream {
             }
             let content = delta["content"].as_str().unwrap_or_default();
             if !content.is_empty() {
-                // Chat completions has no reasoning-item done event. The first answer
-                // delta is that boundary, and the next transcript row cannot stream
-                // until this reasoning row has been written and announced.
+                // Chat has no reasoning done event. The first answer delta is that boundary; announce this row before the next streams.
                 if self.output_raw.is_empty() {
                     self.close_reasoning(out).await?;
                 }

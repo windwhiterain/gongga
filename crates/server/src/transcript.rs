@@ -186,15 +186,7 @@ impl Transcript {
     ///
     /// # Invariant
     ///
-    /// One query, never one per row. The walk used to ask for the next row on every
-    /// step, which is 2254 asks on a 674k-token session and every one of them crossed the
-    /// connection; measured here, the asks alone cost more than the send they feed.
-    ///
-    /// The rows are held after this, which is what the body costs anyway: the body
-    /// carries those same bytes, so a second copy of them is not a second body.
-    ///
-    /// `LENGTH(CAST(content AS BLOB))` is a byte count, not a character count: on TEXT
-    /// SQLite must decode the whole string to count its characters.
+    /// Use one query, never one per row. The old walk made 2254 asks on a 674k-token session, costing more than the send they fed. Holding the rows adds no second body because the body carries the same bytes. `LENGTH(CAST(content AS BLOB))` counts bytes; SQLite would otherwise decode all TEXT to count characters. See `docs/notes/server-body.md`.
     pub fn load(&mut self) -> anyhow::Result<(usize, usize)> {
         static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             format!(
@@ -255,10 +247,7 @@ impl Transcript {
         Ok((bytes, count))
     }
 
-    /// The next row this walk may send, exactly as it was stored.
-    ///
-    /// The window was read whole by [`Transcript::load`], so this asks nothing of the
-    /// database: the ordering below is the walk's, not a query's.
+    /// The next stored row. [`Transcript::load`] read the window whole, so this ordering asks nothing of the database.
     fn read_one(&mut self) -> anyhow::Result<Option<Row>> {
         Ok(self.prefetched.pop_front())
     }

@@ -101,9 +101,7 @@ pub struct Args {
     /// binary another is a flag the reader cannot type.
     #[arg(long = "client_only", alias = "client-only", global = true)]
     pub client_only: bool,
-    /// Do not draw the startup cover: a window driven by a script has no hands to
-    /// dismiss it, and a keystroke it invents is input nobody typed.
-    ///
+    /// A script-driven window has no hands to dismiss the startup cover, and an invented keystroke is input nobody typed.
     /// # Invariant
     ///
     /// The cover only ever holds a frame: skipping it changes what is drawn, never
@@ -342,9 +340,7 @@ impl LineKind {
     /// *is*, and this crate says what that looks like.
     pub fn symbol(self) -> &'static str {
         match self {
-            // SPEC names no item for these: the harness's remarks and the answer
-            // carry no mark -- an answer is prose, and a mark in front of it would
-            // be a symbol SPEC does not name.
+            // SPEC names no item for these. An answer is prose; marking it would add a symbol SPEC does not name.
             LineKind::System | LineKind::Assistant => "",
             // SPEC: a user message carries a symbol too, and it is the pink.
             LineKind::User => "\u{276f}",
@@ -1753,8 +1749,7 @@ impl Client {
                 _ => {}
             }
         }
-        // A part with no row of its own belongs to the row it will become, and only
-        // a window whose run reaches the transcript's end will hold that row.
+        // A part with no row joins the row it will become; only a run reaching the transcript's end holds it.
         let at_end = session.as_deref().is_some_and(|name| self.at_end(name));
         match row_number(&event) {
             Some(row) => self.live_row(index, row, event, sink),
@@ -1802,8 +1797,7 @@ impl Client {
             }
             return;
         }
-        // Another command's answer carries rows too, when the operator asked for
-        // them by hand: rows like any other, at no stream position.
+        // Another command's answer carries rows the operator asked for by hand, like any other rows and at no stream position.
         if !self.outstanding.contains(&id) {
             return;
         }
@@ -1881,12 +1875,7 @@ impl Client {
         {
             return;
         }
-        // A row already in the interval has already been handed over whole. Its
-        // number is reserved before its first chunk and it joins on its last, so a
-        // later event for the same number is the stream's or a command answer's
-        // second copy, not another object to append. An empty terminal response is
-        // the exception: it closes the streaming object for that row without
-        // drawing the row a second time.
+        // Rows in the interval are whole. Later events are copies; an empty terminal closes without redrawing.
         if window.held.contains(row) {
             if matches!(&event, Event::Response(e)
                 if e.done && e.text.is_empty()
@@ -1970,10 +1959,7 @@ impl Client {
                 if self.quiet.contains_key(&id) || self.is_fill(id) {
                     return;
                 }
-                // Every command is the operator's line and every answer is read on
-                // the row it was typed on: a session's window holds its transcript
-                // and nothing of the client's own.
-                // The result carries only the id.
+                // Every command is the operator's line, answered on the row it was typed on. A session window holds only its transcript.
                 self.outstanding.insert(id);
                 self.show_command(sink, &name, &args);
             }
@@ -2008,8 +1994,7 @@ impl Client {
                     return;
                 }
                 self.outstanding.remove(&id);
-                // The rows a read answered with arrived as events before this;
-                // its sentence answers the command already drawn on the command row.
+                // The rows a read answered with arrived as events before this; its sentence answers the command row already drawn.
                 if !message.is_empty() {
                     let kind = if ok {
                         LineKind::Result
@@ -2055,9 +2040,7 @@ impl Client {
                     SessionStatus::Running => "running",
                     SessionStatus::Error => "error",
                 };
-                // What a session is doing is its header's word. Why it stopped,
-                // when the server said, is news rather than a row of the transcript.
-                // Not a stop to announce: a cancelled turn, another client's session, a continued goal.
+                // Why a session stopped is news. A cancel, another client, or a continued goal is not a stop.
                 let failed = status == SessionStatus::Error;
                 if let Some(detail) = detail {
                     let kind = match failed {
@@ -2125,9 +2108,7 @@ impl Client {
                     self.refresh(sink);
                 }
             }
-            // A log row is data, not conversation: the window is told what was said
-            // and names the session it was said of, and `events` is how a reader asks
-            // for the rest.
+            // A log row is data. The window is told what was said and names the session; `events` asks for the rest.
             Event::Record { .. } => {}
             Event::Log {
                 level,
@@ -2166,9 +2147,7 @@ impl Client {
         // `item_id`, and a row number is handed out once.
         let key = match (&e.call_id, e.part) {
             (Some(call_id), ResponsePart::ToolCall) => format!("c:{call_id}"),
-            // The row's own index, and nothing minted: a block and the page that
-            // later rebuilds it must name the same row the same way, or one row is
-            // two blocks. See `docs/notes/client-lib.md`.
+            // Use the row's index, nothing minted: a block and its rebuilt page must agree. See `docs/notes/client-lib.md`.
             _ if e.index > 0 => format!("row:{}", e.index),
             _ if !e.item_id.is_empty() => {
                 format!("item:{}:{}:{}", e.turn, e.step, e.item_id)
@@ -2393,9 +2372,7 @@ impl Client {
                 self.show_row(pos, first_row + offset as i64, event, sink);
             }
         }
-        // The server writes a row when its item is complete. A streamed item's
-        // chunks do not all carry `done`, so this is the boundary that lets the
-        // next row join the interval after the one still being written.
+        // The server writes a row when its item completes. This boundary lets the next row join after the open one.
         if let Some(window) = self.windows.get_mut(session)
             && let Some(open) = window.joining.filter(|open| *open <= index)
         {
@@ -2431,9 +2408,7 @@ impl Client {
             .any(|window| window.fill.as_ref().is_some_and(|fill| fill.id == id))
     }
 
-    /// Closes a request's answer: the rows that join the run go to the window, the
-    /// interval says so from here on, and what the stream said meanwhile is judged.
-    ///
+    /// The answer sends the run's new rows to the window. The interval carries that decision onward; interim rows are judged.
     /// # Invariant
     ///
     /// The answer joins only the rows adjacent to the interval, so a row enters
@@ -2495,8 +2470,7 @@ impl Client {
         if let Some(row) = self.sessions.iter_mut().find(|s| s.name == name)
             && self.cursor.is_none_or(|at| at <= as_of)
         {
-            // The answer is authoritative at its stream position. Once the stream
-            // has passed it, a later watermark -- including a cut -- owns the end.
+            // The row is authoritative at its stream position. After it passes, a later watermark, including a cut, owns the end.
             row.transcript = last;
         }
         let held = self
@@ -2573,9 +2547,7 @@ impl Client {
         }
         if whole {
             for event in open {
-                // Only unfinished parts are open. A whole row is already in the
-                // transcript and comes through the numbered path, never as a second
-                // unnumbered drawing beside it.
+                // Unfinished parts are open. Whole rows already in the transcript use the numbered path, never an unnumbered drawing.
                 if !pending_row(&event) {
                     self.handle_event(event, sink);
                 }
@@ -3260,9 +3232,7 @@ fn drawn_by_a_field(key: &str) -> bool {
 
 fn title_note(session: &protocol::SessionInfo) -> String {
     let usage = &session.usage;
-    // The reading order, and a folded header shows only its head: what the session is
-    // spending right now first, because those are the figures a step changes, then
-    // what it is doing, then what it is.
+    // A folded header shows current spending first, then what the session is doing, then what it is.
     let mut parts: Vec<String> = Vec::new();
     if usage.context_tokens > 0 {
         parts.push(format!("ctx {}", usage.context_tokens));
@@ -3524,9 +3494,7 @@ fn newest_turn_first(a: &SessionInfo, b: &SessionInfo) -> std::cmp::Ordering {
     ended(b).cmp(&ended(a)).then_with(|| b.name.cmp(&a.name))
 }
 
-/// A reader's ISO 8601 reset stamp as `MM-DD HH:MM` in UTC, the short form the
-/// quota row has room for. An unrecognised spelling stays unstated rather than
-/// printing a time nobody can trust.
+/// An LLM reset as `MM-DD HH:MM` UTC. An unrecognised spelling stays unstated rather than printing an untrusted time.
 fn short_reset(stamp: &str) -> Option<String> {
     let bytes = stamp.as_bytes();
     if bytes.len() < 16

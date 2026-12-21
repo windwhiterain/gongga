@@ -180,10 +180,7 @@ impl MemoryView {
     }
 }
 
-/// The ranges `ranges` leave out of `1..=upto_index`, ascending and disjoint.
-///
-/// One function for both directions: a view states what it keeps, and a gap is the
-/// same subtraction read from the other side.
+/// The ranges omitted from `1..=upto_index`, ascending and disjoint. A gap is a view's kept range subtracted.
 pub fn complement(ranges: &[[i64; 2]], upto_index: i64) -> Vec<[i64; 2]> {
     let mut sorted = ranges.to_vec();
     sorted.sort_unstable();
@@ -352,15 +349,7 @@ impl LlmClient {
     ///
     /// # Invariant
     ///
-    /// A visible window and this reservation must fit the provider's ceiling together:
-    /// a request that leaves with less room than this is refused before it is read. So
-    /// this is also the number the request states as its own answer budget -- what is
-    /// reserved and what is asked for are one room, never two.
-    ///
-    /// It is the model's own output budget, capped at a quarter of the ceiling it is
-    /// taken out of. A small ceiling would otherwise hand most of itself to an answer
-    /// that could not use it: at a 6 000-token ceiling the model's 4 096 left the
-    /// visible rows 1 904 tokens, and the session could not see its own tail.
+    /// The visible window and answer reservation must fit the provider's ceiling together. The reservation is also the request's answer budget, never a second allowance. It is capped at a quarter of that ceiling so a small ceiling leaves room for visible rows. See `docs/notes/server-llm.md`.
     pub fn output_reserve(&self, ceiling: Option<u64>) -> u32 {
         match ceiling {
             Some(ceiling) => self.max_output_tokens.min((ceiling / 4).max(1) as u32),
@@ -421,15 +410,7 @@ impl LlmClient {
     ///
     /// # Invariant
     ///
-    /// A failed, timed-out or empty attempt is retried with a doubling delay, so the
-    /// caller sees one stream; only the provider saying the request is wrong ends it.
-    /// The wait for an answer grows the same way: each attempt allows the longer of the
-    /// configured wait and twice this session's own longest, and doubles again for
-    /// every attempt already spent. See `docs/notes/server-llm.md`.
-    ///
-    /// `answer_budget` is the room the caller reserved in this window (see
-    /// `output_reserve`): the request states it, so the body and the reservation cannot
-    /// disagree about how much of the ceiling the answer may take.
+    /// A failed, timed-out, or empty attempt retries with doubling delay; only a provider's invalid-request refusal ends the stream. Each attempt allows the longer of the configured wait and twice the session's longest, then doubles per spent attempt. `answer_budget` is the caller's reservation, stated by the request so body and reservation agree. See `docs/notes/server-llm.md`.
     #[allow(clippy::too_many_arguments)]
     pub fn stream(
         &self,
@@ -545,9 +526,7 @@ impl LlmClient {
                 let mut probe =
                     crate::probe::AttemptProbe::new(build_head_ms, transcript_open_ms, head_bytes);
                 probe.effort(effort_sent.as_deref());
-                // Assembled whole: one buffer, one write, and a stated length, so the
-                // request does not travel as `Transfer-Encoding: chunked`. See
-                // `docs/notes/server-body.md`.
+                // Assembled whole: one buffer, one write, and a stated length, never chunked encoding. See `docs/notes/server-body.md`.
                 let body = match opened {
                     Ok(body) => body,
                     Err(e) => {
@@ -944,10 +923,7 @@ impl LlmClient {
                     .collect()
             })
             .unwrap_or_default();
-        // Verbatim: the roster knows each provider's spelling, not this server. A
-        // builtin is the provider's own tool, so a request declares its type and
-        // nothing else -- no schema, no dispatch, no result assembled here. See
-        // `docs/notes/server-tools.md`.
+        // A builtin is the provider tool: declare only its type, with no schema, dispatch, or result.
         for tool_type in &self.builtin_tools {
             let Some(native) = builtin_native_type(self.face, tool_type) else {
                 continue;
@@ -1361,10 +1337,7 @@ pub struct ToolDefinition {
 
 fn builtin_native_type(face: Face, tool_type: &str) -> Option<String> {
     match face {
-        // The only server tool this face serves beside client functions. DeepSeek's
-        // own `deepseek_read_url` is refused with 400 in that company, and Anthropic's
-        // `web_fetch` is not served here at all (422). See
-        // `docs/notes/server-anthropic.md`.
+        // DeepSeek refuses `deepseek_read_url` (400); Anthropic does not serve `web_fetch` (422).
         Face::Anthropic if tool_type.contains("search") => Some("web_search_20250305".to_string()),
         Face::Anthropic => None,
         Face::Responses | Face::ChatCompletions => Some(tool_type.to_string()),
@@ -2449,8 +2422,7 @@ pub struct Usage {
     pub input_tokens: Option<u64>,
     /// Visible positions after the provider applies the pinned memory view.
     pub gongga_unmasked_input_tokens: Option<u64>,
-    /// Provider-tokenized sizes of the masked gaps, in the ascending order the
-    /// view declares them; a provider with none may spell it `null`.
+    /// The packed gaps in the view's ascending order. A provider with none may spell it `null`.
     #[serde(default, deserialize_with = "null_as_empty")]
     pub gongga_memory_tokens: Vec<u64>,
     pub output_tokens: Option<u64>,

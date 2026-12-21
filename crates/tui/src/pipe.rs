@@ -46,9 +46,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
 
     // One reader owns stdout; the loop never holds two mutable borrows of the Tui.
     let (tx, mut rx) = mpsc::unbounded_channel::<anyhow::Result<RenderMessage>>();
-    // One writer owns stdin. The window never waits for the pipe: a client that reads
-    // slowly -- a scroll asks it for a page per frame -- would otherwise stop the
-    // keyboard, the clock and the drawing with it.
+    // The writer owns stdin. Never wait: a slow client would stop input, the clock, and drawing.
     let (out, mut intents) = mpsc::unbounded_channel::<UiIntent>();
     let writer = tokio::spawn(async move {
         while let Some(intent) = intents.recv().await {
@@ -78,10 +76,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
         anyhow::Ok(())
     });
 
-    // The deadline is the loop's, not the turn's: a sleep made fresh on every turn
-    // is pushed back by whatever else the loop waited for, and a stream of frames
-    // arriving inside one tenth of a second then holds the row still for as long as
-    // it lasts. See `docs/notes/tui-pipe.md`.
+    // The loop owns the deadline. Fresh sleeps yield to other waits, letting frequent frames hold the row.
     let mut next_tick = tokio::time::Instant::now() + CLOCK;
     let result = 'events: loop {
         tokio::select! {
@@ -132,9 +127,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
             }
         }
     };
-    // EOF ends the child's loop, but its writer still needs stdout drained. The
-    // writer task holds stdin: dropping the queue is what closes the pipe, so the
-    // child sees the window leaving rather than a half-open pipe.
+    // Close stdin to end the child's loop while draining stdout. Dropping the writer's queue closes the pipe.
     drop(out);
     drop(rx);
     let restored = tui.restore();

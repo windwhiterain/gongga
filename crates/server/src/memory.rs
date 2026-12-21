@@ -464,10 +464,7 @@ fn mask_fifo_head(
     let Some((kind, id, tokens)) = head else {
         return Ok(None);
     };
-    // # Invariant
-    //
-    // Both queues are ordered in the one space `memory_state.next_unmasked_order`
-    // hands out, so the oldest entry of either table is the head.
+    // Both queues use `memory_state.next_unmasked_order`, so either table's oldest entry is the head.
     let changed = if kind == "call" {
         conn.execute(
             "UPDATE call_memories SET visible_order = NULL
@@ -632,8 +629,7 @@ impl crate::store::Store {
             ],
         )?;
         let checkpoint_id = tx.last_insert_rowid();
-        // A checkpoint folds the segment into one block; the finer call blocks
-        // inside it are superseded, so no two blocks share a hidden span.
+        // A checkpoint folds its segment into one block. Finer call blocks are superseded, so hidden spans cannot overlap.
         tx.execute(
             "DELETE FROM call_memories
              WHERE session_id = ?1 AND start_index > ?2 AND end_index <= ?3",
@@ -911,9 +907,7 @@ impl crate::store::Store {
                 },
             ));
         }
-        // A tool call and the reasoning that produced it: one block, masked from
-        // the first thought through the call itself. The result row after it is
-        // the newest material and stays in view.
+        // A call and its reasoning form one masked block. The following result is newest and stays visible.
         let mut calls = connection.prepare(
             "SELECT memory_id, call_key, start_index, end_index FROM call_memories
              WHERE session_id = ?1 AND visible_order IS NULL AND end_index <= ?2
@@ -927,9 +921,7 @@ impl crate::store::Store {
                 row.get::<_, i64>(3)?,
             ))
         })?;
-        // A call's blocks are one run: they are adjacent, and they are recalled
-        // together, so the run is what a measurement belongs to and what the
-        // tape shows as hidden.
+        // A call's blocks are one adjacent run, recalled together. Measurement belongs to the run, and the tape shows it hidden.
         let mut grouped: Vec<(i64, i64, i64, i64)> = Vec::new();
         for row in call_rows {
             let (memory_id, call_key, start_index, end_index) = row?;
@@ -948,8 +940,7 @@ impl crate::store::Store {
             ));
         }
         drop(calls);
-        // One order for both sources: the provider reports one size per gap, and a
-        // gap is the block that owns it, so the list must be the gaps' own order.
+        // Both sources use gap order. The provider reports one size per gap, and a gap owns its block.
         hidden.sort_by_key(|(span, _)| *span);
         let blocks: Vec<crate::llm::MemoryBlock> = hidden.iter().map(|(_, block)| *block).collect();
         let hidden: Vec<[i64; 2]> = hidden.into_iter().map(|(span, _)| span).collect();
@@ -959,12 +950,7 @@ impl crate::store::Store {
             visible: crate::llm::complement(&hidden, tape_end),
             blocks,
         };
-        // # Invariant
-        //
-        // A provider reports one measurement per masked gap, and those are
-        // attributed here by position. Two blocks that touch would share one gap
-        // and their sizes would swap; the summary artifact between two blocks is
-        // a row of its own, so this can only fail if the tape lost it.
+        // Attribute per-gap sizes by position. Touching blocks would share a gap and swap sizes; the summary row prevents this.
         if view.gaps().len() != view.blocks.len() {
             bail!(
                 "session {session_id} has {} memory blocks in {} masked gaps",
@@ -1158,14 +1144,7 @@ impl crate::store::Store {
     ///
     /// # Invariant
     ///
-    /// The block is the span from the first reasoning row of that step through the
-    /// call row itself: masking it hides why the call was made, and the result row
-    /// after it stays visible, which is the material the next step reads. The same
-    /// act again recalls its earlier block to the tail of the queue -- that is the
-    /// agent re-reading, and it needs no behaviour from the model.
-    ///
-    /// The view does not change here: a new block joins the visible set, and only
-    /// the ceiling masks one.
+    /// The block spans the step's first reasoning row through its call: masking it hides why the call was made, while the following result stays visible for the next step. Recalling the same act moves its earlier block to the queue's tail; the model need do nothing else. The view changes only when the ceiling masks a block, not when a block is added to the visible set.
     pub fn register_call_memory(
         &self,
         session_id: i64,
@@ -1173,12 +1152,7 @@ impl crate::store::Store {
         call_key: u64,
         max_unmasked_tokens: Option<u64>,
     ) -> anyhow::Result<LimitEnforced> {
-        // # Invariant
-        //
-        // The connection is let go before the limit is enforced: `enforce_limit`
-        // takes the same lock, so asking for it while this guard is alive is this
-        // process deadlocking on itself. Measured: the block row committed, then
-        // the tool call sat there until the turn was killed.
+        // Drop the connection before enforcing the limit: `enforce_limit` takes the same lock, so holding it deadlocks us.
         let generation = {
             let connection = self.picture_conn();
             let mut connection = connection.lock().unwrap_or_else(|error| error.into_inner());
@@ -1204,9 +1178,7 @@ impl crate::store::Store {
                 |row| row.get(0),
             )?;
             let mut order = read_state(&tx, session_id)?.next_unmasked_order;
-            // A round is two blocks that are recalled together: the result it
-            // produced, and the reasoning that follows it. The `tool_call` row
-            // between two rounds is never masked, so the pairs never touch.
+            // A round recalls its result and following reasoning. The intervening `tool_call` is never masked, so pairs never touch.
             if let Some(result_index) = prev_result {
                 let chars: i64 = tx.query_row(
                     "SELECT COALESCE(SUM(length(content)), 0) FROM messages

@@ -115,10 +115,7 @@ impl Store {
         // would be a second owner of the same rows.
         conn.pragma_update(None, "journal_mode", "WAL")
             .context("setting the journal mode")?;
-        // Off, and stated: the copy holds a transcript before it holds the session
-        // row that transcript belongs to, because the wire states a session's id and
-        // name long before it states the columns a `sessions` row needs. The tables
-        // and their keys are the server's; only the enforcement waits for that row.
+        // A transcript may precede its session row. Tables and keys are the server's; enforcement waits for that row.
         conn.pragma_update(None, "foreign_keys", false)
             .context("setting foreign keys")?;
         conn.execute_batch(&format!("{TABLES}\n{TRIGGERS}"))
@@ -145,11 +142,7 @@ impl Store {
         step: Option<i64>,
         created_at: i64,
     ) -> rusqlite::Result<()> {
-        // `messages.id` is the table's primary key and `(session_id, index)` is only an
-        // index, so a plain insert would add the row again. The identity this copy is
-        // keyed by is the one the delta carried, so that is what is removed first:
-        // the row is replaced, never appended beside itself. See
-        // `docs/notes/client-store.md`.
+        // `messages.id` is primary: remove the delta row before inserting, never duplicating it.
         self.conn
             .prepare_cached("DELETE FROM messages WHERE session_id = ?1 AND [index] = ?2")?
             .execute(rusqlite::params![session, index])?;
@@ -189,10 +182,7 @@ impl Store {
         Some((row.get(0).ok()?, row.get(1).ok()?))
     }
 
-    /// Writes one session row the server stated: the copy keeps the same table the
-    /// server does, so "which session does this window draw" is a query, not a map
-    /// beside the rows. See `docs/notes/client-store.md`.
-    ///
+    /// Write the server's session row, making the window's session a query, not a map. See `docs/notes/client-store.md`.
     /// # Invariant
     ///
     /// Only the columns the server publishes are written. `session_key` is the server's

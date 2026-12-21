@@ -615,8 +615,7 @@ pub struct Quota {
     pub month_percent: Option<f64>,
     pub week_percent: Option<f64>,
     pub five_hour_percent: Option<f64>,
-    /// When each window resets, in the reader's own ISO 8601 spelling. A window
-    /// whose provider stated no reset keeps None rather than guessing one.
+    /// Each window's reset in the reader's ISO 8601 spelling. A provider with no stated reset keeps `None`.
     pub month_resets_at: Option<String>,
     pub week_resets_at: Option<String>,
     pub five_hour_resets_at: Option<String>,
@@ -986,9 +985,7 @@ pub enum HeadKind {
 pub struct ToolCallEvent {
     pub session: String,
     pub call_id: String,
-    /// The transcript row this call is written as: the index of its row in the
-    /// session's own table, the same number a refill answers with.
-    ///
+    /// The transcript row this call is written as: its index in the session's table, the same number a refill answers with.
     /// # Invariant
     ///
     /// The row is written before the event is published, so the call, its output

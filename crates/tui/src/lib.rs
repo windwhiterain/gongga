@@ -1412,8 +1412,7 @@ impl Tui {
                     self.columns = columns.clone();
                     return Some(UiEvent::Intent(UiIntent::Columns { windows: columns }));
                 }
-                // What each window's viewport can see: the client owns the interval
-                // and maps this geometry onto it. A report is a change, never a frame.
+                // The client owns the interval and maps this geometry onto it. A report is a change, never a frame.
                 let viewed = self.screen.panes.views();
                 if !same_view(&self.viewed, &viewed, &self.rooms) {
                     self.viewed = viewed.clone();
@@ -1733,8 +1732,7 @@ impl Tui {
             KeyCode::PageUp => {
                 let page = self.page_height() as i64;
                 self.screen.scroll_by(page);
-                // A scroll that does not ask for a frame is a screen that does not
-                // move: the key looked dead while the offset had already changed.
+                // On a screen that does not move, the key looked dead while the offset had already changed.
                 self.dirty = true;
             }
             KeyCode::PageDown => {

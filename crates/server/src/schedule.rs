@@ -4,14 +4,7 @@
 //!
 //! # Invariant
 //!
-//! A job is a row and a wall-clock wait, never a countdown kept in memory: the row
-//! states the next `fire_at` in epoch milliseconds, so a restart re-arms what is left
-//! of the wait, and a job a stop interrupted is owed the fire it was waiting for.
-//!
-//! A fire has an interval, `[fire_at, fire_at + window]`, and waking inside it is what
-//! earns the fire: the wait re-reads the row after every sleep, so a machine that was
-//! asleep at the instant either wakes inside the interval -- and the fire runs, late --
-//! or wakes outside it, and that fire is dropped.
+//! A job is a row and a wall-clock wait, never an in-memory countdown. The row states the next `fire_at` in epoch milliseconds, so restart re-arms the remainder and a stopped job remains owed its fire. A fire runs only when waking inside `[fire_at, fire_at + window]`; re-read the row after every sleep so a machine asleep at the instant may fire late, while one waking outside drops it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,12 +25,7 @@ pub const EVENT: &str = "schedule";
 ///
 /// # Invariant
 ///
-/// `id` is the job's own name, a path, and the table's primary key: `set_schedule` on an
-/// id states that job again rather than adding a second. `session` is who owns it -- where
-/// a fire runs -- and is a different fact. `fire_at` is an instant, not a delay, so a
-/// restart waits whatever is left of it. `window_ms` is how long past that instant the
-/// fire may still run; `None` is no bound at all, which is what a row written before
-/// there was a window carries.
+/// `id` is the job's path and primary key, so setting it again updates rather than adds. `session` owns where the fire runs and is a separate fact. `fire_at` is an instant, so restart waits only its remainder. `window_ms` bounds how late it may fire; `None` is unbounded for rows written before windows existed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduleRow {
     pub id: String,
@@ -48,8 +36,7 @@ pub struct ScheduleRow {
     pub generation: i64,
     /// When the next fire is due, in milliseconds since the epoch.
     pub fire_at: i64,
-    /// How far past `fire_at` this fire may still run, in milliseconds; `None` is a fire
-    /// that is owed however late it is woken.
+    /// How long after `fire_at` this fire may still run, in milliseconds. `None` owes it however late it wakes.
     pub window_ms: Option<i64>,
     /// The period in whole days; `0` is a job that fires once and is done.
     pub days: i64,
@@ -88,9 +75,7 @@ impl ScheduleRow {
     }
 }
 
-/// Whether this fire's interval has already closed: waking now earns it only while
-/// `now` is inside `[fire_at, fire_at + window]`.
-///
+/// Whether this fire's interval has closed. Waking now earns it only inside `[fire_at, fire_at + window]`.
 /// # Invariant
 ///
 /// A row with no window is never closed: it was stated by a caller that did not bound how
@@ -193,23 +178,12 @@ impl Schedules {
     ///
     /// # Invariant
     ///
-    /// No catching up. A job fires once however long its wait ran over, and the next
-    /// fire is a period after the one the row named: a home that was down for a month
-    /// owes one fire, not thirty -- and owes it only while that fire's interval is still
-    /// open, so a wake outside it drops the fire and moves the row to the first period
-    /// whose own interval is open. A wait belongs to the statement it was armed for: a
-    /// `set_schedule` during the wait moves the row's generation, and this task ends
-    /// there rather than firing a job another task now owns.
+    /// No catching up: an overdue job fires once, then its next fire is one period after the row's instant. A wake outside that interval drops the fire and advances to the first period whose interval is open. A wait belongs to the statement that armed it: `set_schedule` moves the generation, ending this task instead of firing a job another task owns.
     async fn run(self: Arc<Self>, id: String) {
         loop {
             let Some(mut row) = self.row(&id) else { return };
             let armed = row.generation;
-            // The row states a wall-clock instant, so the wait follows the wall clock: sleep
-            // for the remainder, then look again. A sleep that spanned a suspend comes back
-            // with wall time it did not ask for -- less if the monotonic clock paused, more
-            // if the machine woke long after -- and re-reading turns either into the fire the
-            // row names. The fire is late only when the machine was asleep *at* that instant,
-            // never because this sleeper drifted.
+            // Sleep the wall-clock remainder, then re-read. Suspend cannot move the row's fire; lateness means sleep at that instant.
             loop {
                 let now = now_millis();
                 if row.fire_at <= now {
@@ -255,11 +229,7 @@ impl Schedules {
                 return;
             }
             let period = row.days.saturating_mul(DAY_MS);
-            // The instant the row states, never the moment this fire happened: a fire that
-            // ran late must not move the schedule it belongs to. Walk forward by whole
-            // periods, so an outage owes one fire now and the next one still lands on the
-            // old anchor, and a period whose own interval has closed is skipped rather than
-            // fired the moment the walk reaches it.
+            // Advance from the row's instant, not the late fire. Walk whole periods, keep the anchor, and skip closed periods.
             let next = next_open(&row, row.fire_at.saturating_add(period), now_millis());
             match self.agent.store.set_schedule_fire_at(&id, armed, next) {
                 Ok(true) => {}
@@ -304,8 +274,7 @@ impl Schedules {
             .set_schedule_fire_at(&row.id, row.generation, next)
         {
             Ok(true) => true,
-            // The row was stated again or dropped while the machine slept: whoever wrote
-            // it owns the next fire, and this task is done.
+            // The row was restated or dropped while the machine slept. Whoever wrote it owns the next fire, so this task is done.
             Ok(false) => false,
             Err(e) => {
                 tracing::warn!(schedule = %row.id, error = %e, "could not arm the next fire");

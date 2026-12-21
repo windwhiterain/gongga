@@ -1503,11 +1503,7 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
 ///
 /// # Invariant
 ///
-/// One shape, two readings, and the reading is the argument's: `set_session` says
-/// what changes, so a sticky entry may not fill it (it would restate the whole
-/// config) and the object may be absent altogether -- a selection, or a change of
-/// `--mode` alone; `new_session` takes a value, so a field with no default is
-/// filled and the object itself is required, because a new session needs a model.
+/// One shape, two readings, chosen by the argument. `set_session` states changes: sticky entries cannot fill it, and the object may be absent. `new_session` takes a value: required fields are filled, and the object is required because a session needs a model.
 fn config_arg(remotes: &[String], update: bool) -> protocol::ArgSpec {
     let mut spec = arg(
         "config",
@@ -2365,14 +2361,7 @@ async fn tuned_session(
 ///
 /// # Invariant
 ///
-/// Measured against the rows, before anything is written. A session naming
-/// itself may only climb the ladder (`all` -> `read`); a
-/// session naming another may change no mode at all; and a session creating one
-/// may not grant a mode looser than its own, whether it asked for that mode or
-/// let the default be taken -- a child is not a widening by another door. The
-/// operator -- the caller no session names -- is free in all three, which is
-/// what makes the refusals honest rather than absolute. `asked` is `None` for
-/// an ordinary re-tune, which is no mode change and nothing to guard.
+/// Check modes against rows before writing. A session may only tighten its own mode. A session may not change another's mode, and a creator may not grant a looser mode than its own, including by default. The operator, whom no session names, is unrestricted. `asked` is `None` for an ordinary re-tune, which changes no mode.
 fn guard_mode(
     store: &crate::store::Store,
     caller: &str,
@@ -2381,9 +2370,7 @@ fn guard_mode(
 ) -> Result<(), String> {
     let row = store.get_session(target).ok().flatten();
     let Some(row) = row else {
-        // Creating: the child may not hold rights its caller does not. A caller
-        // whose own row is gone reads as the default mode, which is the least
-        // this can assume about a name it cannot place.
+        // A child may not exceed its caller's rights. A missing caller row reads as the default mode.
         let asked = asked.unwrap_or_default();
         let caller_mode = store
             .get_session(caller)
@@ -2527,12 +2514,7 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             Err(e) => return Outcome::err(format!("--mode: {e}")),
         },
     };
-    // SPEC's guard, before any write: a session may only tighten its own mode.
-    // The caller is whoever ran this command, and the operator is the caller it
-    // names nobody -- a client with no session of its own, or a signal. A
-    // session's own hands are both of the shapes it can reach this command in:
-    // the command layer, and the `gongga_cli` its shell runs, which greets with
-    // the session its environment names.
+    // A session may only tighten its mode. The operator names no session. This covers commands and the shell's `gongga_cli`.
     if let Some(caller) = caller
         && let Err(refusal) = guard_mode(&d.store, caller, &name, mode)
     {
@@ -4133,11 +4115,7 @@ async fn del_subscription(d: &Dispatch, args: &Args, caller: Option<&str>) -> Ou
 ///
 /// # Invariant
 ///
-/// The id is the job: a second call with the same id states the same job again -- new
-/// `time`, `window`, `days` and `cmds` -- and never adds a second row, which is what `set_`
-/// means across this catalog. The row is written before the wait is armed, so a stop
-/// between the two loses no job. The commands run in the caller's session, because a
-/// command runs as somebody and the caller is who asked.
+/// The id is the job. Stating it again updates its time, window, days, and commands rather than adding a row. Write the row before arming the wait, so a stop between them loses no job. Commands run in the caller's session because a command runs as somebody.
 async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     let name = match caller_session("set_schedule", args, origin.session()) {
         Ok(name) => name,

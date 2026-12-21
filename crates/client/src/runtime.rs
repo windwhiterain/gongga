@@ -361,8 +361,7 @@ pub async fn run(
                     WindowFacts::note_columns(&mut *ui, &name, columns);
                 }
             }
-            // What each window's viewport can see: the client maps this geometry
-            // onto the interval it owns and asks for the one change it needs.
+            // Each window's visible viewport. The client maps it onto its owned interval and asks for the one needed change.
             Step::Input(FrontendEvent::Intent(UiIntent::Viewport { windows })) => {
                 for (name, first, last, follows) in windows {
                     client.note_view(&name, first, last, follows);
@@ -534,9 +533,7 @@ pub async fn run(
                         // Applying the greeting is what the server says; what
                         // this window kept is the other half of the comparison.
                         greeting.apply(&mut client, ui.sink().as_mut());
-                        // What the window read last time is in the copy already: the
-                        // ledger is the row, so the greeting only states the server's
-                        // side of it.
+                        // The window's last read is already in the copy. The ledger is the row, so the greeting states only the server's side.
                         link = Some(open);
                     }
                     Err(failure) if failure.is_fatal() => break Err(failure.into_error()),

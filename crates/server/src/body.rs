@@ -143,10 +143,7 @@ impl RequestBody {
                 if stored.get("type").and_then(Value::as_str) == Some("function_call")
                     || stored.get("native").is_some()
                 {
-                    // A stored step may be sequential (call, result, call, result) or
-                    // parallel (call, call, result, result). A new call ends the
-                    // previous result group in either shape; keeping it pending would
-                    // put a later assistant before an earlier call's output.
+                    // A new call ends the prior result group, or a later assistant would precede an earlier result.
                     if let Some(results) = self.results.take() {
                         self.hold(results);
                     }
@@ -280,16 +277,7 @@ impl RequestBody {
 ///
 /// # Invariant
 ///
-/// The whole body is assembled before it is sent, and its length is stated, which is
-/// what selects `Content-Length` over `Transfer-Encoding: chunked`. Both are on purpose:
-/// the same bytes measured 1.36 MB/s chunked against 3.12 MB/s with a stated length, and
-/// 0.50 MB/s written a row at a time against 0.98 MB/s written at once
-/// (`docs/notes/server-body.md`).
-///
-/// The cost is memory and it is the request's own size: a body of `B` bytes holds one
-/// buffer of `B`, preallocated from an aggregate query so the copy never grows into a
-/// second buffer. That is a deliberate trade against the piecewise send, which held only
-/// a row; see the module note.
+/// Assemble the whole body before sending and state its length, selecting `Content-Length` over chunked encoding. One buffer costs the request's size but avoids a second copy; an aggregate query preallocates it. See `docs/notes/server-body.md`.
 impl RequestBody {
     /// Assembles the whole body by walking the window once.
     ///
@@ -299,14 +287,12 @@ impl RequestBody {
     /// so a provider's cached prefix is unchanged. What moved is how they travel, never
     /// what they are.
     pub async fn assemble(mut self) -> Result<Body, IoError> {
-        // One query fills the window and sizes the buffer, so the copy below never
-        // reallocates and the database is asked once rather than once per row.
+        // One query fills the window and sizes the buffer, avoiding per-row queries and reallocation.
         let (row_bytes, row_count) = match self.rows.as_mut() {
             Some(walk) => walk.load().map_err(IoError::other)?,
             None => (0, 0),
         };
-        // The head's own buffer becomes the body: `reserve` extends it in place, so the
-        // head is not copied a second time into a fresh allocation while both are alive.
+        // The head's buffer becomes the body. `reserve` extends it in place, so both are never copied into separate allocations.
         let mut body = self.head.take().unwrap_or_default();
         let tail = self.tail.take().unwrap_or_default();
         // A separator per row, and room for the annotation the memory adapter adds.

@@ -103,8 +103,7 @@ impl Pane {
     /// operator was reading and takes nothing away. A resize keeps the anchor's
     /// offset even outside the run's bounds; the next scroll gesture clamps it.
     pub fn settle(&mut self, first: i64, rows: usize, height: usize, width: usize) {
-        // The bound is a position in the interval's own space, so the newest row is
-        // reachable even when a page of the past put the first one below zero.
+        // The bound is in the interval's space, so newest stays reachable when a past page puts the first row below zero.
         let max = first + (rows as i64 - height as i64).max(0);
         let resized = self.last_width != 0 && self.last_width != width;
         self.first = first;
@@ -129,19 +128,13 @@ impl Pane {
     pub fn scroll_by(&mut self, rows: i64) {
         self.resize_anchor = None;
         self.resize_origin = None;
-        // The top is `first`, not zero: an older page sits below the first block, so
-        // the row coordinates run negative and `0` is somewhere in the middle of a
-        // window that has paged. Clamping to zero let the operator scroll into the
-        // empty space above the oldest row the window holds -- where there was
-        // nothing left to ask for.
+        // The top is `first`, not zero. Clamping to zero scrolled above the oldest held row, where nothing remained.
         let next = (self.offset - rows).clamp(
             self.first.min(self.max_scroll),
             self.first.max(self.max_scroll),
         );
         self.offset = next;
-        // Pushing into the past leaves the tail, whatever the clamp did: a view with
-        // nowhere to scroll is at its top *and* its bottom, and reading the clamp
-        // would call that following -- so a row arriving would pull it back down.
+        // Pushing into the past leaves the tail. A view at top and bottom is not following; reading the clamp would pull it down.
         self.follow = match rows > 0 {
             true => false,
             false => next >= self.max_scroll,
@@ -165,12 +158,7 @@ impl Pane {
     ///
     /// # Invariant
     ///
-    /// Only a frame knows how tall the view is, so this is where the bound comes
-    /// from -- but **only `keep bottom` may write the offset here**: a following
-    /// window is at its newest row by definition. A window the operator scrolled is
-    /// never moved by a bound changing under it; a page landing above, a row landing
-    /// below, or a block growing all change the numbers around it and leave the row
-    /// it is reading where it was. See `docs/notes/tui-log.md`.
+    /// Only a frame knows the view's height, so it supplies the bound. But only `keep bottom` may write the offset: a following window is newest by definition. Never move an operator-scrolled window when a bound changes. A page above, a row below, or a growing block changes the numbers but leaves the read row where it was. See `docs/notes/tui-log.md`.
     pub fn bound(&mut self, first: i64, rows: usize, height: usize) {
         let max = first + (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
@@ -361,8 +349,7 @@ impl Panes {
         // to what the session is doing.
         let shown: std::collections::BTreeSet<&str> =
             layout.shown.iter().map(|name| name.as_str()).collect();
-        // Hiding changes only the split. Local command echoes have no transcript
-        // index, so the renderer must keep them for the window's next showing.
+        // Hiding changes only the split. Local echoes have no transcript index, so the renderer keeps them for the next showing.
         self.unseen.retain(|name| !shown.contains(name.as_str()));
         self.rebuild_rows();
         self.quota = layout.quota.clone();

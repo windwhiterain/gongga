@@ -145,9 +145,7 @@ pub struct Model {
     pub modalities: Vec<String>,
     /// Tools the provider runs on its own side, in the provider's own spelling.
     pub builtin_tools: Vec<String>,
-    /// What this model charges, when the roster says. A bare row may take it from a
-    /// route's catalogue, and the entry a session resolves must end with one.
-    /// See [`Price`].
+    /// The roster's model price. A bare row may inherit one; a resolved session entry must state it. See [`Price`].
     #[serde(default)]
     pub price: Option<Price>,
     /// How the roster rates this model: `flash`, `pro`, `sota`, ...
@@ -264,12 +262,7 @@ impl Model {
 ///
 /// # Invariant
 ///
-/// A price is three non-negative numbers in the roster's own unit: money. A relay is
-/// allowed to charge nothing, so `0.0` is a statement -- "free" -- and only a row with no
-/// price at all is refused. The row keeps those zeros: what a free pair of rates means for
-/// a cache plan is the plan's own question, answered by [`Price::FREE`] where the
-/// comparison is made. The plan only compares sums within one model, so no currency is
-/// ever converted and no unit is ever assumed.
+/// A price is three non-negative numbers in the roster's money unit. A relay may charge nothing: zero is a "free" statement, and only a missing price is refused. Keep those zeros for cache planning, which compares at [`Price::FREE`]. Plans compare sums within one model, so no currency is converted or assumed.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 pub struct Price {
     pub input: f64,
@@ -284,13 +277,7 @@ impl Price {
     ///
     /// # Invariant
     ///
-    /// These are a ratio, never a bill: `1 : 0.1 : 1`, a tenfold cache discount between
-    /// the relay-family ratios the roster already carries (4:1 at one end, 50:1 at the
-    /// other). A free model's own rates are both zero, and the plan asks whether a hit
-    /// costs less than a miss -- `0 < 0` is false -- so without this a free model could
-    /// never carry a planned prefix. No caller is charged these numbers and no roster row
-    /// is rewritten with them: they exist only inside the comparison, in
-    /// `prefix_cache::Rates`.
+    /// These rates are a ratio, never a bill: `1 : 0.1 : 1`, a tenfold cache discount within the roster's relay-family ratios. A free model's zero rates make `0 < 0` false, so without this it could never carry a planned prefix. No caller is charged and no roster row is rewritten; the ratio exists only in `prefix_cache::Rates`.
     pub const FREE: Price = Price {
         input: 1.0,
         cache_read: 0.1,
@@ -358,8 +345,7 @@ pub struct Entry {
     pub modalities: Vec<String>,
     /// Tools the provider runs on its own side, in the provider's own spelling.
     pub builtin_tools: Vec<String>,
-    /// What this model charges, in the roster's unit. Always stated: an entry nothing
-    /// prices is refused rather than planned for at a guess. See [`Price`].
+    /// The model's price in the roster's unit. Always stated: refuse an unpriced entry rather than guess. See [`Price`].
     pub price: Price,
     /// How long a cached prefix lives in the tier a request without a cache mode
     /// lands in; `None` if it states none.

@@ -323,9 +323,7 @@ impl Channels {
                  {path}` ends it"
             ));
         }
-        // The mode this channel runs under: the session's own, read from the row a
-        // launch can see. A caller that is nobody -- the harness itself -- takes the
-        // default mode, which is what a session that never asked gets.
+        // The channel's mode from the session row at launch. The harness, which has no session, takes the default.
         let mode = match session {
             Some(name) => self
                 .store
@@ -355,17 +353,7 @@ impl Channels {
         match remote {
             // A program there gets that machine's environment, not this one's.
             Some(machine) => {
-                // A peer that never ran Gongga has no account this home can
-                // name, and the runner there starts the program as the
-                // connecting SSH user. That is the permission the channel runs
-                // with: no refusal, and no promise that the mode's account jail
-                // followed the link. The harness's own gates still hold here --
-                // a `read` session's write-shaped tools are refused before they
-                // are sent -- but a program on the peer can write with the SSH
-                // user's rights, and the workspace change is not reported. A
-                // peer that states its own account for the mode is the peer's
-                // provider's work; the wire carries the mode's intent, never a
-                // user or an ACL. See `docs/notes/server-explore.md`.
+                // A peer without Gongga runs as its SSH user; no account jail is promised. See `docs/notes/server-explore.md`.
                 let there = crate::relay::Words {
                     env: Vec::new(),
                     ..words
@@ -524,10 +512,7 @@ impl Channels {
             .root
             .join(format!("ch-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).map_err(|e| format!("could not make {dir:?}: {e}"))?;
-        // The reading account's one writable face: granted once the directory
-        // exists and before anything runs in it, so the relay's first `status`
-        // lands in a directory that already takes it. `all` runs as this server,
-        // which needs no grant here.
+        // The read account's only writable face. Grant it after mkdir and before launch, so the relay's first `status` can land.
         #[cfg(windows)]
         {
             if let Some(account) = &account
@@ -762,16 +747,7 @@ impl Channels {
     ///
     /// # Invariant
     ///
-    /// `icacls`, one subprocess, nothing in process: the machine's rule for an
-    /// account is stated in `icacls`'s own language -- "the reason a directory is
-    /// writable and not deletable is written on the directory, so `icacls` can
-    /// state it and `icacls` can change it" -- and this grant is that statement,
-    /// paid once per read channel beside the logon the same start already makes.
-    /// `(OI)(CI)(RX,W)` is the account's own shape over the home tree: `W`
-    /// without `DELETE`, so the relay writes `out` and `status` in place and the
-    /// directory stays undeletable. A grant that fails is a channel that fails,
-    /// with `icacls`'s own words -- a relay that could not write `status` is a
-    /// channel with no answer, not a quieter start.
+    /// Use one `icacls` subprocess: the directory states the account's rule. Pay once per read channel beside logon. `(OI)(CI)(RX,W)` permits writes without `DELETE`, so the relay updates `out` and `status` while the directory stays undeletable. Failure fails the channel with `icacls`'s words, never a start that cannot answer.
     #[cfg(windows)]
     fn grant_channel_dir(&self, dir: &Path, user: &str) -> Result<(), String> {
         let said = std::process::Command::new("icacls")

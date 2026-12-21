@@ -925,9 +925,7 @@ impl ToolRegistry {
         let mut named = ctx.clone();
         named.tool = name.to_string();
         let ctx = &named;
-        // Before the arguments are read: a refused call must not reach the tool at all,
-        // so nothing is spawned for it. The account is the wall; this refusal is the
-        // second belt, so the tool's own words never run.
+        // Refuse before reading arguments: no refused call reaches the tool or spawns, and its words never run.
         if tool.writes() && ctx.mode == crate::explore::Mode::Read {
             return ToolOutcome::err(crate::explore::refusal(crate::prompts::shared(), name));
         }

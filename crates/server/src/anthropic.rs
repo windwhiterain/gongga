@@ -139,12 +139,7 @@ pub fn breakpoint(message: &mut Value) {
 ///
 /// # Invariant
 ///
-/// `native` is what arrived, byte for byte: a read page travels encrypted in the
-/// result's `signature`, so a summary rebuilt from prose would lose it. The summary's
-/// shape follows the result's own content and never the tool's name -- a provider that
-/// adds a tool needs no change here. `status` reads `error` when the result carries an
-/// error, so a refused search never looks like an empty one. See
-/// `docs/notes/server-anthropic.md`.
+/// `native` is what arrived, byte for byte: the read page is encrypted in the result's `signature`, so rebuilding it from prose loses it. The summary follows the result's content, not the tool's name. `status` reads `error` when the result carries an error, so a refused search cannot look empty. See `docs/notes/server-anthropic.md`.
 fn server_tool_item(server: &Value, result: &Value) -> Value {
     let tool_use_id = result["tool_use_id"].as_str().unwrap_or_default();
     let id = server["id"].as_str().unwrap_or(tool_use_id);
@@ -154,8 +149,7 @@ fn server_tool_item(server: &Value, result: &Value) -> Value {
         .or_else(|| server["input"]["url"].as_str())
         .unwrap_or_default();
     let mut item = match content {
-        // A list of results: a search. Each result is whatever carries the page's
-        // location; an error entry carries none and is not a source.
+        // Search results. Each carries the page's location; an error entry carries none and is not a source.
         Value::Array(items) => json!({
             "type": "web_search_call",
             "id": id,
@@ -173,8 +167,7 @@ fn server_tool_item(server: &Value, result: &Value) -> Value {
                     .collect::<Vec<_>>(),
             },
         }),
-        // One page: a read. Its text is not in the block -- it rides in `signature` --
-        // so this is what a reader sees, not what a later request sends.
+        // One read page. Its text rides in `signature`, not the block: this is a reader's view, not a later request's content.
         Value::Object(_) => json!({
             "type": "web_fetch_call",
             "id": id,
@@ -210,8 +203,7 @@ fn server_tool_item(server: &Value, result: &Value) -> Value {
     item
 }
 
-/// Whether a server tool's result says it failed: the standard puts the error where
-/// the payload goes, under a `*_error` name.
+/// Whether a server tool result failed. The standard puts the error in the payload under a `*_error` name.
 fn is_error_result(result: &Value) -> bool {
     let named_error = |value: &Value| {
         value["type"]
@@ -267,9 +259,7 @@ pub fn item(stored: &Value) -> Result<Value, String> {
             "type": "text",
             "text": summary_of(stored),
         })])),
-        // This face's own server tool, sent back as the blocks it arrived in: the
-        // result carries the page content encrypted in its `signature`, so a prose
-        // rendering would lose what the model already fetched.
+        // Send this face's server tool result as the blocks it arrived in. Prose would lose the page encrypted in `signature`.
         _ if stored
             .get("native")
             .and_then(|native| native.get("result"))
@@ -572,10 +562,7 @@ impl Stream {
                         json!({"id": block.id, "name": block.name, "input": input}),
                     );
                 }
-                // A server tool's result pairs with its use by `tool_use_id` -- the only
-                // link the standard defines. The block's own name is the tool's business
-                // and decides nothing here, so a provider that adds a tool needs no change
-                // below. A result whose use this face never announced is left alone.
+                // Pair results by `tool_use_id`, the standard's only link. Names decide nothing; leave unannounced uses alone.
                 if let Some(tool_use_id) = block.native["tool_use_id"].as_str()
                     && let Some(server) = self.server_tools.remove(tool_use_id)
                 {
