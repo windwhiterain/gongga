@@ -14,7 +14,7 @@
 #   H  a later message's reference does not join the stamped head
 #   I  the skill is a package: its API is `new_subagent(config, name)`, beside `self_config`
 #   K  deleting a session takes the subtree under it, subscriptions and all
-#   N  the configured path: a role overrides the kept config, and the notice names it
+#   N  the configured path: the field an operator sets, a role overrides it, subagent/config
 #
 # One server lifecycle, one fake endpoint, one temporary home. `--keep` leaves the
 # home for a failing run; the default removes it.
@@ -434,18 +434,18 @@ last_s=$(printf '%s' "$last" | head -1 | sed -n 's/^\([0-9][0-9]*\)\.[0-9]*s$/\1
 ok "M the child's turn end interrupts it: '$last'" $?
 
 # --- N: the configured path: a role overrides the kept config ------------------
-# `set_subagent_config` keeps one config per session plus a table of roles. A role's
-# entry overrides the kept config at the top-level keys it states, and the notice sent
-# to the session names every role, because that notice is the only place it hears them.
+# The config is the session's own `SessionConfig` field `subagent_config`, which an
+# operator sets with `set_session --config`; the prose a configured session is pointed
+# at is the sub-skill `subagent/config`.
 roles='{"flash": {"model_config": {"model": {"provider": "waitfake", "model": "wait-fake"}}}}'
-subagent probe '{"name":"set_subagent_config","args":{"session":"probe","config":'"$config"',"roles":'"$roles"'}}' >"$work/setcfg.out" 2>&1; n=$?
-n_said=$(answer < "$work/setcfg.out")
-[[ $n == 0 ]]
-ok "N set_subagent_config takes a roles table: $n_said" $?
+assigned=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"subagent_config":{"config":'"$config"',"roles":'"$roles"'}}}}' 2>&1); n=$?
+grep -q '"ok":true' <<<"$assigned"; n_ok=$?
+[[ $n == 0 && $n_ok == 0 ]]
+ok "N set_session takes the declared subagent_config field: $(printf '%s' "$assigned" | tail -c 160)" $?
 kept_field=$(query "select json_extract(extensions,'$.subagent_config.roles.flash.model_config.model.provider') from sessions where name='probe'")
 [[ "$kept_field" == "waitfake" ]]
 ok "N the session's own row carries the field the skill declared: $kept_field" $?
-bad=$(subagent probe '{"name":"set_subagent_config","args":{"session":"probe","config":'"$config"',"roles":{"flash":{"bogus":1}}}}' 2>&1); b=$?
+bad=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"subagent_config":{"config":{},"roles":{"flash":{"bogus":1}}}}}}' 2>&1); b=$?
 grep -q 'bogus' <<<"$bad"; b_said=$?
 [[ $b == 1 && $b_said == 0 ]]
 ok "N a key the declared SubagentConfig does not have is refused: $(printf '%s' "$bad" | head -c 200)" $?
@@ -453,14 +453,9 @@ undeclared=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"
 grep -q 'nope' <<<"$undeclared"; u_said=$?
 [[ $u == 1 && $u_said == 0 ]]
 ok "N and a SessionConfig field no installed skill declares: $(printf '%s' "$undeclared" | head -c 200)" $?
-told=0
-for _ in $(seq 1 50); do
-  told=$(query "select count(*) from messages where session_id=(select id from sessions where name='probe') and kind='text' and display like '%keys it states: flash%'")
-  [[ "${told:-0}" -ge 1 ]] && break
-  sleep 0.2
-done
-[[ "${told:-0}" == "1" ]]
-ok "N the notice names the role the table holds" $?
+under=$("${cli[@]}" '{"name":"ls_skill","args":{"path":"subagent","session":"probe"}}' 2>/dev/null)
+[[ "$under" == *subagent/config* ]]
+ok "N ls_skill subagent lists the sub-skill subagent/config" $?
 named=$(subagent probe '{"name":"new_configured_subagent","args":{"name":"cfg","role":"flash"}}' 2>"$work/cfg-role.err" | answer)
 [[ "$named" == "probe/cfg" ]]
 ok "N new_configured_subagent(name, role) names the child <parent>/<name>: $named" $?
@@ -489,8 +484,8 @@ here=$("${cli[@]}" '{"name":"ls_skill","args":{"session":"probe"}}' 2>/dev/null)
 [[ "$here" == *"subagent"* && "$here" == *"SKILL.md"* ]]
 ok "I ls_skill names the subagent, and the SKILL.md the package sits beside: $(printf '%s' "$here" | head -c 160)" $?
 asked=$(GONGGA_SESSION=probe "${cli[@]}" '{"name":"no_such_function","skill":"subagent","args":{}}' 2>&1)
-[[ "$asked" == *"publishes: self_config, set_subagent_config, new_configured_subagent, new_subagent"* ]]
-ok "I the package publishes what it names: self_config, set_subagent_config, new_configured_subagent, new_subagent" $?
+[[ "$asked" == *"publishes: self_config, new_configured_subagent, new_subagent"* ]]
+ok "I the package publishes what it names: self_config, new_configured_subagent, new_subagent" $?
 wrong=$(GONGGA_SESSION=probe "${cli[@]}" '{"name":"new_subagent","skill":"subagent","args":{}}' 2>&1)
 # The package runner reads the refusal off Python's own bind: the parameter named, and
 # the signature it is missing from.
