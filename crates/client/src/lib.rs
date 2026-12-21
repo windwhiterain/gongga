@@ -432,8 +432,8 @@ pub struct Listed {
     #[serde(default)]
     pub id: i64,
     pub name: String,
-    /// The status word, spelled: `idle`, `running`, `wait`, `error`. A front-end that
-    /// knows no protocol type can still draw it.
+    /// The status word: `idle`, `running`, `wait`, `error`. A front-end without the
+    /// protocol type can still draw it.
     pub status: String,
     /// SPEC's `full` pane title: the measurements, then what the session runs on.
     pub title: String,
