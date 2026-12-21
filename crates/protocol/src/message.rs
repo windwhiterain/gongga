@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -1036,6 +1036,8 @@ pub struct ToolAnswerEvent {
 pub enum SessionStatus {
     Idle,
     Running,
+    /// The turn is waiting for a tool call to answer.
+    Wait,
     Error,
 }
 

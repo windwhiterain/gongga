@@ -326,7 +326,7 @@ impl Bridge {
             } => match status {
                 SessionStatus::Idle => self.on_idle(&session, sink).await,
                 SessionStatus::Error => self.on_error(&session, detail, out).await,
-                SessionStatus::Running => Ok(()),
+                SessionStatus::Running | SessionStatus::Wait => Ok(()),
             },
             // A live stream, tool output and the command echo are for a human
             // watching a terminal; a chat window is not one.

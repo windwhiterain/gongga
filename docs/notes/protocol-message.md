@@ -381,7 +381,14 @@ server has never heard of.
 `detail` is the sentence a person reads beside the status word (`idle (cancelled)`),
 and it is not a fact a program may parse: `"see log"` is a nudge, not a reason.
 `outcome` is the machine's half, present exactly on the status that ends a turn, and
-it is `TurnOutcome` -- `done`, `cancelled`, `failed`.
+it is `TurnOutcome` -- `done`, `cancelled`, `failed`. `wait` is nonterminal: the turn
+is waiting for a tool call and will return to `running` or finish with one of those
+outcomes. A client announces a turn end only for `idle` or `error`, never for an
+intermediate status.
+
+`PROTOCOL_VERSION` 5 adds `SessionStatus::Wait`: a 4 client cannot decode the new
+status variant, so the handshake refuses the older pair rather than dropping the
+event.
 
 The distinction exists so `cli::Client` can ask the one question it has to answer
 without reading prose: was this turn stopped by somebody? `Sink::stopped` is told
