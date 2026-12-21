@@ -115,8 +115,9 @@ any key it does not know through, so a skill reads its own field back through
 
 `schema` appends the declared fields, as their owners state them, and hoists the
 registry's `$defs` into the document; `config_arg`'s description names each declared
-field and the skill that declares it. The client does not follow `$ref` yet, so a
-declared field completes as one object leaf.
+field and the skill that declares it. The client follows the `$ref`
+(`argschema::deref`), and `argschema::of` puts an argument's `$defs` on the document's
+own root, since a `$ref` is a pointer into the document that holds it.
 
 Content step `19-to-20.py` adds the column and moves the subagent skill's kept
 `subagent_config` rows out of the `state` table into it -- that table stays, as the

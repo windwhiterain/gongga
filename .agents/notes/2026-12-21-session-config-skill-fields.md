@@ -135,5 +135,17 @@ A skill's `schema.json` gains two top-level members:
   the instance-scoped row left, second run a no-op), exit 0 both times.
 - gates: `mbx build` 0, `mbx fmt --check` 0, `comments-check` 0, `test-layout-check` 0,
   `scripts/skill_contract.sh` 0, `scripts/ship.sh --check` 0.
-- open, named and not done here: the client completion does not follow `$ref` yet, so
-  a declared field completes as one object leaf.
+- client `$ref` (`6ddf1cda`): `argschema::deref` follows `#/$defs/<name>` (a chain, a
+  name already followed ends it), `argschema::of` puts an argument's `$defs` on the
+  document's own root (a `$ref` points into the document that holds it), and the client
+  completion (`schema_at`, `keys`, `lineage`, `refused_struct`, the value branch)
+  dereferences. `scripts/sticky_complete_selftest.sh` gained two scenes: `config` offers
+  `subagent_config` beside the built-ins, and inside `{"subagent_config":{` it offers
+  `config` and `roles`. `mbx build` 101 only at relinking the locked `gongga-tui.exe`;
+  `mbx build -p gongga-protocol -p gongga-client` 0, `mbx check -p gongga-tui
+  --all-targets` 0, the selftest `PASS · 13s · build 04a6dbcb`.
+- live home: `evolve.sh stage / launch / swap` (stamp 20261221-143437), server.lock
+  56332 on 9700, home content `0c0b46b` on `7461950`. Probed: `set_session --config
+  {"nope":1}` now refuses naming `model_config`, `workspace`, `dream`, `subagent_config`.
+  An interactive channel (`hold`) was opened for `launch` and deleted after; `evolve.sh
+  status` shows no successors.
