@@ -2,12 +2,19 @@
 
 Status: research complete; implementation awaits approval. No product code changed.
 
+## User decision (2026-12-21)
+
+The TUI is the active UI; the Web UI is unused. Rune is wanted for a more Rust-native
+front-end and to remove the Web UI's extra HTTP/WebSocket layer. The shared native +
+WASM proposal below is superseded: the target is a native-only desktop front-end
+that owns `gongga-client` directly, with the Web UI removed after the native path is
+working. The TUI remains active and is the behavioural reference.
+
 ## Verdict
 
-Rune is a credible engine for a Gongga desktop front-end. The recommended target is
-not a fork of OpenCode's application: it is a new Gongga front-end that embeds Rune,
-keeps `gongga-client` as the only client state machine, and shares one Rust UI between
-a native binary and the existing browser host's WebAssembly target.
+Rune is a credible engine for a Gongga desktop front-end. The recommended target is a native Gongga front-end that embeds Rune, keeps
+`gongga-client` as the only client state machine, and replaces the unused Web UI.
+It must not introduce WebAssembly or another HTTP/WebSocket transport.
 
 Architecture feasibility is established by the current contracts. Build feasibility
 on this checkout's Rust toolchain is not yet established; a pinned native/WASM smoke
