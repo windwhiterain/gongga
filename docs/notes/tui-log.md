@@ -39,9 +39,7 @@ calls may interleave, so each stream key owns one writer block and the fixed
 reservation only points at the block currently being shown. Switching that pointer
 never seals another open block. Every completion seals its own key: a call's
 structured completion seals the call, a final tool verdict seals the result, and
-an assistant terminal frame seals only the assistant document. The pointer never
-leaves the window without an open block: a block that goes to history hands it to
-another open one, so a result that seals cannot strand a tool still running. A completed key is
+an assistant terminal frame seals only the assistant document. A completed key is
 terminal to late deltas and duplicate done frames, with one exception: the client
 may re-state a completed history document as a done whole-body frame after a width
 change. That refit replaces its styled rows and re-places the window's blocks.

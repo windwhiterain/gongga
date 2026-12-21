@@ -37,7 +37,7 @@ pub use protocol;
 use crate::store::Store;
 use crate::used::Used;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -1040,6 +1040,18 @@ enum FillKind {
     Below,
 }
 
+/// Whether an event came from the live stream or a transcript page.
+///
+/// # Invariant
+///
+/// Only live calls enter `Window::running`; a page's verdict still closes one, but
+/// its historical calls never become live state. See `docs/notes/client-lib.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EventSource {
+    Live,
+    Page,
+}
+
 /// A request in flight: what was asked for, and what the stream said meanwhile.
 ///
 /// # Invariant
@@ -1087,6 +1099,14 @@ struct Window {
     /// first of them its number; drawing them first would put an unnumbered
     /// object in the run and then draw the same row again from a refill.
     pending: Vec<(u64, Event)>,
+    /// Calls the live stream opened and no final verdict has closed.
+    ///
+    /// # Invariant
+    ///
+    /// Running results have no transcript row, so a replacement page cannot carry
+    /// them. The client reopens exactly these after replacing a window's history.
+    /// See `docs/notes/client-lib.md`.
+    running: BTreeSet<String>,
     /// The row still being written at the interval's end, when one is.
     ///
     /// # Invariant
@@ -1959,6 +1979,11 @@ impl Client {
     /// therefore keeps a hidden session's rows, and showing it again draws them.
     /// See `docs/notes/client-lib.md`.
     pub(crate) fn handle_event(&mut self, event: Event, sink: &mut dyn Sink) {
+        self.handle_event_from(event, sink, EventSource::Live);
+    }
+
+    /// Applies one event, distinguishing live call state from a history page.
+    fn handle_event_from(&mut self, event: Event, sink: &mut dyn Sink, source: EventSource) {
         match event {
             Event::Cmd { id, name, args, .. } => {
                 // Neither the completion's questions nor a refill is the operator's
@@ -2012,8 +2037,8 @@ impl Client {
                 }
             }
             Event::Response(e) => self.handle_response(e, sink),
-            Event::ToolCall(e) => self.handle_tool_call(e, sink),
-            Event::ToolAnswer(e) => self.handle_tool_answer(e, sink),
+            Event::ToolCall(e) => self.handle_tool_call(e, sink, source),
+            Event::ToolAnswer(e) => self.handle_tool_answer(e, sink, source),
             Event::Session { session } => {
                 self.apply_session(session, sink);
                 self.refresh(sink);
@@ -2189,10 +2214,20 @@ impl Client {
     /// # Invariant
     ///
     /// The call id pairs this block with its result; their bodies stay separate.
-    fn handle_tool_call(&mut self, e: protocol::ToolCallEvent, sink: &mut dyn Sink) {
+    fn handle_tool_call(
+        &mut self,
+        e: protocol::ToolCallEvent,
+        sink: &mut dyn Sink,
+        source: EventSource,
+    ) {
         let key = format!("{CALL_KEY}{}", e.call_id);
         let first = self.calls.insert(e.call_id.clone());
         let streamed = !first;
+        if source == EventSource::Live
+            && let Some(window) = self.windows.get_mut(&e.session)
+        {
+            window.running.insert(e.call_id.clone());
+        }
         sink.tool_call(&e.session, &key, &e.head, streamed, e.started_at);
         if first {
             // Argument streaming is over; open the running result now.
@@ -2210,7 +2245,12 @@ impl Client {
     /// is output, not a failed call. The label is the verdict alone, because the
     /// call's summary is the row above and a result that repeated it would say the
     /// same tool twice.
-    fn handle_tool_answer(&mut self, e: ToolAnswerEvent, sink: &mut dyn Sink) {
+    fn handle_tool_answer(
+        &mut self,
+        e: ToolAnswerEvent,
+        sink: &mut dyn Sink,
+        _source: EventSource,
+    ) {
         let key = format!("{RESULT_KEY}{}", e.call_id);
         let (kind, done) = match &e.head {
             Some(head) if e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX) => {
@@ -2225,6 +2265,9 @@ impl Client {
             // Output chunks keep the running result's label and kind.
             None => (LineKind::System, false),
         };
+        if done && let Some(window) = self.windows.get_mut(&e.session) {
+            window.running.remove(&e.call_id);
+        }
         let outcome = match &e.head {
             Some(head) => head_label(head),
             // Keep the placeholder's label while output arrives.
@@ -2511,16 +2554,8 @@ impl Client {
             _ => Interval::default(),
         };
         let mut page = Page::default();
-        let mut unanswered: Vec<String> = Vec::new();
         for (_, event) in returned {
-            match &event {
-                Event::ToolCall(e) => unanswered.push(e.call_id.clone()),
-                Event::ToolAnswer(e) if e.head.is_some() => {
-                    unanswered.retain(|id| *id != e.call_id);
-                }
-                _ => {}
-            }
-            self.handle_event(event, &mut page);
+            self.handle_event_from(event, &mut page, EventSource::Page);
         }
         let whole = through == last;
         {
@@ -2532,6 +2567,12 @@ impl Client {
                     sink.replace(&name, &page.rows);
                     window.held = joined;
                     window.joining = None;
+                    // Running results have no row in the page. Reopen live
+                    // placeholders after its history so output and clocks survive.
+                    for call_id in &window.running {
+                        let result = format!("{RESULT_KEY}{call_id}");
+                        sink.stream(&name, &result, LineKind::System, "⠋", "", false);
+                    }
                 }
                 FillKind::Above => {
                     if !joined.is_empty() {
@@ -2560,13 +2601,6 @@ impl Client {
                 .is_some_and(|owed| window.held.contains_all(owed))
             {
                 window.owed = None;
-            }
-        }
-        // A page that reaches the end leaves a running call with no block: open it.
-        if whole {
-            for call_id in &unanswered {
-                let result = format!("{RESULT_KEY}{call_id}");
-                sink.stream(&name, &result, LineKind::System, "⠋", "", false);
             }
         }
         if whole {

@@ -1259,12 +1259,10 @@ impl Log {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
         if self.entries[&at].in_history {
-            if self
-                .views
-                .get(&window)
-                .is_some_and(|ledger| ledger.streaming == Some(at))
+            if let Some(ledger) = self.views.get_mut(&window)
+                && ledger.streaming == Some(at)
             {
-                self.show_open(&window, at);
+                ledger.streaming = None;
             }
             return;
         }
@@ -1279,40 +1277,12 @@ impl Log {
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.in_history = true;
         }
-        let showing = self
-            .views
-            .get(&window)
-            .is_some_and(|ledger| ledger.streaming == Some(at));
-        let ledger = self.views.entry(window.clone()).or_default();
-        if showing {
+        let ledger = self.views.entry(window).or_default();
+        if ledger.streaming == Some(at) {
             ledger.streaming = None;
         }
         ledger.blocks.push(at);
-        if showing {
-            self.show_open(&window, at);
-        }
         self.reindex_window(&self.entries[&at].window.clone());
-    }
-
-    /// Hands the reservation to another open block of `window` when the shown one leaves it.
-    ///
-    /// # Invariant
-    ///
-    /// The region points at an open block while the window has one: a block that seals
-    /// and takes the pointer with it leaves a tool still running shown nowhere.
-    fn show_open(&mut self, window: &str, leaving: BlockId) {
-        let next = self.open.get(window).and_then(|streams| {
-            streams
-                .values()
-                .copied()
-                .filter(|at| {
-                    *at != leaving && self.entries.get(at).is_some_and(|entry| !entry.sealed)
-                })
-                .max()
-        });
-        if let Some(ledger) = self.views.get_mut(window) {
-            ledger.streaming = next;
-        }
     }
 
     /// Shares the window's name and points the reservation at an open block.
