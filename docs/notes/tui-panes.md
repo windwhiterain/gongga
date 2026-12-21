@@ -40,7 +40,8 @@ does not request `Older` or `Newer`. The client maps the ordinals onto its inter
 and sends one whole-object delta.
 
 The list is drawn from the announced roster as a tree. Folding and expanded headers
-are view state only. Hiding a session removes its pane but keeps its blocks, so
-showing it again needs no refill.
+are view state only. Hiding a session removes its pane from the split but keeps its
+blocks and its runtime pane in `Panes::hidden`. Showing it restores that pane, and a
+whole-run `Replace` keeps the old visible object's screen row by ordinal.
 
 See `tui-log.md` and `client-lib.md`.

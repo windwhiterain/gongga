@@ -14,7 +14,10 @@ row an operator is reading.
 * `attach` places a new finished block at the end of its window.
 * `insert_page` places a finished page above the first block or at the end; every
   old block keeps its position.
-* `replace` drops the whole window and builds a new run from zero.
+* `replace` drops the whole window and builds a new run from zero. `Panes::replace`
+  captures the old visible object's ordinal and screen row first, then restores that
+  row against the new run when the ordinal still exists. A following pane still
+  follows the newest row.
 * `drop_ends` removes whole objects from the front or back. Every object that
   stays keeps its position, so the row under the reader does not move.
 

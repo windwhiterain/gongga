@@ -2540,6 +2540,19 @@ impl Log {
         (at(offset), at(end - 1))
     }
 
+    /// The screen-row coordinate of one object in a window's run.
+    ///
+    /// # Invariant
+    ///
+    /// Ordinals are the same ones `visible` returns. This is the bridge that lets
+    /// a whole-run replacement keep the reader on the same object even though
+    /// every old `BlockId` is gone.
+    pub fn top_of(&self, window: &str, ordinal: usize) -> Option<i64> {
+        let ledger = self.views.get(window)?;
+        let block = *ledger.blocks.get(ordinal)?;
+        Some(self.entries.get(&block)?.top)
+    }
+
     /// Every window this log holds blocks for.
     pub fn windows(&self) -> Vec<String> {
         self.views.keys().map(|name| name.to_string()).collect()

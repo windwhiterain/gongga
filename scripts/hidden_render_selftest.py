@@ -113,21 +113,27 @@ def main():
         geometry(shown_hidden)
         deadline = time.time() + 5
         hidden_after = 0
+        hidden_replace_rows = 0
         while time.time() < deadline:
             try:
                 frame = frames.get(timeout=0.1)
             except queue.Empty:
                 continue
             hidden_after += frame.get("window") == shown_hidden
-        if not hidden_after:
-            raise SystemExit("FAIL · showing hidden produced no render frames")
+            if frame.get("type") == "replace" and frame.get("window") == shown_hidden:
+                hidden_replace_rows += len(frame.get("rows") or [])
+        if not hidden_after or not hidden_replace_rows:
+            raise SystemExit(
+                f"FAIL · frames={hidden_after} but replacement rows={hidden_replace_rows}"
+            )
         sha = subprocess.run(
             ["git", "describe", "--always", "--dirty"], cwd=ROOT,
             capture_output=True, text=True, check=True,
         ).stdout.strip()
         print(
             f"PASS · {time.monotonic() - started:.2f}s · {sha} · "
-            f"hidden-before={hidden_before} · hidden-after={hidden_after}"
+            f"hidden-before={hidden_before} · hidden-after={hidden_after} · "
+            f"replace-rows={hidden_replace_rows}"
         )
     finally:
         if client is not None:
