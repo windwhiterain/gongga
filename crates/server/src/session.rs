@@ -1358,7 +1358,7 @@ impl SessionManager {
     /// One space per remote, so one connection: a listing and a reference read for the
     /// same peer share the dial. A session standing on this machine keeps its own.
     /// See `docs/notes/server-space.md`.
-    fn space_for(&self, remote: Option<&str>) -> anyhow::Result<crate::space::Space> {
+    pub(crate) fn space_for(&self, remote: Option<&str>) -> anyhow::Result<crate::space::Space> {
         let endpoint = self.endpoint_for(remote)?;
         // Keyed by the operator's name, which is what a later call spells again.
         let name = remote
@@ -1380,6 +1380,18 @@ impl SessionManager {
             .unwrap_or_else(|e| e.into_inner())
             .insert(name, space.clone());
         Ok(space)
+    }
+
+    /// Re-reads the machine's remotes and drops spaces built from a changed endpoint.
+    pub fn refresh_remotes(&self) -> anyhow::Result<crate::remotes::Refresh> {
+        let refreshed = self.remotes.refresh()?;
+        if refreshed.changed {
+            self.spaces
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        Ok(refreshed)
     }
 
     /// The remote names a session may name, in the file's order.

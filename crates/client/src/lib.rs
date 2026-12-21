@@ -2078,6 +2078,7 @@ impl Client {
             }
             // An edited roster: silent, and the catalog follows it.
             Event::Models { models } => self.catalog.set_models(models),
+            Event::Remotes { remotes } => self.catalog.set_remotes(remotes),
             Event::Commands { commands } => self.catalog.set_commands(commands),
             Event::Status {
                 session,

@@ -59,12 +59,17 @@ a sentence that says nothing about the file the name is sitting in. So startup r
 both spellings out of `config.toml` and warns with the names and the command that moves
 them (`migrate/3-to-4.py`).
 
-## A change needs a restart
+## A change needs `update_remotes`
 
-The list is read once, at startup, like `config.toml` and unlike the roster: adding or
-editing a remote is a restart, and in development that is the `evolve` skill. Making it
-hot would mean a lock around every `endpoint_for`, which is a different change and not
-this one.
+The list is read once at startup. After editing the file, the agent calls
+`update_remotes`; there is no watcher, stamp check or poll. The command re-reads the
+whole file, keeps the last good snapshot if the read fails, and drops cached peer
+spaces when an endpoint changes. Sessions and channels share that one snapshot.
+
+When the set of names changes, the server publishes one `remotes` event carrying the
+whole name list. A connected client replaces its completion set from that event;
+addresses and identity paths never leave the server. A refresh that changes no name
+publishes no event.
 
 ## What a name is, and is not
 
@@ -75,6 +80,7 @@ table freely between two runs.
 
 A name is what a `remote://<name>/…` path spells, so the popup that completes such a path
 needs the list: the greeting's `ServerInfo.remotes` carries the names (`SessionManager::
-remote_names`), and the client completes from that rather than from the catalog, because
+remote_names`), and later `update_remotes` publishes `Event::Remotes` when those names
+change. The client completes from that snapshot rather than from the catalog, because
 no argument declares a machine any more. Names only — an address stays on the side that
 reads the file.

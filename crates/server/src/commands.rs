@@ -1325,6 +1325,15 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "update_remotes".into(),
+            description: "Re-read this machine's remotes file and publish any changed names. \
+                      Call it after editing a remote; the file is never watched."
+                .into(),
+            args: vec![],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "update_ship".into(),
             description: "Fetch and settle the shipped content, then re-read the skills it \
                       installed and republish the catalog."
@@ -2134,6 +2143,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "update_providers" => update_providers(d).await,
         "update_skills" => update_skills(d).await,
         "update_config" => update_config(d).await,
+        "update_remotes" => update_remotes(d).await,
         "update_ship" => update_ship(d).await,
         // SPEC's Goal: the standing instruction a session keeps answering.
         "set_goal" => set_goal(d, args, origin).await,
@@ -2449,7 +2459,7 @@ async fn expand_message(
     // Where this message's references are read: the machine the session stands on,
     // unless a reference names another.
     let space = session.space();
-    let machines = crate::meta::Machines::of(&space);
+    let machines = crate::meta::Machines::of(&space, &d.sessions);
     let llm = d.agent.route(session.name(), &session.tuning()).ok();
     let llm = llm.as_ref().map(|(client, _, _)| client.as_ref());
     let home = session.cwd();
@@ -4806,6 +4816,24 @@ async fn update_config(d: &Dispatch) -> Outcome {
 async fn update_skills(d: &Dispatch) -> Outcome {
     refresh_catalog(d).await;
     Outcome::ok("skills re-read; the catalog was republished")
+}
+
+/// SPEC's `update_remotes`: re-read the machine's remotes, never watching the file.
+async fn update_remotes(d: &Dispatch) -> Outcome {
+    let refreshed = match d.sessions.refresh_remotes() {
+        Ok(refreshed) => refreshed,
+        Err(e) => return Outcome::err(format!("could not update the remotes: {e:#}")),
+    };
+    if refreshed.names_changed {
+        d.bus.publish(protocol::Event::Remotes {
+            remotes: refreshed.names.clone(),
+        });
+    }
+    if refreshed.changed {
+        Outcome::ok("remotes re-read; the changed view was republished")
+    } else {
+        Outcome::ok("remotes re-read; nothing changed")
+    }
 }
 
 /// SPEC's `update_ship`: fetch and settle the shipped content, then re-read its skills.

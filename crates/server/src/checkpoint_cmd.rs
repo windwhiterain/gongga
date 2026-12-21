@@ -98,7 +98,7 @@ pub async fn live_compact(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome
         return Outcome::err("settled must not be empty");
     }
     let space = handle.space();
-    let machines = crate::meta::Machines::of(&space);
+    let machines = crate::meta::Machines::of(&space, &d.agent.sessions);
     let embedded = crate::meta::embed(&machines, &handle.cwd(), settled).await;
     let content = match content(
         d,
@@ -209,7 +209,7 @@ pub async fn memorize(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         );
     }
     let space = handle.space();
-    let machines = crate::meta::Machines::of(&space);
+    let machines = crate::meta::Machines::of(&space, &d.agent.sessions);
     let embedded = crate::meta::embed(&machines, &handle.cwd(), summary).await;
     let content = match content(
         d,

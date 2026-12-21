@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::remote::{Endpoint, Reach};
 
 /// One machine a session may name as its `--remote`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteConfig {
     /// What `set_session --remote` names.
     pub name: String,
@@ -81,17 +81,27 @@ pub fn read(file: &Path, answer_timeout: Duration) -> anyhow::Result<Vec<RemoteC
         .collect())
 }
 
-/// The remotes file as this process follows it.
+/// What one explicit refresh changed.
+pub struct Refresh {
+    /// Any endpoint or table changed, so cached peer spaces must be dropped.
+    pub changed: bool,
+    /// The names a client completes from changed.
+    pub names_changed: bool,
+    /// The names a session may name, in the file's order.
+    pub names: Vec<String>,
+}
+
+/// The remotes this process read at startup or at an explicit `update_remotes`.
 ///
 /// # Invariant
 ///
-/// A name resolves against the file as it is now. The file belongs to the machine,
-/// and publishing a peer is an edit, never a restart; a file that stops parsing
-/// keeps the remotes that last parsed. See `docs/notes/server-remotes.md`.
+/// No watcher, stamp check or poll: the file belongs to the machine, and only an
+/// explicit refresh replaces this snapshot. A failed refresh leaves the last good
+/// snapshot in place. See `docs/notes/server-remotes.md`.
 pub struct Catalog {
     file: PathBuf,
     answer: Duration,
-    live: crate::live::Live<Vec<RemoteConfig>>,
+    current: std::sync::RwLock<Vec<RemoteConfig>>,
 }
 
 impl Catalog {
@@ -102,15 +112,37 @@ impl Catalog {
             Vec::new()
         });
         std::sync::Arc::new(Self {
-            live: crate::live::Live::of(vec![file.clone()], first),
+            current: std::sync::RwLock::new(first),
             file,
             answer,
         })
     }
 
-    /// Every remote the file has now.
+    /// Re-reads the file and replaces the snapshot only when the whole read succeeds.
+    pub fn refresh(&self) -> anyhow::Result<Refresh> {
+        let fresh = read(&self.file, self.answer)?;
+        let names: Vec<String> = fresh.iter().map(|remote| remote.name.clone()).collect();
+        let mut current = self.current.write().unwrap_or_else(|e| e.into_inner());
+        let changed = *current != fresh;
+        let names_changed = changed
+            && current
+                .iter()
+                .map(|remote| remote.name.clone())
+                .ne(names.iter().cloned());
+        *current = fresh;
+        Ok(Refresh {
+            changed,
+            names_changed,
+            names,
+        })
+    }
+
+    /// Every remote in the current snapshot.
     fn all(&self) -> Vec<RemoteConfig> {
-        self.live.current(|| read(&self.file, self.answer))
+        self.current
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The names a session may name, in the file's order.

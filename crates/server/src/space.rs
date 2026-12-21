@@ -299,38 +299,6 @@ impl Space {
         }
     }
 
-    /// The space of the named peer this machine configures, or this one when it names none.
-    ///
-    /// # Invariant
-    ///
-    /// A name this machine does not configure is not a peer: the answer is this space,
-    /// because a reference that names an unknown machine must read as it would have
-    /// without one -- never as a path this machine invented. The link is kept per peer in
-    /// one table, so every reader of one remote shares one connection.
-    /// See `docs/notes/server-meta.md`.
-    pub fn peer(&self, name: &str) -> Self {
-        let name = name.trim();
-        if name.is_empty()
-            || name.eq_ignore_ascii_case("none")
-            || name.eq_ignore_ascii_case(protocol::local_machine())
-        {
-            return crate::space::Space::local();
-        }
-        let Some(configured) = crate::remotes::load(self.answer_timeout())
-            .into_iter()
-            .find(|remote| remote.name == name)
-        else {
-            return self.clone();
-        };
-        let mut peers = peers().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(space) = peers.get(name) {
-            return space.clone();
-        }
-        let space = crate::space::Space::of(configured.endpoint.clone(), Some(name));
-        peers.insert(name.to_string(), space.clone());
-        space
-    }
-
     /// How long this space's peer may stay silent, as this home configures it.
     fn answer_timeout(&self) -> std::time::Duration {
         crate::remote::transport::DEFAULT_ANSWER_TIMEOUT
@@ -592,18 +560,6 @@ impl Space {
         *self.link.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh.clone());
         Ok(fresh)
     }
-}
-
-/// The peers this process has dialled, by the name the operator gave them.
-///
-/// # Invariant
-///
-/// One entry per remote for the life of the process, so a reference naming a peer and a
-/// tool reading it share one connection. See `docs/notes/server-space.md`.
-fn peers() -> &'static Mutex<std::collections::HashMap<String, Space>> {
-    static PEERS: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Space>>> =
-        std::sync::OnceLock::new();
-    PEERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
 /// One program on this machine: no protocol, because there is nobody to speak to.

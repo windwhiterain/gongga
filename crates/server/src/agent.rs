@@ -53,6 +53,8 @@ impl std::error::Error for ProviderFailure {}
 
 pub struct Agent {
     pub store: Store,
+    /// The sessions and their one explicitly refreshed remotes snapshot.
+    pub sessions: crate::session::SessionManager,
     /// The machine's roster, which `--model` names resolve against. A live view:
     /// a reload reaches every later route.
     pub providers: providers::Handle,
@@ -1374,7 +1376,7 @@ impl Agent {
         // Read beside the stored prompt; a request assembles no part of its head.
         let tools = self.tool_set_in_force(session, id, llm.model(), llm)?;
         let space = session.space();
-        let machines = crate::meta::Machines::of(&space);
+        let machines = crate::meta::Machines::of(&space, &self.sessions);
         let prompt = self
             .prompt_in_force(session, id, llm.model(), cwd, &machines)
             .await?;
@@ -2041,7 +2043,7 @@ impl Agent {
         let mut out = Vec::new();
         // Read where printed, unless `remote://` names another. docs/notes/server-meta.md
         let printed_space = ctx.space_on(printed_on);
-        let machines = crate::meta::Machines::of(&printed_space);
+        let machines = crate::meta::Machines::of(&printed_space, &self.sessions);
         let named: Vec<(String, Option<String>)> = crate::meta::mentions(output)
             .into_iter()
             .filter(|m| m.kind == protocol::Reference::Image)

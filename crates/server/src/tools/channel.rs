@@ -158,7 +158,7 @@ pub struct Channels {
     config: Arc<crate::config::Current>,
     /// Where a finished channel is announced.
     notify: Notifier,
-    /// The peers a call may name: this machine's remotes file, followed live.
+    /// The peers a call may name: the server's explicitly refreshed snapshot.
     remotes: Arc<crate::remotes::Catalog>,
     /// One connection per peer, kept because a channel is read on every look.
     ///
@@ -245,7 +245,12 @@ impl Channels {
     /// channel agrees on where they live and which names it knows. The names and
     /// the accounts are not taken from `cfg` here: that is one read, and a channel
     /// started after an edit reads the edit.
-    pub fn for_home(config: Arc<crate::config::Current>, store: Store, notify: Notifier) -> Self {
+    pub fn for_home(
+        config: Arc<crate::config::Current>,
+        store: Store,
+        remotes: Arc<crate::remotes::Catalog>,
+        notify: Notifier,
+    ) -> Self {
         let cfg = config.anchor();
         Self::with_relay(
             store,
@@ -254,7 +259,7 @@ impl Channels {
             Some(cfg.home.clone()),
             config,
             notify,
-            crate::remotes::Catalog::load(cfg.endpoint.answer_timeout),
+            remotes,
         )
     }
 

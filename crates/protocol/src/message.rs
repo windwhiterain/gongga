@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -465,6 +465,13 @@ pub enum Event {
     /// it was away. What each model *takes* is not here: it is `ArgSpec.accepts`
     /// of the argument that carries it, republished by [`Self::Commands`].
     Models { models: Vec<ModelInfo> },
+    /// The machine names a `remote://` path may use changed.
+    ///
+    /// # Invariant
+    ///
+    /// Names, never addresses: this is the whole completion set, published only when
+    /// `update_remotes` changes it. See `docs/notes/server-remotes.md`.
+    Remotes { remotes: Vec<String> },
     /// The command catalog, re-published.
     ///
     /// # Invariant
@@ -553,6 +560,7 @@ impl Event {
             Event::Cmd { .. }
             | Event::CmdResult { .. }
             | Event::Models { .. }
+            | Event::Remotes { .. }
             | Event::Commands { .. } => None,
             Event::Quota(_) => None,
         }
@@ -578,6 +586,7 @@ impl Event {
             Event::SessionGone { .. } => "session_gone",
             Event::Transcript { .. } => "transcript",
             Event::Models { .. } => "models",
+            Event::Remotes { .. } => "remotes",
             Event::Commands { .. } => "commands",
             Event::Status { .. } => "status",
             Event::Log { .. } => "log",

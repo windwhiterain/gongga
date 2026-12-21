@@ -370,13 +370,14 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         cfg.home.join("detached"),
         shell_env.clone(),
     );
+    let remotes = crate::remotes::Catalog::load(cfg.endpoint.answer_timeout);
     let sessions = SessionManager::new(
         store.clone(),
         config.clone(),
         detached.clone(),
         shell_env,
         script_env.clone(),
-        crate::remotes::Catalog::load(cfg.endpoint.answer_timeout),
+        remotes.clone(),
     );
     let bus = EventBus::new(4096);
 
@@ -415,6 +416,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let channels = Arc::new(crate::tools::channel::Channels::for_home(
         config.clone(),
         store.clone(),
+        remotes,
         {
             let store = store.clone();
             let capped_at = cfg.tools.max_output_chars;
@@ -481,6 +483,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     };
     let agent = Arc::new(Agent {
         store: store.clone(),
+        sessions: sessions.clone(),
         providers: providers::Handle,
         clients: std::sync::Mutex::new(std::collections::HashMap::new()),
         channels: channels.clone(),

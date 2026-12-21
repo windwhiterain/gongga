@@ -207,6 +207,17 @@ roster lets through. Editing `providers.toml` therefore makes the greeting's cat
 stale, and the server republishes the whole of it beside `Event::Models` -- never a
 delta, for the same reason the table is whole.
 
+## Event::Remotes
+
+`update_remotes` changes the machine names a `remote://` path may use. The greeting
+carries that set in `ServerInfo.remotes`; this event carries the whole replacement set
+when an explicit refresh changes it. It exists because the command catalog publishes no
+remote names, so republishing `Event::Commands` cannot update path completion.
+
+The Rust client applies it with `Catalog::set_remotes`, replacing the names used by
+`CompletionSource::Remotes`. The event contains names only: hosts, identity paths and
+runner programs stay on the server. Protocol 6 adds this event shape.
+
 ## Operation
 
 The gestures a window offers, as API rather than as commands. `sticky_session`,

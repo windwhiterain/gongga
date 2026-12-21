@@ -403,20 +403,25 @@ async fn skill_body(
 ///
 /// The session's own machine unless the reference names another, and one answer per
 /// reference: a message may name a file here and a picture on a peer, and each is read
-/// where it says. A name is resolved through the space's own catalog of peers, so the
-/// one value a caller already holds also answers "and which other machine could this
-/// be?". See `docs/notes/server-meta.md`.
+/// where it says. A name is resolved through the session manager's explicitly refreshed
+/// remotes snapshot, so references and paths use the same machine table. See
+/// `docs/notes/server-meta.md`.
 #[derive(Clone, Copy)]
 pub struct Machines<'a> {
     /// The space of the machine the text was written on, and what an unnamed reference
     /// is read in.
     pub session: &'a crate::space::Space,
+    /// The server's one remotes snapshot, shared with paths and channels.
+    sessions: &'a crate::session::SessionManager,
 }
 
 impl<'a> Machines<'a> {
     /// The machines one session can read a reference on.
-    pub fn of(session: &'a crate::space::Space) -> Machines<'a> {
-        Machines { session }
+    pub fn of(
+        session: &'a crate::space::Space,
+        sessions: &'a crate::session::SessionManager,
+    ) -> Machines<'a> {
+        Machines { session, sessions }
     }
 
     /// The space one reference is read in.
@@ -428,7 +433,10 @@ impl<'a> Machines<'a> {
     pub fn in_space(&self, remote: Option<&str>) -> crate::space::Space {
         match remote.map(str::trim).filter(|name| !name.is_empty()) {
             None | Some("none") => self.session.clone(),
-            Some(name) => self.session.peer(name),
+            Some(name) => self
+                .sessions
+                .space_for(Some(name))
+                .unwrap_or_else(|_| self.session.clone()),
         }
     }
 }
