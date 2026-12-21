@@ -63,12 +63,13 @@ The stream and the transcript do not always carry a row's number together:
   verdict replaces the running label. That placeholder has no row, so a refill
   page drops it: a page holds finished objects, and a running clock left in
   history would both freeze there and retire the key its verdict arrives on.
-  `Window::running` records the calls the live stream opened; after a replacement,
-  the client reopens their placeholders below the finished page. When the page
-  reaches the transcript end and the session is `wait`, a call it leaves without
-  a verdict is still waiting, so its placeholder is rebuilt too; this covers a
-  client that attached after the call began. A final verdict from either source
-  closes the entry;
+  `Window::running` records each live call's head and server start time; after a
+  replacement, the client re-states the call and reopens its placeholder, so the
+  clock counts from the original start. When the page reaches the transcript end
+  and the session is active, a call it leaves without a verdict is still waiting,
+  so its head, start time and placeholder are rebuilt too; this covers a client
+  that attached after the call began. A final verdict from either source closes
+  the entry;
 * command answers and open-part replays may carry another unnumbered copy. Those
   copies are not drawings: the stream or the next refill is the one source.
 

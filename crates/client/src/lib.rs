@@ -37,7 +37,7 @@ pub use protocol;
 use crate::store::Store;
 use crate::used::Used;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -1073,6 +1073,13 @@ struct Fill {
     buffered: Vec<(u64, Event)>,
 }
 
+/// The structured head and server start time of a call whose result is still running.
+#[derive(Debug, Clone)]
+struct RunningCall {
+    head: protocol::Head,
+    started_at: i64,
+}
+
 /// One session's window: the interval its run holds, and what is on its way.
 ///
 /// # Invariant
@@ -1104,9 +1111,9 @@ struct Window {
     /// # Invariant
     ///
     /// Running results have no transcript row, so a replacement page cannot carry
-    /// them. The client reopens exactly these after replacing a window's history.
-    /// See `docs/notes/client-lib.md`.
-    running: BTreeSet<String>,
+    /// them. The head and start time let the client rebuild both the result and its
+    /// clock after replacing a window's history. See `docs/notes/client-lib.md`.
+    running: BTreeMap<String, RunningCall>,
     /// The row still being written at the interval's end, when one is.
     ///
     /// # Invariant
@@ -2234,7 +2241,13 @@ impl Client {
         if source == EventSource::Live
             && let Some(window) = self.windows.get_mut(&e.session)
         {
-            window.running.insert(e.call_id.clone());
+            window.running.insert(
+                e.call_id.clone(),
+                RunningCall {
+                    head: e.head.clone(),
+                    started_at: e.started_at,
+                },
+            );
         }
         sink.tool_call(&e.session, &key, &e.head, streamed, e.started_at);
         if first || source == EventSource::Live {
@@ -2565,11 +2578,17 @@ impl Client {
             _ => Interval::default(),
         };
         let mut page = Page::default();
-        let mut unanswered = BTreeSet::new();
+        let mut unanswered = BTreeMap::new();
         for (_, event) in returned {
             match &event {
                 Event::ToolCall(e) => {
-                    unanswered.insert(e.call_id.clone());
+                    unanswered.insert(
+                        e.call_id.clone(),
+                        RunningCall {
+                            head: e.head.clone(),
+                            started_at: e.started_at,
+                        },
+                    );
                 }
                 Event::ToolAnswer(e) if e.head.is_some() => {
                     unanswered.remove(&e.call_id);
@@ -2601,9 +2620,11 @@ impl Client {
                     sink.replace(&name, &page.rows);
                     window.held = joined;
                     window.joining = None;
-                    // Running results have no row in the page. Reopen live
-                    // placeholders after its history so output and clocks survive.
-                    for call_id in &restore {
+                    // Running results have no row in the page. Reopen each call
+                    // with its server start time, then its result placeholder.
+                    for (call_id, call) in &restore {
+                        let call_key = format!("{CALL_KEY}{call_id}");
+                        sink.tool_call(&name, &call_key, &call.head, true, call.started_at);
                         let result = format!("{RESULT_KEY}{call_id}");
                         sink.stream(&name, &result, LineKind::System, "⠋", "", false);
                     }
