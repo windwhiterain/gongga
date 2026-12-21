@@ -290,12 +290,14 @@ fn arm_source_after_dream(d: &Arc<Dispatch>, source_id: i64) {
 ///
 /// # Invariant
 ///
-/// The timer is the cache timeline: armed when the cache was last warmed, it fires only
-/// inside `[lower, upper)`. No usage row moves it, and a source with a live dream owes no
-/// fire -- the dreamer owns the countdown. A turn started since arming retires the timer,
-/// and the notice is written only under a claimed gate: a busy session drops it, never
-/// an inbox injection mid-turn.
+/// The timer fires only inside `[lower, upper)` of the cache window. No usage row moves
+/// it, and a live dream owns the source's countdown. The session owns one cancellable
+/// timer: a new turn, replacement, or deletion retires it. The notice is written only
+/// under a claimed gate; a busy session drops it.
 pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
+    if session.is_deleted() {
+        return false;
+    }
     let tuning = session.tuning();
     let muted = d
         .store
@@ -327,6 +329,9 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
     // The timer is the timeline: it starts here, when the cache was last warmed, and no
     // usage row moves it.
     let armed_at = crate::store::now_millis();
+    let Some((timer_generation, cancel)) = session.start_keepalive(armed_turn) else {
+        return false;
+    };
     tokio::spawn(async move {
         // A live dream owns the countdown: its requests keep the prefix hot, so the source
         // fires nothing.
@@ -334,9 +339,21 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
             .dreams_of(session.id())
             .is_ok_and(|dreams| !dreams.is_empty())
         {
+            session.finish_keepalive(timer_generation);
             return;
         }
-        tokio::time::sleep(Duration::from_millis(lower_ms)).await;
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                session.finish_keepalive(timer_generation);
+                return;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(lower_ms)) => {}
+        }
+        session.finish_keepalive(timer_generation);
+        if session.is_deleted() || cancel.is_cancelled() {
+            return;
+        }
         // A dream may have started during the wait, so the source owes no timer while one
         // lives, not even at wake.
         if d.store
@@ -355,7 +372,9 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
         let Some(gate) = session.try_claim() else {
             return;
         };
-        if session.turn_epoch() != armed_turn
+        if session.is_deleted()
+            || cancel.is_cancelled()
+            || session.turn_epoch() != armed_turn
             || !session.tuning().dream
             || d.store.keepalive_handoff_at(session.id()).unwrap_or(None) != armed_mute
             || keepalive_generation(&d, &session) != armed_generation
@@ -374,6 +393,9 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
                 return;
             }
         };
+        if session.is_deleted() || cancel.is_cancelled() {
+            return;
+        }
         d.agent.log_event(
             Some(session.id()),
             "keepalive_notice",
