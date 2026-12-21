@@ -4662,8 +4662,9 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
         // An injection is a user turn to the model: the kind names the reader's block.
         Kind::Text | Kind::Inject => {
             let role = text_of("role");
+            // Input messages spell text `input_text` (docs/notes/server-store.md).
             Some(if role == "assistant" {
-                json!({"role": "assistant", "content": [{"type": "output_text", "text": text_of("text")}]})
+                json!({"role": "assistant", "content": [{"type": "input_text", "text": text_of("text")}]})
             } else {
                 json!({"role": role, "content": text_of("text")})
             })

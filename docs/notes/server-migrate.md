@@ -85,6 +85,15 @@ That is a rewrite of rows already sent, so it remains a Python migrator. It drop
 after the earlier steps have finished. Only the head region moves: monitor marks and
 compact checkpoints name indexes far past it, so they keep pointing at the same rows.
 
+## an_assistant_message_text_is_input_text
+
+Version 18 rewrites the assistant rows written before this build, whose stored wire
+item spelled its text part `output_text`. That is the part a response's output
+carries; a bare `{role, content}` input message admits only input parts, and a
+strict endpoint refuses the whole request. `17-to-18.py` rewrites the part type to
+`input_text` in the `text` and `inject` rows whose wire item is an assistant
+message, and leaves every other row untouched.
+
 ## an_interpreter_is_asked_not_looked_for
 
 A migrator runs through `uv run --project <home>/ship/python python`, the same shipped

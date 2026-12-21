@@ -323,13 +323,18 @@ reads one turn, not the request total, so the accepted request still reports an
 `input` above the same number.
 
 `build_head` always applies that shape: the plan is cut every
-`PLAN_CHUNK_CHARS` characters on a UTF-8 boundary, an `assistant` `output_text`
+`PLAN_CHUNK_CHARS` characters on a UTF-8 boundary, an `assistant` `input_text`
 bridge is placed between turns, and the last turn stays `user` -- the endpoint
 refuses an `assistant` last turn before it reaches the length check. No text is
 dropped or reordered; only the message boundaries change. The cut depends only on
 the plan bytes, never on the model, tools or provider, so swapping any of those
 leaves this prefix untouched. A short plan still fits in one `user` turn and gets
 no bridge.
+
+Every message in `input` spells its text `input_text`. A bare `{role, content}`
+message is an `EasyInputMessageParam` and its content parts are input parts;
+`output_text` is the part of a full output message item, and a strict validator
+refuses a message that carries it.
 
 ## LlmClient::build_head — one `tools` array
 
