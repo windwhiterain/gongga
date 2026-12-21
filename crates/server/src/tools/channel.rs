@@ -60,15 +60,13 @@ impl Outcome {
     /// A call's answer, capped by the same one cap, in the same unit, where the notice is
     /// built.
     pub fn result(&self, max_output_chars: usize, place: &crate::tools::spill::Place) -> Value {
-        let text = self.to_json().to_string();
-        let capped = crate::tools::spill::cap_answer(
+        crate::tools::spill::cap_answer(
             crate::prompts::shared(),
-            &text,
+            &self.to_json(),
             max_output_chars,
             place,
             &self.id,
-        );
-        serde_json::from_str(&capped).unwrap_or(Value::String(capped))
+        )
     }
 }
 

@@ -138,12 +138,7 @@ impl Skills {
 [exit status {code}]"
             )
         };
-        ToolOutcome {
-            output: report,
-            ok: code == 0,
-            end_turn: false,
-            result_index: None,
-        }
+        ToolOutcome::of(crate::tools::document(report), code == 0)
     }
 }
 

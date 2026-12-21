@@ -293,7 +293,7 @@ async fn read_to_end(
             answer["output"] = Value::String(std::mem::take(&mut said));
             answer["waited"] = Value::String(format!("{:?}", spent.elapsed()));
             let _ = ctx.channels.stop(&ctx.session, id).await;
-            return ToolOutcome::ok(answer.to_string());
+            return ToolOutcome::of(answer, true);
         }
         if ctx.cancel.is_cancelled() {
             let _ = ctx.channels.stop(&ctx.session, id).await;
@@ -309,7 +309,7 @@ const POLL: Duration = Duration::from_millis(200);
 /// What a call answers, as JSON; the call layer caps it, not this tool.
 fn answer(outcome: Result<crate::tools::channel::Outcome, String>) -> ToolOutcome {
     match outcome {
-        Ok(outcome) => ToolOutcome::ok(outcome.to_json().to_string()),
+        Ok(outcome) => ToolOutcome::of(outcome.to_json(), true),
         Err(why) => ToolOutcome::err(why),
     }
 }

@@ -275,8 +275,8 @@ pub(crate) fn standing_dir(cwd: &std::path::Path) -> PathBuf {
 /// See `docs/notes/server-tool-cmd.md`.
 #[derive(Debug, Clone)]
 pub struct ToolOutcome {
-    /// Text handed back to the model as the function call output.
-    pub output: String,
+    /// What the model is handed back: a JSON document, or the text.
+    pub output: Value,
     pub ok: bool,
     /// Whether this call ends the turn: no further request follows it.
     pub end_turn: bool,
@@ -287,21 +287,36 @@ pub struct ToolOutcome {
 
 impl ToolOutcome {
     pub fn ok(output: impl Into<String>) -> Self {
+        Self::of(Value::String(output.into()), true)
+    }
+
+    pub fn err(output: impl Into<String>) -> Self {
+        Self::of(Value::String(output.into()), false)
+    }
+
+    pub fn of(output: Value, ok: bool) -> Self {
         Self {
-            output: output.into(),
-            ok: true,
+            output,
+            ok,
             end_turn: false,
             result_index: None,
         }
     }
+}
 
-    pub fn err(output: impl Into<String>) -> Self {
-        Self {
-            output: output.into(),
-            ok: false,
-            end_turn: false,
-            result_index: None,
-        }
+/// An answer as text: a string as it is, a document as its JSON.
+pub fn answer_text(output: &Value) -> String {
+    match output {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// A printed answer as a document when it is one: an object or array stays structured.
+pub fn document(text: String) -> Value {
+    match serde_json::from_str::<Value>(&text) {
+        Ok(value) if value.is_object() || value.is_array() => value,
+        _ => Value::String(text),
     }
 }
 
@@ -557,12 +572,8 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     let began = std::time::Instant::now();
     let done = layer.run(session, cmd, Some(call_id)).await;
     let rows = answer_rows(&done.events);
-    // A document stays a document: a command's answer that is JSON is carried as the
-    // object it is, not as text inside a string that a reader has to unescape twice.
-    let output = match serde_json::from_str::<Value>(&done.message) {
-        Ok(value) if value.is_object() || value.is_array() => value,
-        _ => Value::String(done.message),
-    };
+    // A document stays a document: a JSON answer rides in `output` as the object it is.
+    let output = document(done.message);
     let mut answer = json!({
         "id": Value::Null,
         "output": output,
@@ -574,11 +585,7 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     if !rows.is_empty() {
         answer["events"] = Value::Array(rows);
     }
-    let mut outcome = if done.ok {
-        ToolOutcome::ok(answer.to_string())
-    } else {
-        ToolOutcome::err(answer.to_string())
-    };
+    let mut outcome = ToolOutcome::of(answer, done.ok);
     // A command may state it ended the turn or stored its result row; the loop
     // honors both, naming no command.
     if let Some(data) = &done.data {
@@ -1362,9 +1369,7 @@ pub(crate) fn capped(
             &place,
             &label,
         ),
-        ok: outcome.ok,
-        end_turn: outcome.end_turn,
-        result_index: outcome.result_index,
+        ..outcome
     }
 }
 

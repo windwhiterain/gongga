@@ -240,6 +240,12 @@ down: one list of names, kinds and sentences, and every door reads it.
   `output` as that value, never as text inside a string. A page answer is therefore
   `{"id": null, "output": {"bytes": … , "text": …}}`: one escaping level, and a reader
   that wants `text` reads a field instead of unescaping a string twice.
+- **`ToolOutcome.output` is a JSON value for every tool.** `exec` hands up its `Result`
+  object, a skill's printed JSON is parsed by `tools::document`, and a plain sentence
+  stays a string. The result row stores that value; the provider is the one place a
+  document becomes text again (`tools::answer_text`), because a function call's output
+  is a string there. `live_compact`'s checkpoint and memory rows hold their document as
+  a document too.
 - **The command doors.** `gongga_cli`'s route and `declared_command` are the two other
   ways a call reaches a handler, and each reads the same list for the same reason: a
   declared command's function is a Python signature that never declared the name.

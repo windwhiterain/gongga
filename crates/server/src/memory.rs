@@ -662,14 +662,14 @@ impl crate::store::Store {
         let start_index = segment_after_index
             .checked_add(1)
             .ok_or_else(|| anyhow!("memory source range overflow"))?;
-        let output = serde_json::json!({
+        let document = serde_json::json!({
             "id": public_id(session_id, checkpoint_id),
             "source_range": format!("{start_index}:{}", round.cutoff_index),
             "view_generation": view_generation,
-        })
-        .to_string();
+        });
+        let output = document.to_string();
         let mut result = content.clone();
-        result["output"] = Value::String(output.clone());
+        result["output"] = document;
         let result_index = Self::append_message_conn(&tx, session_id, Kind::ToolResult, &result)?;
         tx.execute(
             "UPDATE live_compact_checkpoints SET result_index = ?2 WHERE id = ?1",
@@ -829,14 +829,14 @@ impl crate::store::Store {
             generation,
         )?;
         let view_generation = nonnegative(generation, "memory view generation")?;
-        let output = serde_json::json!({
+        let document = serde_json::json!({
             "recalled": &recalled,
             "auto_masked": &auto_masked,
             "view_generation": view_generation,
-        })
-        .to_string();
+        });
+        let output = document.to_string();
         let mut result = content.clone();
-        result["output"] = Value::String(output.clone());
+        result["output"] = document;
         let result_index = Self::append_message_conn(&tx, session_id, Kind::ToolResult, &result)?;
         tx.commit()?;
         Ok(MemoryRecall {

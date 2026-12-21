@@ -73,20 +73,21 @@ pub fn cap_output(
 /// `matched` and `exit` are facts about the channel and are not what the model reads.
 pub fn cap_answer(
     prompts: &crate::prompts::Prompts,
-    answer: &str,
+    answer: &Value,
     max: usize,
     place: &Place,
     label: &str,
-) -> String {
+) -> Value {
     if max == 0 {
-        return answer.to_string();
+        return answer.clone();
     }
-    let Some((output, mut envelope)) = result_output(answer) else {
-        return cap_output(prompts, answer, max, Some(place), label);
+    let (envelope, output) = match result_split(answer) {
+        Some((envelope, output)) => (Some(envelope), output),
+        None => (None, answer.clone()),
     };
     let (payload, card) = payload_of(&output);
     if payload.chars().count() <= max {
-        return answer.to_string();
+        return answer.clone();
     }
     let notice = cap_output(prompts, &payload, max, Some(place), label);
     let replaced = match card {
@@ -96,8 +97,13 @@ pub fn cap_answer(
         }
         None => Value::String(notice),
     };
-    envelope.insert("output".to_string(), replaced);
-    Value::Object(envelope).to_string()
+    match envelope {
+        Some(mut envelope) => {
+            envelope.insert("output".to_string(), replaced);
+            Value::Object(envelope)
+        }
+        None => replaced,
+    }
 }
 
 /// What a `Result`'s output carries, and the card around a page's text.
@@ -128,17 +134,14 @@ fn page_of(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
     Some((page, card))
 }
 
-/// The output a SPEC `Result` answer carries, and the envelope around it.
-fn result_output(text: &str) -> Option<(Value, serde_json::Map<String, Value>)> {
-    if !text.starts_with('{') {
-        return None;
-    }
-    let Value::Object(envelope) = serde_json::from_str::<Value>(text).ok()? else {
+/// A SPEC `Result` answer as its envelope and its `output`, when it is one.
+fn result_split(answer: &Value) -> Option<(serde_json::Map<String, Value>, Value)> {
+    let Value::Object(envelope) = answer else {
         return None;
     };
     let output = envelope.get("output")?.clone();
     envelope.get("id")?;
-    Some((output, envelope))
+    Some((envelope.clone(), output))
 }
 
 /// Writes the whole output under the place's directory, returning the path as a reader

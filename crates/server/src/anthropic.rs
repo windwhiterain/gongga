@@ -216,6 +216,15 @@ fn is_error_result(result: &Value) -> bool {
             .is_some_and(|items| items.iter().any(named_error))
 }
 
+/// What a row's `output` says as text: a string as it is, a document as its JSON.
+fn text_of(output: Option<&Value>) -> String {
+    match output {
+        Some(Value::String(text)) => text.clone(),
+        Some(other) if !other.is_null() => other.to_string(),
+        _ => String::new(),
+    }
+}
+
 /// A stored row, as this face sends it.
 ///
 /// # Invariant
@@ -248,7 +257,7 @@ pub fn item(stored: &Value) -> Result<Value, String> {
             "content": [{
                 "type": "tool_result",
                 "tool_use_id": stored.get("call_id").and_then(Value::as_str).unwrap_or_default(),
-                "content": stored.get("output").and_then(Value::as_str).unwrap_or_default(),
+                "content": text_of(stored.get("output")),
             }],
         })),
         // This face's own thought, replayed byte for byte: a tool loop is not accepted

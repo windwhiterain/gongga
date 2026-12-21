@@ -404,14 +404,15 @@ async fn drawn(d: &Dispatch, kind: Kind) -> Result<String, String> {
             &ctx,
         )
         .await;
+    let said = crate::tools::answer_text(&outcome.output);
     if !outcome.ok {
-        return Err(outcome.output.trim().to_string());
+        return Err(said.trim().to_string());
     }
     // Two answer shapes, one document: the bare name, or the explanation object.
-    drawn_name(&outcome.output).ok_or_else(|| {
+    drawn_name(&said).ok_or_else(|| {
         format!(
             "{MODEL_POOL} {MODEL_FUNCTION} printed no model: {}",
-            outcome.output.trim()
+            said.trim()
         )
     })
 }

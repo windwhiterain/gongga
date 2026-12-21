@@ -66,4 +66,14 @@ whose cap notice sat in a page whose JSON sat in a Result whose `output` was a s
 the model read `"\\\\\\"` three deep. `run_command` now puts a JSON object or array into
 SPEC's `Result.output` as that value instead of as text (`tools/mod.rs`), and
 `spill::cap_answer` takes an `output` that is an object as well as a string; a page
-is `{"id": null, "output": {"bytes": …, "text": …}}` -- one escaping level.
+  is `{"id": null, "output": {"bytes": …, "text": …}}` -- one escaping level.
+
+## Fourth round: every answer is a value
+
+`ToolOutcome.output` is a `Value` (`tools/mod.rs`): `exec` hands up its `Result` object, a
+skill's printed JSON is parsed (`tools::document`), only a plain sentence is a string. The
+tool-result row stores that value; `store::wire_item`, `chat::output_text` and
+`anthropic::text_of` render it as text at the provider boundary -- the one place a
+function call's output is a string. `memory`'s checkpoint and recall rows hold their
+document as a document, `anthropic` no longer blanks a non-string output, and
+`store::stored_tool_result` reads a document row instead of dropping it.
