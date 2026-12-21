@@ -2210,7 +2210,7 @@ impl Client {
     /// is output, not a failed call. The label is the verdict alone, because the
     /// call's summary is the row above and a result that repeated it would say the
     /// same tool twice.
-    fn handle_tool_answer(&self, e: ToolAnswerEvent, sink: &mut dyn Sink) {
+    fn handle_tool_answer(&mut self, e: ToolAnswerEvent, sink: &mut dyn Sink) {
         let key = format!("{RESULT_KEY}{}", e.call_id);
         let (kind, done) = match &e.head {
             Some(head) if e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX) => {
@@ -2511,7 +2511,15 @@ impl Client {
             _ => Interval::default(),
         };
         let mut page = Page::default();
+        let mut unanswered: Vec<String> = Vec::new();
         for (_, event) in returned {
+            match &event {
+                Event::ToolCall(e) => unanswered.push(e.call_id.clone()),
+                Event::ToolAnswer(e) if e.head.is_some() => {
+                    unanswered.retain(|id| *id != e.call_id);
+                }
+                _ => {}
+            }
             self.handle_event(event, &mut page);
         }
         let whole = through == last;
@@ -2552,6 +2560,13 @@ impl Client {
                 .is_some_and(|owed| window.held.contains_all(owed))
             {
                 window.owed = None;
+            }
+        }
+        // A page that reaches the end leaves a running call with no block: open it.
+        if whole {
+            for call_id in &unanswered {
+                let result = format!("{RESULT_KEY}{call_id}");
+                sink.stream(&name, &result, LineKind::System, "⠋", "", false);
             }
         }
         if whole {
