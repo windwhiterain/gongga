@@ -442,6 +442,17 @@ subagent probe '{"name":"set_subagent_config","args":{"session":"probe","config"
 n_said=$(answer < "$work/setcfg.out")
 [[ $n == 0 ]]
 ok "N set_subagent_config takes a roles table: $n_said" $?
+kept_field=$(query "select json_extract(extensions,'$.subagent_config.roles.flash.model_config.model.provider') from sessions where name='probe'")
+[[ "$kept_field" == "waitfake" ]]
+ok "N the session's own row carries the field the skill declared: $kept_field" $?
+bad=$(subagent probe '{"name":"set_subagent_config","args":{"session":"probe","config":'"$config"',"roles":{"flash":{"bogus":1}}}}' 2>&1); b=$?
+grep -q 'bogus' <<<"$bad"; b_said=$?
+[[ $b == 1 && $b_said == 0 ]]
+ok "N a key the declared SubagentConfig does not have is refused: $(printf '%s' "$bad" | head -c 200)" $?
+undeclared=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"nope":1}}}' 2>&1); u=$?
+grep -q 'nope' <<<"$undeclared"; u_said=$?
+[[ $u == 1 && $u_said == 0 ]]
+ok "N and a SessionConfig field no installed skill declares: $(printf '%s' "$undeclared" | head -c 200)" $?
 told=0
 for _ in $(seq 1 50); do
   told=$(query "select count(*) from messages where session_id=(select id from sessions where name='probe') and kind='text' and display like '%keys it states: flash%'")
@@ -467,7 +478,7 @@ plain_model=$(query "select model from sessions where name='probe/plain'")
 ok "N and that child runs the kept config's model: $plain_model" $?
 subagent probe '{"name":"new_configured_subagent","args":{"name":"nope","role":"nobody"}}' >"$work/cfg-nope.out" 2>"$work/cfg-nope.err"; np=$?
 nope_said=$(answer < "$work/cfg-nope.out")
-grep -q "holds no subagent role 'nobody'" "$work/cfg-nope.out" "$work/cfg-nope.err"; np_refused=$?
+grep -q "states no subagent role 'nobody'" "$work/cfg-nope.out" "$work/cfg-nope.err"; np_refused=$?
 [[ $np == 1 && $np_refused == 0 ]]
 ok "N an unknown role is refused and lists the ones it has: $nope_said" $?
 [[ "$(query "select count(*) from sessions where name='probe/nope'")" == "0" ]]
