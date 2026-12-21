@@ -54,7 +54,9 @@ The stream and the transcript do not always carry a row's number together:
   interval, so the streaming object can seal without drawing the row twice;
 * a structured `ToolCall` ends argument streaming and immediately opens a running
   result placeholder under the call. Output chunks grow that result; its final
-  verdict replaces the running label.
+  verdict replaces the running label. That placeholder has no row, so a refill
+  page drops it: a page holds finished objects, and a running clock left in
+  history would both freeze there and retire the key its verdict arrives on;
 * command answers and open-part replays may carry another unnumbered copy. Those
   copies are not drawings: the stream or the next refill is the one source.
 

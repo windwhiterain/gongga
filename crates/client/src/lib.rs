@@ -691,7 +691,9 @@ pub trait Sink {
 ///
 /// Its objects are finished when handed over: a call and its verdict are one
 /// object, and a block is never left open. News that is not an object -- a note,
-/// the layout, the sticky session -- is dropped. See `docs/notes/client-lib.md`.
+/// the layout, the sticky session -- is dropped. A tool's running result is live
+/// state with no row, so an unfinished one is dropped too. See
+/// `docs/notes/client-lib.md`.
 #[derive(Default)]
 pub(crate) struct Page {
     pub(crate) rows: Vec<PastRow>,
@@ -723,6 +725,10 @@ impl Sink for Page {
         text: &str,
         done: bool,
     ) {
+        // A running result has no row: a page holds finished objects only.
+        if !done && key.starts_with(RESULT_KEY) {
+            return;
+        }
         // The newest object drawn into the block is where the block ends.
         if let Some(PastRow::Block {
             kind: row_kind,
