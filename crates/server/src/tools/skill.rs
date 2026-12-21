@@ -197,37 +197,50 @@ pub async fn installed_in(space: &crate::space::Space, cwd: &Path) -> Vec<Found>
     out
 }
 
-/// The skills whose `SKILL.md` one directory holds, sorted by directory.
+/// The skills under one layer's directory, at any depth, sorted by directory.
 ///
+/// # Invariant
+///
+/// A directory holding a `SKILL.md` is a skill, and the walk goes on inside it: a skill
+/// may keep a sub-skill in its own directory (`subagent/config`). A directory whose
+/// header names none is named by its path from the layer's root, which is the same
+/// rule `skill::Roots::all` reads. A directory already read is not read again, so a
+/// link that loops back is one visit rather than a walk without end.
 async fn read_layer(space: &crate::space::Space, dir: &str, bucket: &str) -> Vec<Found> {
-    let Some((read, entries)) = space.list(dir).await else {
-        return Vec::new();
-    };
-    // Sorted, so a table drawn twice is the same table.
-    let mut dirs: Vec<String> = entries
-        .iter()
-        .filter(|entry| entry.is_dir)
-        .map(|entry| format!("{}/{}", read.trim_end_matches(['/', '\\']), entry.name))
-        .collect();
-    dirs.sort();
     let mut out = Vec::new();
-    for one in dirs {
-        let skill_file = format!("{one}/SKILL.md");
-        let Some(bytes) = space.read_bytes(&skill_file).await else {
+    let mut visited: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut pending: Vec<(String, String)> = vec![(dir.to_string(), String::new())];
+    while let Some((at, relative)) = pending.pop() {
+        let Some((read, entries)) = space.list(&at).await else {
             continue;
         };
-        let Ok(text) = String::from_utf8(bytes) else {
+        if !visited.insert(read.clone()) {
             continue;
-        };
-        let declared = ::skill::declared_of(&text, &one);
-        out.push(Found {
-            name: declared.0,
-            description: declared.1,
-            path: spelled(space.name(), &skill_file),
-            dir: spelled(space.name(), &one),
-            bucket: bucket.to_string(),
-        });
+        }
+        let root = read.trim_end_matches(['/', '\\']);
+        for entry in entries.iter().filter(|entry| entry.is_dir) {
+            let here = format!("{root}/{}", entry.name);
+            let named = match relative.is_empty() {
+                true => entry.name.clone(),
+                false => format!("{relative}/{}", entry.name),
+            };
+            let skill_file = format!("{here}/SKILL.md");
+            if let Some(bytes) = space.read_bytes(&skill_file).await
+                && let Ok(text) = String::from_utf8(bytes)
+            {
+                let declared = ::skill::declared_of(&text, &named);
+                out.push(Found {
+                    name: declared.0,
+                    description: declared.1,
+                    path: spelled(space.name(), &skill_file),
+                    dir: spelled(space.name(), &here),
+                    bucket: bucket.to_string(),
+                });
+            }
+            pending.push((here, named));
+        }
     }
+    out.sort_by(|a, b| a.dir.cmp(&b.dir));
     out
 }
 
