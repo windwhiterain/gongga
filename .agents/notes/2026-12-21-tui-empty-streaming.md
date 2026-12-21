@@ -24,7 +24,8 @@ final no-wipe ConPTY probe drew 20 history rows plus the streaming placeholder a
 moved to older rows on three PageUp presses (exit 0).
 
 The first sparse-page patch temporarily broke the front-end invariant by allowing
-object ordinals to diverge from transcript indexes. The final repair fills every
-missing index with an explicit empty object, including live row gaps, so the UI
-continues to receive one contiguous object per index. All 10 TUI stability gates
-pass again, including viewport-position cases.
+object ordinals to diverge from transcript indexes. The final repair removes that
+client-side relaxation. The server now emits one replay event for every stored row,
+including empty rows, so the client keeps its original contiguous-edge checks and
+the UI keeps one object per transcript index. All 10 TUI stability gates pass again,
+including viewport-position cases.
