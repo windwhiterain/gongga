@@ -26,6 +26,12 @@ refills alike. A refill answer can be sparse while a head is being written;
 only its contiguous suffix for `Replace`/`Above`, or prefix for `Below`, joins
 `held`, and only when that edge is adjacent to the existing interval.
 
+An empty answer marks its asked range and transcript end in `Window::stalled`.
+The same empty question is not sent again on every frame: reserved head indexes
+can be absent for as long as the session has not started, and polling cannot
+write them. A range announcement clears the mark because the server says those
+rows now exist; a different transcript end also makes it a new question.
+
 The server's transcript watermark can move backwards when a failed step or a
 checkpoint cuts rows. A whole-write `Transcript` announcement lowers the stored
 end and forgets that session's window; a range write below the end leaves the
