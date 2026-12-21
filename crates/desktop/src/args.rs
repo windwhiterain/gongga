@@ -5,7 +5,7 @@
 use std::ffi::OsString;
 
 use anyhow::{Context, ensure};
-use clap::{Arg, CommandFactory, FromArgMatches};
+use clap::{Arg, Command, CommandFactory, FromArgMatches};
 
 use client::Args;
 
@@ -13,8 +13,8 @@ pub struct Parsed {
     pub client: Args,
 }
 
-pub fn parse(extra: &[String]) -> anyhow::Result<Parsed> {
-    let matches = Args::command()
+fn command() -> Command {
+    Args::command()
         .name("gongga-desktop")
         .bin_name("gongga-desktop")
         .about("Gongga harness native desktop front-end")
@@ -25,6 +25,13 @@ pub fn parse(extra: &[String]) -> anyhow::Result<Parsed> {
                 .value_name("NAME")
                 .help("Keep this window's settings in <client-home>/<NAME>"),
         )
+        .after_help(
+            "Rune tooling flags such as --snap, --tree and --window-script are also accepted.",
+        )
+}
+
+pub fn parse(extra: &[String]) -> anyhow::Result<Parsed> {
+    let matches = command()
         .try_get_matches_from(
             std::iter::once(OsString::from("gongga-desktop"))
                 .chain(extra.iter().map(|value| OsString::from(value))),
@@ -42,6 +49,16 @@ pub fn parse(extra: &[String]) -> anyhow::Result<Parsed> {
     }
     ensure!(client.command.is_none(), "a command belongs to gongga-cli");
     Ok(Parsed { client })
+}
+
+pub fn help_requested() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .any(|value| matches!(value.to_str(), Some("--help" | "-h")))
+}
+
+pub fn help() -> String {
+    command().render_help().to_string()
 }
 
 fn plain_name(name: &str) -> bool {
