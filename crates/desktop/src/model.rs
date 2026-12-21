@@ -2,7 +2,14 @@
 //!
 //! Contract: `crates/client/src/render_wire.rs`; the client owns transcript semantics.
 
+use client::complete::Completion;
 use client::render_wire::{PastRow, RenderMessage};
+
+pub enum Effect {
+    None,
+    Completion(Completion),
+    Draft(String),
+}
 
 #[derive(Clone)]
 pub struct Entry {
@@ -15,7 +22,10 @@ pub struct Entry {
 
 pub struct Model {
     pub entries: Vec<Entry>,
-    pub sessions: Vec<String>,
+    pub sessions: Vec<client::Listed>,
+    pub shown: Vec<String>,
+    pub command: String,
+    pub quota: Vec<client::QuotaRow>,
     pub status: String,
     pub server: String,
     pub sticky: Option<String>,
@@ -27,6 +37,9 @@ impl Default for Model {
         Self {
             entries: Vec::new(),
             sessions: Vec::new(),
+            shown: Vec::new(),
+            command: String::new(),
+            quota: Vec::new(),
             status: "starting".to_string(),
             server: String::new(),
             sticky: None,
@@ -36,10 +49,14 @@ impl Default for Model {
 }
 
 impl Model {
-    pub fn apply(&mut self, line: &str) {
+    pub fn apply(&mut self, line: &str) -> Effect {
         let Ok(frame) = serde_json::from_str::<RenderMessage>(line) else {
-            return;
+            return Effect::None;
         };
+        self.apply_frame(frame)
+    }
+
+    fn apply_frame(&mut self, frame: RenderMessage) -> Effect {
         match frame {
             RenderMessage::Status { text } => self.status = text,
             RenderMessage::Note { text, .. } => self.status = text,
@@ -60,7 +77,10 @@ impl Model {
                 };
             }
             RenderMessage::Layout { layout } => {
-                self.sessions = layout.listed.into_iter().map(|row| row.name).collect();
+                self.sessions = layout.listed;
+                self.shown = layout.shown;
+                self.command = layout.command;
+                self.quota = layout.quota;
             }
             RenderMessage::Line { window, kind, text } => self.entries.push(Entry {
                 key: String::new(),
@@ -190,11 +210,29 @@ impl Model {
                 }
             }
             RenderMessage::Repoint { .. } => self.entries.clear(),
-            RenderMessage::Draft { .. }
-            | RenderMessage::Render { .. }
-            | RenderMessage::Vocabulary { .. }
-            | RenderMessage::Completion { .. } => {}
+            RenderMessage::Draft { text } => return Effect::Draft(text),
+            RenderMessage::Render { .. } => {}
+            RenderMessage::Vocabulary { .. } => {}
+            RenderMessage::Completion {
+                line,
+                cursor,
+                start,
+                end,
+                subject,
+                items,
+            } => {
+                return Effect::Completion(Completion {
+                    line,
+                    cursor,
+                    start,
+                    end,
+                    subject,
+                    items,
+                    selected: 0,
+                });
+            }
         }
+        Effect::None
     }
 
     fn find(&mut self, key: &str) -> Option<&mut Entry> {
