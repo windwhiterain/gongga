@@ -1922,7 +1922,11 @@ impl Client {
             }
             return;
         }
-        let joining = row == window.held.hi + 1;
+        // Reserved indexes may leave gaps; a row above the run still joins it.
+        let joining = match window.held.is_empty() {
+            true => row == 1,
+            false => row > window.held.hi,
+        };
         if !joining {
             return;
         }
