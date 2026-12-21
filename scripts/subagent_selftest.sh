@@ -437,18 +437,22 @@ ok "M the child's turn end interrupts it: '$last'" $?
 # The config is the session's own `SessionConfig` field `subagent_config`, which an
 # operator sets with `set_session --config`; the prose a configured session is pointed
 # at is the sub-skill `subagent/config`.
-roles='{"flash": {"model_config": {"model": {"provider": "waitfake", "model": "wait-fake"}}}}'
+roles='{"worker": {"model_config": {"model": {"provider": "waitfake", "model": "wait-fake"}}}}'
 assigned=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"subagent_config":{"config":'"$config"',"roles":'"$roles"'}}}}' 2>&1); n=$?
 grep -q '"ok":true' <<<"$assigned"; n_ok=$?
 [[ $n == 0 && $n_ok == 0 ]]
 ok "N set_session takes the declared subagent_config field: $(printf '%s' "$assigned" | tail -c 160)" $?
-kept_field=$(query "select json_extract(extensions,'$.subagent_config.roles.flash.model_config.model.provider') from sessions where name='probe'")
+kept_field=$(query "select json_extract(extensions,'$.subagent_config.roles.worker.model_config.model.provider') from sessions where name='probe'")
 [[ "$kept_field" == "waitfake" ]]
 ok "N the session's own row carries the field the skill declared: $kept_field" $?
-bad=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"subagent_config":{"config":{},"roles":{"flash":{"bogus":1}}}}}}' 2>&1); b=$?
+bad=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"subagent_config":{"config":{},"roles":{"worker":{"bogus":1}}}}}}' 2>&1); b=$?
 grep -q 'bogus' <<<"$bad"; b_said=$?
 [[ $b == 1 && $b_said == 0 ]]
 ok "N a key the declared SubagentConfig does not have is refused: $(printf '%s' "$bad" | head -c 200)" $?
+fourth=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"subagent_config":{"config":{},"roles":{"flash":{}}}}}}' 2>&1); f=$?
+grep -q 'flash' <<<"$fourth"; f_said=$?
+[[ $f == 1 && $f_said == 0 ]]
+ok "N a role outside advisor/worker/explorer is refused by the schema: $(printf '%s' "$fourth" | head -c 200)" $?
 undeclared=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","config":{"nope":1}}}' 2>&1); u=$?
 grep -q 'nope' <<<"$undeclared"; u_said=$?
 [[ $u == 1 && $u_said == 0 ]]
@@ -456,7 +460,7 @@ ok "N and a SessionConfig field no installed skill declares: $(printf '%s' "$und
 under=$("${cli[@]}" '{"name":"ls_skill","args":{"path":"subagent","session":"probe"}}' 2>/dev/null)
 [[ "$under" == *subagent/config* ]]
 ok "N ls_skill subagent lists the sub-skill subagent/config" $?
-named=$(subagent probe '{"name":"new_configured_subagent","args":{"name":"cfg","role":"flash"}}' 2>"$work/cfg-role.err" | answer)
+named=$(subagent probe '{"name":"new_configured_subagent","args":{"name":"cfg","role":"worker"}}' 2>"$work/cfg-role.err" | answer)
 [[ "$named" == "probe/cfg" ]]
 ok "N new_configured_subagent(name, role) names the child <parent>/<name>: $named" $?
 role_model=$(query "select model from sessions where name='probe/cfg'")
@@ -473,7 +477,7 @@ plain_model=$(query "select model from sessions where name='probe/plain'")
 ok "N and that child runs the kept config's model: $plain_model" $?
 subagent probe '{"name":"new_configured_subagent","args":{"name":"nope","role":"nobody"}}' >"$work/cfg-nope.out" 2>"$work/cfg-nope.err"; np=$?
 nope_said=$(answer < "$work/cfg-nope.out")
-grep -q "states no subagent role 'nobody'" "$work/cfg-nope.out" "$work/cfg-nope.err"; np_refused=$?
+grep -q "is not a subagent role" "$work/cfg-nope.out" "$work/cfg-nope.err"; np_refused=$?
 [[ $np == 1 && $np_refused == 0 ]]
 ok "N an unknown role is refused and lists the ones it has: $nope_said" $?
 [[ "$(query "select count(*) from sessions where name='probe/nope'")" == "0" ]]
