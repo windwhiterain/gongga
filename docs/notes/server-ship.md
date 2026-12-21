@@ -133,3 +133,14 @@ accepting only `Normal` components, is cheaper than trusting the content reposit
 There is none any more. What a start has to say is one line -- the commit, the config, the
 skills and the Python surface it reads -- plus a line per file `tidy` took away and a line
 per copy it left because it was not the content's.
+
+## Refresh while running
+
+A start reads the checkout it already has and publishes its greeting catalog from it; the
+background `update` then fetches the official tip and settles the checkout to it. So a skill
+installed by that fetch lands *after* the greeting catalog was built. The update thread runs
+hourly (like the community root), and the two-second tick in `lib.rs` re-publishes the catalog
+whenever `resolved_commit` moves -- a start whose fetch already finished is reconciled on the
+first tick (`content_commit` begins `None`). A running client thus sees a new skill's commands
+and declared config fields without reconnecting; the client applies a `Commands` event through
+`Catalog::set_commands`.

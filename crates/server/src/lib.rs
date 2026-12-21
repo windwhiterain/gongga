@@ -665,6 +665,8 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
         // The roster a client was last told about: an edit is news exactly once.
         let mut published = providers::roster().generation();
+        // None reconciles the greeting catalog on the first tick, even if the fetch already landed.
+        let mut content_commit: Option<String> = None;
         loop {
             tick.tick().await;
             let started = commands::nudge_inboxes(&wake);
@@ -680,6 +682,15 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                 wake.bus.publish(protocol::Event::Models {
                     models: providers::model_table(),
                 });
+                wake.bus.publish(protocol::Event::Commands {
+                    commands: wake.catalog().await,
+                });
+            }
+            // A new skill adds fields and commands: re-publish when the content commit moves.
+            let commit = crate::ship::resolved_commit();
+            if commit != content_commit {
+                content_commit = commit;
+                tracing::info!(commit = ?content_commit, "content changed; catalog republished");
                 wake.bus.publish(protocol::Event::Commands {
                     commands: wake.catalog().await,
                 });
@@ -730,9 +741,15 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         let ship_url = cfg.ship_url.clone();
         // A thread of its own, not a blocking job: a fetch waits on a network.
         // See `server-lib.md` and `server-ship.md`.
-        std::thread::spawn(move || match ship::update(&home, ship_url.as_deref()) {
-            Ok(_) => tracing::debug!("content: this home holds what the repository has"),
-            Err(e) => tracing::warn!(error = %e, "cannot update the shipped content"),
+        std::thread::spawn(move || {
+            loop {
+                match ship::update(&home, ship_url.as_deref()) {
+                    Ok(_) => tracing::debug!("content: this home holds what the repository has"),
+                    Err(e) => tracing::warn!(error = %e, "cannot update the shipped content"),
+                }
+                // Hourly, like the community root: new content lands without a restart.
+                std::thread::sleep(std::time::Duration::from_secs(60 * 60));
+            }
         });
     }
 
