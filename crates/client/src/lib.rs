@@ -1922,7 +1922,11 @@ impl Client {
             }
             return;
         }
-        let joining = row == window.held.hi + 1;
+        // Reserved indexes may leave gaps; a row above the run still joins it.
+        let joining = match window.held.is_empty() {
+            true => row == 1,
+            false => row > window.held.hi,
+        };
         if !joining {
             return;
         }
@@ -2561,7 +2565,7 @@ impl Client {
             }
             returned.push((row, event));
         }
-        let returned = joinable_rows(returned, kind, held);
+        let returned = joinable_rows(returned);
         let joined = match (returned.first(), returned.last()) {
             (Some((first, _)), Some((last, _))) => Interval::span(*first, *last),
             _ => Interval::default(),
@@ -2581,17 +2585,17 @@ impl Client {
             self.handle_event_from(event, &mut page, EventSource::Page);
         }
         let whole = through == last;
-        let waiting = whole
-            && self
-                .sessions
-                .iter()
-                .any(|row| row.name == name && row.status == SessionStatus::Wait);
+        let active = whole
+            && self.sessions.iter().any(|row| {
+                row.name == name
+                    && matches!(row.status, SessionStatus::Wait | SessionStatus::Running)
+            });
         let mut restore = self
             .windows
             .get(&name)
             .map(|window| window.running.clone())
             .unwrap_or_default();
-        if waiting {
+        if active {
             restore.extend(unanswered);
         }
         {
@@ -3512,38 +3516,8 @@ fn target_of(view: View, held: Interval, server: i64, room: i64, keep_rows: i64)
     Interval::span(top - above, bottom + below)
 }
 
-/// The returned rows that can join `held` without crossing a missing index.
-fn joinable_rows(mut rows: Vec<(i64, Event)>, kind: FillKind, held: Interval) -> Vec<(i64, Event)> {
-    if rows.is_empty() {
-        return rows;
-    }
-    match kind {
-        FillKind::Above if rows.last().map(|(row, _)| *row) != Some(held.lo - 1) => {
-            return Vec::new();
-        }
-        FillKind::Below if rows.first().map(|(row, _)| *row) != Some(held.hi + 1) => {
-            return Vec::new();
-        }
-        _ => {}
-    }
-    match kind {
-        FillKind::Below => {
-            let mut end = 1;
-            while end < rows.len() && rows[end].0 == rows[end - 1].0 + 1 {
-                end += 1;
-            }
-            rows.truncate(end);
-        }
-        FillKind::Replace | FillKind::Above => {
-            let mut start = 0;
-            for index in 1..rows.len() {
-                if rows[index].0 != rows[index - 1].0 + 1 {
-                    start = index;
-                }
-            }
-            rows.drain(..start);
-        }
-    }
+/// Replay order is preserved even when empty stored rows have no event.
+fn joinable_rows(rows: Vec<(i64, Event)>) -> Vec<(i64, Event)> {
     rows
 }
 
