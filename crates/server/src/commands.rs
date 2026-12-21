@@ -547,6 +547,22 @@ impl Outcome {
 /// Not the whole catalog: `Dispatch::catalog` adds the client's commands and
 /// whatever scripts registered. One list, built once per greeting.
 pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
+    build_server_catalog(remotes)
+}
+
+/// The native catalog without peer-specific completion values.
+///
+/// # Invariant
+///
+/// Only `set_session` and `new_session` embed the remote roster. Every other
+/// native command validates against this one immutable table, so dispatch does
+/// not rebuild schemas and descriptions for each message or transcript read.
+pub(crate) fn server_catalog_static() -> &'static [CommandSpec] {
+    static CATALOG: std::sync::OnceLock<Vec<CommandSpec>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| build_server_catalog(&[]))
+}
+
+fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             skill: None,
@@ -1983,10 +1999,23 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
     if let Some(skill) = cmd.skill.as_deref() {
         return skill_command(d, skill, name, args, origin.session()).await;
     }
-    // One catalog decides existence, runner and required args, for every kind.
-    let spec = match resolve(&d.catalog().await, name, args) {
-        Ok(spec) => spec,
-        Err(refusal) => return refusal,
+    // Native rows validate without rebuilding the skill and script catalog.
+    let remote_catalog;
+    let native = if matches!(name, "set_session" | "new_session") {
+        remote_catalog = server_catalog(&d.sessions.remote_names());
+        remote_catalog.as_slice()
+    } else {
+        server_catalog_static()
+    };
+    let spec = match native.iter().find(|spec| spec.name == name) {
+        Some(_) => match resolve(&native, name, args) {
+            Ok(spec) => spec,
+            Err(refusal) => return refusal,
+        },
+        None => match resolve(&d.catalog().await, name, args) {
+            Ok(spec) => spec,
+            Err(refusal) => return refusal,
+        },
     };
     // `offered` controls the tool list, not command access: a model that starts a
     // channel must be able to end it.

@@ -50,12 +50,18 @@ A `Client`-target entry that reaches here is refused rather than executed: the s
 cannot change a caller's own state. This build publishes none, so the arm is a guard
 for a caller from another build rather than a path the window takes.
 
+Native names are reserved in every catalog. Dispatch validates them against the
+server catalog alone, so a trajectory read or a message does not rebuild the skill
+and script catalog. The peer-independent native table is built once; only
+`set_session` and `new_session` build their remote-completion schema per call. A
+name only the other sources publish takes the full resolver.
+
 ## Dispatch::catalog
 
-Rebuilt per greeting, not cached: the script half is a filesystem scan that
-re-reads only changed files, so a script added while the server runs appears on
-the next connect; the declared half asks a package what it publishes only when the
-content commit or that package moved.
+Rebuilt per greeting and for a non-native dispatch, not cached: the script half is a
+filesystem scan that re-reads only changed files, so a script added while the server
+runs appears on the next connect; the declared half asks a package what it publishes
+only when the content commit or that package moved.
 
 ## DEFAULT_MESSAGE_LIMIT
 

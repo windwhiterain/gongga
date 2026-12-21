@@ -1122,6 +1122,15 @@ struct Window {
     /// A head can be written after later rows already joined the run. The missing
     /// side is fetched as one page, including any gap, so `held` stays contiguous.
     owed: Option<Interval>,
+    /// The last empty answer for one range at one transcript end.
+    ///
+    /// # Invariant
+    ///
+    /// A reserved head can leave indexes 1–5 absent while later rows already exist.
+    /// Asking the same empty range once per frame cannot make those rows appear: the
+    /// server announces the range when it writes them, and that announcement clears
+    /// this mark. A different transcript end also makes the question new.
+    stalled: Option<(Interval, i64)>,
     /// Set when the server refused a range, so a window cannot spin.
     ///
     /// # Invariant
@@ -1641,6 +1650,7 @@ impl Client {
                     window.fill = None;
                     window.snapshots.clear();
                     window.blocked = false;
+                    window.stalled = None;
                     // An unfinished row needs a fresh run and a fresh answer.
                     if window.joining.take().is_some() || !window.pending.is_empty() {
                         window.held = Interval::default();
@@ -2405,6 +2415,9 @@ impl Client {
                 Some(owed) => Interval::span(owed.lo.min(range.lo), owed.hi.max(range.hi)),
                 None => range,
             });
+            // The server says this range was written; an earlier empty answer did
+            // not prove it would stay empty.
+            window.stalled = None;
         }
         let known = self.transcript_of(session).unwrap_or(0);
         let cut = first.is_none() && index < known;
@@ -2596,6 +2609,10 @@ impl Client {
             if whole {
                 window.joining = open.iter().filter_map(open_row).max();
             }
+            window.stalled = match joined.is_empty() {
+                true => Some((asked, last)),
+                false => None,
+            };
             if window
                 .owed
                 .is_some_and(|owed| window.held.contains_all(owed))
@@ -2893,12 +2910,17 @@ impl Client {
         if !self.connected || self.catalog.command("get_trajectory").is_none() {
             return None;
         }
+        let server = self.transcript_of(name)?;
+        if self.windows.get(name).and_then(|window| window.stalled) == Some((rows, server)) {
+            return None;
+        }
         let id = self.next_id();
         let mut args = protocol::Args::new();
         args.insert("range".to_string(), format!("{}:{}", rows.lo, rows.hi));
         args.insert("session".to_string(), name.to_string());
         args.insert("replay".to_string(), "true".to_string());
         let window = self.windows.entry(name.to_string()).or_default();
+        window.stalled = None;
         window.fill = Some(Fill {
             id,
             kind,
