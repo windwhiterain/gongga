@@ -23,7 +23,8 @@ Live `Line`, `Stream`, `ToolCall`, `Relabel` and `Document` frames draw or grow 
 object. A structured `ToolCall` ends argument streaming and opens its result with
 a spinner and elapsed clock on the result row. A finished tool result in a page
 is also a verdict: it stops that result's clock just as a live terminal stream or
-relabel does.
+relabel does. A session's turn stop ends every remaining clock for that session,
+so a missing tool verdict cannot leave an idle window animating.
 
 ## Input and view state
 

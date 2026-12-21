@@ -1062,12 +1062,12 @@ impl Tui {
     ///
     /// # Invariant
     ///
-    /// The notice is the client's, raised at its own gate; the mark is the
-    /// window's: a session that stops while it is not drawn is the one the
-    /// operator would not notice. A turn somebody cancelled never reaches here --
-    /// the command layer does not announce a stop that was asked for. See
-    /// `docs/notes/tui-lib.md`.
+    /// The client raises the notice; the window marks a hidden session unseen.
+    /// All of that session's clocks stop, even if a tool supplied no verdict.
+    /// A cancelled turn never reaches here: the command layer does not announce
+    /// an asked-for stop. See `docs/notes/tui-lib.md`.
     pub fn stopped(&mut self, session: &str, _failed: bool) {
+        self.stop_window_clocks(session);
         if !self.screen.panes.is_shown(session) {
             self.screen.panes.mark_unseen(session);
         }
@@ -1314,6 +1314,18 @@ impl Tui {
     fn stop_clock(&mut self, result_key: &str) {
         if let Some(clock) = self.running.remove(result_key) {
             self.screen.panes.progress(&clock.window, result_key, "");
+        }
+    }
+
+    /// Stops every clock belonging to a session whose turn has ended.
+    fn stop_window_clocks(&mut self, window: &str) {
+        let keys: Vec<String> = self
+            .running
+            .iter()
+            .filter_map(|(key, clock)| (clock.window == window).then(|| key.clone()))
+            .collect();
+        for key in keys {
+            self.stop_clock(&key);
         }
     }
 
