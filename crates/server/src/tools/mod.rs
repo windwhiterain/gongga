@@ -1311,8 +1311,10 @@ fn spill_label(session: &str, shell: &str, description: Option<&str>, call_id: &
 ///
 /// # Invariant
 ///
-/// What is spilled is the WHOLE answer, and the notice names that file. A cap that
-/// spilled its own truncated text would point the model at a lie.
+/// What is spilled is the WHOLE output, and the notice names that file. A cap that
+/// spilled its own truncated text would point the model at a lie. The file is this
+/// server's whatever machine the call ran on, so a reader on a peer is given a path
+/// that names this machine.
 pub(crate) fn capped(
     ctx: &ToolContext,
     tool: &str,
@@ -1320,12 +1322,10 @@ pub(crate) fn capped(
     max: usize,
     outcome: ToolOutcome,
 ) -> ToolOutcome {
-    if max == 0 || outcome.output.chars().count() <= max {
-        return outcome;
-    }
-    // An endpoint session's answer is not spilled here: its path is not one the reader
-    // can open. It is still cut.
-    let dir = (!ctx.on_endpoint(ctx.machine)).then_some(ctx.output_dir.as_path());
+    let place = crate::tools::spill::Place {
+        dir: ctx.output_dir.as_path(),
+        peer: ctx.on_endpoint(ctx.machine),
+    };
     let label = spill_label(
         &ctx.session,
         tool,
@@ -1333,11 +1333,11 @@ pub(crate) fn capped(
         &ctx.call_id,
     );
     ToolOutcome {
-        output: crate::tools::spill::cap_output(
+        output: crate::tools::spill::cap_answer(
             crate::prompts::shared(),
             &outcome.output,
             max,
-            dir,
+            &place,
             &label,
         ),
         ok: outcome.ok,
@@ -1582,38 +1582,37 @@ mod tests {
     ///
     /// The defect this pins: the cap counted bytes, so 4000 CJK characters (12000 bytes)
     /// were cut to a third of themselves and the notice reported a byte count as though
-    /// it were a length.
+    /// it were a length. And a capped answer is the notice alone: the total, the cap,
+    /// and no part of the text.
     #[test]
     fn the_cap_counts_characters_not_bytes() {
+        let prompts = crate::prompts::Prompts::of(&[
+            (
+                "output_cap",
+                "output {{total}} characters over cap {{cap}} at {{path}}",
+            ),
+            (
+                "output_omitted",
+                "output {{total}} characters over cap {{cap}}, not written",
+            ),
+        ]);
         let text = "\u{4e2d}".repeat(4_000);
         assert!(
             text.len() > 8_000,
             "the text has to be over the cap in bytes"
         );
-        let kept =
-            crate::tools::spill::cap_output(crate::prompts::shared(), &text, 8_000, None, "t");
+        let kept = crate::tools::spill::cap_output(&prompts, &text, 8_000, None, "t");
         // 4000 characters is under 8000 characters: nothing is taken away at all.
         assert_eq!(kept.chars().count(), 4_000, "the whole text survives");
         assert_eq!(kept, text, "not one character is cut");
-        // The answer keeps the stated length, head and tail, counted rather than read
-        // from the notice's prose.
-        let cut =
-            crate::tools::spill::cap_output(crate::prompts::shared(), &text, 1_000, None, "t");
-        let heads = cut.chars().take(600).filter(|c| *c == '\u{4e2d}').count();
-        let tails = cut
-            .chars()
-            .rev()
-            .take(400)
-            .filter(|c| *c == '\u{4e2d}')
-            .count();
-        assert_eq!(
-            heads, 600,
-            "the head is three fifths of the cap, in characters"
-        );
-        assert_eq!(tails, 400, "the tail is the rest");
+        let cut = crate::tools::spill::cap_output(&prompts, &text, 1_000, None, "t");
         assert!(
-            cut.chars().count() >= 1_000,
-            "the text kept is the cap itself; a notice, where a home supplies one, rides on top"
+            !cut.contains('\u{4e2d}'),
+            "a capped answer keeps no part of the text: the notice and nothing else"
+        );
+        assert!(
+            cut.contains("4000") && cut.contains("1000"),
+            "the notice states the length it was and the cap it broke: {cut}"
         );
     }
 

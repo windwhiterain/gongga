@@ -429,9 +429,13 @@ Still refused, each with a message and never a local fallback:
   file and completion watcher are this machine's;
 - `detached: true` anywhere but this machine — the process would be started here and
   outlive everything asked of the peer;
-- a capped output on a remote is not spilled to a file: the path would name this
-  machine, so the model is told the tail was dropped instead;
 - `remote_bash` with a `target` that is not this session's peer.
+
+A capped output on a remote is spilled here, like every other: the cap runs in the
+harness and nowhere else, so the peer's runner passes an output through untouched and
+what is written is written on this machine. The notice names it
+`remote://local/<absolute>`, because a bare path would stand in the peer's own
+directory and a file that is not there is a file the model cannot open.
 
 ## The file tools reach the peer
 

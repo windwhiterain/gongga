@@ -123,13 +123,21 @@ different shell.
 
 ## ToolContext::cap
 
-Cap one command's output, spilling the rest to a file named after where it
+Cap one command's output, spilling the whole of it to a file named after where it
 came from: session, shell, `description`, call id.
+
+Over the cap the answer is the notice alone -- how many characters the output was, what
+the cap was, and where the whole of it went: no head and no tail of the text, because a
+model that is shown a piece of an output answers about the piece. What it does next is
+its own call: state a `max_output` that covers the length, or read the file. The file
+is the output itself and not the tool's JSON envelope (`spill::cap_answer`), so the
+newlines a program printed are the newlines in the file and a page of it is a page of
+that program's output.
 
 The `description` is in there because a dump is read later, out of context -- a dozen
 `...-default-call_00_abc.out` files say nothing, and the whole point of
 keeping the full output is being able to find the right one again. `slug()` in
-`bash.rs` is what makes it safe for a path.
+`spill.rs` is what makes it safe for a path.
 
 ## standing_dir
 
@@ -208,8 +216,10 @@ down: one list of names, kinds and sentences, and every door reads it.
   default having cut it first. The unit is **characters**, which is what the notice says
   and what the room left in a request is measured in; bytes made a stated length mean
   something else in every language but English (4000 CJK characters are 12045 bytes).
-  And what is spilled is the **whole** answer: an answer that spilled its own cut would
-  name a file that had already lost the text the notice counts.
+  And what is spilled is the **whole** output: an answer that spilled its own cut would
+  name a file that had already lost the text the notice counts. The file holds the
+  output itself, not the `Result` that carries it, and it is written on this machine
+  whatever machine the call ran on.
 - **The operator's line.** `tool_cmd::catalog` appends them to every tool command, so a
   person types what a model spells.
 - **The command doors.** `gongga_cli`'s route and `declared_command` are the two other
@@ -562,9 +572,12 @@ model from asking.
 
 ## the machine a spilled cut belongs to
 
-A capped output is spilled to a file this server can name only when the shell that
-printed it runs here; over a remote the path would name a file the reader cannot
-open, so the answer is reported without one.
+The cap runs in the harness and nowhere else: the relay, a peer's runner and
+`[exec]`'s account pass an output through untouched, and what is spilled is written on
+this server's machine whatever machine the program ran on. A session standing on a
+peer is given the path as `remote://local/<absolute>`, because a bare path would stand
+in that peer's own directory; a session on this machine is given it plainly, which is
+the spelling both `read` and a shell open.
 
 ## spill_label
 

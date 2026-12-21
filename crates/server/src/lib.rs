@@ -432,7 +432,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                     matched: end.matched,
                     exit: end.exit,
                 };
-                let message = outcome.result(capped_at, &spill_dir).to_string();
+                let peer = matches!(store.get_session(&end.session), Ok(Some(row)) if row.remote.is_some());
+                let place = crate::tools::spill::Place {
+                    dir: &spill_dir,
+                    peer,
+                };
+                let message = outcome.result(capped_at, &place).to_string();
                 // SPEC: `cancel` queues what it leaves; a queued row starts no turn.
                 let mut payload = serde_json::json!({
                     "session": end.session.clone(),

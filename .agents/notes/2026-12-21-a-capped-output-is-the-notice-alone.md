@@ -1,0 +1,41 @@
+# A capped output is the notice alone, and the file is the output
+
+2026-12-21, session `cap`. A cap used to answer with a head and a tail of the text and a
+notice between them, and the notice told the model to run `sed -n 'START,ENDp'` on the
+spilled file.
+
+## Measured, not inferred
+
+- Every spill file in `~/.gongga/outputs` is **one line**: the file held the tool's
+  answer, and a skill's or a channel's answer is a `json.dumps` document whose newlines
+  are escaped (`ship/python/gongga_skill.py:360`, `Outcome::to_json`). `wc -l` on the 12
+  newest spill files: all `0`. So `sed -n 'START,ENDp'` on a spill returns empty, and
+  `sed -n '1p'` returns the whole thing and is capped again — every follow-up call
+  spawned another spill file.
+- The notice's path was `/c/Users/...` (Git Bash dialect, `skill::shell_path`).
+  `os.path.abspath('/c/Users/...')` is `C:\c\Users\...`, so the `file` skill's `read`
+  — the one tool with `offset`/`limit` and `total_lines` — could not open a spill at all.
+  `C:/Users/...` is accepted by both (measured: `sed -n '1p'` and the skill).
+- The notice never said what the cap was, so the model could not size the next call.
+- On a session standing on a peer the answer was cut and **not spilled at all**
+  (`capped()` passed `dir = None`), so the middle was simply lost.
+
+## What changed (the user's design)
+
+1. **Over the cap the answer is the notice alone** — how many characters the output was,
+   what the cap was, and where the whole of it went. No head and no tail: the model
+   decides whether to state a `max_output` that covers the length on a later call, or to
+   read the file.
+2. **The spilled file is the output itself**, not the tool's JSON envelope
+   (`spill::cap_answer` reads the SPEC `Result` shape: `output` is capped and spilled,
+   `id`/`time`/`waited`/`matched`/`exit` stay in the answer). A program's newlines are
+   the file's newlines again.
+3. **The cap runs in the harness and the file lands on the server's machine** whatever
+   machine the program ran on; the relay and a peer's runner never cap. A reader on a
+   peer is given the path as `remote://local/<absolute>`, a reader on this machine
+   plainly (both doors accept that spelling).
+
+Templates `output_cap` (`{{total}}`, `{{cap}}`, `{{path}}`) and `output_omitted`
+(`{{total}}`, `{{cap}}`): content protocol 27, both `ship/ship.toml` and
+`crates/server/ship.toml`, because a protocol-26 build fills neither `{{total}}` nor
+`{{cap}}` and would print the braces into every capped answer.

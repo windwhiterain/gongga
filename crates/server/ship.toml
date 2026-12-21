@@ -58,6 +58,11 @@
 # 26: `[channel.<name>] alias` shares one channel grammar across program names.
 # A protocol-25 build refuses the unknown `alias` field, so it must keep the last
 # content that speaks 25.
+# 27: `output_cap` and `output_omitted` carry `{{total}}` and `{{cap}}` and keep no head
+# or tail of the text: over the cap the answer is the notice alone, telling how long
+# the output was, what the cap was and where the whole of it was written. A
+# protocol-26 build fills `{{omitted}}` only, so it would print the braces into every
+# capped answer, and what it capped would still be a head and a tail of one.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 26
+protocol = 27

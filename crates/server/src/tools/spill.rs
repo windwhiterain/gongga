@@ -1,64 +1,115 @@
-//! Capping what a tool answers with, and spilling the rest to a file.
+//! Capping what a tool answers with, and spilling the whole of it to a file.
 //!
 //! See `docs/notes/server-tools-bash.md`.
 
 use std::path::Path;
 
-/// Caps tool output: the head and the tail survive, the rest is spilled to disk.
+use serde_json::Value;
+
+/// Where the whole of a capped output is written, and how its path is spelled.
 ///
 /// # Invariant
 ///
-/// Characters, not bytes: a cap is a length somebody stated, and the notice says
-/// what it took away in the same unit. Counting bytes makes a call's number mean
-/// something else in every language but English.
+/// The cap runs in the harness and nowhere else, and the file lands on this machine
+/// whatever machine the program ran on: a reader standing on a peer is given
+/// `remote://local/<absolute>`, because a bare path would stand in that peer's own
+/// directory. See `docs/notes/server-remote.md`.
+pub struct Place<'a> {
+    pub dir: &'a Path,
+    /// `true` when the reader stands on a peer, so the path must name this machine.
+    pub peer: bool,
+}
+
+/// Caps a call's answer: over `max` characters the answer is the notice alone.
 ///
 /// # Invariant
 ///
-/// `None` as the directory names no path: a session on a peer cannot promise a file
-/// on a machine its reader is not sitting at. See `docs/notes/server-remote.md`.
+/// Characters, not bytes: a cap is a length somebody stated, and the notice says what
+/// it took away in the same unit. Counting bytes makes a call's number mean something
+/// else in every language but English.
+///
+/// # Invariant
+///
+/// What is spilled is the WHOLE output, and the file holds the output itself rather
+/// than the tool's JSON envelope: the model reads what the program printed, and the
+/// newlines it printed are the newlines in the file. See `docs/notes/server-tools-mod.md`.
 pub fn cap_output(
     prompts: &crate::prompts::Prompts,
     text: &str,
     max: usize,
-    dir: Option<&Path>,
+    place: Option<&Place>,
     label: &str,
 ) -> String {
-    let total_chars = text.chars().count();
-    if max == 0 || total_chars <= max {
+    let total = text.chars().count();
+    if max == 0 || total <= max {
         return text.to_string();
     }
-    // The split is in characters, so a cut never lands inside one.
-    let head_chars = max * 3 / 5;
-    let tail_chars = max - head_chars;
-    let head = byte_of_char(text, head_chars);
-    let tail = byte_of_char(text, total_chars - tail_chars);
-    let omitted = total_chars - head_chars - tail_chars;
-    let spilled = dir.and_then(|dir| spill(dir, label, text));
-    let omitted = omitted.to_string();
-    let total = total_chars.to_string();
-    let notice = match &spilled {
+    let spilled = place.and_then(|place| spill(place, label, text));
+    let total = total.to_string();
+    let cap = max.to_string();
+    match &spilled {
         Some(path) => prompts.render(
             "output_cap",
             &[
-                ("omitted", omitted.as_str()),
                 ("total", total.as_str()),
+                ("cap", cap.as_str()),
                 ("path", path.as_str()),
             ],
         ),
-        None => prompts.render("output_omitted", &[("omitted", omitted.as_str())]),
+        None => prompts.render(
+            "output_omitted",
+            &[("total", total.as_str()), ("cap", cap.as_str())],
+        ),
+    }
+}
+
+/// Caps a tool's answer: a SPEC `Result` has its `output` capped, the rest kept.
+///
+/// # Invariant
+///
+/// One reader of the `Result` shape, so the answer a call returns and the notice a
+/// channel owes its session are capped by the same rule. `output` is the text; `id`,
+/// `time`, `waited`, `matched` and `exit` are facts about the channel and are not what
+/// the model is asked to read.
+pub fn cap_answer(
+    prompts: &crate::prompts::Prompts,
+    answer: &str,
+    max: usize,
+    place: &Place,
+    label: &str,
+) -> String {
+    if max == 0 {
+        return answer.to_string();
+    }
+    let Some((output, mut envelope)) = result_output(answer) else {
+        return cap_output(prompts, answer, max, Some(place), label);
     };
-    format!("{}{}{}", &text[..head], notice, &text[tail..])
+    if output.chars().count() <= max {
+        return answer.to_string();
+    }
+    let notice = cap_output(prompts, &output, max, Some(place), label);
+    envelope.insert("output".to_string(), Value::String(notice));
+    Value::Object(envelope).to_string()
 }
-/// The byte index of the `chars`-th character, clamping to the end.
-fn byte_of_char(s: &str, chars: usize) -> usize {
-    s.char_indices()
-        .nth(chars)
-        .map(|(at, _)| at)
-        .unwrap_or(s.len())
+
+/// The output a SPEC `Result` answer carries, and the envelope around it, when the text
+/// is one.
+fn result_output(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
+    if !text.starts_with('{') {
+        return None;
+    }
+    let Value::Object(envelope) = serde_json::from_str::<Value>(text).ok()? else {
+        return None;
+    };
+    let output = envelope.get("output")?.as_str()?.to_string();
+    envelope.get("id")?;
+    Some((output, envelope))
 }
-/// Writes the full output under `dir`, returning the path in Git Bash dialect.
-pub(crate) fn spill(dir: &Path, label: &str, text: &str) -> Option<String> {
-    if std::fs::create_dir_all(dir).is_err() {
+
+/// Writes the whole output under the place's directory, returning the path as a reader
+/// of that machine spells it.
+fn spill(place: &Place, label: &str, text: &str) -> Option<String> {
+    if std::fs::create_dir_all(place.dir).is_err() {
         return None;
     }
     let safe = slug(label);
@@ -66,12 +117,24 @@ pub(crate) fn spill(dir: &Path, label: &str, text: &str) -> Option<String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let path = dir.join(format!("{safe}-{stamp}.out"));
+    let path = place.dir.join(format!("{safe}-{stamp}.out"));
     if std::fs::write(&path, text).is_err() {
         return None;
     }
-    Some(skill::shell_path(&path))
+    Some(spelled(&path, place.peer))
 }
+
+/// The path a reader can open: forward slashes, and this machine named when the reader
+/// stands on a peer.
+fn spelled(path: &Path, peer: bool) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if peer {
+        format!("remote://local/{text}")
+    } else {
+        text
+    }
+}
+
 /// Turns a label into one path component, keeping Unicode alphanumerics.
 ///
 /// See `docs/notes/server-tools-bash.md`.

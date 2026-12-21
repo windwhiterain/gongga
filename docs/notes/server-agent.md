@@ -24,8 +24,9 @@ sessions that choose the same model should share it.
 
 ## Agent::output_dir
 
-Where capped tool output is spilled. Comes from the config: an agent that cannot
-write it anywhere can still cap, it just loses the tail.
+Where capped tool output is spilled: this machine's `<home>/outputs`, whatever machine
+the call ran on. An agent that cannot write it anywhere can still cap, and the notice
+then says no file was written for it.
 
 ## Agent::detached
 
