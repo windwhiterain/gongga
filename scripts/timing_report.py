@@ -52,7 +52,7 @@ def main() -> None:
     arguments = parser.parse_args()
 
     home = arguments.home
-    turns = events(home, "turn_end")
+    turns = events(home, "turn_end") + events(home, "turn_failed")
     steps = events(home, "step_timing")
     attempts = events(home, "llm_attempt")
     tools = events(home, "tool_timing")

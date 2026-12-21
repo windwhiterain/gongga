@@ -1046,7 +1046,8 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 ),
                 arg(
                     "kind",
-                    "Only this kind of row, e.g. `turn_end`, `tool_result`, `step_timing`.",
+                    "Only this kind of row, e.g. `turn_end`, `turn_failed`, `turn_interrupted`, \
+                     `tool_result`, `step_timing`.",
                     false,
                     Some("kind"),
                     CompletionSource::None,
@@ -1081,11 +1082,11 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 pos(
                     "pattern",
                     "A regex, matched against an event's name -- a log row's `kind` \
-                     (`turn_end`, `tool_result`, `context_notice`) or another event's own 
-                     (`status`, `usage`, `sessions`, `log`, `cmd_result`) -- and against 
-                     `name:session` when the event is about a session, so `turn_end:child` 
-                     is one session's turn ending. Unanchored, so write `^turn_end$` for 
-                     exactly one name.",
+                     (`turn_end`, `turn_failed`, `turn_interrupted`, `tool_result`, \
+                     `context_notice`) or another event's own (`status`, `usage`, `sessions`, \
+                     `log`, `cmd_result`) -- and against `name:session` when the event is about \
+                     a session, so `turn_end:child` is one session's successful turn. \
+                     Unanchored, so write `^turn_end$` for exactly one name.",
                     true,
                     Some("pattern"),
                     CompletionSource::None,

@@ -164,11 +164,7 @@ impl Agent {
         let interrupted = session.interrupted();
         // No part outlives its turn: what is left is text whose row was never written.
         session.open_clear();
-        // The turn's own words ride the row, whole: `{event.answer}` is that same text,
-        // never a head.
-        let answer = self.store.last_answer(session.id()).unwrap_or(None);
-        // The turn's outcome as a row, not only a line: a reader with the database need
-        // not match prose.
+        // `turn_end` carries a successful turn's whole answer; other outcomes carry none.
         let mut row = serde_json::json!({
             "outcome": outcome,
             "steps": steps,
@@ -179,11 +175,14 @@ impl Agent {
             // The mode the turn ran under, so a subscriber can act only on `all`.
             "mode": session.mode().as_str(),
         });
-        // A stopped turn did not end, so it does not say it did: see server-agent.md.
+        // Only a successful turn ends: a stop is interrupted and a failure is failed.
+        // See server-agent.md.
         let kind = match outcome {
             TurnOutcome::Cancelled => "turn_interrupted",
-            _ => {
-                row["answer"] = serde_json::json!(answer);
+            TurnOutcome::Failed => "turn_failed",
+            TurnOutcome::Done => {
+                row["answer"] =
+                    serde_json::json!(self.store.last_answer(session.id()).unwrap_or(None));
                 "turn_end"
             }
         };

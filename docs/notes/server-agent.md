@@ -630,19 +630,16 @@ mention of it.
 
 ## a_turn_leaves_its_outcome_as_a_row
 
-`events.kind = turn_end` carries the outcome, the step count, the elapsed time
-and the turn's answer, so "did it finish, and why not" is a query rather than a
-match against a log line that carries colour escapes.
+A successful turn publishes `events.kind = turn_end` with its outcome, step count,
+elapsed time and answer. A failed turn publishes `turn_failed` with its outcome,
+step count, elapsed time and origin, but no answer: the previous answer is not an
+answer to the request that failed. A cancelled turn publishes `turn_interrupted`,
+also without an answer. `turn_end` therefore means success only; a subscriber that
+waits for a child's successful work does not hear about that child's failure.
 
-A turn that was cut publishes `turn_interrupted` instead, with the same payload
-minus `answer`. A cut turn did not end -- SPEC's `cancel` interrupts it -- so a
-subscriber that read `turn_end` as "this turn finished" would take the previous
-answer for this one's; the polity watch relayed a cancelled role turn to justice
-as if it were an answer. A subscriber that wants both writes a pattern over both
-names, and a script that waits on `events --kind turn_end` alone waits forever on
-a cut: it must ask for `turn_interrupted` too, or read the session's status. The
-monitor's own query is unaffected: it reads `turn_end` for `origin = provider`,
-which is a failure, and a failure still ends the turn.
+The monitor reads `turn_failed` for `origin = provider`. A provider failure still
+ends the turn and sets the session's status to `error`, but it is the monitor's
+report to make, not a parent's successful completion notice.
 
 ## a_failure_is_a_row_of_its_own
 

@@ -666,7 +666,7 @@ impl Store {
     /// reported once and once only, across restarts. See
     /// `docs/notes/server-monitor.md`.
     ///
-    /// The origin is the gate, read from the failed turn's end row: a session that
+    /// The origin is the gate, read from the failed turn's row: a session that
     /// broke elsewhere stays in `error` and is nobody's report. A row predating
     /// the origin counts as "not the provider's".
     pub fn failures(&self) -> anyhow::Result<Vec<Failure>> {
@@ -677,7 +677,7 @@ impl Store {
                     COALESCE((SELECT MAX(m.[index]) FROM messages m WHERE m.session_id = s.id), 0)
              FROM sessions s WHERE s.status = 'error'
                AND COALESCE((SELECT json_extract(e.payload, '$.origin') FROM events e
-                             WHERE e.session_id = s.id AND e.kind = 'turn_end'
+                             WHERE e.session_id = s.id AND e.kind = 'turn_failed'
                              ORDER BY e.id DESC LIMIT 1), '') = 'provider'
              ORDER BY s.id",
         )?;

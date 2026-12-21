@@ -17,9 +17,12 @@ refused: a subscription that fires and does nothing is a promise with no keeper.
 event's name -- which for a log row is its `kind`, and for any other event is its
 own (`status`, `usage`, `sessions`, `log`, ...). When the event is about a session,
 the pattern is matched against `name:session` too, so `turn_end:child/2` is one
-session's turn ending and `^turn_end$` is any session's. A turn that was cut
-publishes `turn_interrupted`, not `turn_end` (see `server-agent.md`), so a
-subscriber that must hear every ending writes `^turn_(end|interrupted)$`. `trigger_event <name>`
+session's successful turn ending and `^turn_end$` is any session's. A failed turn
+publishes `turn_failed`, and a cancelled turn publishes `turn_interrupted`, neither
+of which is `turn_end` (see `server-agent.md`). A subscriber that must hear every
+terminal outcome writes `^turn_(end|failed|interrupted)$`; a parent waiting for a
+child's successful work subscribes only to `turn_end`, leaving failures to the
+monitor. `trigger_event <name>`
 publishes an event under a chosen name, so a subscription can be fired by hand.
 
 The same language `del_bash` and `list_bash` speak, for the same reason: a name
