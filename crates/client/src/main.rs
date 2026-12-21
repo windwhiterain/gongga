@@ -17,7 +17,7 @@ use gongga_client::window_refill::WindowFacts;
 use gongga_client::window_roster::Roster;
 use gongga_client::window_state::State;
 use gongga_client::window_sync::WindowView;
-use gongga_client::{Client, Layout, LineKind, Listed, Sink, protocol};
+use gongga_client::{COMMAND_WINDOW, Client, Layout, LineKind, Listed, Sink, protocol};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, Stdin};
 use tokio::sync::mpsc;
 
@@ -307,8 +307,11 @@ impl PipeFrontend {
         })
     }
 
-    /// Puts one frame on the pipe. No cap and no `try_send`: dropping a frame
-    /// would lose a line the operator is waiting for.
+    fn shows(&self, window: &str) -> bool {
+        window == COMMAND_WINDOW || self.shown.iter().any(|name| name == window)
+    }
+
+    /// Sends one visible frame; hidden session drawings stay in the copy.
     fn send(&mut self, message: RenderMessage) {
         if let RenderMessage::Status { text } = &message {
             if self.status.as_ref() == Some(text) {
@@ -340,6 +343,14 @@ impl PipeFrontend {
         }
         if let RenderMessage::Forget { window } = &message {
             self.frame.forget(window);
+        }
+        if message.window().is_some_and(|window| !self.shows(window))
+            && !matches!(
+                message,
+                RenderMessage::Forget { .. } | RenderMessage::Clear { .. }
+            )
+        {
+            return;
         }
         match encode_frame(&message) {
             Ok(frame) => {

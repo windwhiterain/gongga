@@ -22,6 +22,17 @@ use crate::{Connection, DialFailure, Greeting, LineKind, Link, Listed, Sink};
 /// Ctrl+Q still leaves. See `docs/notes/client-runtime.md`.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
+/// How much of a burst is decoded before the keyboard is looked at again.
+///
+/// # Invariant
+///
+/// One paint covers a burst so a streaming answer does not turn every delta into
+/// a frame. Hidden-session render filtering keeps that burst bounded by work the
+/// operator can actually see. See `docs/notes/tui-run.md`.
+pub const BURST: usize = 64;
+/// And the same bound in bytes, for a burst of a few very long messages.
+pub const BURST_BYTES: usize = 256 * 1024;
+
 /// Whose server the window is talking to, which the header says beside the status.
 ///
 /// # Invariant
@@ -460,7 +471,25 @@ pub async fn run(
                     ui.sink()
                         .note(LineKind::Error, &format!("bad message: {e}"));
                 }
-                // The next select gives a queued key priority over another event.
+                // Everything waiting goes in before the next frame: one paint
+                // per burst, not per delta.
+                if let Some(open) = link.as_mut() {
+                    let mut taken = 0usize;
+                    let mut read = 0usize;
+                    while taken < BURST && read < BURST_BYTES {
+                        let Some(more) = open.try_recv() else {
+                            break;
+                        };
+                        taken += 1;
+                        read += more.len();
+                        let decoded = client.handle_bytes(&more, ui.sink().as_mut());
+                        if let Err(e) = decoded {
+                            ui.sink()
+                                .note(LineKind::Error, &format!("bad message: {e}"));
+                            break;
+                        }
+                    }
+                }
                 crate::window_sync::settle(&client, &mut state, &mut pending, &mut *ui);
                 crate::window_sync::sync(&mut client, &state, &window, &mut *ui);
                 // A hole: only a greeting carries the whole list, so dial again.
