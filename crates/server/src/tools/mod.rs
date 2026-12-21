@@ -557,9 +557,15 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     let began = std::time::Instant::now();
     let done = layer.run(session, cmd, Some(call_id)).await;
     let rows = answer_rows(&done.events);
+    // A document stays a document: a command's answer that is JSON is carried as the
+    // object it is, not as text inside a string that a reader has to unescape twice.
+    let output = match serde_json::from_str::<Value>(&done.message) {
+        Ok(value) if value.is_object() || value.is_array() => value,
+        _ => Value::String(done.message),
+    };
     let mut answer = json!({
         "id": Value::Null,
-        "output": done.message,
+        "output": output,
         "time": format!("{:.3}s", began.elapsed().as_secs_f64()),
         "matched": false,
         "exit": if done.ok { 0 } else { 1 },

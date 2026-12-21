@@ -235,6 +235,11 @@ down: one list of names, kinds and sentences, and every door reads it.
   whatever machine the call ran on.
 - **The operator's line.** `tool_cmd::catalog` appends them to every tool command, so a
   person types what a model spells.
+- **The command door keeps a document a document.** `run_command` builds SPEC's `Result`
+  for a command or skill; when the command's answer is a JSON object or array it rides in
+  `output` as that value, never as text inside a string. A page answer is therefore
+  `{"id": null, "output": {"bytes": … , "text": …}}`: one escaping level, and a reader
+  that wants `text` reads a field instead of unescaping a string twice.
 - **The command doors.** `gongga_cli`'s route and `declared_command` are the two other
   ways a call reaches a handler, and each reads the same list for the same reason: a
   declared command's function is a Python signature that never declared the name.

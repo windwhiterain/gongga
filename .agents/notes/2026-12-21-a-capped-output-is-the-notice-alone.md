@@ -58,3 +58,12 @@ causes, both fixed here:
   `source._toml_symbols`): each table's `line_span`, its `keys`, no value; and
   `output_cap` says so, so a capped dump of a source or TOML file points at the
   structured read instead of at a bigger page.
+
+## Third round: a command's JSON answer stays an object
+
+`native-desktop` again (message 527): "Nested outputs annoying", after reading a spill
+whose cap notice sat in a page whose JSON sat in a Result whose `output` was a string --
+the model read `"\\\\\\"` three deep. `run_command` now puts a JSON object or array into
+SPEC's `Result.output` as that value instead of as text (`tools/mod.rs`), and
+`spill::cap_answer` takes an `output` that is an object as well as a string; a page
+is `{"id": null, "output": {"bytes": …, "text": …}}` -- one escaping level.

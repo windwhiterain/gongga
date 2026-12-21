@@ -84,26 +84,38 @@ pub fn cap_answer(
     let Some((output, mut envelope)) = result_output(answer) else {
         return cap_output(prompts, answer, max, Some(place), label);
     };
-    let (payload, card) = match page_of(&output) {
-        Some((page, card)) => (page, Some(card)),
-        None => (output, None),
-    };
+    let (payload, card) = payload_of(&output);
     if payload.chars().count() <= max {
         return answer.to_string();
     }
     let notice = cap_output(prompts, &payload, max, Some(place), label);
-    let output = match card {
+    let replaced = match card {
         Some(mut card) => {
             card.insert("text".to_string(), Value::String(notice));
-            Value::Object(card).to_string()
+            Value::Object(card)
         }
-        None => notice,
+        None => Value::String(notice),
     };
-    envelope.insert("output".to_string(), Value::String(output));
+    envelope.insert("output".to_string(), replaced);
     Value::Object(envelope).to_string()
 }
 
-/// A page's text and the facts beside it: the text is what the cap measures.
+/// What a `Result`'s output carries, and the card around a page's text.
+fn payload_of(output: &Value) -> (String, Option<serde_json::Map<String, Value>>) {
+    match output {
+        Value::String(text) => match page_of(text) {
+            Some((page, card)) => (page, Some(card)),
+            None => (text.clone(), None),
+        },
+        Value::Object(card) => match card.get("text").and_then(Value::as_str) {
+            Some(page) => (page.to_string(), Some(card.clone())),
+            None => (output.to_string(), None),
+        },
+        other => (other.to_string(), None),
+    }
+}
+
+/// A page document's text and the facts beside it, when the string is one.
 fn page_of(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
     if !text.starts_with('{') {
         return None;
@@ -116,16 +128,15 @@ fn page_of(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
     Some((page, card))
 }
 
-/// The output a SPEC `Result` answer carries, and the envelope around it, when the text
-/// is one.
-fn result_output(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
+/// The output a SPEC `Result` answer carries, and the envelope around it.
+fn result_output(text: &str) -> Option<(Value, serde_json::Map<String, Value>)> {
     if !text.starts_with('{') {
         return None;
     }
     let Value::Object(envelope) = serde_json::from_str::<Value>(text).ok()? else {
         return None;
     };
-    let output = envelope.get("output")?.as_str()?.to_string();
+    let output = envelope.get("output")?.clone();
     envelope.get("id")?;
     Some((output, envelope))
 }
