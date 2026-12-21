@@ -60,7 +60,7 @@ all tool call have extra parameter `discription: optional[str] = none`
 
 ```python
 Channel := path
-Result := {id: Channel, output: str, time: time, waited: time, mactehd: bool, exit: int|none}
+Result := {id: Channel, output: any, time: time, waited: time, mactehd: bool, exit: int|none}
 fn exec(
   bin: path = channel[id].bin, #summary
   args: list[str],

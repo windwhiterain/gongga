@@ -68,9 +68,9 @@ pub fn cap_output(
 /// # Invariant
 ///
 /// One reader of the `Result` shape, so the answer a call returns and the notice a
-/// channel owes its session are capped by the same rule. `output` is the text; `id`,
-/// `time`, `waited`, `matched` and `exit` are facts about the channel and are not what
-/// the model is asked to read.
+/// channel owes its session are capped by the same rule. `output` is the payload -- a
+/// string, or a document, whose `text` is the payload; `id`, `time`, `waited`,
+/// `matched` and `exit` are facts about the channel and are not what the model reads.
 pub fn cap_answer(
     prompts: &crate::prompts::Prompts,
     answer: &str,
