@@ -291,6 +291,17 @@ try:
     # model, and the fill would write it -- so the popup offers it as the sticky one.
     ok("a cleared narrow entry: the wider type's value stands as sticky, as the fill does",
        got == ["pro-fake", "flash-fake"] and shown == ["sticky", "recent"], f"got {got} as {shown}")
+    # A field a skill declares is published as a `$ref` into the document's own
+    # `$defs`, so a reader that did not follow the reference would stop at the field's
+    # name; the field's own keys are what the operator writes next.
+    frame = a.complete('/set_session{"id":"main","config":{')
+    got = labels(frame)
+    ok("config: a field a skill declares is offered beside the built-ins",
+       got is not None and '"subagent_config":' in got, f"got {got}")
+    frame = a.complete('/set_session{"id":"main","config":{"subagent_config":{')
+    got = labels(frame)
+    ok("a skill-declared field completes through its $ref",
+       got is not None and got[:2] == ['"config":', '"roles":'], f"got {got}")
 finally:
     a.close()
 

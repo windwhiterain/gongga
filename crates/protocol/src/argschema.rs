@@ -41,10 +41,30 @@ pub struct Row<'a> {
 }
 
 /// The arguments of one command, as the schema of the object they are written as.
+///
+/// # Invariant
+///
+/// An argument's `$defs` land on this document's own root: a `$ref` is a pointer into
+/// the document that holds it, so a definition written beside the argument's schema
+/// would otherwise be dropped when that schema is flattened into one property, and
+/// every reference in it would name nothing.
 pub fn of(args: &[ArgSpec]) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
+    let mut definitions = Map::new();
     for arg in args {
+        if let Some(defs) = arg
+            .schema
+            .as_ref()
+            .and_then(|schema| schema.get("$defs"))
+            .and_then(Value::as_object)
+        {
+            for (name, schema) in defs {
+                definitions
+                    .entry(name.clone())
+                    .or_insert_with(|| schema.clone());
+            }
+        }
         properties.insert(
             arg.name.clone(),
             property(&Row {
@@ -69,6 +89,9 @@ pub fn of(args: &[ArgSpec]) -> Value {
     let mut document = object(properties);
     if !required.is_empty() {
         document["required"] = Value::Array(required);
+    }
+    if !definitions.is_empty() {
+        document["$defs"] = Value::Object(definitions);
     }
     document
 }
@@ -170,6 +193,36 @@ pub fn object(properties: Map<String, Value>) -> Value {
     out.insert("properties".into(), Value::Object(properties));
     out.insert("additionalProperties".into(), json!(false));
     Value::Object(out)
+}
+
+/// The node a `$ref` names, read inside the document that holds it.
+///
+/// # Invariant
+///
+/// A reference is `#/$defs/<name>` and nothing else: one that names nothing is the
+/// node itself, no guess. A name already followed in this walk ends it, so a
+/// definition that names itself comes back as it stands -- the reader is then walking
+/// a value, and a value is finite.
+pub fn deref<'a>(root: &'a Value, node: &'a Value) -> &'a Value {
+    let mut at = node;
+    let mut seen: Vec<&str> = Vec::new();
+    loop {
+        let Some(name) = at
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix("#/$defs/"))
+        else {
+            return at;
+        };
+        if seen.contains(&name) {
+            return at;
+        }
+        seen.push(name);
+        let Some(next) = root.get("$defs").and_then(|defs| defs.get(name)) else {
+            return at;
+        };
+        at = next;
+    }
 }
 
 /// The properties of an object schema.

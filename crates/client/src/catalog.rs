@@ -365,14 +365,22 @@ impl Catalog {
                 }
             }
             if let Some(schema) = &arg.schema {
-                Self::refused_struct(schema, value, &arg.name, model.as_deref(), &mut refused);
+                Self::refused_struct(
+                    schema,
+                    schema,
+                    value,
+                    &arg.name,
+                    model.as_deref(),
+                    &mut refused,
+                );
             }
         }
         refused
     }
 
-    /// The leaves of one structured value its model would refuse, named by their path.
+    /// The leaves of one structured value its model would refuse, named by path.
     fn refused_struct(
+        root: &Value,
         schema: &Value,
         value: &Value,
         path: &str,
@@ -382,6 +390,7 @@ impl Catalog {
         let Some(object) = value.as_object() else {
             return;
         };
+        let schema = protocol::argschema::deref(root, schema);
         for (name, property) in protocol::argschema::properties(schema)
             .into_iter()
             .flatten()
@@ -389,9 +398,10 @@ impl Catalog {
             let Some(value) = object.get(name) else {
                 continue;
             };
+            let property = protocol::argschema::deref(root, property);
             let path = format!("{path}.{name}");
             if protocol::argschema::is_struct(property) {
-                Self::refused_struct(property, value, &path, model, refused);
+                Self::refused_struct(root, property, value, &path, model, refused);
                 continue;
             }
             let Some(accepts) = protocol::argschema::accepts(property) else {
@@ -1276,13 +1286,15 @@ fn schema_at<'a>(
 ) -> Option<&'a Value> {
     let mut at = schema;
     for (depth, name) in path.iter().enumerate() {
-        let property = protocol::argschema::properties(at)?.get(name)?;
+        let object = protocol::argschema::deref(schema, at);
+        let property = protocol::argschema::properties(object)?.get(name)?;
+        let property = protocol::argschema::deref(schema, property);
         at = match protocol::argschema::schema_of(property) {
             Some(sibling) => chosen(property, levels.get(depth), sibling)?,
             None => property,
         };
     }
-    Some(at)
+    Some(protocol::argschema::deref(schema, at))
 }
 
 /// The schema a sibling's written value names.
@@ -1306,11 +1318,13 @@ fn chosen<'a>(
 /// has typed of it wherever it falls, and it replaces that token alone. A field the
 /// object already states is not offered.
 fn keys(
+    root: &Value,
     object: &Value,
     fragment: &str,
     range: (usize, usize),
     written_fields: &[(String, Read)],
 ) -> Vec<Item> {
+    let object = protocol::argschema::deref(root, object);
     let Some(properties) = protocol::argschema::properties(object) else {
         return Vec::new();
     };
@@ -1331,6 +1345,7 @@ fn keys(
     fields
         .into_iter()
         .map(|(name, property)| {
+            let property = protocol::argschema::deref(root, property);
             // The comma that ends this member is written here, with the name.
             let whole = format!(
                 "{},",
@@ -1563,7 +1578,9 @@ fn lineage<'a>(
             0 => schema,
             _ => schema_at(schema, &path[..depth], levels)?,
         };
-        let property = protocol::argschema::properties(object)?.get(&path[depth])?;
+        let property = protocol::argschema::properties(protocol::argschema::deref(schema, object))?
+            .get(&path[depth])?;
+        let property = protocol::argschema::deref(schema, property);
         slots.push(Slot {
             property,
             kind: protocol::argschema::kind(property),
@@ -1893,7 +1910,7 @@ fn object_completion(
                 subject: Some(subject_name(cmd, &place.path)),
                 start: Some(range.0),
                 end: Some(range.1),
-                items: keys(object, &place.fragment, range, &place.fields),
+                items: keys(schema, object, &place.fragment, range, &place.fields),
             }
         }
         json_place::Typing::Value => {
@@ -1903,9 +1920,13 @@ fn object_completion(
             let Some(object) = schema_at(schema, parent, &place.levels) else {
                 return Offered::default();
             };
-            let Some(property) = object.get("properties").and_then(|held| held.get(name)) else {
+            let object = protocol::argschema::deref(schema, object);
+            let Some(property) =
+                protocol::argschema::properties(object).and_then(|held| held.get(name))
+            else {
                 return Offered::default();
             };
+            let property = protocol::argschema::deref(schema, property);
             let hint = protocol::argschema::hint(property);
             let mut items = values(property, &place, ctx, words, range, schema);
             if protocol::argschema::enters(property) {
