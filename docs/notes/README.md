@@ -46,7 +46,7 @@ commands. The crate rename has landed:
   `[tui]` = `crates/tui`. The `link-*.md` notes became `client-*.md`.
 - `rpc` is not a crate: `client::commands`, `Catalog`, `parse_args`, `gongga_cli.py`.
 - `[cli]: python` = the content repository's `python/` tree (`gongga.py`,
-  `gongga_cli.py`, `gongga_skill.py`), installed into `<home>/lib`. This repository
+  `gongga_cli.py`, `gongga_skill.py`), installed into `<home>/ship/skills/file`. This repository
   carries none of it: see `server-ship.md`, "plans".
 - `cli` was kept where it is a name, not a crate: `gongga-cli` (argv0 and
   command name), the `cli` clap layer word, and `cli-bin-gongga.md`. The window
@@ -78,16 +78,16 @@ commands. The crate rename has landed:
 | note | source |
 | --- | --- |
 | [`skill-lib.md`](skill-lib.md) | `crates/skill/src/lib.rs` |
-| [`skill-package.md`](skill-package.md) | `crates/skill/src/package.rs`, `ship/python/gongga_skill.py` |
+| [`skill-package.md`](skill-package.md) | `crates/skill/src/package.rs`, `ship/skills/file/gongga_skill.py` |
 
 ### python
 
 The Python files are the content repository's `python/` tree, installed under
-`<home>/lib`; their notes stay here because what they implement is this server's contract.
+`<home>/ship/skills/file`; their notes stay here because what they implement is this server's contract.
 
 | note | source |
 | --- | --- |
-| [`python-client.md`](python-client.md) | `ship/python/gongga.py` |
+| [`python-client.md`](python-client.md) | `ship/skills/file/gongga.py` |
 
 ### console
 

@@ -99,8 +99,8 @@ unreachable one did before. See `docs/notes/server-meta.md`.
 
 The skills run in Python, on this machine, whatever machine the session stands on
 (`tools/skill.rs` starts them in `ctx.dir(Machine::Local)`). So the file skill cannot
-borrow this `Space`: it has its own, `ship/python/gongga_space.py`, installed to
-`<home>/lib` and importable by every skill. Same seam, same rule -- one value decides
+borrow this `Space`: it has its own, `ship/skills/file/gongga_space.py`, in the
+`<home>/ship/skills/file` and importable by every skill. Same seam, same rule -- one value decides
 the machine, a caller asks it to read bytes, write bytes or run a program and never
 asks which machine it is on.
 

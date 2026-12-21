@@ -12,7 +12,7 @@
 # as `USERPROFILE` and `HOME`: `~` must expand to something whose deletion costs
 # nothing, so no scene here can reach the real one.
 #
-# The client is `ship/python/gongga_cli.py`, run by this machine's Python rather
+# The client is `ship/skills/file/gongga_cli.py`, run by this machine's Python rather
 # than through `bin/gongga-cli`: that shim is `uv run`, and a session whose account
 # cannot commit uv's cache cannot start it. The file is the same client.
 #
@@ -125,8 +125,8 @@ USERPROFILE="$(natives "$profile")" HOME="$(native "$profile")" \
 for _ in $(seq 1 400); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 server_pid=$(tr -d '\r\n' < "$home/server.lock" 2>/dev/null)
 wait_listening "$port" || { echo "the server never listened on 127.0.0.1:$port; its log is in $log" >&2; exit 1; }
-for _ in $(seq 1 600); do [[ -f "$home/ship/python/gongga_cli.py" ]] && break; sleep 0.2; done
-client="$home/ship/python/gongga_cli.py"
+for _ in $(seq 1 600); do [[ -f "$home/ship/skills/file/gongga_cli.py" ]] && break; sleep 0.2; done
+client="$home/ship/skills/file/gongga_cli.py"
 [[ -f "$client" ]] || { echo "the home has no client at $client; its log is in $log" >&2; exit 1; }
 key=$(tr -d '\r\n' < "$home/server.key")
 cli() { python "$client" --home "$(native "$home")" --server "127.0.0.1:$port" --key "$key" "$1" 2>&1; }

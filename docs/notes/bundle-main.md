@@ -18,7 +18,7 @@ name a person has to type. The relay is the third program a channel starts besid
 the server. See `DESIGN.md` §1, shape 2.
 
 The command line is not one of them any more: it is `gongga_cli.py`, which the content
-repository installs into `<home>/lib` and a server names in `<home>/bin`
+repository installs into `<home>/ship/skills/file` and a server names in `<home>/bin`
 (`server-shell-command.md`).
 A head that carried a copy would be asking with a build the operator may have
 replaced -- and the layer moved once already, which is exactly why the head does

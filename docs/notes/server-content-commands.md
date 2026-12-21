@@ -14,7 +14,7 @@ from: a client cannot complete `path`, and nothing refuses a call that forgot it
 The declaration carries three words and no arguments. What a call carries is the
 function's signature, asked of the package at start through the shipped uv project
 (`{"skill": "<dir>", "manifest": true}` -> `{"functions": {...}}`) and answered by
-`python/gongga_skill.py` out of `inspect.signature`. So an argument added to the
+`ship/skills/file/gongga_skill.py` out of `inspect.signature`. So an argument added to the
 function is an argument of the command, and one removed stops being offered: there is no
 second list to drift.
 
@@ -47,7 +47,7 @@ the machine, and a required argument is a fact about the function.
 
 ## The wire to the package
 
-One `uv run --project <home>/ship/python python` subprocess per declared *package*, not
+One `uv run --project <home>/ship/skills/file python` subprocess per declared *package*, not
 per command, and only when the fingerprint moved: the content commit, the declarations, and each declared package's `__init__.py`
 (size and mtime). A successful discovery is stored in
 `<home>/cache/content-commands.json` with that fingerprint, so the next process loads it
