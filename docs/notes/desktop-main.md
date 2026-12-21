@@ -22,3 +22,15 @@ reference for behaviour that has not yet gained a native control.
 Ctrl+Q and the Quit button send `UiIntent::Quit`; closing the window drops the
 intent channel, closes the client's stdin and waits for the child. A client that
 ends first closes the desktop.
+
+Session rows send `SelectSession` with the client resolving plain, toggle and range
+gestures from the visible list. Right-click makes a session sticky; Delete removes
+it. The transcript splits by `Layout.shown`, and Older/Newer send a measured
+`Viewport`. Pane height and monospace advance are read from Rune's layout and reported
+as `Room` and `Columns` only when they change.
+
+Completion requests carry the draft's UTF-8 byte cursor. A response is applied only
+when its line and cursor still match, through the client's own `Completion::apply`.
+Physical Tab, Up, Down and Escape are intercepted before text editing; scripted
+logical keys remain Rune's input path. Tool calls fold by key, entries can be copied,
+and the sidebar draws the published quota rows.

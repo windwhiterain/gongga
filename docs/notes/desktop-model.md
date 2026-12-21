@@ -12,3 +12,7 @@ The model does not dial, persist, paginate or decide command meaning. Those rema
 with `gongga-client`, as they are for the TUI. A future native control sends a
 `UiIntent` and draws the resulting frames rather than adding a second semantics
 layer here.
+
+`Effect::Completion` and `Effect::Draft` return input-related frames to the window;
+the model does not mutate the composer. Layout frames publish the session rows,
+shown windows, command window and quota rows used by the native controls.

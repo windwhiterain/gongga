@@ -101,6 +101,18 @@ browser:
 - Web UI removal is deferred until native controls reach parity. The TUI remains the
   default and behavioural reference.
 
+## Native parity checkpoint (2026-12-21)
+
+- Added session selection gestures, sticky/delete actions, multi-pane transcript,
+  tool-call folding, entry copy, quota/server labels and measured viewport paging.
+- Completion uses the client's UTF-8 byte-range application and physical key
+  interception. Scripted logical Tab is consumed by Rune's text editor, so the
+  wall-clock script verifies submission and session creation but not physical Tab.
+- A real server/client/desktop run submitted `/new_session{"id":"native_test",
+  "config":{}}`; SQLite returned `[(1, 'native_test')]`.
+- Headless rendering remained green after the control pass. Web UI removal still
+  waits for the remaining native parity work.
+
 ## Approval choices
 
 1. **Shared native + WASM replacement (recommended).** One Rust UI, one model,
