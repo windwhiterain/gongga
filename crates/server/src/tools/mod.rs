@@ -572,7 +572,7 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     let began = std::time::Instant::now();
     let done = layer.run(session, cmd, Some(call_id)).await;
     let rows = answer_rows(&done.events);
-    // A document stays a document: a JSON answer rides in `output` as the object it is.
+    // A JSON command answer stays an object, not a string a reader must unescape.
     let output = document(done.message);
     let mut answer = json!({
         "id": Value::Null,

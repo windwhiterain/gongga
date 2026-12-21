@@ -44,10 +44,10 @@ const OWN_CLOCK: &[&str] = &["input_channel", "cancel"];
 /// What a heartbeat asks, when the content has no template for it.
 const KEEPALIVE_NOTICE_FALLBACK: &str = "(keepalive notice: this session's cached context is \
 nearing cold. Decide now: call @skill(dreamer) to spawn a disposable copy that tidies the \
-workspace documents, or call @skill(handoff) if the work itself needs a fresh context. Calling \
-@skill(dreamer)'s mute_keep_alive says no heartbeat is needed. Do not start new work before you \
-choose. A new message to this session restarts the timer.)";
-
+workspace documents, call @skill(handoff) if the work itself needs a fresh context, or \
+continue the current work without calling either skill; the timer is re-armed when this \
+turn ends. Calling @skill(dreamer)'s mute_keep_alive only suppresses future heartbeat \
+notices without choosing either action. A new message to this session restarts the timer.)";
 /// The heartbeat notice: a template in the content, with a fallback for older homes.
 fn keepalive_notice() -> String {
     crate::prompts::shared()

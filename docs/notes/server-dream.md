@@ -2,9 +2,10 @@
 
 SPEC's `## Dream`: a turn end arms a timer. When the cache window enters the
 dangerous band, the server sends one notice and stops there. The receiving agent
-decides whether to spawn a dreamer, hand off, or mute the timer. The server no
-longer forks a dream and no longer hands off on its own; the model owns both
-decisions through `@skill(dreamer)` and `@skill(handoff)`.
+decides whether to spawn a dreamer, hand off, continue the current work, or mute the
+timer. The server no longer forks a dream and no longer hands off on its own; the
+model owns those decisions through `@skill(dreamer)` and `@skill(handoff)`, while
+continuing needs no tool call.
 
 ## The timer
 
@@ -22,8 +23,9 @@ identity under it, and only then writes a `keepalive_notice` event and delivers
 `keepalive_notice()` -- a `[prompts]` template with a fallback for homes whose
 content predates it. The notice lands as a fresh turn (`turn_under_gate`) or is
 dropped: a busy session never receives it as an inbox injection mid-turn. It names
-the three choices and nothing else happens server-side; what the agent calls is
-its own decision.
+the choices and nothing else happens server-side; what the agent calls is its own
+decision. Continuing the current work calls neither skill, and the turn's epilogue
+re-arms the timer.
 
 ## Mute
 

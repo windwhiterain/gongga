@@ -178,32 +178,27 @@ trying; Ctrl+Q leaves`. It is the same words every time, so the outage is not
 narrated twice -- one line replaces the last, it does not add to it.
 
 
-## the loop (a burst is one frame)
+## the loop (input has priority over the next event)
 
-A datagram is handled and then the loop awaits the next, and every turn of the
-loop paints. That is right for a quiet link and wrong for a busy one: an agent
-streaming deltas produces hundreds of messages a second, a frame costs tens of
-milliseconds once the answer is large, and a loop that paints per message stops
-reading the wire. The transport is one ordered channel with a window counted in
-fragments, so a reader that stops reading makes the sender retransmit with a
-doubling backoff -- and every command the operator types queues behind that. The
-symptom is not a slow agent: it is a `send_message` whose own echo takes a minute,
-only while the agent is busy.
+One decoded server message is one loop step. The next `select!` is biased toward
+the front-end, so a key that arrived while the previous message was decoded is
+handled before another event. Draining a fixed burst inside the wire branch used
+to postpone that return: with many sessions streaming, typing waited for the
+whole burst even though the server had already accepted the command.
 
-So the wire branch clears everything already delivered before returning to the
-loop, and one frame covers the burst (`Link::try_recv`). The accounting matters
-as much as the draining: each message taken is one fewer pending, which is what
-gives the peer the receive window back.
+The transport still gets its receive window back one collected message at a
+time. The front-end owns frame coalescing; the client does not hold a keyboard
+behind an arbitrary number of events to save a paint.
 
-A burst is also where a hole is seen, and a hole is answered by dialing again. The
-bus drops events for a connection that falls behind -- a reader busy painting is
-exactly that -- and what it drops is not one session's rows: a deletion is published
-as one name, and a name the client never received is a session it believes is still
-there. `Client::take_hole` says so once, the link is dropped, and the next dial's
-greeting is the whole list again -- the same announcement that emptied a deleted
-session's window in the first place (`docs/notes/client-lib.md`). Nothing of the
-operator's is lost with it: a line the server has not answered comes back through
-`set_offline`, the way it does when a link ends.
+A hole is also seen after one decoded message, and a hole is answered by dialing
+again. The bus drops events for a connection that falls behind, and what it drops
+is not one session's rows: a deletion is published as one name, and a name the
+client never received is a session it believes is still there. `Client::take_hole`
+says so once, the link is dropped, and the next dial's greeting is the whole list
+again -- the same announcement that emptied a deleted session's window in the
+first place (`docs/notes/client-lib.md`). Nothing of the operator's is lost with
+it: a line the server has not answered comes back through `set_offline`, the way
+it does when a link ends.
 
 The window draws the session a command names, and works it out for itself: before
 the command goes out, `Client::show_named_session` reads the catalog's kind and shows
