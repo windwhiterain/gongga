@@ -202,10 +202,9 @@ pub async fn installed_in(space: &crate::space::Space, cwd: &Path) -> Vec<Found>
 /// # Invariant
 ///
 /// A directory holding a `SKILL.md` is a skill, and the walk goes on inside it: a skill
-/// may keep a sub-skill in its own directory (`subagent/config`). A directory whose
-/// header names none is named by its path from the layer's root, which is the same
-/// rule `skill::Roots::all` reads. A directory already read is not read again, so a
-/// link that loops back is one visit rather than a walk without end.
+/// may keep a sub-skill in its own directory (`subagent/config`). A skill whose header
+/// names none is named by its path from the layer's root, as `skill::Roots::all` does.
+/// A directory already read is not read again, so a link that loops back is one visit.
 async fn read_layer(space: &crate::space::Space, dir: &str, bucket: &str) -> Vec<Found> {
     let mut out = Vec::new();
     let mut visited: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
