@@ -147,6 +147,11 @@ The `description` is in there because a dump is read later, out of context -- a 
 keeping the full output is being able to find the right one again. `slug()` in
 `spill.rs` is what makes it safe for a path.
 
+A page answer -- `read`'s `{path, total_lines, text, ...}` -- has the text as its
+payload: the cap measures the characters of `text`, the spill holds that text, and the
+facts beside it stay in the answer. Reading a spill back therefore costs the page's own
+characters and not the JSON around them.
+
 ## standing_dir
 
 Where a program this machine starts stands when the session cannot say. The session's own

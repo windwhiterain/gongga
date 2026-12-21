@@ -39,3 +39,22 @@ Templates `output_cap` (`{{total}}`, `{{cap}}`, `{{path}}`) and `output_omitted`
 (`{{total}}`, `{{cap}}`): content protocol 27, both `ship/ship.toml` and
 `crates/server/ship.toml`, because a protocol-26 build fills neither `{{total}}` nor
 `{{cap}}` and would print the braces into every capped answer.
+
+## Second round: the payload is the page's text, and TOML reads as structure
+
+`native-desktop` (session 697, message 113) called it "silly cap behavior always one
+extra": it bet `max_output` on an output size, missed by 3-17% three times in a row
+(16348/14000, 8677/8000, 6603/6000), and every miss returned the notice alone. Two
+causes, both fixed here:
+
+- a `read` answer is a JSON page (`{path, total_lines, first, returned, whole, bytes,
+  text}`), so the cap measured the JSON around the text and spilled that document --
+  the spilled file was one line of escaped JSON, and reading it back cost more
+  characters than the page itself. `spill::page_of` now takes `text` as the payload:
+  the cap measures its characters, the spill holds that text, and the facts stay in
+  the answer;
+- a TOML document had no structured view, so the only way to "look at Cargo.toml" was
+  to dump lines. `file` `read` now answers `.toml` as its tables (`view="symbols"`,
+  `source._toml_symbols`): each table's `line_span`, its `keys`, no value; and
+  `output_cap` says so, so a capped dump of a source or TOML file points at the
+  structured read instead of at a bigger page.
