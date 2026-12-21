@@ -54,7 +54,10 @@ mkdir -p "$home"
 # on the commit BEFORE it, so the greeting catalog is built without reviewer_config and
 # the background fetch is what lands it.
 git clone -q --bare --single-branch --branch main "$root/ship" "$remote"
-old=$(git -C "$remote" rev-parse main~1)
+# The commit before the reviewer skill existed: the home starts cached on it, so the
+# greeting catalog lacks reviewer_config and the background fetch is what lands it.
+reviewer_commit=$(git -C "$remote" log --format=%H --diff-filter=A -- skills/reviewer/__init__.py | head -1)
+old=$(git -C "$remote" rev-parse "$reviewer_commit~1")
 git clone -q "$remote" "$home/ship"
 git -C "$home/ship" checkout -q --detach "$old"
 cp "$root/ship/config/config.toml" "$home/config.toml" 2>/dev/null
