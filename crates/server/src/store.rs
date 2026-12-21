@@ -653,7 +653,8 @@ impl Store {
                     s.dream_of, s.dreamed_checkpoint_id, s.mentor_of,
                     s.live_compact_mode,
                     s.prefix_cache_plan, s.tape_tokens,
-                    (SELECT g.state FROM goals g WHERE g.session_id = s.id) AS goal
+                    (SELECT g.state FROM goals g WHERE g.session_id = s.id) AS goal,
+                    s.extensions
              FROM sessions s";
 
     /// Every session in `error` because of a provider, with what a monitor turn
@@ -803,6 +804,7 @@ impl Store {
             goal: r
                 .get::<_, Option<String>>(30)?
                 .map(|word| crate::goal::State::of(Some(&word))),
+            extensions: r.get(31)?,
         })
     }
 
@@ -929,6 +931,21 @@ impl Store {
             )?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Records the fields skills declare for this session, as their JSON object, or
+    /// `None` when it holds none.
+    ///
+    /// # Invariant
+    ///
+    /// One write for the whole object, so no reader sees a patch half applied: a delta
+    /// names the keys it changes and the rest of the row is what it already held.
+    pub fn set_session_extensions(&self, id: i64, extensions: Option<&str>) -> anyhow::Result<()> {
+        self.lock().execute(
+            "UPDATE sessions SET extensions = ?1, updated_at = ?2 WHERE id = ?3",
+            params![extensions, now_millis(), id],
+        )?;
         Ok(())
     }
 
@@ -4225,6 +4242,8 @@ pub struct SessionRow {
     /// Read by the subquery in `SESSION_SELECT`, so the list a client is sent and the
     /// row a command reads answer one goal the same way.
     pub goal: Option<crate::goal::State>,
+    /// The fields skills declare on `SessionConfig`, as JSON; `None` is none held.
+    pub extensions: Option<String>,
 }
 
 /// A dream clone: dreaming off, live compact explicitly off, the default mode.

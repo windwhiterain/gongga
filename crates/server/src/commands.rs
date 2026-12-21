@@ -1684,9 +1684,27 @@ pub fn server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
 ///
 /// One shape, two readings, chosen by the argument. `set_session` states changes: sticky entries cannot fill it, and the object may be absent. `new_session` takes a value: required fields are filled, and the object is required because a session needs a model.
 fn config_arg(remotes: &[String], update: bool) -> protocol::ArgSpec {
+    // The fields skills declare, named here so a call reading the catalog sees every key.
+    let declared = crate::extensions::Registry::load().named();
+    let mut description = String::from(
+        "The session's settings as SPEC's SessionConfig, one JSON object: model_config (model as {provider, model}, thinking, ctx_limit like 70%, cache_tier, and the live_compact and prefix_cache_plan that belong to a model), workspace (cwd, worktree), dream. ",
+    );
+    if !declared.is_empty() {
+        let listed: Vec<String> = declared
+            .iter()
+            .map(|(field, skill)| format!("`{field}` (declared by the `{skill}` skill)"))
+            .collect();
+        description.push_str(&format!(
+            "A skill also declares fields here: {}; each is validated against the schema its skill declares, and `null` clears it. ",
+            listed.join(", ")
+        ));
+    }
+    description.push_str(
+        "Every field is optional: a set_session delta keeps what it does not name, and a new session takes the configured defaults. cache_tier takes none to clear. `workspace.cwd` says both where the session works and which machine: `remote://<name>/<absolute path>` moves it to that peer. worktree is read when the session is created and never after: it makes a branch and a worktree of that name in the repository the cwd sits in, and the session works in it.",
+    );
     let mut spec = arg(
         "config",
-        "The session's settings as SPEC's SessionConfig, one JSON object: model_config (model as {provider, model}, thinking, ctx_limit like 70%, cache_tier, and the live_compact and prefix_cache_plan that belong to a model), workspace (cwd, worktree), dream. Every field is optional: a set_session delta keeps what it does not name, and a new session takes the configured defaults. cache_tier takes none to clear. `workspace.cwd` says both where the session works and which machine: `remote://<name>/<absolute path>` moves it to that peer. worktree is read when the session is created and never after: it makes a branch and a worktree of that name in the repository the cwd sits in, and the session works in it.",
+        &description,
         !update,
         Some("json"),
         CompletionSource::None,
@@ -2608,9 +2626,11 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         }
     }
     let mut owned = args.clone();
+    let mut declared = crate::extensions::Patch::default();
     if let Some(raw) = owned.value("config").cloned() {
-        if let Err(refusal) = crate::session_config::flatten(&raw, &mut owned) {
-            return Outcome::err(refusal);
+        match crate::session_config::flatten(&raw, &mut owned) {
+            Ok(patch) => declared = patch,
+            Err(refusal) => return Outcome::err(refusal),
         }
     }
     let args = &owned;
@@ -2765,8 +2785,11 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         None => (crate::session::RemoteAsk::Keep, None),
     };
     let stated_cwd = stated_cwd.as_deref();
+    // The declared fields the row already holds: a delta keeps what it does not name.
+    let mut stored_extensions: Option<String> = None;
     let (session, moved) = match d.store.get_session(&name).ok().flatten() {
         Some(row) => {
+            stored_extensions = row.extensions.clone();
             if let Some(asked) = asked_worktree {
                 let recorded = row.worktree.as_deref();
                 if recorded != Some(asked) {
@@ -3068,6 +3091,19 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             }
         }
         session.set_tuning(tuning.clone());
+    }
+    // A declared field lives in its own column: set replaces, null drops, absent keeps.
+    if !declared.is_empty() {
+        let merged = match crate::extensions::patched(stored_extensions.as_deref(), &declared) {
+            Ok(merged) => merged,
+            Err(refusal) => return Outcome::err(refusal),
+        };
+        if let Err(e) = d
+            .store
+            .set_session_extensions(session.id(), merged.as_deref())
+        {
+            return Outcome::err(format!("could not save the session's settings: {e}"));
+        }
     }
     // A mode that changed says so: the agent hears it at the next step boundary.
     if let Some(mode) = mode.filter(|mode| *mode != session.mode()) {
@@ -5840,7 +5876,7 @@ fn stated_tuning(
     }
 }
 
-/// SPEC's `SessionConfig` from the session's live tuning and stored row.
+/// SPEC's `SessionConfig` from the session's live tuning, stored row and declared fields.
 fn session_config(
     row: &crate::store::SessionRow,
     tuning: &crate::session::Tuning,
@@ -5923,6 +5959,7 @@ fn session_config(
         "dream".to_string(),
         serde_json::Value::Bool(row.cache_keepalive),
     );
+    crate::extensions::spread(row.extensions.as_deref(), &mut config);
     serde_json::Value::Object(config)
 }
 

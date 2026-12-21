@@ -91,13 +91,14 @@ pub struct Workspace {
     pub worktree: Option<String>,
 }
 
-/// SPEC `SessionConfig := {model_config, workspace, dream}`.
+/// SPEC's built-in `SessionConfig` keys, with the fields skills declare split out before.
 ///
 /// # Invariant
 ///
-/// Every object in this document refuses a key it does not have, at every level: it is
-/// typed by hand, and a key that landed one level too deep would otherwise change
-/// nothing and say nothing. See `docs/notes/server-session-config.md`.
+/// Every object here refuses a key it does not have, at every level: a key that landed
+/// one level too deep would otherwise change nothing and say nothing. A declared field
+/// never reaches this type, which is why it is not a key of the struct. See
+/// `docs/notes/server-session-config.md`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionConfig {
@@ -116,9 +117,42 @@ pub struct SessionConfig {
 /// Only a named field is written: a delta keeps every setting it does not name,
 /// at every level, because an absent key never reaches the handler. A model is
 /// spelled `<provider>/<model>` for the roster; `none` passes through for the
-/// field that takes it (`cache_tier`).
-pub fn flatten(raw: &serde_json::Value, args: &mut Args) -> Result<(), String> {
-    let config: SessionConfig = serde_json::from_value(raw.clone())
+/// field that takes it (`cache_tier`). A key neither built in nor declared by a
+/// skill is refused with the sentence that names every key the object takes.
+pub fn flatten(
+    raw: &serde_json::Value,
+    args: &mut Args,
+) -> Result<crate::extensions::Patch, String> {
+    let Some(entries) = raw.as_object() else {
+        return Err(format!(
+            "--config is not a SessionConfig object: expected an object, got {}",
+            crate::tools::json_type(raw)
+        ));
+    };
+    let registry = crate::extensions::Registry::load();
+    let mut builtin = serde_json::Map::new();
+    let mut unknown: Vec<&String> = Vec::new();
+    for (field, value) in entries {
+        if crate::extensions::BUILTIN.contains(&field.as_str()) {
+            builtin.insert(field.clone(), value.clone());
+        } else if registry.get(field).is_none() {
+            unknown.push(field);
+        }
+    }
+    if let Some(first) = unknown.first() {
+        let mut accepted: Vec<String> = crate::extensions::BUILTIN
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect();
+        for (field, _) in registry.iter() {
+            accepted.push(format!("`{field}`"));
+        }
+        return Err(format!(
+            "--config is not a SessionConfig object: unknown field `{first}`, expected one of {}",
+            accepted.join(", ")
+        ));
+    }
+    let config: SessionConfig = serde_json::from_value(serde_json::Value::Object(builtin))
         .map_err(|e| format!("--config is not a SessionConfig object: {e}"))?;
     if let Some(model_config) = config.model_config {
         if let Some(model) = model_config.model {
@@ -195,7 +229,22 @@ pub fn flatten(raw: &serde_json::Value, args: &mut Args) -> Result<(), String> {
             if dream { "true" } else { "false" }.to_string(),
         );
     }
-    Ok(())
+    // Declared fields: validated by their owner's schema; null clears what is held.
+    let mut patch = crate::extensions::Patch::default();
+    for (field, value) in entries {
+        let Some(declared) = registry.get(field) else {
+            continue;
+        };
+        if value.is_null() {
+            patch.push(field.clone(), None);
+            continue;
+        }
+        if let Err(why) = declared.check(field, value) {
+            return Err(format!("--config.{why}"));
+        }
+        patch.push(field.clone(), Some(value.clone()));
+    }
+    Ok(patch)
 }
 
 /// One property of the `SessionConfig` document, as this file states it.
@@ -266,7 +315,9 @@ fn object(
 ///
 /// Field names, the values each leaf offers, the sticky types it carries, and the
 /// default each one has. A sticky entry precedes a default; the default remains the
-/// fallback when no entry names the field. See `docs/notes/server-session-config.md`.
+/// fallback when no entry names the field. A field a skill declares is published as
+/// the skill's own schema, its `$ref`s hoisted into this document's `$defs`. See
+/// `docs/notes/server-session-config.md`.
 pub fn schema(remotes: &[String]) -> serde_json::Value {
     use protocol::CompletionSource;
     use serde_json::Value;
@@ -432,11 +483,23 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         ),
     ));
     fields.push(("dream", dream.build()));
-    object(
+    // The fields skills declare, as each owner's schema.json states them.
+    let registry = crate::extensions::Registry::load();
+    for (field, declared) in registry.iter() {
+        fields.push((field, declared.schema.clone()));
+    }
+    let mut document = object(
         "The session's settings as SPEC spells them.",
         "SessionConfig",
         None,
         None,
         fields,
-    )
+    );
+    let defs = registry.defs();
+    if !defs.is_empty()
+        && let serde_json::Value::Object(document) = &mut document
+    {
+        document.insert("$defs".to_string(), serde_json::Value::Object(defs));
+    }
+    document
 }

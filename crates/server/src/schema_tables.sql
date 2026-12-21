@@ -127,7 +127,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- at 180 again. A timeout counts, as the wait it lasted -- that is what makes
     -- the ladder climb. Cleared when the session changes model, whose latency is a
     -- different fact. See `docs/notes/server-llm.md`.
-    answer_headers_ms INTEGER
+    answer_headers_ms INTEGER,
+    -- The fields skills declare on this session's `SessionConfig`, one JSON object
+    -- keyed by field name; NULL is a session that holds none. A skill adding a field
+    -- needs no migration, because its name is the key. See
+    -- `docs/notes/server-session-config.md`.
+    extensions TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_by_status ON sessions(status);
 
