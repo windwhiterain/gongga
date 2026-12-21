@@ -1,9 +1,9 @@
 # client/child.rs
 
 One place starts `gongga-client` for whichever front-end asked: the terminal
-(`crates/tui/src/pipe.rs`) and the browser (`crates/webui/src/window.rs`) differ
-in every other respect, and must not differ in how they start the child or where
-its diagnostics go.
+(`crates/tui/src/pipe.rs`) and the native desktop (`crates/desktop/src/pipe.rs`)
+differ in every other respect, and must not differ in how they start the child or
+where its diagnostics go.
 
 ## The program is beside the window
 
@@ -24,8 +24,8 @@ nothing that names a command line travels to a process that only speaks the pipe
 The child's stdout is the frame stream and must stay clean. Its stderr is appended to
 `<client-home>/client.log`: a parent that pipes stderr and never drains it fills the
 pipe and blocks the child's loop, and a front-end that has no screen has nowhere else
-to put the words. The browser front-end reads that file's tail when the child ends
-without a frame, so the page can say what went wrong.
+to put the words. A front-end can read that file's tail when the child ends
+without a frame, so the window can say what went wrong.
 
 ## Lifetime
 

@@ -1282,7 +1282,7 @@ pub enum Operation {
     /// group rows name no session and a row inside a collapsed group is not on
     /// screen, so neither is in it. The client keeps the anchor a range spans
     /// from and the shown set, so the front-end carries no selection state of
-    /// its own. See `docs/notes/webui-web.md`.
+    /// its own. See `docs/notes/desktop-main.md`.
     SelectSession {
         session: String,
         gesture: SelectGesture,

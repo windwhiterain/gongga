@@ -113,6 +113,18 @@ browser:
 - Headless rendering remained green after the control pass. Web UI removal still
   waits for the remaining native parity work.
 
+## Web UI removal (2026-12-21)
+
+The user asked to finish the migration. `crates/webui`, its six notes and its
+workspace entries are removed. The default build has only the TUI front-end; the
+Rune desktop remains opt-in through the bundle's `desktop` feature. References in
+client/protocol notes now point at the desktop contract.
+
+Physical Tab completion is implemented before text editing. The harness cancels
+foreground SendKeys probes, so that one input path remains manually verifiable;
+completion candidates, UTF-8 application, real submission and SQLite session
+creation are verified.
+
 ## Approval choices
 
 1. **Shared native + WASM replacement (recommended).** One Rust UI, one model,

@@ -13,14 +13,12 @@ members = [
     "crates/lock",
     "crates/relay",
     "crates/desktop",
-    "crates/webui",
     "crates/mock-client",
 ]
 # `crates/bundle` is the distribution, not a library anybody links: a plain
 # `mbx build`/`check`/`test` must not compile a second copy of the whole
 # dependency graph into its payload. `crates/desktop` is also opt-in: Rune's GPU,
-# text and tooling graph is built only for a native-desktop build. The unused
-# `crates/webui` is not a default member either.
+# text and tooling graph is built only for a native-desktop build.
 # Named here so `--workspace` still reaches them.
 default-members = ["crates/protocol", "crates/skill", "crates/client", "crates/console", "crates/lock", "crates/server", "crates/tui", "crates/bridge", "crates/relay"]
 
@@ -43,7 +41,6 @@ bridge = { path = "crates/bridge", package = "gongga-bridge" }
 console = { path = "crates/console", package = "gongga-console" }
 home_lock = { path = "crates/lock", package = "gongga-lock" }
 relay = { path = "crates/relay", package = "gongga-relay" }
-webui = { path = "crates/webui", package = "gongga-webui" }
 
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
