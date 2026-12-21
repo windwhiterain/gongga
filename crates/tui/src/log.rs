@@ -2107,6 +2107,21 @@ impl Log {
         if sealed {
             self.attach(at);
         }
+        // An empty expanded reservation would hide the history that just received the block.
+        self.collapse_empty_stream(name);
+    }
+
+    fn collapse_empty_stream(&mut self, window: &str) {
+        if let Some(ledger) = self.views.get_mut(window)
+            && ledger.streaming.is_none()
+            && ledger.viewed.is_none()
+            && self
+                .open
+                .get(window)
+                .is_none_or(|streams| streams.is_empty())
+        {
+            ledger.streaming_expanded = false;
+        }
     }
 
     fn close(&mut self, name: &str, key: &str) {
