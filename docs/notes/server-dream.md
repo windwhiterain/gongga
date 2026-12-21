@@ -32,11 +32,12 @@ requires.
 ## Mute
 
 `keepalive_handoff_at` is still the durable mute. `@skill(dreamer)`'s
-`mute_keep_alive()` writes it through the `mute_keepalive` command; the same
-command with `mute=false` clears it. Every successful `send_message` to the
-session clears it too -- a message is a new prompt, whoever sent it. That is why
-there is no `client` flag on the greeting any more: the distinction between a
-window and an RPC line never changed this rule.
+`mute_keep_alive()` writes it through the `mute_keepalive` command, and
+`interrupt_session` writes it before stopping the turn so the epilogue cannot
+re-arm the timer. The same command with `mute=false` clears it. Every successful
+`send_message` to the session clears it too -- a message is a new prompt, whoever
+sent it. That is why there is no `client` flag on the greeting any more: the
+distinction between a window and an RPC line never changed this rule.
 
 A muted session's next turn epilogue arms nothing. The next message starts a turn
 and, at its end, a fresh timer.

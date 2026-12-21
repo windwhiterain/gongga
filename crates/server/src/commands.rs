@@ -740,7 +740,8 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             description: "Stop the turn one session is running: a tool that is waiting is \
                       ended and its result handed back, the stream stops, and everything 
                       received is kept. Nothing is owed to a restart -- `cancel` is the verb 
-                      that continues a turn, not this one. Background jobs keep running."
+                      that continues a turn, not this one. The session's dream timer is muted \
+                      until its next message. Background jobs keep running."
                 .into(),
             args: vec![kind_pos(
                 "id",
@@ -5437,22 +5438,38 @@ fn interrupt(d: &Dispatch, name: &str, why: Stop) -> (bool, usize) {
     (was_busy, dropped)
 }
 
+/// Stops one turn and durably mutes its dream timer.
+///
+/// # Invariant
+///
+/// The mute is written before cancellation: the ending turn's epilogue must see it and
+/// arm nothing. An idle or unmaterialised session is muted too, because its next turn end
+/// owes no heartbeat until a message clears the mute.
 async fn interrupt_session(d: &Dispatch, args: &Args) -> Outcome {
     let name = path_of(args.word("id").unwrap_or_default());
+    let row = match d.store.get_session(&name) {
+        Ok(Some(row)) => row,
+        Ok(None) => return Outcome::err(format!("no session named {name:?}")),
+        Err(e) => return Outcome::err(e.to_string()),
+    };
+    let mute_error = match d.store.mark_keepalive_handoff(row.id) {
+        Ok(()) => None,
+        Err(e) => Some(e.to_string()),
+    };
     // `peek`, not `get`: materialising would start shells just to stop nothing.
     if d.sessions.peek(&name).is_none() {
-        return match d.store.get_session(&name) {
-            Ok(Some(_)) => Outcome::ok(format!("{name} is not running; nothing to interrupt")),
-            Ok(None) => Outcome::err(format!("no session named {name:?}")),
-            Err(e) => Outcome::err(e.to_string()),
+        let mut message = format!("{name} is not running; nothing to interrupt");
+        if mute_error.is_none() {
+            message.push_str("; keepalive muted");
+        }
+        return match mute_error {
+            Some(e) => Outcome::err(format!("{message}; could not mute keepalive: {e}")),
+            None => Outcome::ok(message),
         };
     }
     let (was_busy, dropped) = interrupt(d, &name, Stop::Interrupt);
     // SPEC's Goal: an interrupt is the operator saying stop, so its goal is paused too.
-    let paused = match d.store.get_session(&name) {
-        Ok(Some(row)) => pause_goal(d, row.id, &name, "interrupt_session"),
-        _ => false,
-    };
+    let paused = pause_goal(d, row.id, &name, "interrupt_session");
     let mut message = if was_busy {
         format!("interrupted {name}; what it received is in its context")
     } else {
@@ -5464,7 +5481,13 @@ async fn interrupt_session(d: &Dispatch, args: &Args) -> Outcome {
     if dropped > 0 {
         message.push_str(&format!("; dropped {dropped} pending task(s)"));
     }
-    Outcome::ok(message)
+    match mute_error {
+        Some(e) => Outcome::err(format!("{message}; could not mute keepalive: {e}")),
+        None => {
+            message.push_str("; keepalive muted");
+            Outcome::ok(message)
+        }
+    }
 }
 
 /// A stop from outside the protocol: a signal, a dead window, Ctrl-C.

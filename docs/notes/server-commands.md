@@ -567,8 +567,9 @@ as "the turn did stop".
 
 SPEC asks this verb for no flag: for a waiting tool call it makes an early return,
 and it stops the loop with everything received already in context, so the turn is over
-rather than owed. A marker here would have a later restart finish a turn that had
-already ended. `cancel` is the only writer of the flag, and `sessions.canceled` is where
+rather than owed. It also mutes the session's dream timer before cancellation, so the
+ending turn's epilogue arms nothing; the next message clears that mute. A marker here
+would have a later restart finish a turn that had already ended. `cancel` is the only writer of the flag, and `sessions.canceled` is where
 it lives rather than the process: a stop ends the process, and a marker that cannot
 outlive it is a marker the next start never reads.
 
