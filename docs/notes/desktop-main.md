@@ -11,7 +11,9 @@ The window starts one `gongga-client` through `client::child`, speaks the same
 is no HTTP server, WebSocket, browser page or WebAssembly target.
 
 `args.rs` accepts the client's connection flags plus `--instance`. Rune consumes its
-own tooling flags before the application reads `rune::extra_args()`. A plain
+own tooling flags before the application reads `rune::extra_args()`. The desktop
+handles `--help` before Rune so the client flags, including `--client_only`, are
+visible. A plain
 headless snapshot starts no client; an explicit home, client home or server is the
 caller's statement that the run owns the client it starts.
 

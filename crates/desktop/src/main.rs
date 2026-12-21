@@ -677,6 +677,10 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn main() -> ExitCode {
+    if args::help_requested() {
+        print!("{}", args::help());
+        return ExitCode::SUCCESS;
+    }
     let spec = AppSpec::<State> {
         setup: Some(setup),
         poll: Some(poll),

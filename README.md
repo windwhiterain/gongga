@@ -70,6 +70,12 @@ mbx build -p gongga-bundle --features desktop
 target/debug/gongga.exe desktop
 ```
 
+To run the desktop directly during development, including the client-only flag:
+
+```sh
+mbx run -p gongga-desktop -- --client_only
+```
+
 The desktop starts `gongga-client` directly over a pipe. It adds no HTTP or
 WebSocket server; the default `gongga` / `gongga tui` entry remains the TUI.
 
