@@ -4147,8 +4147,8 @@ async fn skill_command(
     }
     let outcome = skills.run(&skill, function, &own.as_json(), &ctx).await;
     match outcome.ok {
-        true => Outcome::ok(outcome.output),
-        false => Outcome::err(outcome.output),
+        true => Outcome::ok(crate::tools::answer_text(&outcome.output)),
+        false => Outcome::err(crate::tools::answer_text(&outcome.output)),
     }
 }
 

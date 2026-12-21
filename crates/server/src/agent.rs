@@ -2174,29 +2174,23 @@ impl Agent {
         let table = self.tools();
         let outcome = if table.get(&tool).is_none() && llm.handed_back(&tool) {
             // The provider owns this unrun tool. Refuse; never assemble a successful result. See `docs/notes/server-tools.md`.
-            crate::tools::ToolOutcome {
-                output: format!(
-                    "provider builtin `{tool}` was handed back to this server, not run: the provider declared it and did not execute it"
-                ),
-                ok: false,
-                end_turn: false,
-                result_index: None,
-            }
+            crate::tools::ToolOutcome::err(format!(
+                "provider builtin `{tool}` was handed back to this server, not run: the provider declared it and did not execute it"
+            ))
         } else {
             table.run(&tool, arguments, &ctx).await
         };
         let run_ms = run_started.elapsed().as_millis() as u64;
         let attach_started = std::time::Instant::now();
-        let scanned = self
-            .attach_references(&ctx, printed_on, &outcome.output)
-            .await;
+        let said = crate::tools::answer_text(&outcome.output);
+        let scanned = self.attach_references(&ctx, printed_on, &said).await;
         let attach_ms = attach_started.elapsed().as_millis() as u64;
         // The call layer capped this answer: nothing is done to it again, since a second
         // cap is a second answer.
         let capped = outcome.output.clone();
         // A tool that streamed nothing owes its output to the final chunk.
         let mut tail = match sent.load(Ordering::Relaxed) {
-            0 => capped.clone(),
+            0 => said,
             _ => String::new(),
         };
         // What the tool said: the duration rides the head, not the text. `server-agent.md`.
@@ -2222,9 +2216,9 @@ impl Agent {
         match outcome.result_index {
             Some(index) => match self.store.stored_tool_result(id, index) {
                 Ok((stored, stored_ok)) => {
-                    output = stored;
+                    output = serde_json::Value::String(stored.clone());
                     status = if stored_ok { "ok" } else { "error" };
-                    tail = output.clone();
+                    tail = stored;
                 }
                 Err(e) => {
                     tracing::warn!(session = %name, index, error = %e, "a command's stored result row could not be read");
@@ -2269,7 +2263,9 @@ impl Agent {
                 head: Some(result_head(tool_ok, run_ms)),
             }));
         }
-        let _ = self.store.finish_tool_call(id, &call_id, &output, status);
+        let _ =
+            self.store
+                .finish_tool_call(id, &call_id, &crate::tools::answer_text(&output), status);
         self.log_event(
             Some(id),
             "tool_result",
@@ -2288,7 +2284,7 @@ impl Agent {
                 "run_ms": run_ms,
                 "attach_ms": attach_ms,
                 "arguments_chars": arguments_given.chars().count(),
-                "output_chars": output.chars().count(),
+                "output_chars": crate::tools::answer_text(&output).chars().count(),
                 "status": status,
             }),
         );

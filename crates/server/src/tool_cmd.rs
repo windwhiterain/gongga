@@ -31,8 +31,8 @@ pub async fn run(
     };
     let outcome = agent.tools().run(tool, args, &ctx).await;
     match outcome.ok {
-        true => Outcome::ok(outcome.output),
-        false => Outcome::err(outcome.output),
+        true => Outcome::ok(crate::tools::answer_text(&outcome.output)),
+        false => Outcome::err(crate::tools::answer_text(&outcome.output)),
     }
 }
 

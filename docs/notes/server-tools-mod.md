@@ -147,6 +147,11 @@ The `description` is in there because a dump is read later, out of context -- a 
 keeping the full output is being able to find the right one again. `slug()` in
 `spill.rs` is what makes it safe for a path.
 
+A page answer -- `read`'s `{path, total_lines, text, ...}` -- has the text as its
+payload: the cap measures the characters of `text`, the spill holds that text, and the
+facts beside it stay in the answer. Reading a spill back therefore costs the page's own
+characters and not the JSON around them.
+
 ## standing_dir
 
 Where a program this machine starts stands when the session cannot say. The session's own
@@ -230,6 +235,17 @@ down: one list of names, kinds and sentences, and every door reads it.
   whatever machine the call ran on.
 - **The operator's line.** `tool_cmd::catalog` appends them to every tool command, so a
   person types what a model spells.
+- **The command door keeps a document a document.** `run_command` builds SPEC's `Result`
+  for a command or skill; when the command's answer is a JSON object or array it rides in
+  `output` as that value, never as text inside a string. A page answer is therefore
+  `{"id": null, "output": {"bytes": … , "text": …}}`: one escaping level, and a reader
+  that wants `text` reads a field instead of unescaping a string twice.
+- **`ToolOutcome.output` is a JSON value for every tool.** `exec` hands up its `Result`
+  object, a skill's printed JSON is parsed by `tools::document`, and a plain sentence
+  stays a string. The result row stores that value; the provider is the one place a
+  document becomes text again (`tools::answer_text`), because a function call's output
+  is a string there. `live_compact`'s checkpoint and memory rows hold their document as
+  a document too.
 - **The command doors.** `gongga_cli`'s route and `declared_command` are the two other
   ways a call reaches a handler, and each reads the same list for the same reason: a
   declared command's function is a Python signature that never declared the name.

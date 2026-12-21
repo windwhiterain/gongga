@@ -32,17 +32,19 @@ with its signature rather than a traceback, so a wrong call reads like a diagnos
 ## Package
 
 `python` is the runner the caller resolved, `args` are the words before the contract,
-and `contract` is this home's `ship/skills/file/gongga_skill.py`. The default runner is
-`uv run --project <home>/ship/skills/file python`; an explicit `[tools.python]` runner keeps
-its own argv. `package_of` refuses a home with no mapped Python directory, no contract
-there, and no runner -- each naming the thing to install or point at, because none of
-the three is a skill's fault.
+and `contract` is this home's `ship/skills/harness-python/gongga_skill.py`. With the
+default configuration, a target skill that has `pyproject.toml` runs in that
+skill's uv project; a target without one uses the shared runtime project. An
+explicit `[tools.python]` runner keeps its own argv. `package_of` refuses a home
+with no mapped Python directory, no contract there, and no runner -- each naming
+the thing to install or point at, because none of the three is a skill's fault.
 
 ## The request, and where the contract lives
 
-A package's process is `uv run --project <home>/ship/skills/file python <home>/ship/skills/file/gongga_skill.py`
-with the call as one JSON line on stdin. The project environment is
-`<home>/ship/skills/file/.venv`, which the content repository ignores.
+A package's process is `uv run --project <target skill> python <home>/ship/skills/harness-python/gongga_skill.py`
+when the target has a project, and `uv run --project <home>/ship/skills/harness-python python <contract>`
+otherwise. The call arrives as one JSON line on stdin. Each project's environment
+is its own `.venv`, which the content repository ignores.
 
     {"skill": "<skill directory, absolute>", "function": "<name>", "args": {...}}
 
@@ -52,7 +54,7 @@ holding a whole `SessionConfig` is not a shell's business), a thing every proces
 read, and a thing that made the contract impossible to change without a rebuild.
 `skill::request` writes the line, so no caller can spell the same bytes differently.
 
-The contract file itself is the content repository's `ship/skills/file/gongga_skill.py`, read
+The contract file itself is the content repository's `ship/skills/harness-python/gongga_skill.py`, read
 in place -- so editing it takes a content push, not a `cargo build`.
 `crates/skill` carries no copy: an `include_str!` of it would be a second answer to "what does
 this contract say", and the copy in the binary is the one nobody can edit.
@@ -60,7 +62,7 @@ this contract say", and the copy in the binary is the one nobody can edit.
 ## What a package's process is given
 
 `GONGGA_SKILL_LIB`, `GONGGA_SKILL` and the session's own environment (`SessionHandle::env`): the
-first puts the home's `ship/skills/file` -- `gongga_skill.py` and `gongga.py` -- on `sys.path` for the
+first puts the home's `ship/skills/harness-python` -- `gongga_skill.py` and `gongga.py` -- on `sys.path` for the
 package's own imports, the second is the skill's own name -- what its state namespace is built
 from (`skill/<name>`, see `server-state.md`) -- and the third makes `import gongga` reach *this*
 server as *this* session. Without the third a skill written in Python would have to shell out to
@@ -71,7 +73,7 @@ caller's.
 
 The package's directory holds one more file, and a reader never derives it again: what the
 functions take, as JSON Schema, generated from the signatures by the *publisher* -- the
-content repository's `ship/skills/file/schemas.py`, which `scripts/ship.sh` runs before it commits and
+content repository's `ship/skills/harness-python/schemas.py`, which `scripts/ship.sh` runs before it commits and
 checks with `--check` before it publishes. Every reader trusts the file: the catalog reads it
 (`skill_commands::rows`) for a client to complete from, and the prompt plan appends its bytes to the
 skill's own prose. So one API has one document, and a signature that moved without the file

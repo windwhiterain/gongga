@@ -68,42 +68,80 @@ pub fn cap_output(
 /// # Invariant
 ///
 /// One reader of the `Result` shape, so the answer a call returns and the notice a
-/// channel owes its session are capped by the same rule. `output` is the text; `id`,
-/// `time`, `waited`, `matched` and `exit` are facts about the channel and are not what
-/// the model is asked to read.
+/// channel owes its session are capped by the same rule. `output` is the payload -- a
+/// string, or a document, whose `text` is the payload; `id`, `time`, `waited`,
+/// `matched` and `exit` are facts about the channel and are not what the model reads.
 pub fn cap_answer(
     prompts: &crate::prompts::Prompts,
-    answer: &str,
+    answer: &Value,
     max: usize,
     place: &Place,
     label: &str,
-) -> String {
+) -> Value {
     if max == 0 {
-        return answer.to_string();
+        return answer.clone();
     }
-    let Some((output, mut envelope)) = result_output(answer) else {
-        return cap_output(prompts, answer, max, Some(place), label);
+    let (envelope, output) = match result_split(answer) {
+        Some((envelope, output)) => (Some(envelope), output),
+        None => (None, answer.clone()),
     };
-    if output.chars().count() <= max {
-        return answer.to_string();
+    let (payload, card) = payload_of(&output);
+    if payload.chars().count() <= max {
+        return answer.clone();
     }
-    let notice = cap_output(prompts, &output, max, Some(place), label);
-    envelope.insert("output".to_string(), Value::String(notice));
-    Value::Object(envelope).to_string()
+    let notice = cap_output(prompts, &payload, max, Some(place), label);
+    let replaced = match card {
+        Some(mut card) => {
+            card.insert("text".to_string(), Value::String(notice));
+            Value::Object(card)
+        }
+        None => Value::String(notice),
+    };
+    match envelope {
+        Some(mut envelope) => {
+            envelope.insert("output".to_string(), replaced);
+            Value::Object(envelope)
+        }
+        None => replaced,
+    }
 }
 
-/// The output a SPEC `Result` answer carries, and the envelope around it, when the text
-/// is one.
-fn result_output(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
+/// What a `Result`'s output carries, and the card around a page's text.
+fn payload_of(output: &Value) -> (String, Option<serde_json::Map<String, Value>>) {
+    match output {
+        Value::String(text) => match page_of(text) {
+            Some((page, card)) => (page, Some(card)),
+            None => (text.clone(), None),
+        },
+        Value::Object(card) => match card.get("text").and_then(Value::as_str) {
+            Some(page) => (page.to_string(), Some(card.clone())),
+            None => (output.to_string(), None),
+        },
+        other => (other.to_string(), None),
+    }
+}
+
+/// A page document's text and the facts beside it, when the string is one.
+fn page_of(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
     if !text.starts_with('{') {
         return None;
     }
-    let Value::Object(envelope) = serde_json::from_str::<Value>(text).ok()? else {
+    let Value::Object(card) = serde_json::from_str::<Value>(text).ok()? else {
         return None;
     };
-    let output = envelope.get("output")?.as_str()?.to_string();
+    let page = card.get("text")?.as_str()?.to_string();
+    card.get("path")?;
+    Some((page, card))
+}
+
+/// A SPEC `Result` answer as its envelope and its `output`, when it is one.
+fn result_split(answer: &Value) -> Option<(serde_json::Map<String, Value>, Value)> {
+    let Value::Object(envelope) = answer else {
+        return None;
+    };
+    let output = envelope.get("output")?.clone();
     envelope.get("id")?;
-    Some((output, envelope))
+    Some((envelope.clone(), output))
 }
 
 /// Writes the whole output under the place's directory, returning the path as a reader

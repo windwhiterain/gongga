@@ -2239,7 +2239,7 @@ impl Client {
             window.running.insert(e.call_id.clone());
         }
         sink.tool_call(&e.session, &key, &e.head, streamed, e.started_at);
-        if first {
+        if first || source == EventSource::Live {
             // Argument streaming is over; open the running result now.
             let result = format!("{RESULT_KEY}{}", e.call_id);
             sink.stream(&e.session, &result, LineKind::System, "⠋", "", false);
@@ -2567,10 +2567,33 @@ impl Client {
             _ => Interval::default(),
         };
         let mut page = Page::default();
+        let mut unanswered = BTreeSet::new();
         for (_, event) in returned {
+            match &event {
+                Event::ToolCall(e) => {
+                    unanswered.insert(e.call_id.clone());
+                }
+                Event::ToolAnswer(e) if e.head.is_some() => {
+                    unanswered.remove(&e.call_id);
+                }
+                _ => {}
+            }
             self.handle_event_from(event, &mut page, EventSource::Page);
         }
         let whole = through == last;
+        let waiting = whole
+            && self
+                .sessions
+                .iter()
+                .any(|row| row.name == name && row.status == SessionStatus::Wait);
+        let mut restore = self
+            .windows
+            .get(&name)
+            .map(|window| window.running.clone())
+            .unwrap_or_default();
+        if waiting {
+            restore.extend(unanswered);
+        }
         {
             let Some(window) = self.windows.get_mut(&name) else {
                 return true;
@@ -2582,7 +2605,7 @@ impl Client {
                     window.joining = None;
                     // Running results have no row in the page. Reopen live
                     // placeholders after its history so output and clocks survive.
-                    for call_id in &window.running {
+                    for call_id in &restore {
                         let result = format!("{RESULT_KEY}{call_id}");
                         sink.stream(&name, &result, LineKind::System, "⠋", "", false);
                     }

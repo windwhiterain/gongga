@@ -79,6 +79,10 @@
 # walked at any depth and a skill with no name in its header is named by its path from
 # that root. A protocol-29 build reads one level only, so it would not list such a
 # skill at all and must keep the last content that speaks 29.
+# 31: the Python runtime is its own skill, and a package skill with a
+# `pyproject.toml` runs in that skill's uv environment. A protocol-30 build runs
+# every skill in the runtime project, so it cannot see a skill's own dependencies
+# and must keep the last content that speaks 30.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 30
+protocol = 31

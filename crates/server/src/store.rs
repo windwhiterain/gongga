@@ -2557,11 +2557,11 @@ impl Store {
             |row| row.get(0),
         )?;
         let value: serde_json::Value = serde_json::from_str(&display)?;
-        let output = value
-            .get("output")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let output = match value.get("output") {
+            Some(serde_json::Value::String(text)) => text.clone(),
+            Some(other) if !other.is_null() => other.to_string(),
+            _ => String::new(),
+        };
         let ok = value
             .get("ok")
             .and_then(serde_json::Value::as_bool)
@@ -4841,7 +4841,12 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
         Kind::ToolResult => Some(json!({
             "type": "function_call_output",
             "call_id": text_of("call_id"),
-            "output": text_of("output"),
+            // A document answer travels as its JSON text: this field is text.
+            "output": match value.get("output") {
+                Some(serde_json::Value::String(text)) => text.clone(),
+                Some(other) if !other.is_null() => other.to_string(),
+                _ => String::new(),
+            },
         })),
         Kind::BuiltinCall => {
             let item = value.get("item")?;
