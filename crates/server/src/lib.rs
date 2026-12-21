@@ -496,6 +496,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             })
         },
         bus: bus.clone(),
+        published: Arc::new(std::sync::Mutex::new(Vec::new())),
         config: config.clone(),
         home: cfg.home.clone(),
         output_dir: output_dir.clone(),
@@ -523,8 +524,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         providers: providers::Handle,
         shutting_down: Arc::new(AtomicBool::new(false)),
         shutdown: CancellationToken::new(),
-        // Nothing has been announced yet: the first publish states every row.
-        published: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
     });
     clock.step("dispatch");
 

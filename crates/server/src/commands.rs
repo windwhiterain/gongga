@@ -77,16 +77,6 @@ pub struct Dispatch {
     pub shutting_down: Arc<AtomicBool>,
     /// Pulled after the cancel acknowledgement has had a chance to leave.
     pub shutdown: CancellationToken,
-    /// The session rows this server last published, so a change is sent as the
-    /// one row that changed.
-    ///
-    /// # Invariant
-    ///
-    /// The picture the bus last handed out, never a cache of the database: the
-    /// difference against it is what a client is missing, and comparing with a
-    /// stored table it never saw would announce rows nobody needs. See
-    /// [`publish_sessions`].
-    pub published: std::sync::Arc<std::sync::Mutex<Vec<protocol::SessionInfo>>>,
 }
 
 /// Who asked for a command, as far as the server can tell.
@@ -6004,11 +5994,12 @@ pub async fn resume_goals(d: &Dispatch) -> usize {
 /// a deletion -- the one change a client cannot work out for itself -- would be
 /// the one thing it never heard.
 pub fn prime_sessions(d: &Dispatch) {
+    let mut published = d.agent.published.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(rows) = d.sessions.list() else {
         return;
     };
     let picture: Vec<protocol::SessionInfo> = rows.iter().map(|r| session_info(d, r)).collect();
-    *d.published.lock().unwrap_or_else(|e| e.into_inner()) = picture;
+    *published = picture;
 }
 
 /// Publishes what changed in the session list, one row at a time.
@@ -6019,11 +6010,11 @@ pub fn prime_sessions(d: &Dispatch) {
 /// published too, because a client cannot tell "gone" from "unchanged". A rename is
 /// therefore two rows: the old name gone, the new one stated.
 pub fn publish_sessions(d: &Dispatch) {
+    let mut last = d.agent.published.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(rows) = d.sessions.list() else {
         return;
     };
     let now: Vec<protocol::SessionInfo> = rows.iter().map(|r| session_info(d, r)).collect();
-    let mut last = d.published.lock().unwrap_or_else(|e| e.into_inner());
     for old in last.iter() {
         if !now.iter().any(|new| new.name == old.name) {
             d.bus.publish(Event::SessionGone {

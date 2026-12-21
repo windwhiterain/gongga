@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures_util::FutureExt;
 use protocol::{
-    Event, LogLevel, ResponseEvent, ResponsePart, SessionStatus, ToolAnswerEvent, ToolStream,
-    TurnOutcome,
+    Event, LogLevel, ResponseEvent, ResponsePart, SessionInfo, SessionStatus, ToolAnswerEvent,
+    ToolStream, TurnOutcome,
 };
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -71,6 +71,15 @@ pub struct Agent {
     /// The channels `exec` speaks to, and what a context is built with.
     pub channels: Arc<crate::tools::channel::Channels>,
     pub bus: EventBus,
+    /// The session rows this server last published, so a change is sent as the
+    /// one row that changed.
+    ///
+    /// # Invariant
+    ///
+    /// Status writes and complete session snapshots use this same lock. A
+    /// snapshot taken before a status change may not be published after it, or
+    /// an older `idle` row would overwrite a newer `running` status in a client.
+    pub published: Arc<std::sync::Mutex<Vec<SessionInfo>>>,
     /// The home this call belongs to: what a worker needs to be started.
     pub home: PathBuf,
     /// The home's config file as it is now: what a step reads, instead of what the
@@ -198,6 +207,7 @@ impl Agent {
             TurnOutcome::Failed => (SessionStatus::Error, Some("see log".to_string())),
         };
         let preserve = session.take_resumable();
+        let mut published = self.published.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) =
             self.store
                 .finish_turn(session.id(), session.name(), &tasks, status, preserve)
@@ -205,6 +215,9 @@ impl Agent {
             tracing::error!(session = %session.name(), error = %e, "could not finish the durable turn");
         }
         if !session.is_deleted() {
+            if let Some(row) = published.iter_mut().find(|row| row.name == session.name()) {
+                row.status = status;
+            }
             self.bus.publish(Event::Status {
                 session: session.name().to_string(),
                 status,
@@ -217,8 +230,12 @@ impl Agent {
 
     /// Persists and publishes one nonterminal session status.
     fn publish_status(&self, id: i64, name: &str, status: SessionStatus) {
+        let mut published = self.published.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(error) = self.store.set_status(id, status) {
             tracing::warn!(session = %name, error = %error, "could not store session status");
+        }
+        if let Some(row) = published.iter_mut().find(|row| row.name == name) {
+            row.status = status;
         }
         self.bus.publish(Event::Status {
             session: name.to_string(),

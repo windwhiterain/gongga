@@ -73,6 +73,19 @@ making a caller read the entire history.
 The machine's LLM roster, which is what `set_session --model` is checked against
 and where its completion list comes from.
 
+## session status publication
+
+`Agent::published` is both the picture a greeting hands out and the mutex that
+orders status changes against complete session snapshots. A status writer takes
+it before changing the database, updates the pictured row, and only then publishes
+`Event::Status`. `prime_sessions` and `publish_sessions` take the same lock before
+reading the database.
+
+The order is required: a snapshot read before a status change must not be
+published after it. Otherwise an older `Session { status: Idle }` can reach a
+client after `Status(Running)` and make a running turn look idle until its next
+status event.
+
 ## session_info
 
 A stored row as a client is told about it. One function, because more than one place
