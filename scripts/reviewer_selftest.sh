@@ -70,6 +70,7 @@ cleanup() {
   sleep 1
   [[ "${1:-}" == keep ]] && { echo "note: kept $home"; return; }
   rm -rf "$home" || echo "note: $home is still held" >&2
+  rm -rf "${remote:-}"
 }
 keep=""; [[ "${1:-}" == "--keep" ]] && keep=keep
 trap 'cleanup "$keep"' EXIT
@@ -79,7 +80,15 @@ rm -rf "$home" "$project" "$log"
 [[ -f "$home/gongga.db" ]] && hard "a previous run still holds $home"
 
 mkdir -p "$home" "$project"
-export GONGGA_SHIP_URL="$root/ship"
+# A scratch remote carrying only the official branch: the main checkout's ship also
+# holds other sessions' feature branches, and content resolution picks the newest
+# commit that speaks this build's protocol across every ref -- a divergent branch
+# without the skill under test would win. A single-branch bare remote keeps the
+# resolution on the branch that has it.
+remote="$work/reviewer-remote.git"
+rm -rf "$remote"
+git clone -q --bare --single-branch --branch main "$root/ship" "$remote"
+export GONGGA_SHIP_URL="$remote"
 [[ -d "$home/ship/.git" ]] || git clone -q "$GONGGA_SHIP_URL" "$home/ship"
 # The working-tree bytes of the skills under test, the way a home installs them.
 mkdir -p "$home/ship/skills"
@@ -128,7 +137,9 @@ TOML
 export GONGGA_PROVIDERS_CATALOG="$work/reviewer-roster.toml"
 export FAKE_API_KEY=sk-fake
 
-env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
+# GONGGA_HOME stays pointed at this temp home: the server's skill roots read it, so
+# the declared watches come from this home's own skills, not the machine's live home.
+env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 wait_listening "$port" "$log" || hard "the server never listened"
 server_pid=$(tr -d '\r\n' < "$home/server.lock")
