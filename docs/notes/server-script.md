@@ -6,7 +6,7 @@ Commands registered by a Python script, with no Rust change. The server scans
 `<home>/scripts/*.py`, asks each one what it declares, and publishes what comes
 back in the same greeting as its own commands. From then on a call is one
 subprocess: one JSON request on stdin, one JSON reply on stdout. The default runner is
-`uv run --project <home>/ship/skills/file python`, so a script uses the same shipped package
+`uv run --project <home>/ship/skills/harness-python python`, so a script uses the same shipped package
 environment as a skill; `[scripts] program` and `args` can name another runner.
 
 The point is not "plugins". It is that the catalog has one owner. A front-end

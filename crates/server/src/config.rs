@@ -317,8 +317,10 @@ pub fn image_refusal(
 pub struct PythonConfig {
     /// Explicit runner. `None` means `uv` on PATH.
     pub program: Option<PathBuf>,
-    /// Arguments before the driver. The default is `uv run --project <home>/ship/skills/file python`.
+    /// Arguments before the driver. The default is the shared runtime's uv project.
     pub args: Vec<String>,
+    /// Whether a target skill's own `pyproject.toml` selects the default environment.
+    pub skill_projects: bool,
     /// How long a `python` call waits before the interpreter is stopped.
     pub timeout: Duration,
 }
@@ -1066,9 +1068,11 @@ impl Config {
 
         let python_file = tools_file.python.unwrap_or_default();
         let python_program = env_path("GONGGA_PYTHON").or(python_file.program);
+        let skill_projects = python_program.is_none() && python_file.args.is_none();
         let python = PythonConfig {
             program: python_program.clone().or_else(detect_uv),
             args: runner_args(&home, python_program.is_some(), python_file.args),
+            skill_projects,
             timeout: Duration::from_millis(
                 python_file
                     .timeout_ms

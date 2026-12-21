@@ -37,7 +37,7 @@ sys.path.insert(0, sys.argv[1])
 import gongga
 c = gongga.connect(home=sys.argv[2], port=int(sys.argv[3]), timeout=1.0)
 c.call("ls_session")
-c.close()' "$home/ship/skills/file" "$home" "$1" >/dev/null 2>&1
+c.close()' "$home/ship/skills/harness-python" "$home" "$1" >/dev/null 2>&1
 }
 
 verbose="${1:-}"
@@ -275,7 +275,7 @@ c = gongga.connect()
 r = c.call("slow", skill="asink", text="refused", seconds=0)
 print("ok=" + str(r.ok))
 print(r.message)
-c.close()' "$home/ship/skills/file" 2>&1)
+c.close()' "$home/ship/skills/harness-python" 2>&1)
 say "$out"
 [[ "$out" == *"ok=False"* && "$out" == *"asink.slow is async"* && "$out" == *'bin="gongga_cli"'* ]]
 ok "the command layer refuses an async function and names the exec door" $?
