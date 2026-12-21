@@ -302,6 +302,12 @@ struct InForce {
     watch: Option<Arc<crate::explore::Watch>>,
 }
 
+/// The one keepalive sleeper this session owns.
+struct KeepaliveTimer {
+    generation: u64,
+    cancel: CancellationToken,
+}
+
 struct SessionInner {
     id: i64,
     name: String,
@@ -315,6 +321,10 @@ struct SessionInner {
     cancel: Mutex<CancellationToken>,
     /// How many times the operator has cancelled; a queued turn compares it across the wait.
     cancels: AtomicU64,
+    /// The current keepalive sleeper; starting a turn or deleting the session retires it.
+    keepalive: Mutex<Option<KeepaliveTimer>>,
+    /// Distinguishes a finishing sleeper from the one that replaced it.
+    keepalive_generation: AtomicU64,
     /// Shared rather than embedded: every tool call waiting holds a copy of the count.
     inbox: Arc<AtomicU64>,
     /// The measured context a notice was last sent at; 0 is never.
@@ -721,7 +731,68 @@ impl SessionHandle {
         self.inner.resumable.store(false, Ordering::SeqCst);
         self.inner.interrupted.store(false, Ordering::SeqCst);
         let turn = self.inner.turns.fetch_add(1, Ordering::Relaxed) + 1;
+        self.retire_keepalive();
         (turn, token)
+    }
+
+    /// Installs the session's only keepalive sleeper if the expected turn is still current.
+    ///
+    /// # Invariant
+    ///
+    /// The deleted check and replacement share one lock with `mark_deleted`, so a timer
+    /// cannot be installed after deletion has retired the slot. A turn that starts after
+    /// this returns cancels the returned token in `new_turn`.
+    pub fn start_keepalive(&self, expected_turn: u64) -> Option<(u64, CancellationToken)> {
+        let mut current = self
+            .inner
+            .keepalive
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.is_deleted() || self.turn_epoch() != expected_turn {
+            return None;
+        }
+        if let Some(previous) = current.take() {
+            previous.cancel.cancel();
+        }
+        let generation = self
+            .inner
+            .keepalive_generation
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        let cancel = CancellationToken::new();
+        *current = Some(KeepaliveTimer {
+            generation,
+            cancel: cancel.clone(),
+        });
+        Some((generation, cancel))
+    }
+
+    /// Clears a finished sleeper only when it still owns the slot.
+    pub fn finish_keepalive(&self, generation: u64) {
+        let mut current = self
+            .inner
+            .keepalive
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if current
+            .as_ref()
+            .is_some_and(|timer| timer.generation == generation)
+        {
+            *current = None;
+        }
+    }
+
+    /// Cancels the current keepalive without installing a replacement.
+    fn retire_keepalive(&self) {
+        if let Some(timer) = self
+            .inner
+            .keepalive
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            timer.cancel.cancel();
+        }
     }
 
     /// Cancels the current turn without starting a new one; the turn is dropped.
@@ -748,6 +819,7 @@ impl SessionHandle {
     /// drops the handle.
     pub fn mark_deleted(&self) {
         self.inner.deleted.store(true, Ordering::SeqCst);
+        self.retire_keepalive();
     }
 
     /// How many cancels have happened, so a queued turn can tell whether one
@@ -1724,6 +1796,8 @@ impl SessionManager {
                 script_env: self.script_env.clone(),
                 cancel: Mutex::new(CancellationToken::new()),
                 cancels: AtomicU64::new(0),
+                keepalive: Mutex::new(None),
+                keepalive_generation: AtomicU64::new(0),
                 inbox: Arc::new(AtomicU64::new(0)),
                 context_asked: AtomicU64::new(0),
                 gate: Arc::new(AsyncMutex::new(())),

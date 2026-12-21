@@ -10,14 +10,14 @@ the handoff does not start another turn.
 
 ## The timer
 
-`arm_keepalive` (commands.rs) still owns the chain: one sleeper per turn end,
-armed at the moment the cache was warmed. It sleeps to the lower edge of
-`cache_fire_after_ms(model, tier)` and fires only when the elapsed time is inside
+`arm_keepalive` (commands.rs) owns the chain, and `SessionHandle` owns its only
+sleeper. It is armed at the moment the cache was warmed, sleeps to the lower edge
+of `cache_fire_after_ms(model, tier)`, and fires only when the elapsed time is inside
 `[lower, upper)`. No usage row is read to move the window, and a session busy,
-muted, or owning a legacy dream arms nothing. A turn started since arming retires
-an older sleeper at fire time (`SessionHandle::turn_epoch`), as does a generation
-change (a new checkpoint) or a mute change. A new prompt alone changes neither the
-checkpoint nor the mute, so the turn counter is what retires the stale sleeper.
+muted, or owning a legacy dream arms nothing. Starting a new turn, replacing the
+timer, or deleting the session cancels the current sleeper immediately; a generation
+check prevents an old task from clearing its replacement's slot. A generation change
+(a new checkpoint) or a mute change also retires the notice under the session gate.
 
 A fire claims the session gate before any durable write, re-checks the armed
 identity under it, and only then writes a `keepalive_notice` event and delivers
