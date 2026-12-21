@@ -431,7 +431,20 @@ auto choose the latest commit within same protocol, personal(local) change rebas
 Bundle or binaries placed in the same directory should:
 - Auto detect, validate and install each other with latest compatible protocol.
 
-**Invariant: ALL Config File Must Be Live Tracked**
+**Invariant: filesystem-derived state is refreshed only by an explicit `update_xxx` cmd**
+
+## Filesystem Refresh
+Nothing the server reads from the filesystem is refreshed by watching, stamp-checking or
+polling. Each domain of filesystem-derived state has an `update_xxx` cmd that re-reads it
+and republishes what changed:
+- the agent calls `update_xxx` after it edits the files of that domain;
+- the harness calls the same `update_xxx` internally right after it itself writes them.
+
+`update_skills` re-reads the skill declarations and republishes the command catalog;
+`update_ship` fetches and settles the shipped content, then refreshes the skills it
+installed. There is no periodic remote fetch: content arrives when `update_ship` is called.
+(Amended from "ALL Config File Must Be Live Tracked": live tracking by stamp check is
+replaced by the explicit cmd, by the user's verdict.)
 
 ## Skill
 provider uv python package, API can be called by harness cmd or python import.

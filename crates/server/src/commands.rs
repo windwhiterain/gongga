@@ -1306,6 +1306,24 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "update_skills".into(),
+            description: "Re-read the skill declarations and republish the command catalog. \
+                      Call it after editing a skill; the harness calls it after it writes them."
+                .into(),
+            args: vec![],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
+            name: "update_ship".into(),
+            description: "Fetch and settle the shipped content, then re-read the skills it \
+                      installed and republish the catalog."
+                .into(),
+            args: vec![],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "new_channel".into(),
             description: "Start a program under this session and give it a name: the \
                       command layer's own door to what the `exec` tool does."
@@ -2103,6 +2121,8 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "ls_schedule" => ls_schedule(d, args).await,
         "del_schedule" => del_schedule(d, args).await,
         "trigger_event" => trigger_event(d, args).await,
+        "update_skills" => update_skills(d).await,
+        "update_ship" => update_ship(d).await,
         // SPEC's Goal: the standing instruction a session keeps answering.
         "set_goal" => set_goal(d, args, origin).await,
         "ls_goal" => ls_goal(d, args).await,
@@ -4649,6 +4669,45 @@ async fn del_schedule(d: &Dispatch, args: &Args) -> Outcome {
         job.session,
         job.names().join(", ")
     ))
+}
+
+/// Republishes the command catalog: the one door every catalog refresh goes through.
+///
+/// # Invariant
+///
+/// No stamp check and no poll: a skill's `update_skills` call, or the harness writing the
+/// files itself, asks for this. See `docs/notes/server-ship.md`.
+pub(crate) async fn refresh_catalog(d: &Dispatch) {
+    tracing::info!("catalog republished");
+    d.bus.publish(protocol::Event::Commands {
+        commands: d.catalog().await,
+    });
+}
+
+/// SPEC's `update_skills`: re-read the skill declarations and republish the catalog.
+async fn update_skills(d: &Dispatch) -> Outcome {
+    refresh_catalog(d).await;
+    Outcome::ok("skills re-read; the catalog was republished")
+}
+
+/// SPEC's `update_ship`: fetch and settle the shipped content, then re-read its skills.
+async fn update_ship(d: &Dispatch) -> Outcome {
+    let home = crate::ship::roots().home.clone();
+    let joined = tokio::task::spawn_blocking(move || crate::ship::update(&home, None)).await;
+    let settled = match joined {
+        Ok(result) => result,
+        Err(e) => return Outcome::err(format!("the content update did not finish: {e}")),
+    };
+    match settled {
+        Ok(paths) => {
+            refresh_catalog(d).await;
+            Outcome::ok(format!(
+                "content settled at {}; the catalog was republished",
+                paths.commit.get(..10).unwrap_or(&paths.commit)
+            ))
+        }
+        Err(e) => Outcome::err(format!("could not update the shipped content: {e:#}")),
+    }
 }
 
 /// Publishes one event under a chosen name, as a log row every matcher sees.

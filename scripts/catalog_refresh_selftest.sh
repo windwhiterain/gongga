@@ -106,8 +106,29 @@ PY
 echo "  client: $result"
 [[ "$result" == *"FINAL=True"* ]]
 ok "B a connected client receives reviewer_config without reconnecting" $?
-grep -q "content changed; catalog republished" "$log"
-ok "C the server re-published the catalog on the content change" $?
+grep -q "catalog republished" "$log"
+ok "C the harness re-published the catalog after it settled the content" $?
+
+# D: the explicit cmd path -- a client calls update_skills and receives the republish.
+d_result=$(env GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" python - "$root" <<'PY'
+import os, sys, time
+sys.path.insert(0, os.path.join(sys.argv[1], "ship", "skills", "harness-python"))
+import gongga
+c = gongga.connect(); c.pump(0.3)
+reply = c.call("update_skills")
+got = False
+end = time.time() + 10
+while not got and time.time() < end:
+    for m in c.pump(0.5):
+        ev, _ = gongga._event(m)
+        if ev.get("t") == "commands":
+            got = True
+print("OK=%s REPUBLISH=%s" % (reply.ok, got))
+PY
+)
+echo "  update_skills: $d_result"
+[[ "$d_result" == *"OK=True"* && "$d_result" == *"REPUBLISH=True"* ]]
+ok "D update_skills republishes the catalog to a running client" $?
 
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [[ $fails == 0 ]]; then printf 'PASS · catalog-refresh · %s\n' "$sha"; else printf 'FAIL · catalog-refresh · %s (%d)\n' "$sha" "$fails"; exit 1; fi
