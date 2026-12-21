@@ -16,9 +16,9 @@ everything else keeps the Responses shape. The face decides the URL, request
 body, stored-row conversion, usage mapping, and stream parser together.
 
 Chat Completions normally carries Step 5 reasoning in `reasoning_content` or
-`reasoning`; stored reasoning is replayed in that field with an empty `content`.
-Some endpoints refuse a null `content` on a reasoning message, and DeepSeek's
-thinking mode accepts the empty string. Some long Step 5 responses instead put reasoning in `content` and
+`reasoning`; stored reasoning is attached to the assistant message of the same step.
+An assistant message of its own with empty `content` makes the model answer with reasoning
+only, which the harness resumes; a reasoning-only half-step is still sent that way. Some long Step 5 responses instead put reasoning in `content` and
 close it with `</think_<hash>>`. The Chat stream filters those markers while
 streaming and, at completion, moves a marked reasoning prefix into the reasoning
 item. A leading marker is only removed, so the answer after it remains text.
@@ -301,8 +301,9 @@ retained for execution. Search-like types get a `query`, read/fetch-like types
 get a `url`, and an unknown type gets a generic `input` object.
 
 Chat normalizes `delta.server_tool_calls[].calls[]` into the same `web_search_call`
-item and reads `delta.annotations` as citations. Stored reasoning is replayed as
-`content: ""` plus `reasoning_content`.
+item and reads `delta.annotations` as citations. Stored reasoning rides on the assistant
+message of its step as `reasoning_content`; only a reasoning-only half-step is sent as
+its own empty-`content` message.
 
 No provider vocabulary table lives here. The roster still owns the provider's
 spelling; the projection only gives that declared type a shape the model can call.

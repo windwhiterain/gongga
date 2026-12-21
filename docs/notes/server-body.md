@@ -101,6 +101,12 @@ messages before another assistant turn. `RequestBody` therefore holds adjacent
 array contains every call, then emits the held tool outputs. The stored rows are
 unchanged; only this face's message grouping is decided while the body is written.
 
+The same grouping folds a step's `reasoning` rows into the assistant message of that
+step as `reasoning_content`. A standalone assistant message with empty `content` and
+a `reasoning_content` makes the model answer with reasoning alone and no action, which
+the harness then resumes; only a reasoning-only half-step has no message to ride on
+and is emitted on its own.
+
 ## the sent shape is decided once
 
 `store::wire_item` is the only place a row's request shape exists. It runs inside the
