@@ -272,7 +272,8 @@ fn running_in(dir: &Path) -> Vec<Process> {
             if !matches!(
                 name.as_str(),
                 "gongga-server" | "gongga-tui" | "gongga-client" | "gongga-cli"
-            ) {
+            ) && !(cfg!(feature = "desktop") && name == "gongga-desktop")
+            {
                 return None;
             }
             Some(Process {

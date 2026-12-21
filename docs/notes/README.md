@@ -30,6 +30,7 @@ you are about to touch.
 | change the window | [`tui-lib.md`](tui-lib.md), [`tui-run.md`](tui-run.md) |
 | open a second window, or a second client on one home | [`home-lock.md`](home-lock.md) -- one owner per home; a second one is refused, and `--instance` gives it its own |
 | rename the client library or add a front-end | `SPEC.md` `## Crate Structure`, [`client-lib.md`](client-lib.md), [`client-child.md`](client-child.md), `.agents/notes/2026-11-07-client-library-and-rpc-layer.md` |
+| run the native desktop | [`desktop-main.md`](desktop-main.md), [`desktop-pipe.md`](desktop-pipe.md), [`desktop-model.md`](desktop-model.md) |
 | run the browser window | [`webui-main.md`](webui-main.md), [`webui-window.md`](webui-window.md), [`webui-server.md`](webui-server.md) |
 | change the page the browser draws | [`webui-web.md`](webui-web.md), `crates/client/src/render_wire.rs` |
 | change what crosses the language boundary | [`client-render-wire.md`](client-render-wire.md), [`client-pipe.md`](client-pipe.md), `DESIGN.md` §1 "形态 2" |
@@ -245,6 +246,14 @@ argv to `client::main` when invoked under that name or given a command.
 | [`tui-closing.md`](tui-closing.md) | `crates/tui/src/closing.rs` |
 | [`tui-cover.md`](tui-cover.md) | `crates/tui/src/cover.rs` |
 | [`tui-paste.md`](tui-paste.md) | `crates/tui/src/lib.rs` -- a paste arrives whole |
+
+### desktop
+
+| note | source |
+| --- | --- |
+| [`desktop-main.md`](desktop-main.md) | `crates/desktop/src/main.rs`, `crates/desktop/src/args.rs` |
+| [`desktop-pipe.md`](desktop-pipe.md) | `crates/desktop/src/pipe.rs` |
+| [`desktop-model.md`](desktop-model.md) | `crates/desktop/src/model.rs` |
 
 ### webui
 

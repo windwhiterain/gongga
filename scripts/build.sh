@@ -6,9 +6,11 @@
 #   scripts/build.sh --profile release
 #   scripts/build.sh --targets x86_64-pc-windows-gnu
 #   scripts/build.sh --local-only
+#   scripts/build.sh --local-only --desktop
 #
-# The local five are the programs `crates/bundle` carries: gongga-server,
-# gongga-runner, gongga-relay, gongga-client and gongga-tui. The remote two are
+# The local programs are the ones `crates/bundle` carries: gongga-server,
+# gongga-runner, gongga-relay, gongga-client and gongga-tui. `--desktop` adds the
+# optional Rune front-end. The remote two are
 # gongga-runner and gongga-relay for each target: a peer runs no server of its own
 # and does not build one (docs/notes/server-remote.md).
 #
@@ -32,6 +34,7 @@ cargo="${CARGO:-cargo}"
 targets=""
 build_local=1
 build_remote=1
+build_desktop=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile) profile="$2"; shift 2 ;;
@@ -42,6 +45,7 @@ while [[ $# -gt 0 ]]; do
     --targets) targets="$2"; shift 2 ;;
     --target) targets="$2"; shift 2 ;;
     --local-only) build_remote=0; shift ;;
+    --desktop) build_desktop=1; shift ;;
     --remote-only) build_local=0; shift ;;
     -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -83,12 +87,18 @@ emit() { printf '%s\t%s\n' "$1" "$2" >>"$manifest"; }
 
 echo "payload: profile $profile, host $host, remote targets: ${target_list[*]:-none}"
 
-# The local five, for this platform.
+# The local programs, for this platform.
 if [[ "$build_local" == 1 ]]; then
   echo "== this platform's programs"
+  packages=(-p gongga-server -p gongga-tui -p gongga-client -p gongga-relay)
+  names=(gongga-server gongga-runner gongga-relay gongga-client gongga-tui)
+  if [[ "$build_desktop" == 1 ]]; then
+    packages+=(-p gongga-desktop)
+    names+=(gongga-desktop)
+  fi
   CARGO_TARGET_DIR="$target_dir" "$cargo" build --profile "$profile" \
-    -p gongga-server -p gongga-tui -p gongga-client -p gongga-relay --bins
-  for name in gongga-server gongga-runner gongga-relay gongga-client gongga-tui; do
+    "${packages[@]}" --bins
+  for name in "${names[@]}"; do
     source="$target_dir/$profile_dir/$name$suffix"
     [[ -f "$source" ]] || {
       echo "the local build did not produce $source" >&2

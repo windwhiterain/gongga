@@ -57,9 +57,21 @@ gongga tui
 
 ### LocalBuild
 ```sh
-cargo install --path crates/bundle --force
+mbx install --path crates/bundle --force
 gongga tui
 ```
+
+### Optional native desktop
+
+The Rune desktop is opt-in, so the ordinary build keeps the TUI's compile cost:
+
+```sh
+mbx build -p gongga-bundle --features desktop
+target/debug/gongga.exe desktop
+```
+
+The desktop starts `gongga-client` directly over a pipe. It adds no HTTP or
+WebSocket server; the default `gongga` / `gongga tui` entry remains the TUI.
 
 ## Use
 type this command in the tui to create your fist session:

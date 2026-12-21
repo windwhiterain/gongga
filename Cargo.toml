@@ -12,13 +12,17 @@ members = [
     "crates/console",
     "crates/lock",
     "crates/relay",
+    "crates/desktop",
     "crates/webui",
     "crates/mock-client",
 ]
 # `crates/bundle` is the distribution, not a library anybody links: a plain
-# `cargo build`/`check`/`test` must not compile a second copy of the whole
-# dependency graph into its payload. Named here so `--workspace` still reaches it.
-default-members = ["crates/protocol", "crates/skill", "crates/client", "crates/console", "crates/lock", "crates/server", "crates/tui", "crates/bridge", "crates/relay", "crates/webui"]
+# `mbx build`/`check`/`test` must not compile a second copy of the whole
+# dependency graph into its payload. `crates/desktop` is also opt-in: Rune's GPU,
+# text and tooling graph is built only for a native-desktop build. The unused
+# `crates/webui` is not a default member either.
+# Named here so `--workspace` still reaches them.
+default-members = ["crates/protocol", "crates/skill", "crates/client", "crates/console", "crates/lock", "crates/server", "crates/tui", "crates/bridge", "crates/relay"]
 
 [workspace.package]
 version = "0.2.0"

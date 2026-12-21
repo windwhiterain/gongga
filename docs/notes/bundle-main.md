@@ -1,6 +1,6 @@
 # bundle/main.rs
 
-## One file, five programs, and the other desktop's pair
+## One file, the core programs, and the other desktop's pair
 
 `crates/bundle` is not a fourth thing to install: it is the head of a
 distribution. `scripts/build.sh` builds the programs, `build.rs` embeds them, and
@@ -11,6 +11,7 @@ the result is one file a person can copy, name `gongga`, and run.
              + the runner and relay for the other desktop (linux-x86_64 from a
                Windows host, windows-x86_64 from a Linux host), so a machine that
                installs this file can serve a peer without a cross build of its own
+             + gongga-desktop only when the bundle's `desktop` feature is enabled
 
 `gongga-client` is the child a window starts over pipes, so it rides with the
 window that speaks the protocol and never becomes a separate thing to install or a
@@ -41,12 +42,14 @@ Two answers, in this order:
 1. **the file name**, byte for byte like `<home>/bin/gongga-tui` decides the
    program (`tui-program.md`): a copy named `gongga-server.exe` is the server. The
    name wins because a link cannot carry an argument;
-2. **a leading word**: `tui` (or `window`), `server`, `runner`. It is taken off
-   before the program sees it, so each is reachable from one file:
+2. **a leading word**: `tui` (or `window`), `desktop` (with the `desktop`
+   feature), `server`, `runner`. It is taken off before the program sees it, so
+   each is reachable from one file:
 
 ```
 ./gongga              the window
 ./gongga tui          the window, said out loud
+./gongga desktop      the Rune window, when this build carries it
 ./gongga server ...   the server program, with none of the layer around it
 ./gongga runner       the peer-side program of a remote session, on stdin and stdout
 ```
@@ -93,10 +96,14 @@ whole distribution, and so is the file `cargo install` installs:
 That is the point of the feature being opt-in: a workspace build must not build
 four other crates it is not going to use, and only a release wants the payload.
 
+The `desktop` feature is separate from `payload` and off by default. It adds
+`gongga-desktop` to the nested payload build and the `desktop` route. A development
+build does not compile Rune unless this feature or `-p gongga-desktop` is asked for.
+
 The script is the one place both halves are built:
 
-- this platform's five programs: `gongga-server`, `gongga-runner`, `gongga-relay`,
-  `gongga-client`, `gongga-tui`;
+- this platform's core programs: `gongga-server`, `gongga-runner`, `gongga-relay`,
+  `gongga-client`, `gongga-tui`, plus `gongga-desktop` with `desktop`;
 - the runner and relay for the *other* desktop: a Windows host builds
   `x86_64-unknown-linux-musl`, a Linux host builds `x86_64-pc-windows-gnu`, macOS
   builds both. `--targets` takes any list the cross toolchain knows.

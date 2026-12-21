@@ -17,11 +17,12 @@ rpc         层       —— 按 schema 校验后向服务端发命令
   [cli]     python   —— 命令行客户端
 [client]    binary   —— client 子进程（UI 起它、生命周期绑定 UI）：收 delta、校验、维护状态、产出行
   [tui]     binary   —— 终端前端，经管道连 client
+  [desktop] binary   —— Rune 原生前端，经管道连 client（可选 feature）
   [webui]   binary   —— 浏览器前端，经管道连 client（页面由它自己服务）
 [bundle]    binary   —— 打包与路由
 ```
 
-workspace 现在已经是改名后的名字（`Cargo.toml`，12 个 member，`default-members` 不含 bundle）：
+workspace 现在已经是改名后的名字（`Cargo.toml`，13 个 member，`default-members` 不含 bundle、desktop 和 webui）：
 
 ```text
 crates/bindir    gongga-bindir     别名 bindir
@@ -32,6 +33,7 @@ crates/lock      gongga-lock       别名 home_lock
 crates/client    gongga-client     别名 client  —— [client] 库（原 crates/link）
 crates/server    gongga-server     别名 server
 crates/tui       gongga-tui        别名 tui    —— [tui]
+crates/desktop   gongga-desktop    别名 desktop —— [desktop]，默认不编译
 crates/webui     gongga-webui      别名 webui  —— [webui]
 crates/bridge    gongga-bridge     别名 bridge
 crates/relay     gongga-relay      别名 relay
@@ -44,6 +46,7 @@ crates/bundle    gongga-bundle     别名 bundle
 | `rpc` 层 | `client::commands` / `Catalog` / `parse_args`、`gongga_cli.py`（内容仓 `ship/skills/harness-python/`） | 保持为 `client` 库内的逻辑层，不新建 crate |
 | `[cli]` python | 内容仓 `ship/skills/harness-python/` 的 `gongga.py`、`gongga_cli.py`、`gongga_skill.py`，运行于 `<home>/ship/skills/harness-python` | 不再由本仓 `include_str!` 携带 |
 | `[tui]` binary | `crates/tui`：`pipe.rs` 是宿主，`run.rs` 的 `TuiSink` / `apply_frame` 把帧画成终端行，`log.rs` 仍管折行视图；同进程主循环已删 | 退为纯终端前端，键盘与绘制之外不持状态 |
+| `[desktop]` binary | `crates/desktop`（`gongga-desktop`）：Rune 原生窗口，直接起 `gongga-client` 并复用 `render_wire`；没有 HTTP/WebSocket/WASM | 可选；`gongga-bundle --features desktop` 才编译并携带，默认入口仍是 TUI |
 | `[webui]` binary | `crates/webui`（`gongga-webui`）：本地 HTTP + WebSocket 宿主，服务内嵌页面并起 `gongga-client`；页面在 `crates/webui/web/` | 完成（2026-11-18）；页面随二进制分发，不进 bundle |
 
 上提的模块只换了位置：`State::load` 仍独占 `client.toml`，一次性 `gongga-cli` 不读
@@ -569,6 +572,23 @@ gap rather than a page one: `PipeSink::row` wrote the client's copy and never pu
 row (`docs/notes/client-pipe.md`, 2026-11-18). That frame now crosses, which is what
 the terminal's own `take_held` needed as well.
 
+
+### The native desktop (2026-12-21)
+
+The user kept the TUI as the active UI and asked for a Rust-native replacement for
+the unused browser front-end, specifically without another HTTP/WebSocket layer.
+`gongga-desktop` therefore embeds Rune and starts `gongga-client` directly:
+
+```text
+  [Rune window] -- JSON Lines --> [gongga-client] --> server
+```
+
+It reuses `render_wire.rs`; no server protocol or client state machine changed.
+Rune is pinned to an immutable commit because it has no releases. The desktop is a
+workspace member but not a default member, and the bundle's `desktop` feature is
+off by default. A normal `mbx build` still builds the TUI path without Rune;
+`mbx build -p gongga-bundle --features desktop` builds and carries the native
+window. The browser front-end remains until the native controls reach parity.
 
 ## 2. 传输层：可靠 UDP
 
