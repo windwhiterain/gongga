@@ -589,6 +589,19 @@ different one later. One row at most, because what it appends is itself a user t
 It says nothing about the thought that came before it -- no provider accepts a
 half-finished item back -- so it buys a boundary, not the resume of a thought.
 
+## a waiting tool call has its own status
+
+`run_one_call` publishes and stores `SessionStatus::Wait` after accepting the call
+and before awaiting the unified tool path. It restores `running` after the result
+row, streamed answer and timing are complete. The status covers the whole interval
+in which the turn is waiting for that call, including reference attachment, rather
+than only the tool handler's own await.
+
+Both transitions are nonterminal and carry no `outcome`. Cancellation before the
+call starts takes the existing interrupted-answer path without entering `wait`; a
+cancellation during the call returns through the normal completion path and the
+turn's terminal status follows. A client must not treat `wait` as a finished turn.
+
 ## a cancelled call is still answered
 
 `run_one_call` returns early when the cancel token is already set, and that used to

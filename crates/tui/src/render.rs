@@ -675,12 +675,13 @@ fn draw_list(f: &mut Frame, s: &mut Screen, area: Rect) {
 /// # Invariant
 ///
 /// One column whatever the word is: a word costs the width of the widest one
-/// (`running` is seven). Shape and colour carry different facts -- the shape whether a
-/// turn is running (`●` yes, `○` no), the colour how much attention the row asks for --
-/// so a mark is legible without its colour. See `docs/notes/tui-render.md`.
+/// (`running` is seven). Shape and colour carry different facts -- `●` is work,
+/// `…` is a tool wait and `○` is neither, while colour says how much attention the
+/// row asks for -- so a mark is legible without its colour. See `docs/notes/tui-render.md`.
 fn status_mark(mark: crate::tree::Mark) -> (&'static str, Style) {
     match mark {
         crate::tree::Mark::Running => ("\u{25cf}", Style::default().fg(Color::Green)),
+        crate::tree::Mark::Wait => ("\u{2026}", Style::default().fg(Color::Green)),
         crate::tree::Mark::Stopped => ("\u{25cb}", Style::default().fg(Color::Yellow)),
         crate::tree::Mark::Error => (
             "\u{2715}",

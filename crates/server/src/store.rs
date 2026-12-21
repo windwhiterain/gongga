@@ -4789,6 +4789,7 @@ pub fn status_name(status: SessionStatus) -> &'static str {
     match status {
         SessionStatus::Idle => "idle",
         SessionStatus::Running => "running",
+        SessionStatus::Wait => "wait",
         SessionStatus::Error => "error",
     }
 }
@@ -4796,6 +4797,7 @@ pub fn status_name(status: SessionStatus) -> &'static str {
 fn parse_status(s: &str) -> SessionStatus {
     match s {
         "running" => SessionStatus::Running,
+        "wait" => SessionStatus::Wait,
         "error" => SessionStatus::Error,
         _ => SessionStatus::Idle,
     }

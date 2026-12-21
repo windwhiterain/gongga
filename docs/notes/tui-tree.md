@@ -24,7 +24,7 @@ two gestures unreachable.
 
 `mark` is two facts kept apart: `own` is what this row's own session is doing, and
 `under` is the strongest status of everything beneath it, `Mark`'s order being that
-strength: error, stopped, running, idle. A row that names a session draws `own`; a row
+strength: error, stopped, running, wait, idle. A row that names a session draws `own`; a row
 that only groups draws `under`, so a folded group still says whether something inside
 it needs attention -- the one thing a fold is expected to hide and must not.
 
@@ -39,6 +39,10 @@ the operator was not looking at it, which asks for a look, but it is not a failu
 it is not work in progress. A group that holds both a running session and one that
 stopped unseen says `stopped`, because the one that needs the operator is the one that
 is done.
+
+`wait` sits below `running` and above `idle`: the turn is still active, but it is
+waiting for a tool call rather than work in the model. A group containing both says
+`running`, because the stronger fact is that something is actively working.
 
 ## marker, marker_column, indent
 

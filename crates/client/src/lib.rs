@@ -432,7 +432,7 @@ pub struct Listed {
     #[serde(default)]
     pub id: i64,
     pub name: String,
-    /// The status word, spelled: `idle`, `running`, `error`. A front-end that
+    /// The status word, spelled: `idle`, `running`, `wait`, `error`. A front-end that
     /// knows no protocol type can still draw it.
     pub status: String,
     /// SPEC's `full` pane title: the measurements, then what the session runs on.
@@ -1272,6 +1272,7 @@ impl Client {
                 status: match s.status {
                     SessionStatus::Idle => "idle",
                     SessionStatus::Running => "running",
+                    SessionStatus::Wait => "wait",
                     SessionStatus::Error => "error",
                 }
                 .to_string(),
@@ -2038,6 +2039,7 @@ impl Client {
                 let label = match status {
                     SessionStatus::Idle => "idle",
                     SessionStatus::Running => "running",
+                    SessionStatus::Wait => "wait",
                     SessionStatus::Error => "error",
                 };
                 // Why a session stopped is news. A cancel, another client, or a continued goal is not a stop.
@@ -2053,7 +2055,7 @@ impl Client {
                     && self.sessions.iter().any(|s| {
                         s.name == session && s.goal.as_deref() == Some(protocol::GOAL_RUNNING)
                     });
-                if status != SessionStatus::Running
+                if matches!(status, SessionStatus::Idle | SessionStatus::Error)
                     && outcome != Some(TurnOutcome::Cancelled)
                     && self.client_sessions.contains(&session)
                     && !continues
@@ -3257,6 +3259,7 @@ fn title_note(session: &protocol::SessionInfo) -> String {
         match session.status {
             protocol::SessionStatus::Idle => "idle",
             protocol::SessionStatus::Running => "running",
+            protocol::SessionStatus::Wait => "wait",
             protocol::SessionStatus::Error => "error",
         }
         .to_string(),

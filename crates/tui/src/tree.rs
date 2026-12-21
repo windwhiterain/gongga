@@ -22,6 +22,8 @@ pub enum Mark {
     /// A session that needs nothing, and a group whose sessions all do.
     #[default]
     Idle,
+    /// At least one session under this row is waiting for a tool call.
+    Wait,
     /// At least one session under this row is working.
     Running,
     /// A session under this row stopped while it was not shown.
@@ -35,6 +37,7 @@ impl Mark {
     pub fn of(word: &str) -> Self {
         match word {
             "running" => Mark::Running,
+            "wait" => Mark::Wait,
             "error" => Mark::Error,
             _ => Mark::Idle,
         }

@@ -213,6 +213,19 @@ impl Agent {
         (outcome, interrupted)
     }
 
+    /// Persists and publishes one nonterminal session status.
+    fn publish_status(&self, id: i64, name: &str, status: SessionStatus) {
+        if let Err(error) = self.store.set_status(id, status) {
+            tracing::warn!(session = %name, error = %error, "could not store session status");
+        }
+        self.bus.publish(Event::Status {
+            session: name.to_string(),
+            status,
+            detail: None,
+            outcome: None,
+        });
+    }
+
     async fn turn_inner(
         &self,
         session: &SessionHandle,
@@ -232,13 +245,7 @@ impl Agent {
         let (turn, cancel) = session.new_turn();
         let started = std::time::Instant::now();
 
-        self.bus.publish(Event::Status {
-            session: name.clone(),
-            status: SessionStatus::Running,
-            detail: None,
-            outcome: None,
-        });
-        let _ = self.store.set_status(id, SessionStatus::Running);
+        self.publish_status(id, &name, SessionStatus::Running);
 
         // No step ceiling: it ends on a stop, a cancel or a failure, and every break sets it.
         let mut step: u32 = 0;
@@ -2090,6 +2097,7 @@ impl Agent {
             self.answer_interrupted(id, name, &call_id, &tool, turn, step);
             return CallEnd::Stopped;
         }
+        self.publish_status(id, name, SessionStatus::Wait);
         let arguments: serde_json::Value =
             serde_json::from_str(&arguments_given).unwrap_or_else(|_| json!({}));
 
@@ -2261,6 +2269,7 @@ impl Agent {
                 "status": status,
             }),
         );
+        self.publish_status(id, name, SessionStatus::Running);
         if ends_turn {
             CallEnd::EndsTurn
         } else {
