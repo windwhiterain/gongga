@@ -77,4 +77,21 @@ review at merge; note the branch also deletes `server/space.rs` (44 lines) — c
 
 ## Status
 
-- 2026-12-21: briefs dispatched to all four; awaiting turn_end receipts.
+- 2026-12-21: briefs dispatched to all four; disk-full incident paused and recovered
+  (see Incidents); all four finished with gates exit 0 and selftest PASS on their branches.
+- Merged sequentially (squash): providers `75f79986`, config `5ba085b3`, remotes
+  `9a70ba86`, agents `0cee3ef0`; wiring + live.rs retirement + SPEC cmd list `69e9f2a8`;
+  comment budgets `e557128a`.
+- Merge-pass refinements: providers generation is content-aware (advances only when
+  providers+keys differ; republish only on advance — unifies the four domains' shape);
+  `refresh_community` door wires community sync (start + update_agents) to the provider
+  refresh; `Space::answer_timeout` removed (orphaned by Space::peer removal); live.rs
+  deleted (no readers left); SPEC ## Filesystem Refresh lists the four cmds.
+- Combined verification at `e557128a` in `.dev/verify-phase2` (main binary locked):
+  build/fmt/comments/layout/skill_contract/ship --check --local/handoff_selftest all
+  exit 0; all four selftests PASS (providers gained scenario D: unchanged refresh is
+  silent). Record: `.dev/verify/e557128a-update-cmds-phase2.json`.
+- monitor::sweep / nudge_inboxes verdict: not filesystem-content monitoring (DB/network/
+  system stat), kept.
+- Feature branches and children's worktrees deleted by parent; subagent sessions kept
+  for trajectory reference. Live server still runs the old build — user must evolve.
