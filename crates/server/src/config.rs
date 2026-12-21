@@ -1367,45 +1367,65 @@ impl ModelConfig {
 ///
 /// # Invariant
 ///
-/// Everything a request reads comes from [`Current::now`]: the file is the machine's,
-/// and changing a model, a timeout or a shell is an edit, never a restart. What
-/// placed this process -- `home`, `db_path`, `bind`, `key` -- is
-/// [`Current::anchor`], read once, because a database and a listening socket do not
-/// move. See `docs/notes/server-config.md`.
+/// A request reads the snapshot installed by [`Current::reload`]; readers never
+/// inspect the filesystem. What placed this process -- `home`, `db_path`, `bind`,
+/// `key` -- remains [`Current::anchor`], read once, because a database and a
+/// listening socket do not move. See `docs/notes/server-config.md`.
 pub struct Current {
     config_path: PathBuf,
     home: Option<PathBuf>,
-    live: crate::live::Live<std::sync::Arc<Config>>,
+    anchor: std::sync::Arc<Config>,
+    current: std::sync::RwLock<std::sync::Arc<Config>>,
 }
 
 impl Current {
-    /// Reads the config once, and follows it from then on.
+    /// Reads the config once; later reads come only from [`Self::reload`].
     pub fn load(
         config_path: Option<&Path>,
         home: Option<&Path>,
     ) -> anyhow::Result<std::sync::Arc<Self>> {
-        let config = Config::load_with_home(config_path, home)?;
+        let config = std::sync::Arc::new(Config::load_with_home(config_path, home)?);
         Ok(std::sync::Arc::new(Self {
-            live: crate::live::Live::of(
-                vec![config.config_path.clone()],
-                std::sync::Arc::new(config.clone()),
-            ),
-            config_path: config.config_path,
+            config_path: config.config_path.clone(),
             home: home.map(Path::to_path_buf),
+            current: std::sync::RwLock::new(config.clone()),
+            anchor: config,
         }))
     }
 
-    /// The config the file has now: a value that did not change is the same `Arc`.
+    /// The file the explicit refresh door reads.
+    pub fn path(&self) -> &Path {
+        &self.config_path
+    }
+
+    /// The last successfully installed snapshot, without reading the filesystem.
     pub fn now(&self) -> std::sync::Arc<Config> {
-        let (config_path, home) = (self.config_path.clone(), self.home.clone());
-        self.live.current(|| {
-            Config::load_with_home(Some(&config_path), home.as_deref()).map(std::sync::Arc::new)
-        })
+        self.current
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Reads the file and installs it only after it parses completely.
+    ///
+    /// # Invariant
+    ///
+    /// A failed edit leaves the last good snapshot serving. Only an explicit
+    /// refresh advances `Config::read`, which invalidates model clients derived
+    /// from the old file. See `docs/notes/server-config.md`.
+    pub fn reload(&self) -> anyhow::Result<std::sync::Arc<Config>> {
+        let fresh = std::sync::Arc::new(Config::load_with_home(
+            Some(&self.config_path),
+            self.home.as_deref(),
+        )?);
+        let mut current = self.current.write().unwrap_or_else(|e| e.into_inner());
+        *current = fresh.clone();
+        Ok(fresh)
     }
 
     /// The config this process started with.
     pub fn anchor(&self) -> std::sync::Arc<Config> {
-        self.live.initial()
+        self.anchor.clone()
     }
 }
 

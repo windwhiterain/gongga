@@ -1315,6 +1315,16 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "update_config".into(),
+            description: "Re-read config.toml and refresh the tool registry and prompt \
+                      templates derived from it. Republish the command catalog only when \
+                      it changed. Call it after editing the config."
+                .into(),
+            args: vec![],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "update_ship".into(),
             description: "Fetch and settle the shipped content, then re-read the skills it \
                       installed and republish the catalog."
@@ -2123,6 +2133,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "trigger_event" => trigger_event(d, args).await,
         "update_providers" => update_providers(d).await,
         "update_skills" => update_skills(d).await,
+        "update_config" => update_config(d).await,
         "update_ship" => update_ship(d).await,
         // SPEC's Goal: the standing instruction a session keeps answering.
         "set_goal" => set_goal(d, args, origin).await,
@@ -4720,6 +4731,77 @@ pub(crate) async fn refresh_catalog(d: &Dispatch) {
     });
 }
 
+/// What one explicit config read installed.
+pub(crate) struct ConfigRefresh {
+    pub read: u64,
+    pub catalog_changed: bool,
+}
+
+/// The one door for a config read and every state derived from it.
+///
+/// # Invariant
+///
+/// No reader checks a stamp or polls the file. A successful read installs the
+/// config, tool registry and prompt snapshot together; the catalog is republished
+/// only when its contents changed. See `docs/notes/server-config.md`.
+pub(crate) async fn refresh_config(d: &Dispatch) -> Result<ConfigRefresh, String> {
+    let path = d.agent.config.path().to_path_buf();
+    let missing = crate::prompts::missing_in(&path);
+    if !missing.is_empty() {
+        return Err(format!(
+            "{} says nothing about {missing:?}; the last good config stands",
+            path.display()
+        ));
+    }
+    let before = crate::commands::catalog_value(d.catalog().await);
+    let config = d
+        .agent
+        .config
+        .reload()
+        .map_err(|e| format!("could not re-read {}: {e:#}", path.display()))?;
+    d.agent.refresh_tools(&config);
+    crate::prompts::shared().refresh();
+    let commands = d.catalog().await;
+    let after = crate::commands::catalog_value(commands.clone());
+    let catalog_changed = before != after;
+    if catalog_changed {
+        tracing::info!("config refresh changed the command catalog; republishing");
+        d.bus.publish(protocol::Event::Commands { commands });
+    }
+    tracing::info!(read = config.read, catalog_changed, "config refreshed");
+    Ok(ConfigRefresh {
+        read: config.read,
+        catalog_changed,
+    })
+}
+
+/// Compares the catalog's wire value without changing its protocol shape.
+pub(crate) fn catalog_value(commands: Vec<protocol::CommandSpec>) -> serde_json::Value {
+    serde_json::to_value(commands).unwrap_or_default()
+}
+
+/// SPEC's `update_config`: install one explicit config read.
+async fn update_config(d: &Dispatch) -> Outcome {
+    match refresh_config(d).await {
+        Ok(report) => Outcome::ok_with(
+            format!(
+                "config re-read (read {}); command catalog {}",
+                report.read,
+                if report.catalog_changed {
+                    "republished"
+                } else {
+                    "unchanged"
+                }
+            ),
+            serde_json::json!({
+                "read": report.read,
+                "catalog_changed": report.catalog_changed,
+            }),
+        ),
+        Err(e) => Outcome::err(e),
+    }
+}
+
 /// SPEC's `update_skills`: re-read the skill declarations and republish the catalog.
 async fn update_skills(d: &Dispatch) -> Outcome {
     refresh_catalog(d).await;
@@ -4735,13 +4817,19 @@ async fn update_ship(d: &Dispatch) -> Outcome {
         Err(e) => return Outcome::err(format!("the content update did not finish: {e}")),
     };
     match settled {
-        Ok(paths) => {
-            refresh_catalog(d).await;
-            Outcome::ok(format!(
-                "content settled at {}; the catalog was republished",
-                paths.commit.get(..10).unwrap_or(&paths.commit)
-            ))
-        }
+        Ok(paths) => match refresh_config(d).await {
+            Ok(report) => Outcome::ok(format!(
+                "content settled at {}; config read {}; catalog {}",
+                paths.commit.get(..10).unwrap_or(&paths.commit),
+                report.read,
+                if report.catalog_changed {
+                    "republished"
+                } else {
+                    "unchanged"
+                }
+            )),
+            Err(e) => Outcome::err(format!("content settled, but its config was refused: {e}")),
+        },
         Err(e) => Outcome::err(format!("could not update the shipped content: {e:#}")),
     }
 }

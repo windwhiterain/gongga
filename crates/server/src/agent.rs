@@ -65,9 +65,9 @@ pub struct Agent {
     /// from, so one kept across a reload sends the new model to the old endpoint, and
     /// one kept across an edit sends the timeout the file no longer states.
     pub clients: std::sync::Mutex<std::collections::HashMap<String, (u64, u64, Arc<LlmClient>)>>,
-    /// The tool table the config file describes, rebuilt when the file is read again.
-    /// See `crate::live::Derived`.
-    pub tools: crate::live::Derived<crate::config::Config, Arc<ToolRegistry>>,
+    /// The tool table installed by the explicit config refresh door.
+    pub(crate) tools: std::sync::RwLock<Arc<ToolRegistry>>,
+    pub(crate) build_tools: Box<dyn Fn(&crate::config::Config) -> Arc<ToolRegistry> + Send + Sync>,
     /// The channels `exec` speaks to, and what a context is built with.
     pub channels: Arc<crate::tools::channel::Channels>,
     pub bus: EventBus,
@@ -92,16 +92,22 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// The tool table the config file describes now.
+    /// The installed tool table, without reading the filesystem.
+    pub fn tools(&self) -> Arc<ToolRegistry> {
+        self.tools.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Builds and installs the table for one explicit config read.
     ///
     /// # Invariant
     ///
-    /// One table per config read: a call is looked up in the table the file stated
-    /// when the call was made, and a head is stamped from it, so a `[tool.<name>]`
-    /// edit reaches the next call and the next session without a restart.
-    pub fn tools(&self) -> Arc<ToolRegistry> {
-        let config = self.config.now();
-        self.tools.of(config.read, &config)
+    /// The table and the config snapshot are refreshed by the same door, so a call
+    /// never looks up a row in a table built from another read.
+    pub fn refresh_tools(&self, config: &crate::config::Config) -> Arc<ToolRegistry> {
+        let fresh = (self.build_tools)(config);
+        let mut tools = self.tools.write().unwrap_or_else(|e| e.into_inner());
+        *tools = fresh.clone();
+        fresh
     }
 
     /// Writes one row to the log and announces it, in that order.

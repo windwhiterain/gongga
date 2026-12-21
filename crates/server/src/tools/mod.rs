@@ -737,6 +737,27 @@ struct Settings {
 }
 
 impl ToolRegistry {
+    /// The table one config snapshot describes, with this home's content settings.
+    pub(crate) fn configured(
+        config: &crate::config::Config,
+        lib: Option<PathBuf>,
+        declared: Declared,
+    ) -> Arc<Self> {
+        Arc::new(
+            Self::settings(config.tools.max_output_chars)
+                .with_python(config.python.clone(), lib.clone())
+                .with_skills(
+                    config.python.program.clone(),
+                    config.python.args.clone(),
+                    config.python.skill_projects,
+                    lib,
+                    Duration::from_millis(crate::config::CALL_TIMEOUT_MS),
+                )
+                .with_declared(declared)
+                .build(&config.tools.rows),
+        )
+    }
+
     /// A registry with no tools yet: the rows come from the config, in [`Self::build`].
     ///
     /// # Invariant

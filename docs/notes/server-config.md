@@ -389,26 +389,35 @@ declares. Both live in the `sessions` row, so a restart restores them and re-arm
 idle sessions. With no declared tiers the window is zero and the heartbeat is
 inert. See `docs/notes/server-commands.md` and `server-dream.md`.
 
-## What is followed, and what placed the process
+## What is refreshed, and what placed the process
 
-`config.toml` is a file the machine's owner edits, not a startup argument. Two
+`config.toml` is a file the machine's owner edits, not a startup argument. The
+server reads it at startup and then only when `update_config` is called. Two
 things come out of it, and they are not the same kind:
 
 | what | when it is read | why |
 | --- | --- | --- |
-| the model, the timeouts, the retries, the shell, the tool rows, the `[exec]` accounts and `[exec.setup]`, the `[channel.*]` names, the agent numbers, the disk threshold | at the moment they are used (`Current::now`) | an edit is meant to change the next request or channel, not to need a restart |
+| the model, the timeouts, the retries, the shell, the tool rows, the `[exec]` accounts and `[exec.setup]`, the `[channel.*]` names, the agent numbers, the disk threshold | from the installed snapshot (`Current::now`) | an edit changes the next request or channel after `update_config`, without a restart |
 | `home`, `db_path`, `bind`, `key` | once, at startup (`Current::anchor`) | a database and a listening socket do not move |
 
-The values built *from* the file are keyed on the read that built them
-(`Config::read`): a `LlmClient` carries its base URL and timeouts, so it is rebuilt
-when the read changes, and the tool table is rebuilt the same way
-(`live::Derived`). Nothing compares the values themselves -- two reads that say the
-same thing still cost one build, and one read that says something else costs one.
+`commands::refresh_config` is the one refresh door. It validates a complete
+read, installs the config snapshot, rebuilds the tool registry, replaces the
+prompt snapshot, and compares the command catalog before and after. A changed
+catalog is republished as one whole `Commands` event, its documented change
+unit; an unchanged catalog publishes nothing. The harness calls the same door
+after a background ship settle and `update_ship` writes the config.
 
-`Channels` holds the `Current`, not a copy of these tables: `[exec.read]` appended
-while the server runs is the next `read` channel's, and a `[channel.<name>]` added
-the same way is the next start's. The selftest proves the first case in one server
-lifetime (`scripts/relay_account_selftest.sh`, scene 8).
+The values built *from* the file are keyed on the read that built them
+(`Config::read`): a `LlmClient` carries its base URL and timeouts, so the next
+route after a successful explicit read rebuilds it. The tool table is rebuilt by
+the refresh door rather than lazily by a reader. Two explicit reads of identical
+bytes still advance the read, because only a successful read says the file was
+intentionally installed.
+
+`Channels` holds the `Current`, not a copy of these tables: after `update_config`,
+`[exec.read]` appended while the server runs is the next channel's, and a
+`[channel.<name>]` added the same way is the next start's. The selftest proves the
+first case in one server lifetime (`scripts/relay_account_selftest.sh`, scene 8).
 
 `[exec.setup]` is read by the same rule. With `create = true`, an
 `[exec.read]` table whose user, password file, local account or
@@ -420,10 +429,10 @@ the user a table already names. A home that still states `[exec] user` is refuse
 the mode that table served is gone. `ssh` is `none` today; `copy` loads but the skill
 refuses it. See `docs/notes/server-exec.md`.
 
-A file that stops parsing is an edit in flight: the last good read keeps serving,
-and `Live` records the failed read's stamps so the next edit is noticed
-(`live::Live`). The prompt templates are followed the same way, in `prompts.rs`
-(stamp-compared, and the home's `[prompts]` win over the shipped ones).
+A file that stops parsing is refused by `update_config`: the last good config,
+tool registry and prompt snapshot all keep serving. Readers never stat, watch or
+poll the file. The home's `[prompts]` win over the pinned defaults in the same
+installed snapshot.
 
 `[transport]` in `config.toml` feeds `TransportConfig`, which becomes a
 `ChannelConfig` in `server/transport.rs`. A `mtu`, `window`, `keepalive` or

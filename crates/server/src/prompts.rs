@@ -6,8 +6,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use crate::live::Stamp;
-
 /// What introduces a patch for an entry of the plan that has changed since.
 ///
 /// # Invariant
@@ -228,7 +226,6 @@ const TABLE: &str = "prompts";
 /// The templates read from the home, plus what has already been complained about.
 #[derive(Default)]
 struct Snapshot {
-    stamp: Option<Stamp>,
     templates: BTreeMap<String, String>,
     complained: bool,
 }
@@ -324,16 +321,25 @@ impl Prompts {
         }
     }
 
-    /// The home's own `[prompts]`, re-read only when the file says it changed.
+    /// The installed home overrides; request readers never touch the filesystem.
     fn templates(&self) -> BTreeMap<String, String> {
+        self.snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .templates
+            .clone()
+    }
+
+    /// Re-reads the home's `[prompts]` through the explicit config refresh door.
+    ///
+    /// # Invariant
+    ///
+    /// A complete config read has already succeeded before this runs, so a failed
+    /// edit leaves both the config and its prompt snapshot unchanged.
+    pub fn refresh(&self) {
         let Some(path) = &self.path else {
-            return BTreeMap::new();
+            return;
         };
-        let stamp = Stamp::of(path);
-        let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-        if snapshot.stamp == stamp && stamp.is_some() {
-            return snapshot.templates.clone();
-        }
         let (templates, problems) = match std::fs::read_to_string(path) {
             Ok(text) => read_table(&text),
             Err(e) => {
@@ -345,8 +351,7 @@ impl Prompts {
                 (BTreeMap::new(), Vec::new())
             }
         };
-        // An unreadable file yields nothing, so the pinned content stands --
-        // complained about once, not on every request.
+        let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         if problems.is_empty() || !snapshot.complained {
             for problem in &problems {
                 tracing::warn!(file = %path.display(), problem = %problem, "prompt template ignored");
@@ -359,14 +364,32 @@ impl Prompts {
                 tracing::warn!(prompt = %name, "no prompt uses this template; is the name misspelled?");
             }
         }
-        snapshot.stamp = stamp;
         snapshot.templates = templates;
-        snapshot.templates.clone()
+        drop(snapshot);
+        tracing::info!(overridden = ?self.overridden(), "prompt templates refreshed");
     }
 }
 
 /// The process's templates, installed at startup from the home's config.
 static SHARED: OnceLock<Prompts> = OnceLock::new();
+
+/// The required templates a candidate config supplies, before anything is installed.
+pub fn missing_in(config: &Path) -> Vec<&'static str> {
+    let Ok(text) = std::fs::read_to_string(config) else {
+        return REQUIRED.to_vec();
+    };
+    let (templates, _) = read_table(&text);
+    REQUIRED
+        .iter()
+        .copied()
+        .filter(|name| {
+            templates
+                .get(*name)
+                .map(|text| text.trim().is_empty())
+                .unwrap_or(true)
+        })
+        .collect()
+}
 
 /// Points the process at one home's config; startup checks what came back.
 pub fn install(config: &Path) -> Vec<&'static str> {
@@ -377,7 +400,7 @@ pub fn install(config: &Path) -> Vec<&'static str> {
     let _ = SHARED.set(Prompts::layered(Some(config.to_path_buf()), pinned));
     let prompts = shared();
     // Reads the home now, so the first request is not the first read.
-    let _ = prompts.templates();
+    prompts.refresh();
     prompts.missing()
 }
 

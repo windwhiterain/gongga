@@ -295,7 +295,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         );
     }
     clock.step("migrate");
-    // Followed from here: an edit to that file is read at the next request.
+    // Filesystem edits reach requests only through the explicit refresh door.
     let config = crate::config::Current::load(Some(&cfg.config_path), args.home.as_deref())?;
     let cfg = config.anchor();
     // Before any request is built: templates from this config, over the validated content.
@@ -472,29 +472,20 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         });
     }
 
+    let tools = ToolRegistry::configured(&cfg, skill_lib.clone(), arguments.clone());
+    let build_tools = {
+        let lib = skill_lib.clone();
+        Box::new(move |cfg: &config::Config| {
+            ToolRegistry::configured(cfg, lib.clone(), arguments.clone())
+        })
+    };
     let agent = Arc::new(Agent {
         store: store.clone(),
         providers: providers::Handle,
         clients: std::sync::Mutex::new(std::collections::HashMap::new()),
         channels: channels.clone(),
-        tools: {
-            let lib = skill_lib.clone();
-            crate::live::Derived::new(move |cfg: &config::Config| {
-                Arc::new(
-                    ToolRegistry::settings(cfg.tools.max_output_chars)
-                        .with_python(cfg.python.clone(), lib.clone())
-                        .with_skills(
-                            cfg.python.program.clone(),
-                            cfg.python.args.clone(),
-                            cfg.python.skill_projects,
-                            lib.clone(),
-                            std::time::Duration::from_millis(crate::config::CALL_TIMEOUT_MS),
-                        )
-                        .with_declared(arguments.clone())
-                        .build(&cfg.tools.rows),
-                )
-            })
-        },
+        tools: std::sync::RwLock::new(tools),
+        build_tools,
         bus: bus.clone(),
         published: Arc::new(std::sync::Mutex::new(Vec::new())),
         config: config.clone(),
@@ -722,11 +713,15 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         let ship_url = cfg.ship_url.clone();
         let wake = dispatch.clone();
         let handle = tokio::runtime::Handle::current();
-        // A fetch waits on a network; the harness then refreshes the catalog it wrote.
+        // A fetch waits on a network; the harness then refreshes what it wrote.
         std::thread::spawn(move || match ship::update(&home, ship_url.as_deref()) {
             Ok(_) => {
                 tracing::debug!("content: this home holds what the repository has");
-                handle.spawn(async move { commands::refresh_catalog(&wake).await });
+                handle.spawn(async move {
+                    if let Err(e) = commands::refresh_config(&wake).await {
+                        tracing::warn!(error = %e, "cannot refresh the settled config");
+                    }
+                });
             }
             Err(e) => tracing::warn!(error = %e, "cannot update the shipped content"),
         });

@@ -78,25 +78,19 @@ silent half-install above, because the other thirty-two names are still required
 this module must not learn to parse `[provider]` -- two readers of one file disagreeing
 about what a bad line means is worse than one of them being blind to it.
 
-## Stamp, Stamp::of
+## Installed snapshot
 
-The reload rule is a file size and a modification time, not a hash. A prompt edit is a
-human typing into a file once, and the cost of missing it is one request with the old
-wording; the cost of hashing the config before every model request is paid on every
-request forever. The same argument is why `scan_fingerprint` in `script.rs` compares
-mtimes.
-
-`templates()` keeps one snapshot behind a mutex and compares the stamp first, so a
-steady server re-reads nothing. The stamp is `Option`: a missing file is a state, not
-an error, and "still missing" is a match.
+`templates()` returns the snapshot behind a mutex and never reads the filesystem.
+`refresh()` is called only by the explicit config refresh door after a complete
+candidate config has parsed. A steady server therefore performs no stat, hash or
+poll, and a failed edit leaves the last installed wording in place.
 
 ## read_table
 
 Returns the templates *and* the problems it found, and a file that does not parse
-yields nothing at all -- the shipped content then answers, because the home's own last
-good read is replaced by it. This is the same rule the config loader already applies to
-a hand-edited `client.toml`: a broken file is damage, not a reason to refuse to run, and
-refusing would take the agent's tools away because of a comma.
+yields nothing at all. Startup validates the complete file before installing it; the
+explicit refresh door rejects a candidate that does not parse, so the last good
+home overrides remain installed rather than being replaced by the pinned defaults.
 
 A non-string value (`size_hint = 7`) is reported and skipped, not fatal: one mistaken
 key should not delete the other eight templates the home did write.
