@@ -36,9 +36,15 @@ harness instance, so it lives in that instance's `gongga.db`.
   session-delete cleanup, `commands.rs` catalog + dispatch, `state.rs` handlers,
   `tools/skill.rs` `GONGGA_SKILL`, `docs/notes/server-state.md`, protocol 28.
 
-## Status
+## Status (done, e5ae5125)
 
-- [ ] content commit (migration, protocol, subagent, self-control docs)
-- [ ] main changes
-- [ ] gates: mbx build, mbx fmt --check, comments-check, test-layout-check,
-      skill_contract.sh, handoff_selftest.sh, ship.sh --check
+- [x] content commit `0348ca7`: migration, protocol 28, subagent, self-control docs
+- [x] main changes: schema, store, commands, state.rs, GONGGA_SKILL
+- [x] gates: fmt, comments-check, test-layout-check, skill_contract, handoff_selftest,
+      ship.sh --check all exit 0; `mbx build` exit 101 only at relinking the running
+      tui (`target/debug/gongga-tui.exe` locked by the live TUI); the changed crates
+      build and `mbx check -p gongga-tui --all-targets` is 0
+- [x] real-process run: `.dev/verify/skill-state-selftest.sh` PASS (26s, 21 checks),
+      data in `.dev/verify/e5ae5125-skill-state.json`
+- the running server is still the old build: the new commands and the subagent skill
+  need an `evolve`/restart, and the home's ship checkout fetches the content itself
