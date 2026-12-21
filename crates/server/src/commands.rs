@@ -4747,8 +4747,8 @@ async fn update_providers(d: &Dispatch) -> Outcome {
     ))
 }
 
-/// The harness's refresh after it wrote community files: a sync may have changed
-/// the roster beside the skills, so both domains follow through their own doors.
+/// The harness's refresh after it wrote community files: the roster and the
+/// skills both follow through their own doors.
 ///
 /// # Invariant
 ///
@@ -4906,8 +4906,8 @@ async fn update_agents(d: &Dispatch) -> Outcome {
         Ok(result) => result,
         Err(e) => return Outcome::err(format!("the community update did not finish: {e}")),
     };
-    // Linking may have changed the filesystem even when the network sync failed,
-    // and the sync may have rewritten the community roster beside the skills.
+    // Linking may have written skills even when the sync failed, and the sync
+    // may have rewritten the community roster.
     refresh_community(d).await;
     match result {
         Ok((sync, linked)) => Outcome::ok(format!(

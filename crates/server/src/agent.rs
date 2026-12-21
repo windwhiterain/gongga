@@ -84,8 +84,8 @@ pub struct Agent {
     pub published: Arc<std::sync::Mutex<Vec<SessionInfo>>>,
     /// The home this call belongs to: what a worker needs to be started.
     pub home: PathBuf,
-    /// The home's config as the explicit refresh door last installed it: what a
-    /// step reads, instead of what the process started with.
+    /// The home's config as the explicit refresh door last installed it, not what
+    /// the process started with.
     pub config: Arc<crate::config::Current>,
     /// Where capped tool output is spilled; without it the tail is lost.
     pub output_dir: PathBuf,

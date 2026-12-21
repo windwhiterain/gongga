@@ -1601,8 +1601,8 @@ fn refresh_locked(live: &std::sync::RwLock<Live>) -> Arc<Catalog> {
         Some(cached) => (cached, true),
         None => (fresh, false),
     };
-    // A read that states the same facts keeps the generation in force: an explicit
-    // refresh retires cached clients only when the roster actually changed.
+    // A read stating the same facts keeps the generation: clients retire only
+    // when the roster changed.
     let installed = live.read().ok().map(|guard| guard.catalog.clone());
     let generation = match installed {
         Some(old) if old.generation() != 0 && old.same_facts(&catalog) => old.generation(),
