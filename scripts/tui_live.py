@@ -94,7 +94,6 @@ between them. That is the traffic this harness exists to watch render.
     --attrs                             append per-row attribute codes
     --frames-out PATH                   frames file
     --home PATH                         server home, default .dev/live-home
-    --keep-home                         accepted for compatibility; a home is never deleted
     --python PATH                       interpreter for the fake endpoint
     --server-exe/--client-exe           binaries (default target/debug)
     --client-arg                       an argument for the client itself, e.g. --client-only
@@ -2385,9 +2384,6 @@ def build_parser():
         help="start no server: the port is left free so the client can start one itself",
     )
     parser.add_argument(
-        "--keep-home", action="store_true", help="accepted for compatibility; this harness never deletes a home"
-    )
-    parser.add_argument(
         "--client-home",
         default=os.path.join(DEV, "live-client"),
         help="the client's own directory (its events and scrollback), inside the worktree",
@@ -2398,11 +2394,6 @@ def build_parser():
         default=0,
         help="pin the server's UDP port, so two runs of one client directory are "
         "the same endpoint; 0 lets the kernel pick and the address changes",
-    )
-    parser.add_argument(
-        "--keep-client",
-        action="store_true",
-        help="accepted for compatibility; this harness never deletes a home",
     )
     parser.add_argument("--python", default=sys.executable, help="interpreter for the fake endpoint")
     parser.add_argument("--fake", choices=("plain", "stream"), default="stream")
@@ -2503,12 +2494,7 @@ def main(argv=None):
 
     # A home is never deleted: an existing directory is reused.
     os.makedirs(options.client_home, exist_ok=True)
-    if options.keep_client:
-        print("reusing the client directory at %s" % options.client_home)
-
     os.makedirs(options.home, exist_ok=True)
-    if options.keep_home:
-        print("reusing the home at %s" % options.home)
 
     code, terminal, lines, run_dir, frames_path = run_live(options, script)
     print("\n".join(lines))
