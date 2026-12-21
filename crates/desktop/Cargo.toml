@@ -1,0 +1,20 @@
+[package]
+name = "gongga-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Gongga harness native desktop front-end"
+
+[[bin]]
+name = "gongga-desktop"
+path = "src/main.rs"
+
+[dependencies]
+client = { workspace = true }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "wrap_help"] }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+rune = { git = "https://github.com/anomalyco/rune", rev = "3ed4d2b45efce6b40c8e495059f2f972b6cf31e1", default-features = false, features = ["accessibility", "cpu-boot", "desktop-shell", "embedded-fonts", "full-runtime", "headless", "png", "text-edit", "text-full", "text-selection", "tooling", "virtual-list"] }

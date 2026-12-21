@@ -29,7 +29,9 @@ build is the first implementation step.
 - Rune is MIT, pre-release, and explicitly asks consumers to pin an immutable `dev`
   revision. It has headless PNG rendering, element-tree dumps and scripted input.
   <https://github.com/anomalyco/rune>
-  Inspected revision: `781e2b6d87cd5f32d6f4365956fad4baaf24ee50`.
+  Inspected documentation revision: `781e2b6d87cd5f32d6f4365956fad4baaf24ee50`.
+  Initial build pin: `3ed4d2b45efce6b40c8e495059f2f972b6cf31e1` (`dev` HEAD on
+  2026-12-21); the earlier raw-documentation hash was not fetchable by Cargo.
 - Rune has accessibility, native window/input, SVG/image and WebGPU features. Its
   default features are not suitable unchanged for every target; the application
   must select native and `wasm32` features explicitly.
@@ -82,6 +84,22 @@ browser:
   one-page lifecycle unless the user separately approves changing those rules.
 - Keep `gongga-client` as the only holder of server state and journal semantics.
   Neither front-end becomes another client daemon.
+
+## Implementation checkpoint (2026-12-21)
+
+- Added `crates/desktop` (`gongga-desktop`) with Rune pinned to
+  `3ed4d2b45efce6b40c8e495059f2f972b6cf31e1`.
+- The crate is a workspace member but not a default member. `gongga-bundle` has an
+  opt-in `desktop` feature; its payload script adds the binary and its router adds
+  `gongga desktop` only under that feature.
+- The desktop starts `gongga-client` directly, with no HTTP/WebSocket/WASM path.
+- Headless Rune rendering produced a real PNG and element tree with exit 0.
+- A real server/client/desktop run used a worktree-owned temporary home. The desktop
+  process was PID 48604, its direct client was PID 53044, and the client command line
+  named only that temporary home, server, key and client home. The desktop consumed
+  five real render frames; Ctrl+Q closed the client with exit code 0.
+- Web UI removal is deferred until native controls reach parity. The TUI remains the
+  default and behavioural reference.
 
 ## Approval choices
 

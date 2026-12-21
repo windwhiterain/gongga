@@ -82,6 +82,11 @@ fn keeps_the_server(program: &str, args: &[std::ffi::OsString]) -> bool {
             let arg = arg.to_string_lossy();
             arg == "--client_only" || arg == "--client-only"
         }),
+        #[cfg(feature = "desktop")]
+        "gongga-desktop" => !args.iter().any(|arg| {
+            let arg = arg.to_string_lossy();
+            arg == "--client_only" || arg == "--client-only"
+        }),
         // `gongga-cli` and every other name: a client, which reads a server.
         _ => true,
     }
@@ -127,9 +132,11 @@ fn wanted_program() -> (String, usize) {
 
 /// The words this file answers to: `serve` is the layer's own, `runner` is what
 /// a peer's `ssh` runs.
-const WORDS: [(&str, &str); 5] = [
+const WORDS: &[(&str, &str)] = &[
     ("tui", "gongga-tui"),
     ("window", "gongga-tui"),
+    #[cfg(feature = "desktop")]
+    ("desktop", "gongga-desktop"),
     ("server", "gongga-server"),
     ("runner", "gongga-runner"),
     ("relay", "gongga-relay"),
@@ -145,7 +152,10 @@ fn by_file_name() -> Option<String> {
                 .map(|stem| stem.to_string_lossy().into_owned())
         })
         .map(|stem| stem.to_ascii_lowercase())
-        .filter(|stem| matches!(stem.as_str(), "gongga-server" | "gongga-tui"))
+        .filter(|stem| {
+            matches!(stem.as_str(), "gongga-server" | "gongga-tui")
+                || (cfg!(feature = "desktop") && stem == "gongga-desktop")
+        })
 }
 
 /// `--port <p>` rewritten to `--bind 127.0.0.1:<p>`, when no `--bind` was given.

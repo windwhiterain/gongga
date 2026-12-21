@@ -19,6 +19,9 @@ bindir = { workspace = true }
 # not in `default-members`, so the dev loop never builds it at all.
 default = ["payload"]
 payload = []
+# The native Rune window. Off by default: its GPU, text and tooling dependency graph
+# is built only when a distribution explicitly asks for the desktop front-end.
+desktop = []
 # the other platform's runner and relay, so a session on a peer machine is served
 # without that machine building them. Off by default: building them needs a C cross
 # compiler (zig, fetched over the network) and a cross library set, and a machine that
