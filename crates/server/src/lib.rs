@@ -710,7 +710,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
 
     // Behind the port: the community clone, the fetch's answer, provider scripts.
     // None of them is on a budget.
-    agents::start();
+    agents::start(dispatch.clone(), tokio::runtime::Handle::current());
     {
         let home = cfg.home.clone();
         let ship_url = cfg.ship_url.clone();

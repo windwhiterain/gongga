@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use crate::fork::{Fork, OFFICIAL, PERSONAL, Sync};
 
@@ -17,9 +17,6 @@ const URLS: [&str; 2] = [
     "https://github.com/windwhiterain/gongga-agents.git",
     "git@github.com:windwhiterain/gongga-agents.git",
 ];
-
-/// How often a running server refreshes the clone.
-const REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// The directory community skills are read through, named the same under both roots.
 const SKILLS: &str = "skills";
@@ -188,46 +185,51 @@ pub fn sync(roots: &Roots, urls: &[String]) -> anyhow::Result<Sync> {
     }
 }
 
-/// Refreshes the community root once, then hourly, off the caller's thread.
+/// Syncs the community root and links whatever is on disk afterwards.
 ///
 /// # Invariant
 ///
-/// Never blocks and never refuses to return: the roster falls back to what is on
-/// disk, so no read may wait for a network, and a failed refresh is one warning.
+/// Linking follows even a failed sync: the existing checkout is what a reader sees,
+/// and its skills must still be linked before the catalog is refreshed.
+pub fn refresh(roots: &Roots) -> anyhow::Result<(Sync, usize)> {
+    let outcome = sync(roots, &urls());
+    let linked = link_skills(roots);
+    Ok((outcome?, linked))
+}
+
+/// Installs the community content once at startup, off the caller's thread.
 ///
 /// # Invariant
 ///
-/// A thread of its own, not a blocking job of the runtime: a sync waiting on a
-/// network has no ending to join, and the shutdown does not owe it one. The thread
-/// dies with the process. See `docs/notes/server-lib.md`.
-pub fn start() {
+/// No read waits for this network. A failed refresh is one warning, and the catalog
+/// still refreshes because linking may have written skills before the failure.
+///
+/// # Invariant
+///
+/// A thread of its own, not a blocking job of the runtime: shutdown does not join a
+/// network wait. The thread dies with the process. See `docs/notes/server-lib.md`.
+pub fn start(wake: Arc<crate::commands::Dispatch>, handle: tokio::runtime::Handle) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
     let roots = Roots::of();
     std::thread::spawn(move || {
-        loop {
-            let dir = roots.clone();
-            let outcome = sync(&dir, &urls());
-            // Linked whatever the sync did: the checkout on disk is what a reader sees.
-            let linked = link_skills(&dir);
-            match outcome {
-                Ok(sync) => tracing::info!(
-                    community = %roots.community.display(),
-                    ?sync,
-                    linked,
-                    "community content"
-                ),
-                Err(e) => tracing::warn!(
-                    community = %roots.community.display(),
-                    linked,
-                    error = %e,
-                    "cannot refresh the community content"
-                ),
-            }
-            std::thread::sleep(REFRESH);
+        let result = refresh(&roots);
+        match result {
+            Ok((sync, linked)) => tracing::info!(
+                community = %roots.community.display(),
+                ?sync,
+                linked,
+                "community content"
+            ),
+            Err(e) => tracing::warn!(
+                community = %roots.community.display(),
+                error = %e,
+                "cannot refresh the community content"
+            ),
         }
+        handle.spawn(async move { crate::commands::refresh_catalog(&wake).await });
     });
 }
 

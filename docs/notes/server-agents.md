@@ -7,12 +7,11 @@ the roster and the quota scripts beside it; the module is named for the
 directory rather than for the two files because the next thing to live there
 will not be a roster, and a module renamed every time is a module nobody cites.
 
-## The refresh cannot hang
+## Network waits
 
-`sync` runs on a thread of its own, which the exit does not join (`server-lib.md`),
-so a `git pull` that never gives up cannot hold a stopped server. It can still hold
-that thread, and with it every later hourly tick, so git is told what a stalled
-transfer is: below a trickle for longer than the limit it aborts
+`sync` runs on a thread of its own at startup, or in a blocking command task on
+`update_agents`, so a `git pull` that never gives up cannot block the server's event
+loop. Startup does not join it. Git is told what a stalled transfer is: below a trickle for longer than the limit it aborts
 (`http.lowSpeedLimit` / `http.lowSpeedTime`), an ssh transport is asked not to
 prompt and to give up on a connection in ten seconds, and `GIT_TERMINAL_PROMPT=0`
 keeps a credential question from becoming a hang with no console to appear on.
@@ -68,7 +67,7 @@ under them is exactly what a background task must not do.
 Clone when absent, `git pull --ff-only` when present. Not `reset --hard` and not
 a mirror: the clone is gongga's to *maintain*, not to own, and a reader who
 edited a provider there to open a pull request would lose the edit at the next
-hourly tick. A pull that cannot fast-forward is therefore one warning a reader
+`update_agents`. A pull that cannot fast-forward is therefore one warning a reader
 can act on, not a silent clobber.
 
 `--depth 1` was tried and removed. It makes the clone cheap and the next refresh
@@ -104,24 +103,25 @@ Never over an existing name: that directory is the reader's override, and a
 skill they wrote is not the community's to replace. A link whose target is gone
 is dropped, so a skill deleted upstream stops being listed.
 
-## start
+## start and update_agents
 
-Once per process (`STARTED`), then hourly, always off the caller's thread. The
-first tick is immediate because a fresh machine has no community layer at all
-and the sooner it lands the less of the run reads a half roster.
+`start` installs the community content once, off the caller's thread. The first
+attempt is immediate because a fresh machine has no community layer at all. There
+is no periodic fetch: changes arrive when someone calls `update_agents`.
 
 The thread is a plain `std::thread`, not a blocking job of the server's runtime:
 a sync waiting on a network has no ending, and a stop that joined it would sit
 there having already logged `server stopped`. The thread dies with the process.
 See `server-lib.md`.
 
-Nothing waits on it. The roster read is what a turn depends on, and a turn must
-not wait for a network: `providers::roster` re-reads when a file it did not have
-appears, so a clone that finishes during the run is picked up by the next
-`set_session` with no restart and no coordination between the two modules.
+`update_agents` runs the same sync and link on a blocking task. Both paths call
+`commands::refresh_catalog` after linking, including after a failed sync that may
+still have linked the existing checkout. A running client therefore receives the
+new commands without reconnecting.
 
-The hour is wall-clock, not per read: this is content, it changes when somebody
-commits, and a fetch per request would turn every turn into a DNS lookup.
+Nothing waits on the startup thread. Provider roster refresh is a separate domain:
+after community sync changes `providers.toml`, the provider update command must
+refresh that roster; `update_agents` only owns community skills and their catalog.
 
 ## What is not owned here
 

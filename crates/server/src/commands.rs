@@ -1343,6 +1343,15 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "update_agents".into(),
+            description: "Sync the community checkout, link its skills and republish the \
+                      command catalog. Call it after changing community files."
+                .into(),
+            args: vec![],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "new_channel".into(),
             description: "Start a program under this session and give it a name: the \
                       command layer's own door to what the `exec` tool does."
@@ -2145,6 +2154,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "update_config" => update_config(d).await,
         "update_remotes" => update_remotes(d).await,
         "update_ship" => update_ship(d).await,
+        "update_agents" => update_agents(d).await,
         // SPEC's Goal: the standing instruction a session keeps answering.
         "set_goal" => set_goal(d, args, origin).await,
         "ls_goal" => ls_goal(d, args).await,
@@ -4859,6 +4869,24 @@ async fn update_ship(d: &Dispatch) -> Outcome {
             Err(e) => Outcome::err(format!("content settled, but its config was refused: {e}")),
         },
         Err(e) => Outcome::err(format!("could not update the shipped content: {e:#}")),
+    }
+}
+
+/// SPEC's `update_agents`: sync the community checkout, link its skills and re-read them.
+async fn update_agents(d: &Dispatch) -> Outcome {
+    let roots = crate::agents::Roots::of();
+    let joined = tokio::task::spawn_blocking(move || crate::agents::refresh(&roots)).await;
+    let result = match joined {
+        Ok(result) => result,
+        Err(e) => return Outcome::err(format!("the community update did not finish: {e}")),
+    };
+    // Linking may have changed the filesystem even when the network sync failed.
+    refresh_catalog(d).await;
+    match result {
+        Ok((sync, linked)) => Outcome::ok(format!(
+            "community content {sync:?}; linked {linked} skills; the catalog was republished"
+        )),
+        Err(e) => Outcome::err(format!("could not sync the community content: {e:#}")),
     }
 }
 
