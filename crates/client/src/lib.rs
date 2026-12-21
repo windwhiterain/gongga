@@ -3053,11 +3053,59 @@ impl Client {
             .remove("skill")
             .and_then(|value| value.as_str().map(str::to_string))
             .or_else(|| spec.skill.clone());
+        self.send_command(head, args, skill, typed)
+    }
+
+    /// Submits a skill path parsed from the JSON form.
+    ///
+    /// # Invariant
+    ///
+    /// The path is client spelling only: SPEC's wire names the function in `name`
+    /// and its skill in `skill`. A published row supplies validation and sticky
+    /// completion; an unpublished function still reaches the server's one skill
+    /// resolver, which is the authority on whether the package exists.
+    pub fn submit_skill_command(
+        &mut self,
+        skill: String,
+        function: String,
+        args: protocol::Args,
+        typed: String,
+        sink: &mut dyn Sink,
+    ) -> Submission {
+        if !self.connected {
+            self.row(
+                sink,
+                LineKind::Error,
+                &format!(
+                    "skills/{skill}/{function}: not connected to the server, nothing was sent"
+                ),
+            );
+            return Submission::Offline;
+        }
+        if let Some(spec) = self
+            .catalog
+            .commands()
+            .into_iter()
+            .find(|spec| spec.skill.as_deref() == Some(skill.as_str()) && spec.name == function)
+        {
+            return self.dispatch_command(function, spec, args, typed, sink);
+        }
+        self.send_command(function, args, Some(skill), typed)
+    }
+
+    /// Sends one already-bound command and remembers the operator's spelling.
+    fn send_command(
+        &mut self,
+        name: String,
+        args: protocol::Args,
+        skill: Option<String>,
+        typed: String,
+    ) -> Submission {
         let id = self.next_id();
         self.unconfirmed.push((id, typed));
         Submission::Send(ClientMessage::Command {
             id,
-            name: head,
+            name,
             args,
             skill,
         })

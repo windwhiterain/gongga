@@ -279,27 +279,51 @@ fn submit_json(
         return Submission::Local;
     }
     let args = crate::json_command::args_of(&map);
-    let Some(spec) = client.commands().into_iter().find(|spec| spec.name == name) else {
-        // Unknown here is the command layer's to say, with the published list.
-        return client.submit_command(name.to_string(), args, raw, sink);
+    let skill_command = crate::json_command::skill_command(name);
+    let Some(spec) = client
+        .commands()
+        .into_iter()
+        .find(|spec| crate::json_command::matches(spec, name))
+    else {
+        return match skill_command {
+            Some((skill, function)) => client.submit_skill_command(
+                skill.to_string(),
+                function.to_string(),
+                args,
+                raw,
+                sink,
+            ),
+            // Unknown here is the command layer's to say, with the published list.
+            None => client.submit_command(name.to_string(), args, raw, sink),
+        };
     };
     let mut merged = args.clone();
     state.sticky().fill(Some(&spec), &mut merged);
     let additions = sticky_additions(client, &spec, &args, &merged, &raw, sink);
     if additions.is_empty() {
-        return client.submit_command(name.to_string(), args, raw, sink);
+        return match skill_command {
+            Some((skill, function)) => client.submit_skill_command(
+                skill.to_string(),
+                function.to_string(),
+                args,
+                raw,
+                sink,
+            ),
+            None => client.submit_command(name.to_string(), args, raw, sink),
+        };
     }
     let mut filled = map.clone();
     for (field, value) in additions {
         filled.insert(field, value);
     }
     let typed = crate::json_command::render(name, &filled);
-    client.submit_command(
-        name.to_string(),
-        crate::json_command::args_of(&filled),
-        typed,
-        sink,
-    )
+    let args = crate::json_command::args_of(&filled);
+    match skill_command {
+        Some((skill, function)) => {
+            client.submit_skill_command(skill.to_string(), function.to_string(), args, typed, sink)
+        }
+        None => client.submit_command(name.to_string(), args, typed, sink),
+    }
 }
 
 /// What the window keeps for a command it is about to send.

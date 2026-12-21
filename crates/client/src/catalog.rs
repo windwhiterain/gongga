@@ -348,7 +348,7 @@ impl Catalog {
         let Some(spec) = words
             .first()
             .map(|c| c.trim_start_matches('/'))
-            .and_then(|c| ctx.all.iter().find(|s| s.name == c))
+            .and_then(|c| command_named(&ctx.all, c))
         else {
             return Vec::new();
         };
@@ -817,7 +817,7 @@ fn positional_sibling(
     let spec = words
         .first()
         .map(|c| c.trim_start_matches('/'))
-        .and_then(|c| ctx.all.iter().find(|s| s.name == c))?;
+        .and_then(|c| command_named(&ctx.all, c))?;
     let positional = spec.args.iter().find(|a| a.positional)?;
     let (_, read) = place
         .levels
@@ -882,7 +882,7 @@ fn session_named(
     let spec = words
         .first()
         .map(|c| c.trim_start_matches('/'))
-        .and_then(|c| all.iter().find(|s| s.name == c))?;
+        .and_then(|c| command_named(all, c))?;
     let arg = spec
         .args
         .iter()
@@ -904,7 +904,7 @@ fn model_named(ctx: &Ctx<'_>, words: &[String]) -> Option<String> {
     let spec = words
         .first()
         .map(|c| c.trim_start_matches('/'))
-        .and_then(|c| ctx.all.iter().find(|s| s.name == c))?;
+        .and_then(|c| command_named(&ctx.all, c))?;
     let named = spec
         .args
         .iter()
@@ -923,6 +923,12 @@ fn model_named(ctx: &Ctx<'_>, words: &[String]) -> Option<String> {
                 .and_then(|session| session.model.clone())
         })
         .or_else(|| ctx.default_model.map(str::to_string))
+}
+
+/// The published row a command spelling names, bare or skill path.
+fn command_named<'a>(all: &'a [CommandSpec], name: &str) -> Option<&'a CommandSpec> {
+    all.iter()
+        .find(|spec| crate::json_command::matches(spec, name))
 }
 
 /// The values an `accepts` publishes for a line that runs on `model`.
@@ -1778,7 +1784,7 @@ fn json_complete(ctx: &Ctx, line: &str, cursor: usize, words: &[String]) -> Offe
     let rest = &line[lead + 1..];
     let (name, tail) = crate::json_command::split(rest);
     let name_end = lead + 1 + name.len();
-    let spec = ctx.all.iter().find(|c| c.name == name);
+    let spec = command_named(&ctx.all, &name);
     let after_name = &rest[name.len()..];
     let gap = after_name.len() - after_name.trim_start().len();
     if crate::json_command::is_json(&tail) {
@@ -1812,22 +1818,17 @@ fn json_complete(ctx: &Ctx, line: &str, cursor: usize, words: &[String]) -> Offe
 /// Command names, matched anywhere; accepting one opens its argument object,
 /// caret inside.
 fn command_names(ctx: &Ctx, fragment: &str, start: usize, end: usize) -> Offered {
-    let mut got: Vec<Item> = ctx
-        .all
-        .iter()
-        .filter(|c| c.name.contains(fragment))
-        .map(|c| match c.args.is_empty() {
-            true => Item::path(format!("/{}", c.name), c.description.clone()),
-            // The name opens the object, and the caret lands inside it.
-            false => Item::at(
-                (start, end),
-                format!("/{}{{$0}}", c.name),
-                true,
-                format!("/{}", c.name),
-                c.description.clone(),
-            ),
-        })
-        .collect();
+    let mut got: Vec<Item> = Vec::new();
+    for command in ctx.all {
+        if command.name.contains(fragment) {
+            got.push(command_item(command, &command.name, start, end));
+        }
+        if let Some(path) = crate::json_command::skill_spelling(command)
+            && path.contains(fragment)
+        {
+            got.push(command_item(command, &path, start, end));
+        }
+    }
     // A prefix match is what the operator is most likely typing; stable, so the
     // catalog's order decides between equals.
     got.sort_by_key(|c| !c.label.trim_start_matches('/').starts_with(fragment));
@@ -1836,6 +1837,22 @@ fn command_names(ctx: &Ctx, fragment: &str, start: usize, end: usize) -> Offered
         items: got,
         start: Some(start),
         end: Some(end),
+    }
+}
+
+/// One command-name candidate; a command with arguments opens its object.
+fn command_item(command: &CommandSpec, name: &str, start: usize, end: usize) -> Item {
+    let label = format!("/{name}");
+    match command.args.is_empty() {
+        true => Item::path(label, command.description.clone()),
+        // The name opens the object, and the caret lands inside it.
+        false => Item::at(
+            (start, end),
+            format!("/{name}{{$0}}"),
+            true,
+            label,
+            command.description.clone(),
+        ),
     }
 }
 

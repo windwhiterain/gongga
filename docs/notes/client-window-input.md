@@ -37,9 +37,13 @@ empty mark (`window_command::named_session`), and `follow` ignores an empty name
 the same way.
 
 The fill is `Sticky::fill`, and it is called in one place: `window_command::run`,
-where the command runs. A command is one name and one JSON object, and a line is
-only a spelling of it -- the flags `submission` parses, or `{...}` after the name --
-so neither spelling can reach a handler with a value the caller left open.
+where the command runs. A command is one published row and one JSON object, and a
+line is only a spelling of it -- the flags `submission` parses, or `{...}` after the
+name -- so neither spelling can reach a handler with a value the caller left open.
+A skill function also has the path spelling `/skills/<skill>/<function>{...}`. The
+path is client syntax: it selects the row by both `CommandSpec.skill` and `name`,
+then sends SPEC's `Cmd { name: function, skill: skill }`. An unpublished function
+still goes to the server's skill resolver, which owns package existence.
 
 ## One substitution
 

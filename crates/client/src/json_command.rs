@@ -10,7 +10,7 @@
 //! split here once, and both readers use that split, so the popup replaces exactly
 //! the text the parser will bind.
 
-use protocol::Args;
+use protocol::{Args, CommandSpec};
 use serde_json::{Map, Value};
 
 /// Splits the text after `/` into the command name and the argument text.
@@ -27,6 +27,38 @@ pub fn split(rest: &str) -> (String, String) {
     let name = rest[..end].to_string();
     let tail = rest[end..].trim_start().to_string();
     (name, tail)
+}
+
+/// The skill and function a command path names.
+///
+/// # Invariant
+///
+/// The path is the skill namespace, not a filesystem path: `skills/<skill>/<function>`
+/// maps to SPEC's `Cmd.skill` and `Cmd.name`. Splitting at the last slash lets a
+/// skill's own declared name contain slashes without making the function ambiguous.
+pub fn skill_command(name: &str) -> Option<(&str, &str)> {
+    let (skill, function) = name.strip_prefix("skills/")?.rsplit_once('/')?;
+    (!skill.is_empty() && !function.is_empty()).then_some((skill, function))
+}
+
+/// Whether a published row is the command this spelling names.
+///
+/// # Invariant
+///
+/// A bare name keeps its old exact meaning. A skill path must match both fields of
+/// the row, so two skills publishing the same function remain distinct commands.
+pub fn matches(spec: &CommandSpec, name: &str) -> bool {
+    match skill_command(name) {
+        Some((skill, function)) => spec.skill.as_deref() == Some(skill) && spec.name == function,
+        None => spec.name == name,
+    }
+}
+
+/// The skill path spelling of a published row, when it has a skill.
+pub fn skill_spelling(spec: &CommandSpec) -> Option<String> {
+    spec.skill
+        .as_deref()
+        .map(|skill| format!("skills/{skill}/{}", spec.name))
 }
 
 /// Whether the argument text opens the one JSON object this form spells.

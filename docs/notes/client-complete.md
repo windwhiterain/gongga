@@ -182,7 +182,10 @@ same way by both.
 `__init__.py` — the functions the package publishes, each with the schema its arguments
 are — and the catalog reads that file (`skill_commands::rows`) to publish one row per
 function, carrying its `skill`. So a row's arguments are the function's own parameters,
-and no second list of arguments can drift: nothing here reads a signature.
+and no second list of arguments can drift: nothing here reads a signature. Completion
+offers both the old bare function name and `/skills/<skill>/<function>`; the latter
+keeps two skills that publish the same function name distinct, and its object completes
+from the same row.
 
 **Open**: `CommandSpec` carries no schema on the wire — the client builds it from
 the published arguments with this one builder.
