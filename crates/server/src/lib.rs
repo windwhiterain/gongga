@@ -485,6 +485,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                         .with_skills(
                             cfg.python.program.clone(),
                             cfg.python.args.clone(),
+                            cfg.python.skill_projects,
                             lib.clone(),
                             std::time::Duration::from_millis(crate::config::CALL_TIMEOUT_MS),
                         )

@@ -1,6 +1,6 @@
-# `ship/skills/file/gongga.py`
+# `ship/skills/harness-python/gongga.py`
 
-This file lives in the content repository and is read at `<home>/ship/skills/file/gongga.py` by the
+This file lives in the content repository and is read at `<home>/ship/skills/harness-python/gongga.py` by the
 content step. The note stays in this repository because what the module implements is this
 server's wire, and because the lessons below are about the wire, not about git.
 

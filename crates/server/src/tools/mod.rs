@@ -747,12 +747,14 @@ impl ToolRegistry {
         mut self,
         python: Option<std::path::PathBuf>,
         args: Vec<String>,
+        skill_projects: bool,
         lib: Option<std::path::PathBuf>,
         timeout: Duration,
     ) -> Self {
         self.settings.skills = Some(skill::Skills {
             python,
             args,
+            skill_projects,
             lib,
             timeout,
         });

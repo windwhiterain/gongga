@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A skill call (`Cmd.skill`) on real processes: a package's call arrives as one JSON line on stdin, a
 # directory that is not a package is refused with the sentence that says what to make,
-# and the package's own `import gongga` resolves against this home's `lib/`.
+# and the package's own `import gongga` resolves against this home's `harness-python` runtime.
 #
 # One line of verdict at the end; `-v` names the server log.
 set -uo pipefail
@@ -57,8 +57,9 @@ serving_home() {
 }
 
 cleanup() {
-  local pid; pid=$(child_pid)
-  alive "$pid" && taskkill //PID "$pid" //T //F >/dev/null 2>&1
+  local pid pids
+  pids=$(serving_home)
+  for pid in $pids; do taskkill //PID "$pid" //T //F >/dev/null 2>&1; done
   sleep 1
   rm -rf "$home" || echo "note: $home is still held by a process" >&2
   rm -rf "$checkout"
@@ -142,6 +143,7 @@ key_env = "FAKE_API_KEY"
   name = "Fake Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/skill-call-roster.toml"
@@ -158,28 +160,29 @@ wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; sed
 say "server log: $log"
 cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 
-[[ -f "$home/ship/skills/file/gongga_skill.py" && -f "$home/ship/skills/file/gongga.py" ]]
-ok "the content installs the package contract and the client into lib/" $?
+[[ -f "$home/ship/skills/harness-python/gongga_skill.py" && -f "$home/ship/skills/harness-python/gongga.py" ]]
+ok "the content installs the package contract and the client into harness-python/" $?
 
-created=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","model":"fake/flash-fake","cwd":"'"$(native "$checkout")"'"}}' 2>&1)
+created=$("${cli[@]}" '{"name":"new_session","args":{"id":"reader","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$checkout")"'"}}}}' 2>&1)
+say "$created"
 [[ "$created" == *'"ok":true'* ]]
 ok "a session stands in the checkout that holds the three skills" $?
 
 # (a) the package runs, and what it answers is what it printed
 out=$(GONGGA_SESSION=reader "${cli[@]}" '{"name":"probe","skill":"pkg","args":{"text":"hello"}}' 2>&1)
 say "$out"
-[[ "$out" == *"pkg:hello|"* && "$out" == *"[exit status 0]"* ]]
+[[ "$out" == *"pkg:hello|"* && "$out" == *'"ok":true'* ]]
 ok "a package's function is called with keyword arguments and its output returned" $?
 
 # (d) the package's own `import gongga` is this home's client, not a launcher's. The
 # answer travels as a JSON line, so a separator is an escape there and a slash in the
 # path: the comparison drops separators rather than normalising them.
 flat=$(compact "$out")
-want=$(compact "$(native "$home/ship/skills/file/gongga.py")")
+want=$(compact "$(native "$home/ship/skills/harness-python/gongga.py")")
 imported=1
 [[ "$flat" == *"$want"* ]] && imported=0
 [[ $imported == 0 ]] || say "want=$want got=${flat:0:400}"
-ok "the package imports gongga from this home's lib/" $imported
+ok "the package imports gongga from this home's harness-python runtime/" $imported
 
 # (b) a body is refused: one sentence naming the package to make, and the SKILL.md it read
 out=$(GONGGA_SESSION=reader "${cli[@]}" '{"name":"anything","skill":"body","args":{}}' 2>&1)

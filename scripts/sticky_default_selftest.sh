@@ -12,7 +12,7 @@ log="$work/server.log"
 roster="$work/roster.toml"
 
 [[ -x "$bin/gongga-server.exe" && -x "$bin/gongga-client.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
-server_bin="$bin/gongga-server.exe"; client_bin="$bin/gongga-client.exe"; cli_py="$home/ship/skills/file/gongga_cli.py"
+server_bin="$bin/gongga-server.exe"; client_bin="$bin/gongga-client.exe"; cli_py="$home/ship/skills/harness-python/gongga_cli.py"
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }

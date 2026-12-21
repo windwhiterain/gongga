@@ -28,7 +28,7 @@ one file whichever of them looks it up.
 `command` writes two spellings of the same command: `gongga-cli` for a POSIX shell
 and `gongga-cli.cmd` for a native caller; startup calls `install_pair` and `command`
 separately. Both shims run
-`uv run --project <home>/ship/skills/file python <home>/ship/skills/file/gongga_cli.py`, so the CLI
+`uv run --project <home>/ship/skills/harness-python python <home>/ship/skills/harness-python/gongga_cli.py`, so the CLI
 uses the shipped package environment rather than probing for a system Python. The
 project path is relative to `GONGGA_HOME`, which the shim resolves from its own location
 when the variable is absent. The project's `.venv` is ignored by the content repository.

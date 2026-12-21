@@ -345,7 +345,7 @@ async fn ask(
 ) -> Result<Value, String> {
     let package = ::skill::package_of(
         skills.python.as_deref(),
-        &skills.args,
+        &skills.args_for(directory),
         skills.lib.as_deref(),
     )?;
     let request = format!(

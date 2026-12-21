@@ -16,14 +16,36 @@ use skill::Skill;
 pub struct Skills {
     /// The runner a package runs under, as the config resolved it.
     pub python: Option<PathBuf>,
-    /// Arguments before the contract, defaulting to the shipped uv project.
+    /// Arguments before the contract, defaulting to the shared runtime's uv project.
     pub args: Vec<String>,
-    /// The home's `lib`: the content installs the package contract and the client there.
+    /// Whether a target skill's own project selects the default environment.
+    pub skill_projects: bool,
+    /// The shared Python runtime: the package contract and client live there.
     pub lib: Option<PathBuf>,
     pub timeout: Duration,
 }
 
 impl Skills {
+    /// The leading arguments for one target skill.
+    ///
+    /// # Invariant
+    ///
+    /// A default runner uses the target skill's project when it has one, so a skill's
+    /// declared dependencies are the environment its package imports. An explicit
+    /// `[tools.python]` runner keeps its own argv.
+    pub fn args_for(&self, directory: &Path) -> Vec<String> {
+        if self.skill_projects && directory.join("pyproject.toml").is_file() {
+            vec![
+                "run".to_string(),
+                "--project".to_string(),
+                directory.display().to_string(),
+                "python".to_string(),
+            ]
+        } else {
+            self.args.clone()
+        }
+    }
+
     /// Runs one installed skill as `ctx`'s session, with `cmd` as its call.
     ///
     /// # Invariant
@@ -42,8 +64,9 @@ impl Skills {
         if !::skill::is_package(skill.dir()) {
             return ToolOutcome::err(refusal(skill));
         }
+        let leading = self.args_for(skill.dir());
         let package =
-            match ::skill::package_of(self.python.as_deref(), &self.args, self.lib.as_deref()) {
+            match ::skill::package_of(self.python.as_deref(), &leading, self.lib.as_deref()) {
                 Ok(package) => package,
                 Err(why) => return ToolOutcome::err(why),
             };
