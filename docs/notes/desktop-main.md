@@ -23,7 +23,8 @@ reference for behaviour that has not yet gained a native control.
 
 Ctrl+Q and the Quit button send `UiIntent::Quit`; closing the window drops the
 intent channel, closes the client's stdin and waits for the child. A client that
-ends first closes the desktop.
+ends first leaves the window open with its reason, so a refused key or protocol is
+visible instead of closing the only screen that could explain it.
 
 Session rows send `SelectSession` with the client resolving plain, toggle and range
 gestures from the visible list. Right-click makes a session sticky; Delete removes

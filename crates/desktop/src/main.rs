@@ -211,7 +211,7 @@ fn setup(state: &mut State, waker: Waker) {
     }
 }
 
-fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
+fn poll(state: &mut State, _: f64, _tx: &mut Tx) -> bool {
     let Some(client) = &state.client else {
         return false;
     };
@@ -222,7 +222,6 @@ fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
             Err(mpsc::TryRecvError::Empty) => break,
             Err(mpsc::TryRecvError::Disconnected) => {
                 state.model.ended = Some("the client pipe closed".to_string());
-                tx.quit();
                 break;
             }
         };
@@ -246,7 +245,6 @@ fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
             },
             pipe::Event::Ended(error) => {
                 state.model.ended = Some(error);
-                tx.quit();
                 break;
             }
         }
