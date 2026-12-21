@@ -58,6 +58,28 @@ the answer names it.
 A package's return value is rendered by `gongga_skill.py`: `None` prints nothing, a
 string prints as it is, an `int` is an exit code, anything else prints as JSON.
 
+## Async functions
+
+A published function may be `async def`. Its answer is the awaited one, never a coroutine
+object: `gongga_skill.run` drives a coroutine function to completion with `asyncio.run`,
+so the process form answers what the function answered. Which functions are async is
+stated in the two documents a publisher writes, from the same `inspect` reading: the
+manifest answers an `async` member (the function names that are coroutine functions), and
+`schema.json` marks each such function `"async": true`. The server refuses a call whose
+schema marks the function async (`commands::skill_command`), naming `exec`'s
+`bin="gongga_cli"` door -- a command answers now, and the channel that door starts is
+the one thing that waits. The CLI that channel runs (`gongga_cli.py`) resolves the name
+with `ls_skill` -- the same walk, asked rather than repeated -- runs an async function in
+its own process and exits with its answer; a sync function it forwards to the server
+unchanged, so the two doors stay one contract. A schema that says nothing about a
+function (or a stale one) degrades to the runner's asyncio drive, bounded by the skill
+runner's own clock: never a wrong refusal, never a coroutine object handed to a caller.
+
+The kill half is the channel's: the CLI process is the program the channel holds, so
+`del_channel` and a session's end stop the wait by stopping that process, and nothing
+server-side was ever running to clean up. A skill that starts work meant to survive its
+caller writes it to disk under its own name, the way any channel program's child must.
+
 ## Where it runs
 
 On this machine, in the session's directory as this machine spells it, whatever machine
@@ -121,3 +143,8 @@ temporary home: the package's function answering with the text it was given and 
 `gongga` it imported, and the refusal a directory gets -- whether it is a body or declares an
 entry in its frontmatter -- naming the package to make. It is also where
 "`import gongga` resolves from the home's `lib/`" is measured rather than assumed.
+
+`bash scripts/async_skill_selftest.sh` runs the async half on the same kind of server:
+the command layer's refusal naming the `exec` door, the CLI running an async function in
+its own process (the channel's own spawn shape included), and a real turn whose `exec`
+call starts the CLI as a channel and reads its answer back.

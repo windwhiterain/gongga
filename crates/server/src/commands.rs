@@ -4031,6 +4031,13 @@ async fn ls_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
 /// a name two roots spell is two skills, and what a skill *is* is decided in one place,
 /// [`skill::Skills::run`]. The session is the caller's; the shared arguments are the
 /// call layer's own, taken off before the function binds its keyword arguments.
+///
+/// # Safety
+///
+/// A command never blocks on a coroutine function: the schema marks which are async,
+/// and the refusal names the `exec` channel that may wait. An unmarked function stays
+/// with the runner, which drives a coroutine to completion itself. See
+/// `docs/notes/server-tools-skill.md`.
 async fn skill_command(
     d: &Dispatch,
     id: &str,
@@ -4078,6 +4085,21 @@ async fn skill_command(
             _ => ::skill::Bucket::General,
         },
     };
+    // The publisher's schema states which functions are async; an unmarked function
+    // stays with the runner.
+    if let Ok(document) = ::skill::schema_of(skill.dir())
+        && document
+            .get("functions")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|functions| functions.get(function))
+            .and_then(|schema| schema.get("async"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    {
+        return Outcome::err(format!(
+            "{id}.{function} is async; run it through exec with bin=\"gongga_cli\""
+        ));
+    }
     let table = d.agent.tools();
     let Some(skills) = table.skills() else {
         return Outcome::err(

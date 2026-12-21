@@ -866,6 +866,12 @@ anything else is refused, because a skill the model calls runs only as a Python 
 function the package does not publish is refused by `gongga_skill` with the signature and
 the list of what it does publish.
 
+A function the package's `schema.json` marks `"async"` is refused before a process starts:
+a command answers now, so the refusal names the one door that may wait for it -- `exec`
+with `bin="gongga_cli"`, whose channel holds the CLI process that runs the function
+in place (see `server-tools-skill.md`, "Async functions"). A schema that says nothing
+about a function leaves it to the runner, which drives a coroutine to completion itself.
+
 The catalog publishes one row per function a package skill publishes
 (`skill_commands::rows`), each carrying its `skill`, so an operator's line completes from
 the function's own arguments and the client fills `Cmd.skill` from the row. The arguments
