@@ -589,6 +589,13 @@ different one later. One row at most, because what it appends is itself a user t
 It says nothing about the thought that came before it -- no provider accepts a
 half-finished item back -- so it buys a boundary, not the resume of a thought.
 
+The mark is a row a window draws -- `row_event` replays it as the harness's own
+line -- so it is published as that line before its transcript stamp, exactly as an
+operator line is: a stamp naming a row no event carried leaves a window's run one
+short of the transcript's end, and every row after it fails to join. The same holds
+for the fragment `keep_streamed` writes: its closing frame carries the row's own
+number, never the number its stream was drawn with.
+
 ## a waiting tool call has its own status
 
 `run_one_call` publishes and stores `SessionStatus::Wait` after accepting the call

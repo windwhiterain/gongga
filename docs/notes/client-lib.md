@@ -42,7 +42,9 @@ The stream and the transcript do not always carry a row's number together:
 * an LLM item reserves its index before its first chunk and joins the interval on
   its final chunk;
 * the server writes the row at completion and announces the transcript's new end,
-  which also closes a streamed row when the final chunk did not arrive first;
+  which also closes a streamed row when the final chunk did not arrive first. That
+  closing only ever extends the run: a row the interval already holds is not cut
+  back out by it;
 * operator lines are published whole with index `0`, followed by the transcript's
   new end. `Window::pending` holds them until that announcement supplies their
   numbers;

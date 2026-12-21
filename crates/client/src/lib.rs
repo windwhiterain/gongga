@@ -2381,7 +2381,8 @@ impl Client {
             if window.held.is_empty() {
                 window.held.lo = open;
             }
-            window.held.hi = open;
+            // The open row is the run's next one; rows already above it are never cut back out.
+            window.held.hi = window.held.hi.max(open);
             window.joining = None;
         }
         if cut {

@@ -2398,6 +2398,27 @@ impl Agent {
         self.announce_row(session, Ok(rows.index));
     }
 
+    /// Publishes a row the harness wrote for itself, then where the transcript ends.
+    ///
+    /// # Invariant
+    ///
+    /// The words come before the stamp, as the operator's own line does: a window reads
+    /// the stamp as "this row is drawn", and a stamp naming a row no event carried
+    /// leaves the run one short, so every row after it fails to join. See
+    /// `docs/notes/server-agent.md`.
+    fn announce_injected(&self, session: &str, text: String, index: i64) {
+        self.announce_operator_rows(
+            session,
+            crate::store::OperatorRows {
+                lines: vec![crate::store::OperatorLine {
+                    text,
+                    injected: true,
+                }],
+                index,
+            },
+        );
+    }
+
     /// Publishes where a session's transcript now ends, after a row was written.
     ///
     /// # Invariant
@@ -2439,8 +2460,8 @@ impl Agent {
     ) {
         for (item_id, (part, text, summary)) in streamed.drain() {
             let at = reserved.remove(&item_id);
-            if !text.trim().is_empty() || !summary.trim().is_empty() {
-                let stored = match part {
+            let stored = if !text.trim().is_empty() || !summary.trim().is_empty() {
+                match part {
                     ResponsePart::Output => Some((
                         Kind::Text,
                         json!({"role": "assistant", "text": text, "interrupted": true,
@@ -2467,11 +2488,16 @@ impl Agent {
                     | ResponsePart::Activity
                     | ResponsePart::Input
                     | ResponsePart::Inject => None,
-                };
-                if let Some((kind, payload)) = stored {
-                    self.announce_row(name, self.write_row_at(id, at, kind, &payload));
                 }
-            }
+            } else {
+                None
+            };
+            let written = stored.map(|(kind, payload)| self.write_row_at(id, at, kind, &payload));
+            // The row's own number: a taken reservation lands elsewhere. See `docs/notes/server-agent.md`.
+            let index = written
+                .as_ref()
+                .and_then(|written| written.as_ref().ok().copied())
+                .unwrap_or(0);
             self.bus.publish(Event::Response(ResponseEvent {
                 session: name.to_string(),
                 turn,
@@ -2480,9 +2506,12 @@ impl Agent {
                 text: String::new(),
                 done: true,
                 item_id: item_id.clone(),
-                index: at.unwrap_or(0),
+                index,
                 call_id: calls.get(&item_id).cloned(),
             }));
+            if let Some(written) = written {
+                self.announce_row(name, written);
+            }
             self.settle_item(session, &item_id, turn, u64::from(step));
         }
     }
@@ -2514,13 +2543,13 @@ impl Agent {
             );
             return;
         }
-        match self.store.append_message(
-            id,
-            Kind::ThinkingMark,
-            &json!({"text": crate::prompts::harness_wrap(text)}),
-        ) {
+        let wrapped = crate::prompts::harness_wrap(text);
+        match self
+            .store
+            .append_message(id, Kind::ThinkingMark, &json!({"text": wrapped.clone()}))
+        {
             Ok(index) => {
-                self.announce_row(session, Ok(index));
+                self.announce_injected(session, wrapped, index);
                 tracing::info!(
                     session = %session,
                     "filled a resume boundary: the request would have ended on the model's own words"
@@ -2539,13 +2568,15 @@ impl Agent {
     /// Called only after the provider refused, so a session the provider accepts never
     /// carries one; see `docs/notes/server-agent.md`.
     fn append_thinking_mark(&self, id: i64, session: &str) {
-        match self.store.append_message(
-            id,
-            Kind::ThinkingMark,
-            &json!({"text": crate::prompts::harness_wrap(crate::prompts::shared().render(crate::prompts::THINKING_MARK, &[]))}),
-        ) {
+        let wrapped = crate::prompts::harness_wrap(
+            crate::prompts::shared().render(crate::prompts::THINKING_MARK, &[]),
+        );
+        match self
+            .store
+            .append_message(id, Kind::ThinkingMark, &json!({"text": wrapped.clone()}))
+        {
             Ok(index) => {
-                self.announce_row(session, Ok(index));
+                self.announce_injected(session, wrapped, index);
                 tracing::info!(
                     session = %session,
                     "appended a turn boundary: the provider refused the transcript without one"
