@@ -202,6 +202,13 @@ pub struct Panes {
     /// and a name that is gone leaves its entry here as one string that matches
     /// nothing.
     unseen: std::collections::BTreeSet<String>,
+    /// Shown panes temporarily absent from the split, with their runtime position.
+    ///
+    /// # Invariant
+    ///
+    /// Hiding changes the split, not the reader's place. The log keeps the hidden
+    /// blocks and this map keeps the pane that will read them when shown again.
+    hidden: std::collections::BTreeMap<String, Pane>,
     /// SPEC's `active_quota` rows, as the command layer spelled them: newest
     /// request first.
     quota: Vec<crate::QuotaRow>,
@@ -217,6 +224,7 @@ impl Panes {
             folded: std::collections::BTreeSet::new(),
             expanded_headers: std::collections::BTreeSet::new(),
             unseen: std::collections::BTreeSet::new(),
+            hidden: std::collections::BTreeMap::new(),
             quota: Vec::new(),
         }
     }
@@ -349,8 +357,15 @@ impl Panes {
         // to what the session is doing.
         let shown: std::collections::BTreeSet<&str> =
             layout.shown.iter().map(|name| name.as_str()).collect();
-        // Hiding changes only the split. Local echoes have no transcript index, so the renderer keeps them for the next showing.
+        // Hiding changes the split, not the reader's position.
         self.unseen.retain(|name| !shown.contains(name.as_str()));
+        for pane in std::mem::take(&mut self.panes) {
+            if pane.kind == Kind::Shown && !shown.contains(pane.name.as_str()) {
+                self.hidden.insert(pane.name.clone(), pane);
+            } else {
+                self.panes.push(pane);
+            }
+        }
         self.rebuild_rows();
         self.quota = layout.quota.clone();
         let mut panes = vec![Pane::of("", Kind::List)];
@@ -361,10 +376,12 @@ impl Panes {
         }
         // A relayout says what is drawn; where each view is scrolled it leaves.
         for pane in &mut panes {
+            let hidden = self.hidden.remove(&pane.name);
             let kept = self
                 .panes
                 .iter()
-                .find(|old| old.name == pane.name && old.kind == pane.kind);
+                .find(|old| old.name == pane.name && old.kind == pane.kind)
+                .or(hidden.as_ref());
             if let Some(old) = kept {
                 pane.offset = old.offset;
                 pane.follow = old.follow;
@@ -392,6 +409,7 @@ impl Panes {
     /// starts at its newest row rather than where the deleted one was scrolled to.
     /// See `docs/notes/tui-panes.md`.
     pub fn forget(&mut self, name: &str) {
+        self.hidden.remove(name);
         self.log.forget(name);
         self.panes.retain(|pane| pane.name != name);
     }
@@ -417,6 +435,7 @@ impl Panes {
 
     /// Drops what one window holds, keeping the window.
     pub fn clear(&mut self, window: &str) {
+        self.hidden.remove(window);
         self.log.clear(window);
     }
 
@@ -498,9 +517,36 @@ impl Panes {
             .code_block_at(window, width, height, scroll, row, column)
     }
 
-    /// Replaces a window's whole run, in the order the client handed it over.
+    /// Replaces a window's whole run while preserving a scrolled reader's row.
+    ///
+    /// # Invariant
+    ///
+    /// `BlockId` is not stable across replacement, but the viewport's object
+    /// ordinal is. The old object's screen row is restored against the new run;
+    /// a following pane still follows the newest row.
     pub fn replace(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
+        let anchor = self.get(window).and_then(|pane| {
+            if pane.follow || pane.last_height == 0 {
+                return None;
+            }
+            let (ordinal, _) = self.log.visible(window, pane.last_height, pane.offset);
+            let top = self.log.top_of(window, ordinal)?;
+            Some((ordinal, top - pane.offset))
+        });
         let added = self.log.replace(window, rows);
+        if let Some((ordinal, screen_row)) = anchor {
+            let ordinal = ordinal.min(rows.len().saturating_sub(1));
+            if let Some(top) = self.log.top_of(window, ordinal)
+                && let Some(pane) = self.get_mut(window)
+            {
+                pane.offset = top - screen_row;
+                pane.follow = false;
+                pane.resize_anchor = None;
+                pane.resize_origin = None;
+                pane.drawn_anchor = None;
+                pane.drawn_origin = None;
+            }
+        }
         added
     }
 

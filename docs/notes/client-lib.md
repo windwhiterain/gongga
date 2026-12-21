@@ -92,6 +92,13 @@ change:
 * `Newer` appends the rows below it;
 * `Drop` removes whole objects from either end.
 
+A window that leaves the shown set is invalidated. Its hidden events still reach
+the client copy, but a front-end that filters them must ask for the whole run again
+when the window returns; `set_shown` drops that window's held interval on the
+hidden-to-shown transition. The TUI's `Replace` preserves the old visible object's
+screen row by ordinal, so this refill does not move a scrolled reader to an
+unrelated numeric offset.
+
 The target contains the viewport and a margin of two pane heights at each end.
 When the viewport reaches the run's first object, the target extends one pane
 height further into the past: there is no older ordinal left to report, so waiting

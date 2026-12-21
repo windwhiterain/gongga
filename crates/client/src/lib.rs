@@ -1350,11 +1350,17 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// What a frame draws is what the front-end holds: a window that left the
-    /// frame keeps its tree, so its rows reach it by being appended and are
-    /// never asked for again. A window starts over only when its transcript
-    /// moved, which is [`Self::declare_empty`]. See docs/notes/client-lib.md.
+    /// A window the front-end stops drawing is invalidated: its hidden events
+    /// stay in the client copy but are not sent to a filtered front-end. Showing
+    /// it again therefore asks the server for the whole run. A transcript cut
+    /// also starts over through [`Self::declare_empty`]. See docs/notes/client-lib.md.
     pub fn set_shown(&mut self, names: Vec<String>) {
+        for name in &names {
+            if !self.shown.contains(name) {
+                // Hidden events were not rendered; refill this window when shown.
+                self.windows.remove(name);
+            }
+        }
         self.shown = names;
     }
 
