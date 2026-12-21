@@ -742,17 +742,19 @@ words and the copy as the record; nothing is uploaded when the row is written, b
 the provider's file is resolved when a request is built, so a replay months later still
 has something to name.
 
-**The tier's deadline belongs to the heartbeat.** `cache_fire_after_ms` answers
-`window * (100 - margin_pct) / 100` for the session's tier, and `commands::arm_keepalive`
-is its only reader: a session whose `dream` setting is on gets a time notice, or a dream
-in its place, at that point, and the request it starts is what keeps the prefix warm.
-No tool is interrupted by it. Until 2026-11-15 one was: `run_before_cache_expiry` cut
-a tool's wait so the next request would go out before the prefix went cold, and it
-read a window already spent as "now", so a turn starting after one had every tool of
-its first step cancelled before it ran -- a `gongga_cli` `send_message` answered
-`exit: null` with no output and sent nothing. It is gone on the maintainer's ruling
-that `cache_keepalive` already keeps the prefix warm: a tool's wait is the tool's, and
-nothing in the turn shortens it.
+**The tier's window bounds a tool's wait.** `cache_window_ms` answers the selected
+model tier's whole window. `run_one_call` puts it in `ToolContext::wait_limit`, and
+`ToolContext::wait` silently shortens both an explicit wait and a tool's default to
+that window. A model with no stated window leaves the wait unchanged. This does not
+use the heartbeat's margin and does not cancel work that has started: `exec` answers
+when its shortened wait ends, while `wait` returns the time it actually spent.
+
+The separate heartbeat still uses `cache_fire_after_ms`, which answers
+`window * (100 - margin_pct) / 100`: a session whose `dream` setting is on gets a
+time notice, or a dream in its place, at that point. The former
+`run_before_cache_expiry` behaved differently: it read an already-spent window as
+"now" and could cancel a tool before it ran. It remains removed; the wait limit is
+the selected tier's stated window, not a guess at the cache's remaining lifetime.
 
 **One tier per session.** `run_turn` reads `Tuning::cache_tier` once before its
 first step, and every step of the turn sends that spelling. A session that named

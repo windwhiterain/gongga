@@ -1032,16 +1032,25 @@ impl Agent {
     /// answer. Only a tier the roster declares may be sent, so an ignored
     /// wire field is never priced.
     fn cache_tier(&self, llm: &LlmClient, stated: Option<&str>) -> Option<String> {
+        self.cache_tier_for(llm.model(), stated, llm.cache_tier())
+    }
+
+    pub(crate) fn cache_tier_for(
+        &self,
+        model: &str,
+        stated: Option<&str>,
+        configured: Option<&str>,
+    ) -> Option<String> {
         // Stated `none`: neither the server's tier nor the roster's shortest answers.
         if stated == Some(protocol::NONE_VALUE) {
             return None;
         }
-        let entry = self.providers.place(llm.model());
+        let entry = self.providers.place(model);
         let tiers = entry.as_ref().map(|entry| &entry.cache_ttl_tiers);
         if let Some(tier) = stated.filter(|t| tiers.is_some_and(|m| m.contains_key(*t))) {
             return Some(tier.to_string());
         }
-        if let Some(tier) = llm.cache_tier() {
+        if let Some(tier) = configured.filter(|t| tiers.is_some_and(|m| m.contains_key(*t))) {
             return Some(tier.to_string());
         }
         let picked = tiers?.iter().min_by_key(|(_, secs)| **secs)?;
@@ -1627,7 +1636,17 @@ impl Agent {
                         .start_tool_call(id, &call_id, &tool, &arguments, started_at);
                     match self
                         .run_one_call(
-                            session, id, name, turn, step, cancel, llm, call_id, tool, arguments,
+                            session,
+                            id,
+                            name,
+                            turn,
+                            step,
+                            cancel,
+                            llm,
+                            tier.as_deref(),
+                            call_id,
+                            tool,
+                            arguments,
                             started_at,
                         )
                         .await
@@ -2085,6 +2104,7 @@ impl Agent {
         step: u32,
         cancel: &tokio_util::sync::CancellationToken,
         llm: &LlmClient,
+        tier: Option<&str>,
         call_id: String,
         tool: String,
         arguments_given: String,
@@ -2118,6 +2138,7 @@ impl Agent {
         });
 
         let machine = session.owner();
+        let wait_limit_ms = self.cache_window_ms(llm.model(), tier);
         let ctx = ToolContext {
             session: name.to_string(),
             call_id: call_id.clone(),
@@ -2136,6 +2157,8 @@ impl Agent {
             cwd: session.cwd(),
             env: session.env(),
             vision: llm.vision(crate::prompts::shared()),
+            wait_limit: (wait_limit_ms > 0)
+                .then(|| std::time::Duration::from_millis(wait_limit_ms)),
             inbox: session.inbox_signal(),
             stop: session.stop_signal(),
             closing: session.closing_signal(),

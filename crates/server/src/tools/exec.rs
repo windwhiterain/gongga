@@ -231,7 +231,7 @@ impl Cmd for ExecTool {
                     &ctx.session,
                     &id,
                     input,
-                    wait_of(&args, self.wait.default),
+                    ctx.wait(args.get("wait").and_then(Value::as_u64), self.wait.default),
                     args.get("until").and_then(Value::as_str),
                     Some(&ctx.cancel),
                     Some(&ctx.inbox),
@@ -249,15 +249,6 @@ fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|word| !word.is_empty())
-}
-
-/// How long this call waits: absent is the default, `0` is not waiting at all.
-fn wait_of(args: &Value, default: Duration) -> Duration {
-    match args.get("wait").and_then(Value::as_u64) {
-        Some(0) => Duration::ZERO,
-        Some(millis) => Duration::from_millis(millis),
-        None => default,
-    }
 }
 
 /// Reads one program until it ends, then stops it and answers with everything it said.

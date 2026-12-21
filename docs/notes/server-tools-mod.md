@@ -89,6 +89,14 @@ The trade is a reference the model must resolve across the tool list. It can, be
 every tool is visible in the same request; what it cannot do is follow a pointer into
 a note, so no description defers to prose that is not itself a tool.
 
+## ToolContext::wait_limit
+
+The active model tier's cache window, when the roster states one. `ToolContext::wait`
+reads it for both explicit waits and defaults, so `exec.wait` and `wait.time` are
+silently shortened without changing the arguments stored for the call. `None` means
+the model stated no window and the tool keeps its own wait. This is not the heartbeat's
+margin or a remaining-lifetime estimate.
+
 ## ToolContext::detached
 
 Deliberately not part of a shell: a background job outlives its shell, its
