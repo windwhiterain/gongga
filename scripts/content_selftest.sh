@@ -201,7 +201,7 @@ echo 'deadbeef' > "$home/.ship-pin"
 cp "$home/ship/skills/alpha/SKILL.md" "$home/skills/alpha/SKILL.md"
 cp "$home/ship/skills/beta/SKILL.md" "$home/skills/beta/SKILL.md"
 printf 'edited by a person\n' >> "$home/skills/beta/SKILL.md"
-cp "$home/ship/python/gongga_skill.py" "$home/lib/gongga_skill.py"
+cp "$home/ship/skills/file/gongga_skill.py" "$home/lib/gongga_skill.py"
 start
 [[ ! -e "$home/config.toml" ]]
 ok "a config that was the content's own copy is gone" $?

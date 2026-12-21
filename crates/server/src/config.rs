@@ -317,7 +317,7 @@ pub fn image_refusal(
 pub struct PythonConfig {
     /// Explicit runner. `None` means `uv` on PATH.
     pub program: Option<PathBuf>,
-    /// Arguments before the driver. The default is `uv run --project <home>/ship/python python`.
+    /// Arguments before the driver. The default is `uv run --project <home>/ship/skills/file python`.
     pub args: Vec<String>,
     /// How long a `python` call waits before the interpreter is stopped.
     pub timeout: Duration,

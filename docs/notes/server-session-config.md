@@ -87,7 +87,7 @@ unnoticed.
 
 A `SessionConfig` also carries the fields installed skills declare for it: the server
 spells none of their names. A package skill's generated `schema.json` states them
-under `session_config` (`ship/python/schemas.py`), the owner's schema beside it, and
+under `session_config` (`ship/skills/file/schemas.py`), the owner's schema beside it, and
 `$defs` for whatever that schema names.
 
 `extensions::Registry::load` reads them from every package skill of the harness and

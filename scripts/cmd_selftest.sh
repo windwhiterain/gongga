@@ -243,7 +243,7 @@ say "$packed"
 
 inproc=$(python -c "
 import sys
-sys.path.insert(0, r'$(cygpath -m "$home")/ship/python')
+sys.path.insert(0, r'$(cygpath -m "$home")/skills/file')
 import gongga_skill
 print(gongga_skill.run(r'$(cygpath -m "$home")/ship/skills/echo-pkg', 'echo',
                        {'first': 'in', 'second': 'process'}), end='')
@@ -254,7 +254,7 @@ ok "the contract is importable: no process, no command line" $?
 # The Python client: one function per command the server publishes, no process and
 # no command line. It is installed beside the home like the skill contract.
 client=$(GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" python -c "
-import sys; sys.path.insert(0, r'$(cygpath -m "$home")/ship/python')
+import sys; sys.path.insert(0, r'$(cygpath -m "$home")/skills/file')
 import gongga
 s = gongga.connect()
 s.set_session(id='from-python', model='fake/flash-fake')

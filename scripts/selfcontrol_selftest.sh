@@ -234,11 +234,11 @@ ok "$f_label" $?
 # --- H: the contract as a process runs the same call ----------------------------
 # One JSON request on stdin, the same two names: the skill has no argv form, so this
 # is the whole of "run it without the command layer". The contract is the content's
-# own `python/gongga_skill.py`, which is what `GONGGA_SKILL_LIB` names: the home
+# own `skills/file/gongga_skill.py`, which is what `GONGGA_SKILL_LIB` names: the home
 # reads the contract in place, and the runner points that variable at it. A bare
 # process has to be told, or the skill's client has nowhere to look for `gongga.py`.
 answer=$(printf '{"skill": "%s", "function": "ask", "args": {"session": "mentor", "question": "What did I ask?"}}\n' "$(native "$home/ship/skills/self-control")" \
-  | GONGGA_SKILL_LIB="$(native "$home/ship/python")" timeout -k 5 120 python "$home/ship/python/gongga_skill.py" 2>"$work/ask-h.err")
+  | GONGGA_SKILL_LIB="$(native "$home/ship/skills/file")" timeout -k 5 120 python "$home/ship/skills/file/gongga_skill.py" 2>"$work/ask-h.err")
 h=$?
 printf '%s' "$answer" > "$work/ask-h.out"
 h_label="the contract as a process runs ask: exit $h, '$answer' $(first_line "$work/ask-h.out" "$work/ask-h.err")"

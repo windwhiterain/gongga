@@ -158,7 +158,7 @@ wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; sed
 say "server log: $log"
 cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 
-[[ -f "$home/ship/python/gongga_skill.py" && -f "$home/ship/python/gongga.py" ]]
+[[ -f "$home/ship/skills/file/gongga_skill.py" && -f "$home/ship/skills/file/gongga.py" ]]
 ok "the content installs the package contract and the client into lib/" $?
 
 created=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","model":"fake/flash-fake","cwd":"'"$(native "$checkout")"'"}}' 2>&1)
@@ -175,7 +175,7 @@ ok "a package's function is called with keyword arguments and its output returne
 # answer travels as a JSON line, so a separator is an escape there and a slash in the
 # path: the comparison drops separators rather than normalising them.
 flat=$(compact "$out")
-want=$(compact "$(native "$home/ship/python/gongga.py")")
+want=$(compact "$(native "$home/ship/skills/file/gongga.py")")
 imported=1
 [[ "$flat" == *"$want"* ]] && imported=0
 [[ $imported == 0 ]] || say "want=$want got=${flat:0:400}"

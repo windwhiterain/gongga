@@ -41,8 +41,8 @@ crates/bundle    gongga-bundle     别名 bundle
 | SPEC | 现在 | 仍待做 |
 |---|---|---|
 | `[client]` binary（UI 的子进程） | `crates/client`（`gongga-client`）现在是 library + `gongga-client` bin；`runtime.rs` 持有主循环，`main.rs` 的 `PipeFrontend` 用 stdin/stdout 的 JSON Lines 接 UI；`window_state.rs` / `window_command.rs` / `window_input.rs` / `window_cache.rs` / `window_index.rs` / `window_refill.rs` / `window_sync.rs` / `render_wire.rs` / `window_journal.rs` / `window_roster.rs` 均已上提，`WindowJournal` 持有磁盘 `Cache` 与窗口事实（client 侧） | A-3 / ⑦ / ⑧ 均已完成、同进程回退已删；A-4 已按裁定甲执行：TUI 的 `Log` 只剩折行视图，`Panes` 只留一份 `wants` 队列（见下） |
-| `rpc` 层 | `client::commands` / `Catalog` / `parse_args`、`gongga_cli.py`（内容仓 `ship/python/`） | 保持为 `client` 库内的逻辑层，不新建 crate |
-| `[cli]` python | 内容仓 `ship/python/` 的 `gongga.py`、`gongga_cli.py`、`gongga_skill.py`，装进 `<home>/lib` | 不再由本仓 `include_str!` 携带 |
+| `rpc` 层 | `client::commands` / `Catalog` / `parse_args`、`gongga_cli.py`（内容仓 `ship/skills/file/`） | 保持为 `client` 库内的逻辑层，不新建 crate |
+| `[cli]` python | 内容仓 `ship/skills/file/` 的 `gongga.py`、`gongga_cli.py`、`gongga_skill.py`，运行于 `<home>/ship/skills/file` | 不再由本仓 `include_str!` 携带 |
 | `[tui]` binary | `crates/tui`：`pipe.rs` 是宿主，`run.rs` 的 `TuiSink` / `apply_frame` 把帧画成终端行，`log.rs` 仍管折行视图；同进程主循环已删 | 退为纯终端前端，键盘与绘制之外不持状态 |
 | `[webui]` binary | `crates/webui`（`gongga-webui`）：本地 HTTP + WebSocket 宿主，服务内嵌页面并起 `gongga-client`；页面在 `crates/webui/web/` | 完成（2026-11-18）；页面随二进制分发，不进 bundle |
 
