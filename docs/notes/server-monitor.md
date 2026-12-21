@@ -18,13 +18,13 @@ change about a monitor that keeps failing.
 
 | kind | session | watches | skill |
 | --- | --- | --- | --- |
-| providers | `@monitor/providers` | a turn whose `turn_end` says `origin: provider` | `providers` |
+| providers | `@monitor/providers` | a turn whose `turn_failed` says `origin: provider` | `providers` |
 | disk | `@monitor/disk` | the room left, read after every tool call | `clean-disk` |
 
 The trigger is narrower than "a session is in error", and deliberately so: SPEC's
 monitor watches this machine's **providers**. A turn that failed because the model
 refused the request, never finished its stream, or could not be resolved at all
-writes `origin: provider` into its `turn_end` row, and only that origin is handed
+writes `origin: provider` into its `turn_failed` row, and only that origin is handed
 over. A session that broke anywhere else stays in `error` and is nobody's report --
 which is why the origin travels on the failure rather than being read back out of
 the wording of a log line.
