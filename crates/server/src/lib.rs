@@ -39,6 +39,7 @@ mod prompts;
 mod providers;
 mod quota;
 pub use ::relay::relay;
+mod declared_subscriptions;
 pub mod remote;
 pub mod remotes;
 mod retired_python;
@@ -587,6 +588,14 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         tracing::info!(goals_resumed, "continuing goals a stop left running");
     }
     // No heartbeat is armed at boot: a turn's end arms one.
+
+    // Re-arm declared watches at boot, so a watch matches the config even if the
+    // skill's template changed.
+    if let Ok(rows) = dispatch.store.list_sessions() {
+        for row in rows {
+            declared_subscriptions::reconcile(&dispatch, &row.name).await;
+        }
+    }
 
     // Failures the last run left behind, before a client can ask.
     monitor::sweep(&dispatch, &cfg.home).await;

@@ -29,6 +29,9 @@ use crate::store::{Store, SubscriptionRow};
 pub struct Action {
     /// The commands, in the order a match runs them.
     pub cmds: Vec<Command>,
+    /// Extra event-field conditions, all of which must hold; absent fires every match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// One command of an action: SPEC's `Cmd`, so a match may run a skill's function
@@ -147,11 +150,20 @@ impl Subscriptions {
 
     /// Hands one event to every armed pattern it matches.
     async fn matched(self: &Arc<Self>, event: &protocol::Event) {
+        let referent = referent(event);
         let fired: Vec<SubscriptionRow> = {
             let armed = self.armed.lock().await;
             armed
                 .iter()
                 .filter(|a| matches(&a.pattern, event))
+                .filter(|a| {
+                    when_matches(
+                        Action::of(&a.row)
+                            .as_ref()
+                            .and_then(|action| action.when.as_ref()),
+                        &referent,
+                    )
+                })
                 .map(|a| a.row.clone())
                 .collect()
         };
@@ -263,15 +275,21 @@ impl Action {
         if stored.is_empty() {
             return None;
         }
-        let cmds = serde_json::from_str::<Vec<Command>>(stored)
-            .or_else(|_| serde_json::from_str::<Action>(stored).map(|action| action.cmds))
-            .or_else(|_| serde_json::from_str::<Command>(stored).map(|one| vec![one]))
+        // The full object first, so a stored `when` survives; then the list and the
+        // one command, which carry none.
+        let mut action = serde_json::from_str::<Action>(stored)
+            .or_else(|_| {
+                serde_json::from_str::<Vec<Command>>(stored).map(|cmds| Action { cmds, when: None })
+            })
+            .or_else(|_| {
+                serde_json::from_str::<Command>(stored).map(|one| Action {
+                    cmds: vec![one],
+                    when: None,
+                })
+            })
             .ok()?;
-        let cmds: Vec<Command> = cmds
-            .into_iter()
-            .filter(|cmd| !cmd.name.trim().is_empty())
-            .collect();
-        (!cmds.is_empty()).then_some(Action { cmds })
+        action.cmds.retain(|cmd| !cmd.name.trim().is_empty());
+        (!action.cmds.is_empty()).then_some(action)
     }
 
     /// Runs the commands in order in `session`, and answers how far it got.
@@ -431,6 +449,23 @@ fn fields_of(referent: &serde_json::Value) -> String {
     } else {
         names.join(", ")
     }
+}
+
+/// Whether an action's `when` conditions hold for this event.
+///
+/// # Invariant
+///
+/// Absent conditions match every event the pattern named; a stated field must
+/// equal the value the event carries, and a field the event lacks fails the match.
+fn when_matches(
+    when: Option<&serde_json::Map<String, serde_json::Value>>,
+    referent: &serde_json::Value,
+) -> bool {
+    let Some(when) = when else {
+        return true;
+    };
+    when.iter()
+        .all(|(key, expected)| referent.get(key).is_some_and(|value| value == expected))
 }
 
 /// Whether one event is what a pattern is about.

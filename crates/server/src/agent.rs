@@ -176,6 +176,8 @@ impl Agent {
             // provider's refusal is the `providers` monitor's business.
             "origin": origin,
             "elapsed_ms": started.elapsed().as_millis() as u64,
+            // The mode the turn ran under, so a subscriber can act only on `all`.
+            "mode": session.mode().as_str(),
         });
         // A stopped turn did not end, so it does not say it did: see server-agent.md.
         let kind = match outcome {

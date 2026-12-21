@@ -237,6 +237,50 @@ def case_new_row_does_not_move_view():
     return script, check, "filler 30", "up6"
 
 
+def case_replace_does_not_move_view():
+    """A whole-run replacement keeps the scrolled object on its screen row."""
+    rows = [line("main", "inject", "replacement row %02d" % i) for i in range(1, 61)]
+    replaced = [
+        '{"type":"replace","window":"main","rows":['
+        + ",".join(
+            '{"row":"line","kind":"inject","text":"replacement row %02d"}' % i
+            for i in range(1, 61)
+        )
+        + ","
+        + '{"row":"line","kind":"inject","text":"newest replacement row"}]}'
+    ]
+    script = (
+        GREETING + rows + ["#wait 4000"] + replaced
+        + ['{"type":"status","text":"replacement arrived"}', "#wait 300"]
+    )
+
+    def check(fs):
+        scrolled = [
+            frame for frame in fs
+            if not has(frame, "newest replacement row") and has(frame, "replacement row ")
+        ]
+        if not scrolled:
+            return False, "no scrolled frame was taken before replacement"
+        before = where(scrolled[-1], "replacement row ")
+        after = where(fs[-2], "replacement row ")
+        if not before.keys() & after.keys():
+            return False, "replacement left no common object on screen"
+        moved = {
+            row: (before[row], after[row])
+            for row in before.keys() & after.keys()
+            if before[row] != after[row]
+        }
+        return has(fs[-2], "replacement arrived") and not moved, (
+            "%d replaced object(s) held their screen row%s"
+            % (
+                len(before.keys() & after.keys()),
+                "" if not moved else ", %d moved: %s" % (len(moved), moved),
+            )
+        )
+
+    return script, check, "replacement row 60", "up2"
+
+
 def case_expand_does_not_move_history():
     """Opening an item draws it in the widget, and moves nothing above it."""
 
@@ -331,6 +375,7 @@ BUILT = {
     "scroll_symmetric": case_scroll_symmetric,
     "blocks_survive_scroll": case_blocks_survive_scroll,
     "new_row_does_not_move_view": case_new_row_does_not_move_view,
+    "replace_does_not_move_view": case_replace_does_not_move_view,
     "expand_does_not_move_history": case_expand_does_not_move_history,
     "widget_survives_scroll": case_widget_survives_scroll,
 }
