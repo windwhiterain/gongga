@@ -17,12 +17,10 @@ rpc         层       —— 按 schema 校验后向服务端发命令
   [cli]     python   —— 命令行客户端
 [client]    binary   —— client 子进程（UI 起它、生命周期绑定 UI）：收 delta、校验、维护状态、产出行
   [tui]     binary   —— 终端前端，经管道连 client
-  [desktop] binary   —— Rune 原生前端，经管道连 client（可选 feature）
-  [webui]   binary   —— 浏览器前端，经管道连 client（页面由它自己服务）
-[bundle]    binary   —— 打包与路由
+  [desktop] binary   —— Rune 原生前端，经管道连 client（可选 feature）[bundle]    binary   —— 打包与路由
 ```
 
-workspace 现在已经是改名后的名字（`Cargo.toml`，13 个 member，`default-members` 不含 bundle、desktop 和 webui）：
+workspace 现在已经是改名后的名字（`Cargo.toml`，12 个 member，`default-members` 不含 bundle 和 desktop）：
 
 ```text
 crates/bindir    gongga-bindir     别名 bindir
@@ -33,9 +31,7 @@ crates/lock      gongga-lock       别名 home_lock
 crates/client    gongga-client     别名 client  —— [client] 库（原 crates/link）
 crates/server    gongga-server     别名 server
 crates/tui       gongga-tui        别名 tui    —— [tui]
-crates/desktop   gongga-desktop    别名 desktop —— [desktop]，默认不编译
-crates/webui     gongga-webui      别名 webui  —— [webui]
-crates/bridge    gongga-bridge     别名 bridge
+crates/desktop   gongga-desktop    别名 desktop —— [desktop]，默认不编译crates/bridge    gongga-bridge     别名 bridge
 crates/relay     gongga-relay      别名 relay
 crates/bundle    gongga-bundle     别名 bundle
 ```
@@ -47,8 +43,6 @@ crates/bundle    gongga-bundle     别名 bundle
 | `[cli]` python | 内容仓 `ship/skills/harness-python/` 的 `gongga.py`、`gongga_cli.py`、`gongga_skill.py`，运行于 `<home>/ship/skills/harness-python` | 不再由本仓 `include_str!` 携带 |
 | `[tui]` binary | `crates/tui`：`pipe.rs` 是宿主，`run.rs` 的 `TuiSink` / `apply_frame` 把帧画成终端行，`log.rs` 仍管折行视图；同进程主循环已删 | 退为纯终端前端，键盘与绘制之外不持状态 |
 | `[desktop]` binary | `crates/desktop`（`gongga-desktop`）：Rune 原生窗口，直接起 `gongga-client` 并复用 `render_wire`；没有 HTTP/WebSocket/WASM | 可选；`gongga-bundle --features desktop` 才编译并携带，默认入口仍是 TUI |
-| `[webui]` binary | `crates/webui`（`gongga-webui`）：本地 HTTP + WebSocket 宿主，服务内嵌页面并起 `gongga-client`；页面在 `crates/webui/web/` | 完成（2026-11-18）；页面随二进制分发，不进 bundle |
-
 上提的模块只换了位置：`State::load` 仍独占 `client.toml`，一次性 `gongga-cli` 不读
 不写它；六条 client 命令仍由窗口解析，不上线。行为不变。
 
@@ -161,7 +155,7 @@ pub enum UiEvent { Submit(String), Quit }
 下面的不变式与分步仍然有效，且被形态 2 契约继承。
 
 `crates/tui/src/run.rs` 的 `interactive`（885 行）同时握着两件事：窗口的键盘与屏幕，
-以及任何前端都需要的连接生命周期。WebUI 若另写一份，就会有两份拨号退避、两份 index
+以及任何前端都需要的连接生命周期。另一个前端若另写一份，就会有两份拨号退避、两份 index
 补洞、两份 transcript 补拉 —— 这正是 `crates/client` 当初存在要消灭的重复。
 
 要抽进 `client` 库的（与终端无关）：拨号与退避（`dial_now` / `wait_for`）、
@@ -169,29 +163,27 @@ pub enum UiEvent { Submit(String), Quit }
 握手与重连校验（`greeting.apply` / `declare` / `take_hole`）、
 补拉（`answer_completion` / `answer_transcripts` / `answer_older`）、
 输入翻译（`submission` / `filled`，依赖已上提的 `window_state` / `window_command`）。
-留在各前端 binary 的：键盘/鼠标事件、帧绘制、`Sink` 的实现、WS 帧的编码。
+留在各前端 binary 的：键盘/鼠标事件、帧绘制、`Sink` 的实现、JSON Lines 的编码。
 
 两个候选形状：
 
 | | 做法 | 利 | 弊 |
 |---|---|---|---|
 | **A（推荐）** | 一个 `Frontend` trait（sink + 事件流 + 状态 + 绘制 + 补拉询问），`client::Runtime::run(frontend)` 拥有整个循环 | 拨号/重连/补拉/输入翻译只有一份，第三个前端几乎零重复 | trait 要暴露 `answer_*` 需要的窗口内部状态（completer / cache / panes），接口较大，改动集中在 885 行主循环 |
-| **B** | 只抽「连接生命周期」为一个 `Connection` 状态机；`interactive` 与 WebUI 各保留自己的循环，共享拨号与重连决策 | 改动小、可分步，回归面窄 | 循环仍有两份，补拉与输入翻译仍要各写一遍 |
+| **B** | 只抽「连接生命周期」为一个 `Connection` 状态机；各前端保留自己的循环，共享拨号与重连决策 | 改动小、可分步，回归面窄 | 循环仍有多份，补拉与输入翻译仍要各写一遍 |
 
 倾向 A，但 A 的验收依赖真进程 L3（`scripts/client_state_selftest.sh`、
 `tui_live.py`）；GitHub 未恢复之前不宜动主循环。
 
 不变式（两种形状都要守）：
 
-- 一个进程一个 `Client` + 一个 `Link`；多浏览器共享一个 `Sink` 广播，
-  不每个 WebSocket 连接各起一个 Client。
-- `Sink` 是同步 `&mut`，WebUI 的 adapter 只能 `try_send` 到广播队列、不能 await；
-  慢客户端靠「内存快照 + `get_trajectory --replay true`」补齐，不静默丢帧
+- 一个进程一个 `Client` + 一个 `Link`；多前端共享一个 `Sink` 广播，
+  不每个连接各起一个 Client。
+- `Sink` 是同步 `&mut`，前端的 adapter 只能 `try_send` 到广播队列、不能 await；  慢客户端靠「内存快照 + `get_trajectory --replay true`」补齐，不静默丢帧
   （SPEC 的每个事件一个 index）。
 - 状态按前端实例分文件（形态 1 当时的读法），一次性 `gongga-cli` 零状态。
-- WebUI 默认 `--client_only`：不 spawn、不 cancel 别人的服务端；`--parent`
-  所有权模型不动。
-- 复用现有轮子：`Sink` / `NullSink`、`protocol::Operation`、
+- 前端默认 `--client_only`：不 spawn、不 cancel 别人的服务端；`--parent`
+  所有权模型不动。- 复用现有轮子：`Sink` / `NullSink`、`protocol::Operation`、
   `get_trajectory --replay`（`REPLAY_TURN`）、`bridge` 的平级客户端模型。
 
 以上按形态 1（一个 Rust 进程内嵌多个前端）所写。形态 2 的「单 UI / 一个 client 一个 UI」
@@ -199,13 +191,11 @@ pub enum UiEvent { Submit(String), Quit }
 以形态 2 小节的不变式为准。
 
 分步（每步各自跑门禁）：① 抽连接生命周期，TUI 行为不变；② 抽输入翻译与补拉；
-③ `crates/webui` 实现 `Sink` → JSON 与 WS 广播；④ bundle 布线 `gongga webui`；
+③ 前端实现 `Sink` → JSON 与管道广播；④ bundle 布线可选前端；
 ⑤ 双前端并存 L3（新脚本需用户许可）。
 
-（这一份分步属于被推翻的形态 1 方案。真正的 webui 在 2026-11-18 按形态 2 落地：不起
-第二个广播层，页面经宿主中继同一份 JSON Lines；见本节上面「The second front-end:
-the browser」。）
-
+（这一份分步属于被推翻的形态 1 方案；最终前端都经形态 2 的 JSON Lines 管道连接
+同一个 client。）
 ### 形态 2：client 子进程与跨语言渲染协议（2026-11-07 已裁定）
 
 2026-11-07 选定形态 2：`[client]` 是独立 binary，但**不是常驻 daemon** —— UI 自动起它，
@@ -294,7 +284,7 @@ lines；UI 起的 client 是协议模式，两者都占 stdout 但互不冲突�
 裁定 1 与 SPEC 当前的 `tui [--client_only]`（窗口自动起 server、退出 cancel 它起的那个）
 不一致：起 server 的现在是 client，且只在本地地址。SPEC 是唯一真相源且 agent 不得未经
 许可编辑，**这一处要你改或授权我改**。裁定 2 里「其他 UI 不进」我读作：bundle 只装
-server + client + TUI，WebUI 等自行分发；若指的是别的，说一声。远程 server 不在 bundle
+server + client + TUI，desktop 由可选 feature 携带；若指的是别的，说一声。远程 server 不在 bundle
 的分发范围里，它按 SPEC 的 `--bind` / key 由 client 拨号连过去。
 
 **这一轮落地的两小步**：`client.toml`（源码、L3 脚本、当前文档同步；带日期的历史笔记
@@ -504,74 +494,7 @@ client 的 `WindowJournal`。`log.rs` 从 2387 行降到 1490 行，编译零警
 真进程 `tui_live` 退出码 0、254 帧。`client_state_selftest` 与
 `multi_client_selftest` 均 PASS。记录在 `.dev/verify/<sha>-a4-step2.json`。
 
-### The second front-end: the browser (2026-11-18)
-
-The verdict for this turn: delete `frontends/avalonia/` and replace it with a Web
-front-end. The instruction was direct; the shape below is what implementing it
-decided, recorded because the 2026-11-07 contract held without a change.
-
-**The contract needed no change.** `render_wire.rs` already carries every
-`RenderMessage` and every gesture a window needs, and `crates/client/src/child.rs`
-is the one code that starts the child for any front-end. The browser is another
-front-end in the 2026-11-07 sense: one `UiIntent` per stdin line, one
-`RenderMessage` per stdout line. `SPEC.md` was not touched.
-
-**Where it sits.** `crates/webui` (`gongga-webui`) is a Cargo member, like `tui`,
-and not in the bundle -- verdict 2 of §1 stands: only the terminal ships, other UIs
-distribute themselves. The front-end is a Rust host plus an embedded page:
-
-```text
-  [browser page]  HTTP + WebSocket  [gongga-webui]  JSON Lines  [gongga-client]
-      |  frames down, intents up --------------->  spawns   --------------->
-```
-
-The page cannot start a process and cannot speak the server's UDP, so the host owns
-both: it serves the page on loopback, starts the client beside itself, and relays
-JSON Lines verbatim. It parses no frame, so it cannot drift from the wire; the page
-holds the state a stateless front-end always holds -- blocks, panes, the session
-tree, the input line, the completion popup. What only a drawing knows travels back
-as `Room` (rows a pane can draw) and `Columns` (the width a document is fitted to:
-measured from a rendered row, and narrowed while one still wraps).
-
-**A page is a window, and a reload is a new one.** The pipe has no replay: frames
-between the child starting and a reader attaching are gone. So a WebSocket attach
-spawns the client and a detach ends it; a reloaded page gets a fresh client, which
-dials the server and refills its window from its journal. One page at a time, a
-second tab refused with a reason it can show; two windows are two processes with
-`--instance` homes.
-
-**Why the browser instead of the desktop window.** The Avalonia front-end proved
-the contract was real -- a full window in another language -- at the price of a
-second toolchain: a .NET 10 SDK, a XAML source generator with its own Roslyn floor,
-a project no other build here can compile. A page needs none of that on the reading
-side, and the one process it does need is this crate. The trade is that the host,
-not the page, is the parent of the client.
-
-**Two things the old front-end recorded were kept as fixes, not as history.**
-`render_wire.rs` and `runtime.rs` called `UiIntent::Quit` "Alt+Q" while the TUI
-binds **Ctrl+Q** (the page binds Ctrl+Q too), and
-`docs/notes/client-render-wire.md`'s frame counts had gone stale; both are corrected
-there now. The second-window rule did not change: `gongga-client` claims
-`client.lock` in its home, a second client on one home is refused with the pid that
-holds it, and `--instance <name>` is `<client-home>/<name>`. `client.toml` lives in
-that home too (see `docs/notes/tui-state.md`).
-
-Verification was real processes, not a mock: a server on a temporary home, a
-`gongga-client` child, this host and a browser. What each source file does is in
-`docs/notes/webui-*.md`; the frame and gesture tables are the wire contract and are
-not repeated here.
-
-**The parity pass (same day).** The first delivery was a working window but not the
-terminal's behaviour. The page now trims a window's blocks to `keep_rows` at both
-ends and states the range it holds with `Held`; an opened item is SPEC's box (rules
-above and below, a body that scrolls inside `block_size`, and `box_edge` columns of
-wheel belonging to the pane); a view off its bottom shows the way back; a wheel notch
-is three rows and a page is the pane's own height. Exercising `Held` exposed a wire
-gap rather than a page one: `PipeSink::row` wrote the client's copy and never put
-`RenderMessage::Row` on the pipe, so no front-end could know a live block's transcript
-row (`docs/notes/client-pipe.md`, 2026-11-18). That frame now crosses, which is what
-the terminal's own `take_held` needed as well.
-
+The browser front-end was removed on 2026-12-21; the optional Rune desktop replaces it.
 
 ### The native desktop (2026-12-21)
 
@@ -588,7 +511,7 @@ Rune is pinned to an immutable commit because it has no releases. The desktop is
 workspace member but not a default member, and the bundle's `desktop` feature is
 off by default. A normal `mbx build` still builds the TUI path without Rune;
 `mbx build -p gongga-bundle --features desktop` builds and carries the native
-window. The browser front-end remains until the native controls reach parity.
+window. The browser front-end and its HTTP/WebSocket host were removed.
 
 ## 2. 传输层：可靠 UDP
 

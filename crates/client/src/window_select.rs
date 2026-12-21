@@ -5,7 +5,7 @@
 //! The front-ends draw their own lists and know which rows are on screen, but
 //! the selection is one fact with one owner: this module keeps the anchor a
 //! range spans from, and the command layer turns a click into the shown set.
-//! See `docs/notes/webui-web.md`.
+//! See `docs/notes/desktop-main.md`.
 
 use crate::protocol::SelectGesture;
 
