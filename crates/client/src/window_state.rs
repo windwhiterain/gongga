@@ -638,6 +638,16 @@ impl Sticky {
         self.set(kind, value)
     }
 
+    /// Makes related values sticky together: one click is one file write.
+    fn use_values(&mut self, entries: &[(String, String)]) -> anyhow::Result<()> {
+        let used = Arc::make_mut(&mut self.used);
+        for (kind, value) in entries {
+            used.remember(kind, value);
+            self.args.insert(kind.clone(), value.clone());
+        }
+        self.save()
+    }
+
     /// Returns false when there was nothing to remove.
     pub fn del(&mut self, kind: &str) -> anyhow::Result<bool> {
         match self.args.remove(kind) {
@@ -787,6 +797,11 @@ impl State {
     /// it is not remembered behind the entry in force. See `docs/notes/tui-state.md`.
     pub fn set_sticky(&mut self, kind: &str, value: &str) -> anyhow::Result<()> {
         self.sticky.use_value(kind, value)
+    }
+
+    /// Makes one gesture's related values sticky in a single save.
+    pub fn use_sticky(&mut self, entries: &[(String, String)]) -> anyhow::Result<()> {
+        self.sticky.use_values(entries)
     }
 
     /// Writes one entry and answers whether it was a change.

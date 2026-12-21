@@ -88,7 +88,8 @@ select the same way.
   which reserve Shift+click for their own text selection. Group rows name no session
   and a row inside a collapsed group is not on screen, so `visible` carries session
   rows only. With no anchor, or one no longer visible, the clicked row starts a fresh
-  selection. It is left sticky, so it carries the input.
+  selection. It is left sticky with its published session configuration, so it
+carries the input and the defaults a later session command fills.
 
 The page still sends `Room` ahead of a plain or toggle click that opens a row, the
 way it did before; a range opens its rows through the same measure loop every pane

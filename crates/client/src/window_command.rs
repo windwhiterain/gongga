@@ -275,7 +275,7 @@ fn client_session(
             return Done::Local;
         }
         let saved = if visible {
-            state.set_sticky("session", &name)
+            set_session_sticky(client, state, &name)
         } else if state.sticky().get("session") == Some(&name) {
             state.del_sticky("session").map(|_| ())
         } else {
@@ -364,7 +364,15 @@ pub fn operate(
 ) -> crate::Submission {
     match operation {
         protocol::Operation::StickySession { session } => {
-            write_sticky(client, state, "session", &session, sink);
+            if let Err(error) = set_session_sticky(client, state, &session) {
+                client.answer(LineKind::Error, &format!("could not save: {error}"), sink);
+            } else {
+                client.answer(
+                    LineKind::Result,
+                    &format!("sticky session = {session}"),
+                    sink,
+                );
+            }
             crate::Submission::Local
         }
         protocol::Operation::RenderSession {
@@ -451,9 +459,8 @@ fn write_range(
             return;
         }
     };
-    // The clicked row carries the input: the same move write_session makes when
-    // a plain click shows a session.
-    if let Err(error) = state.set_sticky("session", target) {
+    // The clicked row carries the input and configuration, as a plain click does.
+    if let Err(error) = set_session_sticky(client, state, target) {
         client.answer(LineKind::Error, &format!("could not save: {error}"), sink);
     }
     let others = match closed {
@@ -465,6 +472,60 @@ fn write_range(
         &format!("render {} = true{others}", picked.join(", ")),
         sink,
     );
+}
+
+/// Makes a session and every sticky type in its `SessionConfig` current.
+///
+/// # Invariant
+///
+/// The published `new_session` schema is the one list of nested sticky kinds. The
+/// server's config is copied through that schema, so a new nested type is picked up
+/// without a second client-side table, and the whole selection is saved once.
+fn set_session_sticky(client: &crate::Client, state: &mut State, name: &str) -> anyhow::Result<()> {
+    let mut entries = vec![("session".to_string(), name.to_string())];
+    if let Some(row) = client.sessions().iter().find(|row| row.name == name)
+        && let Some(spec) = client
+            .commands()
+            .iter()
+            .find(|spec| spec.name == "new_session")
+        && let Some(config) = spec.args.iter().find(|arg| arg.name == "config")
+        && let Some(schema) = &config.schema
+    {
+        collect_sticky_entries(schema, &row.config, config.kind.as_deref(), &mut entries);
+    }
+    state.use_sticky(&entries)
+}
+
+/// One value and every nested value whose schema declares a sticky kind.
+fn collect_sticky_entries(
+    schema: &serde_json::Value,
+    value: &serde_json::Value,
+    kind: Option<&str>,
+    entries: &mut Vec<(String, String)>,
+) {
+    if let Some(kind) = kind {
+        let stated = match value {
+            serde_json::Value::Object(_) => value.to_string(),
+            leaf => crate::json_command::word(leaf),
+        };
+        entries.push((kind.to_string(), stated));
+    }
+    let serde_json::Value::Object(object) = value else {
+        return;
+    };
+    for (name, property) in protocol::argschema::properties(schema)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(value) = object.get(name) {
+            collect_sticky_entries(
+                property,
+                value,
+                protocol::argschema::kind(property),
+                entries,
+            );
+        }
+    }
 }
 
 /// Writes one sticky entry, says what it is, and forgets what followed it.
@@ -520,7 +581,7 @@ fn write_session(
         }
     };
     let saved = if show {
-        state.set_sticky("session", name)
+        set_session_sticky(client, state, name)
     } else if state.sticky().get("session") == Some(name) {
         state.del_sticky("session").map(|_| ())
     } else {

@@ -417,6 +417,17 @@ model.
 shell says it is, not where the session was placed, because a tool reads that
 directory and a front-end completing a value has to read the same one.
 
+## SessionInfo — config
+
+`config` is SPEC's `SessionConfig`, resolved by the server from the same live tuning
+and stored row as the flattened model fields. It exists so a client selecting a
+session can copy the whole configuration into its sticky entries without guessing
+which title field belongs to `model_config` or `workspace`. The server states the
+workspace's recorded `cwd`, prefixed with `remote://` when the session is on a peer;
+the separate `cwd` field remains the shell's current directory, because that is
+where a tool reads. `#[serde(default)]` makes an older server's absent config an
+empty value, and an older client ignores the additional field.
+
 ## Event::Models
 
 The roster a client completes from, republished when the file changes. The whole table

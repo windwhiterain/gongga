@@ -5840,6 +5840,92 @@ fn stated_tuning(
     }
 }
 
+/// SPEC's `SessionConfig` from the session's live tuning and stored row.
+fn session_config(
+    row: &crate::store::SessionRow,
+    tuning: &crate::session::Tuning,
+) -> serde_json::Value {
+    let mut model_config = serde_json::Map::new();
+    if let Some(model) = &tuning.model {
+        model_config.insert(
+            "model".to_string(),
+            serde_json::Value::String(model.clone()),
+        );
+    }
+    if let Some(thinking) = &tuning.thinking_effort {
+        model_config.insert(
+            "thinking".to_string(),
+            serde_json::Value::String(thinking.clone()),
+        );
+    }
+    if let Some(context_limit) = tuning.context_limit {
+        model_config.insert(
+            "ctx_limit".to_string(),
+            serde_json::Value::String(format!("{context_limit}%")),
+        );
+    }
+    if let Some(cache_tier) = &tuning.cache_tier {
+        model_config.insert(
+            "cache_tier".to_string(),
+            serde_json::Value::String(cache_tier.clone()),
+        );
+    }
+    if let Some(plan) = tuning.prefix_cache_plan {
+        model_config.insert(
+            "prefix_cache_plan".to_string(),
+            serde_json::Value::Bool(plan),
+        );
+    }
+    let mut live_compact = serde_json::Map::new();
+    if let Some(enabled) = tuning.live_compact_enabled {
+        live_compact.insert("enabled".to_string(), serde_json::Value::Bool(enabled));
+    }
+    if let Some(interval) = tuning.live_compact_interval_tokens {
+        live_compact.insert(
+            "interval_tokens".to_string(),
+            serde_json::Value::from(interval),
+        );
+    }
+    if let Some(mode) = tuning.live_compact_mode {
+        live_compact.insert(
+            "mode".to_string(),
+            serde_json::Value::String(mode.as_str().to_string()),
+        );
+    }
+    if !live_compact.is_empty() {
+        model_config.insert(
+            "live_compact".to_string(),
+            serde_json::Value::Object(live_compact),
+        );
+    }
+    let mut workspace = serde_json::Map::new();
+    let cwd = match &row.remote {
+        Some(remote) => format!("remote://{remote}/{}", row.cwd.replace('\\', "/")),
+        None => row.cwd.clone(),
+    };
+    workspace.insert("cwd".to_string(), serde_json::Value::String(cwd));
+    if let Some(worktree) = &row.worktree {
+        workspace.insert(
+            "worktree".to_string(),
+            serde_json::Value::String(worktree.clone()),
+        );
+    }
+    let mut config = serde_json::Map::new();
+    config.insert(
+        "model_config".to_string(),
+        serde_json::Value::Object(model_config),
+    );
+    config.insert(
+        "workspace".to_string(),
+        serde_json::Value::Object(workspace),
+    );
+    config.insert(
+        "dream".to_string(),
+        serde_json::Value::Bool(row.cache_keepalive),
+    );
+    serde_json::Value::Object(config)
+}
+
 /// A stored row as a client is told about it, whatever told it.
 ///
 /// # Invariant
@@ -5882,6 +5968,7 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
         transcript: d.store.last_index(row.id).unwrap_or(0),
         cwd,
         usage: row.usage,
+        config: session_config(row, &tuning),
         model,
         thinking_effort,
         remote: row.remote.clone(),

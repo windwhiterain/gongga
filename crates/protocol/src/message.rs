@@ -1100,6 +1100,15 @@ pub struct SessionInfo {
     /// The last measurement, so a window attached now draws it without a turn.
     #[serde(default)]
     pub usage: Usage,
+    /// SPEC's `SessionConfig` as this session states it.
+    ///
+    /// # Invariant
+    ///
+    /// The server resolves the same row and live tuning as the fields below, so a
+    /// client can make the selected session's complete configuration sticky without
+    /// guessing which flattened fields belong to which nested object.
+    #[serde(default)]
+    pub config: serde_json::Value,
     /// The model a turn here would spend on, `provider/model_name`; `None` is a
     /// server that does not know what it would send.
     #[serde(default)]

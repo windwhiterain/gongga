@@ -149,9 +149,12 @@ and a session nobody set is hidden, because the window draws what it was told to
 draw (2026-11-05, the operator's ruling). `stored_show` still reads the words a mode
 once spelled (`full`, `line`, `none`), so an older file keeps meaning what it meant.
 
-Showing a session makes it the sticky one; hiding the sticky one clears the entry.
-That is the same rule the click uses, so a session the operator named and a session
-a command named end up on screen the same way.
+Showing a session makes it the sticky one and copies its `SessionInfo.config` through
+the published `new_session` schema: `session`, `config`, and every nested kind
+(`model_config`, `model`, `workspace`) become sticky together in one save. Hiding
+the sticky session clears the `session` entry. That is the same rule the click
+uses, so a session the operator named and a session a command named end up on
+screen the same way.
 
 ## Client membership
 
