@@ -68,6 +68,13 @@
 # subagent skill's `set_subagent_config` / `new_configured_subagent` call those
 # commands. A protocol-27 build has no table and no such commands, so it must keep
 # the last content that speaks 27.
+#
+# 29: a skill declares fields on `SessionConfig` in its `schema.json`'s
+# `session_config`; the server validates them against that schema, stores them in
+# `sessions.extensions` (`19-to-20.py` adds the column and moves the old subagent
+# rows there) and publishes them in the session's `config`. A protocol-28 build
+# refuses `subagent_config` in a `SessionConfig`, so it must keep the last content
+# that speaks 28.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 28
+protocol = 29

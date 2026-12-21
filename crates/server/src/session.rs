@@ -1449,6 +1449,8 @@ impl SessionManager {
                 dreamed_checkpoint_id: None,
                 // A session that just came into existence holds no goal.
                 goal: None,
+                // Its declared fields are written by the command that created it.
+                extensions: None,
             },
             &mut live,
         )
