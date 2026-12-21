@@ -302,6 +302,22 @@ try:
     got = labels(frame)
     ok("a skill-declared field completes through its $ref",
        got is not None and got[:2] == ['"config":', '"roles":'], f"got {got}")
+    # The definitions a declared field references carry the server's own annotations:
+    # the model leaf inside it completes from the catalog, and the fields come in the
+    # server's order rather than a sorted one.
+    frame = a.complete('/set_session{"id":"main","config":{"subagent_config":{"config":{')
+    got = labels(frame)
+    ok("a declared field's SessionConfig keeps the built-ins' order",
+       got is not None and got[:3] == ['"model_config":', '"workspace":', '"dream":']
+       and '"subagent_config":' in got, f"got {got}")
+    frame = a.complete('/set_session{"id":"main","config":{"subagent_config":{"config":{"model_config":{"model":')
+    got, shown = models_of(frame), details(frame)
+    ok("and its model leaf completes from the catalog",
+       got is not None and "pro-fake" in got and "flash-fake" in got, f"got {got} as {shown}")
+    frame = a.complete('/set_session{"id":"main","config":{"subagent_config":{"roles":{')
+    got = labels(frame)
+    ok("the roles object offers the three fixed roles",
+       got is not None and got[:3] == ['"advisor":', '"worker":', '"explorer":'], f"got {got}")
 finally:
     a.close()
 

@@ -442,46 +442,41 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     };
     let mut fields: Vec<(&str, Value)> = Vec::new();
     // SPEC: `ModelConfig := {model, thinking, ctx_limit, cache_tier, live_compact, prefix_cache_plan} # sticky`.
-    fields.push((
-        "model_config",
-        object(
-            "The model, how it is asked, and what its checkpoints do.",
-            "ModelConfig",
-            Some("model_config"),
-            Some("gongga_free_default()"),
-            vec![
-                ("model", model.build()),
-                ("thinking", thinking.build()),
-                ("ctx_limit", ctx_limit.build()),
-                ("cache_tier", cache_tier.build()),
-                (
-                    "live_compact",
-                    object(
-                        "Whether the server asks this session for checkpoint summaries.",
-                        "LiveCompact",
-                        None,
-                        Some("default()"),
-                        vec![
-                            ("enabled", live_compact_enabled.build()),
-                            ("interval_tokens", live_compact_interval.build()),
-                            ("mode", live_compact_mode.build()),
-                        ],
-                    ),
-                ),
-                ("prefix_cache_plan", prefix_cache_plan.build()),
-            ],
-        ),
-    ));
-    fields.push((
-        "workspace",
-        object(
-            "Where the session works.",
-            "Workspace",
-            Some("workspace"),
-            Some("default()"),
-            vec![("cwd", cwd.build()), ("worktree", worktree.build())],
-        ),
-    ));
+    let model_leaf = model.build();
+    let live_compact = object(
+        "Whether the server asks this session for checkpoint summaries.",
+        "LiveCompact",
+        None,
+        Some("default()"),
+        vec![
+            ("enabled", live_compact_enabled.build()),
+            ("interval_tokens", live_compact_interval.build()),
+            ("mode", live_compact_mode.build()),
+        ],
+    );
+    let model_config = object(
+        "The model, how it is asked, and what its checkpoints do.",
+        "ModelConfig",
+        Some("model_config"),
+        Some("gongga_free_default()"),
+        vec![
+            ("model", model_leaf.clone()),
+            ("thinking", thinking.build()),
+            ("ctx_limit", ctx_limit.build()),
+            ("cache_tier", cache_tier.build()),
+            ("live_compact", live_compact.clone()),
+            ("prefix_cache_plan", prefix_cache_plan.build()),
+        ],
+    );
+    fields.push(("model_config", model_config.clone()));
+    let workspace = object(
+        "Where the session works.",
+        "Workspace",
+        Some("workspace"),
+        Some("default()"),
+        vec![("cwd", cwd.build()), ("worktree", worktree.build())],
+    );
+    fields.push(("workspace", workspace.clone()));
     fields.push(("dream", dream.build()));
     // The fields skills declare, as each owner's schema.json states them.
     let registry = crate::extensions::Registry::load();
@@ -495,11 +490,25 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         None,
         fields,
     );
-    let defs = registry.defs();
-    if !defs.is_empty()
-        && let serde_json::Value::Object(document) = &mut document
-    {
-        document.insert("$defs".to_string(), serde_json::Value::Object(defs));
+    let mut defs = registry.defs();
+    if !defs.is_empty() {
+        // The annotated built-ins are the definitions a declared `$ref` names.
+        defs.insert("ModelConfig".to_string(), model_config);
+        defs.insert("Model".to_string(), model_leaf);
+        defs.insert("Workspace".to_string(), workspace);
+        defs.insert("LiveCompact".to_string(), live_compact);
+        if let serde_json::Value::Object(doc) = &mut document {
+            let properties = doc.get("properties").cloned().unwrap_or_default();
+            defs.insert(
+                "SessionConfig".to_string(),
+                serde_json::json!({
+                    "type": "object",
+                    "properties": properties,
+                    "additionalProperties": false,
+                }),
+            );
+            doc.insert("$defs".to_string(), serde_json::Value::Object(defs));
+        }
     }
     document
 }
