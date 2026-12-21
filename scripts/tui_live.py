@@ -16,6 +16,7 @@ repaint cost can all be judged from a file.
 
 Everything it starts it kills, on every exit path including errors and Ctrl+C,
 and everything it writes lands under `.dev/` (gitignored) apart from this file.
+A home is never deleted: the harness reuses the directories it is given.
 
 ## What it prints
 
@@ -93,7 +94,7 @@ between them. That is the traffic this harness exists to watch render.
     --attrs                             append per-row attribute codes
     --frames-out PATH                   frames file
     --home PATH                         server home, default .dev/live-home
-    --keep-home                         reuse the home instead of wiping it
+    --keep-home                         accepted for compatibility; a home is never deleted
     --python PATH                       interpreter for the fake endpoint
     --server-exe/--client-exe           binaries (default target/debug)
     --client-arg                       an argument for the client itself, e.g. --client-only
@@ -2383,7 +2384,9 @@ def build_parser():
         action="store_true",
         help="start no server: the port is left free so the client can start one itself",
     )
-    parser.add_argument("--keep-home", action="store_true", help="reuse the home instead of wiping it")
+    parser.add_argument(
+        "--keep-home", action="store_true", help="accepted for compatibility; this harness never deletes a home"
+    )
     parser.add_argument(
         "--client-home",
         default=os.path.join(DEV, "live-client"),
@@ -2399,7 +2402,7 @@ def build_parser():
     parser.add_argument(
         "--keep-client",
         action="store_true",
-        help="reuse the client directory instead of wiping it, which is how a restart is tested",
+        help="accepted for compatibility; this harness never deletes a home",
     )
     parser.add_argument("--python", default=sys.executable, help="interpreter for the fake endpoint")
     parser.add_argument("--fake", choices=("plain", "stream"), default="stream")
@@ -2498,20 +2501,14 @@ def main(argv=None):
             print("missing %s binary: %s (build it; this harness never runs cargo)" % (name, path), file=sys.stderr)
             return 2
 
-    if os.path.isdir(options.client_home) and not options.keep_client:
-        wipe(options.client_home)
+    # A home is never deleted: an existing directory is reused.
     os.makedirs(options.client_home, exist_ok=True)
     if options.keep_client:
         print("reusing the client directory at %s" % options.client_home)
 
-    if os.path.isdir(options.home) and not options.keep_home:
-        if not wipe(options.home):
-            print("cannot remove %s: a process still holds it" % options.home, file=sys.stderr)
-            return 2
-    elif options.keep_home:
+    os.makedirs(options.home, exist_ok=True)
+    if options.keep_home:
         print("reusing the home at %s" % options.home)
-    elif not os.path.isdir(options.home):
-        os.makedirs(options.home, exist_ok=True)
 
     code, terminal, lines, run_dir, frames_path = run_live(options, script)
     print("\n".join(lines))
