@@ -2050,10 +2050,11 @@ impl Log {
     /// Seals a block's rows without touching a journal.
     fn seal_quiet(&mut self, at: BlockId) -> bool {
         if self.entries.get(&at).is_some_and(|entry| {
+            // Invariant: an index-keyed command result is one finished transcript object.
             let command_result = entry
                 .key
                 .strip_prefix(RESULT_KEY)
-                .is_some_and(|call_id| call_id.starts_with(protocol::COMMAND_CALL_PREFIX));
+                .is_some_and(|row| row.starts_with(client::COMMAND_ROW_PREFIX));
             entry.key.starts_with(RESULT_KEY)
                 && !matches!(entry.kind, LineKind::ToolOutput | LineKind::ToolError)
                 && !command_result
