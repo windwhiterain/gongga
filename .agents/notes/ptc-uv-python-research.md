@@ -1,0 +1,279 @@
+# Interactive Python PTC on uv — research
+
+Session `ptc`, 2026-12-22. Status: research, awaiting the user's verdict before any implementation.
+Request: an interactive Python PTC (programmatic tool calling) based on uv's Python, where the
+Python projects inside skills are imported as packages. References named by the user:
+`c:/resource/deepseek-harness` (pull updates first) and Prime Agent.
+
+## Sources examined
+
+- Prime Agent: shallow clone at `.dev/prime-agent`, commit `b386e18e8d4f` (2026-12-21, MIT,
+  Rust workspace `crates/pa-*` + Python kernel runtime `prime-agent-runtime/`).
+  Paper: arXiv 2608.23552 "Prime Agent: A Self-Improving RLM Harness".
+- DeepSeek Harness: `c:/resource/deepseek-harness`, branch `local/master` at `39163dd30f`
+  (merge of release 0.2.2-rc.3). `git fetch origin` started this session; rebase and
+  re-verification of the facts below happen when it lands (slow SSH link, pack still
+  downloading at the time of writing).
+- Web: Anthropic advanced tool use (2025-11-24) and code execution tool docs; Cloudflare
+  Code Mode (cited by the DeepSeek PTC note).
+- This repository: SPEC.md, `docs/notes/skill-package.md`, `docs/notes/skill-lib.md`,
+  `docs/notes/server-tools-python.md`, `docs/notes/python-client.md`,
+  `docs/notes/server-retired-python.md`, `crates/skill/src/package.rs`,
+  `crates/server/src/config.rs`, `crates/server/src/lib.rs` (base env),
+  `crates/server/src/session.rs` (session vars), `ship/ship.toml`,
+  `ship/config/config.toml`, `ship/skills/harness-python/`.
+
+## What PTC buys (the shared observation)
+
+LLMs write code better than they emit tool-call traces. Instead of one tool call per model
+step, the model writes a program against an API over the tools; the program runs locally;
+only what it prints or returns re-enters context. Loops, branches, fan-out and
+post-processing happen without a model round-trip per call, and intermediate results stay
+out of context unless the model asks for them ("prompt as a variable").
+
+Prior art: Cloudflare Code Mode; Anthropic's Programmatic Tool Calling beta (2025-11-24)
+and `code_execution_20260120` (REPL state persistence + PTC, provider-side sandbox — not
+usable for our local tools, but it validates the shape); DeepSeek Harness `run_code`;
+Prime Agent's persistent REPL as the whole tool surface.
+
+## Prime Agent — the closest shape to the request
+
+Everything is programmatic: a persistent Python REPL is the built-in model tool; file
+operations, shell, subagents (`rlm.spawn(...)`) and context management are function calls
+inside it. Python skills in user configuration are imported into the kernel; repository
+skills are Markdown instructions without code execution.
+
+### Kernel runtime (`prime-agent-runtime/src/rlm/repl.md`, protocol v3)
+
+`python -m rlm.repl`: one persistent `__main__` namespace, one asyncio event loop,
+newline-delimited JSON on stdio.
+
+- Requests: `execute {id, code}`, `interrupt`, `host_reply`, `snapshot`, `restore`,
+  `list_names`, `mcp_status`, `bash_activity`, `shutdown`. Strictly one at a time in
+  order, except `interrupt`/`host_reply`/`bash_activity` which are routed out of band.
+- Cells compile with `PyCF_ALLOW_TOP_LEVEL_AWAIT` and run as tasks on the persistent
+  loop: top-level `await` works, and background tasks a cell spawned keep running
+  between cells. Cell source is registered in `linecache` as `<cell-N>` so tracebacks
+  show the offending line.
+- Output attribution: Python-level `sys.stdout`/`stderr` writes are intercepted and
+  tagged with the writing cell's id (asyncio tasks inherit it); fds 1/2 are redirected
+  into pipes whose pump threads ship raw bytes (C extensions, subprocesses, `os.write`)
+  as `id: null` events. Protocol frames leave on a private dup of the original fd 1, so
+  user code cannot corrupt framing. fd 0 is rebound to null after the reader takes it,
+  so user `input()` sees EOF instead of eating protocol frames.
+- Events: `ready` handshake; `stdout`/`stderr`; `result` = repr of the trailing
+  expression (also bound to `_`); `display` = MIME dict via `emit()`; `host_request` /
+  `host_reply` bridge (runtime code asks the host, host answers on the same id);
+  `error` with ename/evalue/traceback; exactly one `done {id, status}` per id'd request,
+  after both output channels are drained and fenced.
+- Interrupt: SIGINT to the main thread; on Windows `_thread.interrupt_main()` plus a
+  loop wake. A blocking synchronous call is interrupted only once it returns (Windows
+  limitation, stated explicitly). When the loop is idle at an await, the active cell
+  task is cancelled and reported as `KeyboardInterrupt`. The runtime keeps serving.
+- Snapshot/restore: `dill` per-name serialization of the user namespace with per-variable
+  and aggregate byte caps, atomic write + JSON manifest; file handles revive as closed
+  stubs (never reopened, a "w" handle would truncate); per-name failures reported.
+- Shutdown kills live `rlm.bash` child process groups, answers `done`, exits 0.
+
+### Environment bootstrap (`crates/pa-core/src/kernel/bootstrap/`)
+
+One machine-wide kernel venv (home `kernel-venv`), built and cached by uv:
+
+- `uv python install 3.11` into a dir beside the venv, then `uv venv` on it.
+- `uv pip install --python <venv python> <runtime source dir> <snapshot requirement>
+  <13 default extras>` (requests, httpx, pyyaml, tomli, python-dotenv, pandas, numpy,
+  scipy, beautifulsoup4, lxml, pydantic, tyro, pillow) — the extras are promised to the
+  model in the system prompt.
+- `sync_python_skills`: each Python skill is a record `{name, import_name, package_path,
+  pyproject_path, pyproject_hash}`. Only missing/changed skills install; one batched
+  `uv pip install` (editable) for the batch, per-skill fallback loop on batch failure;
+  per-skill failures warn and continue. Displacement rules: uv replaces distributions by
+  project name, and a different package with the same import name shadows on sys.path —
+  shadowing distributions are uninstalled first; records of displaced installs are
+  dropped. A `.bootstrap-version` file (runtime source hash + skill records) is the
+  cross-session cache; the venv is rebuilt beside the live one and the old one retired,
+  never deleted under a running kernel (commit "fix(kernel): rebuild the venv beside the
+  live one and never delete it").
+- Bootstrap code injected after start/restore: bind `rlm`/`bash`/`mcp`, then pre-import
+  every Python skill. A selected-source loader (`spec_from_file_location` + purging
+  `sys.modules` of the name and its children) makes the chosen skill source win over any
+  installed shadow. Import failures print a marker + JSON object; the host parses it and
+  publishes "unavailable skills" (import name -> error) once the kernel is usable.
+- Provisioner: semaphore-bounded concurrent boots, namespace restore before runtime
+  bootstrap, dispose flushes a final snapshot; weak references so no kernel outlives its
+  provisioner. Daemon-backed sessions keep the kernel alive across terminal detach.
+
+### Model-facing tool (`crates/pa-core/src/tools/ipython.rs`)
+
+One `ipython` tool; a result carries stdout, stderr, trailing-expression result,
+background output (writes without this cell's id), structured error, image/video
+attachments, file diffs, sent agent messages, bash command summaries, transcript reads,
+inbox messages, and a `detached` marker when the wait returned early (interrupt or wait
+budget) while the cell keeps running — its completion arrives as a notice.
+
+## DeepSeek Harness — PTC as a presentation mode, and a verdict to record
+
+- PTC is a first-class presentation mode of the tool registry (`mode: native | ptc`).
+  In `ptc` the wire tool list is only the reserved `run_code {code, description}`; the
+  system prompt gains a generated TypeScript SDK (`.d.ts` via `jsonSchemaToTs` over the
+  visible tools' JSON schemas). Native schemas are not contributed in that mode.
+- Execution is a capability seam (`ctx.ptcRuntime`): the runtime knows nothing about
+  tools; it receives a program plus named async host bindings and reports output,
+  completion value and failure. Shipped provider: sandboxed Node, fresh process per
+  program; optional retained REPL state keyed by a `stateOwner` object identity;
+  program formats `function-body | repl | scoped-repl | script`.
+- Lossless-JSON boundary: binding arguments and results, and the completion value, must
+  be lossless JSON; an invalid completion fails the run instead of being rendered.
+  Program failures are fields on a resolved result, never rejections of `run()`.
+- Sub-calls keep their own identity (`<parent>:ptc:<n>`), traverse the full tool
+  pipeline, dispatch through a bounded parallel pool (exclusive calls drain it), and
+  their additional contexts are deferred and appended after the outer result so
+  parent call/result adjacency holds. Settlement aborts and drains outstanding work;
+  no sub-call can append after `run_code` settles. Dispatch is observable via log-only
+  `tool/ptc-dispatch` events outside model history.
+- **Verdict (2026-11-12, `typescript-only-ptc.md`): the experimental Python PTC runtime
+  was removed; tool execution is TypeScript-only.** Reasons: no repository-owned Python
+  execution provider remained, maintaining a second language (renderers, output
+  semantics, binding-name restrictions) without a consumer, no profile replay. The
+  Python SDK (`python/sdk`, NDJSON JSON-RPC over stdio) stays as a supported *client*.
+  `packages/experimental/ptc-runtime-python/` is now build output only.
+  Relevance to us: their tool surface is TypeScript-native, so Python PTC was a second
+  language there. Gongga's skill surface is already Python — a Python PTC here adds no
+  second language, it is the interactive form of the existing skill contract. Their
+  removal is not an argument against this feature in gongga, but their seam/boundary/
+  settlement rules are worth borrowing.
+
+## Gongga today — the wheels this feature stands on
+
+- A skill is a Python package (`__init__.py`, public functions are the API). One call
+  is one process: `uv run --project <skill dir if it has pyproject.toml, else the
+  harness-python runtime> python <home>/ship/skills/harness-python/gongga_skill.py`,
+  request as one JSON line on stdin (protocol 31 gave skills their own uv projects).
+  The contract loads the package by path (`importlib.util.spec_from_file_location`),
+  binds keyword arguments without conversion, drives coroutines to completion, and
+  answers string/int/JSON. Manifest comes from `inspect.signature`; `schema.json` is
+  publisher-generated and read, never re-derived.
+- `gongga.py` client: `gongga.connect()` reads `GONGGA_SERVER`/`GONGGA_KEY` or the
+  home's `server.key`; the greeting carries the command catalog; `server.<cmd>(...)`
+  raises `GonggaError` on refusal, `server.call(...)` answers a `Reply`. Skill calls
+  are `server.call(name, skill=..., ...)`.
+- Every child the server starts already receives `GONGGA_SERVER`, `GONGGA_HOME`,
+  `GONGGA_CLI`, a PATH beginning with the home's `bin/`, plus the session's
+  `GONGGA_SESSION`/`GONGGA_MODEL`/`GONGGA_REMOTE(_CWD)` (`lib.rs` base env,
+  `session.rs::session_vars`). Skill calls additionally get `GONGGA_SKILL_LIB` (the
+  harness-python dir on `sys.path`) and `GONGGA_SKILL` (state namespace). So a Python
+  channel can already `import gongga` and act as its session once the lib dir is on
+  `sys.path` — the missing piece is the environment and the import bootstrap, not the
+  wire.
+- Channels (`exec` + `[channel.<name>]` presets): spawn words, input spelling, reply
+  marker, `exit_from_marker`; session-scoped ids; wait flag + end notice; detach/adopt
+  across server restart (`cancel keep_alive`); output cap + spill file; `cwd` names the
+  machine (`remote://`). `[channel.python]` today is raw `python -u -i` framed by
+  `>>> ` — no uv, no skill imports, and prompt-framing is fragile for multi-line code
+  and prints that contain the prompt.
+- Tool rows can pin exec arguments (`preset = { bin, args }`, protocol 18) — `bash` is
+  `exec` with the line assembled. A PTC tool can be content-declared the same way
+  without a new harness verb.
+- History to respect: a native persistent `python` tool once existed
+  (`docs/notes/server-tools-python.md`) and is gone; the Python surface moved out of the
+  harness into content at protocol 12; `retired_python.rs` deletes the old build-written
+  `lib/*.py` by whole-byte identity. The lesson: the REPL belongs in content; the
+  harness provides the channel, not the interpreter.
+- SPEC already declares the direction: "Skill: provider uv python package, API can be
+  called by harness cmd or python import", and "Python Cmd: provided by a shipped uv
+  python package". An interactive import surface is the unfinished half of that
+  sentence, not a new direction.
+
+## Design options
+
+### Where the REPL runs
+
+- **A. Content REPL driver behind a channel preset (recommended).** A shipped skill
+  (e.g. `ship/skills/ptc/`, its own uv project) publishes a driver module
+  (`python -m gongga_repl`): one JSON request per stdin line (`{code, ...}`), captured
+  output + trailing-expression repr + structured error, then the channel's sentinel
+  line (`exit_from_marker` carries ok/error). `[channel.ptc]` in the shipped config
+  spawns `uv run --project <ptc skill> python -m gongga_repl`; a tool row (`python` or
+  `run_code`) can pin that preset. Inherits wait/notice/detach/adopt/cap/remote from
+  the channel machinery; the REPL process survives server restart exactly like any
+  channel. Harness change is zero or minimal; content carries the feature, protocol
+  bumps only if the config shape demands it.
+- B. Native server tool with a managed interpreter (the retired shape). More control
+  over busy-refusal and interrupt, but rebuilds what channels already do and puts the
+  Python surface back into the binary against the protocol-12 direction.
+- C. Keep raw `python -u -i` and bootstrap `sys.path`. Cheapest, but `>>> ` framing
+  breaks on multi-line blocks and embedded prompts, and there is no structured
+  result/error channel. Rejected.
+
+### How skill projects become importable
+
+- **A. One PTC venv, editable installs (Prime Agent's shape, recommended).** A venv per
+  home (beside the ptc skill, content-ignored like every `.venv`); `uv pip install
+  --python <venv> -e <skill dir>` for every package skill with a `pyproject.toml`;
+  skills without one load by path (the contract's existing loader). One resolver sees
+  the union of dependencies; a version file keyed on skill pyproject hashes decides
+  what reinstalling needs; rebuild beside the live venv, retire the old. Import
+  failures are reported per skill (name + error), never silently skipped; a skill that
+  cannot import stays reachable through the ordinary skill-call route, which is
+  unchanged. This is what "import the skill's python project as a package" literally
+  means: the project's own dependencies are installed and `import <skill>` works.
+- B. Path-load only into the shared runtime env. No installs, but any skill with
+  third-party dependencies fails to import; does not meet the request.
+- C. Per-session venv from the union of the session's skill projects (a generated uv
+  workspace). Isolation between sessions, but a build per session and no reuse of the
+  per-skill `.venv`s that already exist.
+- Conflict policy (needs the user's verdict): when two skills pin incompatible versions
+  of one dependency, uv's resolver fails the batch. Options: report the conflicting
+  skills as unavailable in the PTC env (they keep the ordinary route), or refuse the
+  whole env build. No silent downgrade, no compatibility fallback.
+
+### What a cell returns to the model
+
+Printed stdout/stderr, the trailing expression's repr, and a structured error
+(name/value/traceback) — nothing else. Intermediate values stay in the namespace.
+Borrow from Prime Agent: cell ids on output, one `done` per request after a drain,
+`_` bound to the last value, `linecache` registration for tracebacks. Borrow from
+DeepSeek: the completion value crosses a lossless-JSON boundary or the cell fails;
+failures are result fields, not transport errors.
+
+### Lifecycle
+
+- The channel's existing detach/adopt keeps the namespace across server restart; no
+  dill snapshot is needed for that. Snapshot/restore (Prime Agent's) is a later option
+  for kernel crash/revival, not a first step.
+- Interrupt: a protocol-level `interrupt` request is the honest way to stop a cell
+  (Windows: `_thread.interrupt_main()`, blocking calls interrupt only on return).
+  First step can refuse a busy kernel the way the retired tool did (one call at a
+  time per name) and add interrupt when the user asks.
+- No new budgets or limits: waits stay the channel's existing mechanism; output stays
+  under the existing `max_output_chars` cap and spill.
+
+## Open questions for the user
+
+1. Tool surface: a `[channel.ptc]` preset spoken through `exec`, or a dedicated tool
+   row (`python` / `run_code`) pinned over exec? Both are content-declarable.
+2. Venv scope: per-home shared (recommended) or per-session? Conflict policy: per-skill
+   unavailable report, or whole-build refusal?
+3. Pre-import scope: every package skill, or only the ones the session names?
+   (Prime Agent pre-imports all user Python skills and reports the unavailable ones.)
+4. Interrupt semantics now or later? Busy-kernel refusal is the cheap first step.
+5. Replace `[channel.python]` or sit beside it?
+6. Is `gongga` (the server client) pre-bound in the namespace at startup, or imported
+   by the model on demand?
+
+## Verification plan (once approved)
+
+L3 script in the shape of `scripts/handoff_selftest.sh`: temp home with a session
+doorplate, kernel-assigned port, explicit key, scrubbed env; scenarios over one server
+lifetime: start PTC channel -> ready handshake; cell with top-level await; import a
+fixture skill with its own dependency; persistent namespace across cells; skill call
+through `gongga` as the session; error cell keeps serving; detach/adopt across restart;
+busy refusal; output cap spill. Evidence: exit codes, real frames, real sqlite rows.
+Content changes go through `scripts/ship.sh -m` and `--check`; protocol bump only if an
+old build could not read the new content.
+
+## Constraints honored
+
+No Rust tests written; no panicking code; no compatibility fallback; no new limits or
+budgets; content edited only in the source repo's `ship/`; installed home copies are
+read-only for diagnosis; SPEC untouched (amendments need the user's permission).
