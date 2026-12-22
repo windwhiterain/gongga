@@ -594,41 +594,6 @@ cmd_stage() {
   fi
   parts="$normalized"
 
-  # Content is refreshed before any claim: a successor installs what the local
-  # official ref names, so a stale ref can make an otherwise valid build unstartable.
-  echo "== ship =="
-  ( cd "$ROOT" && git -C ship fetch origin main \
-      && if git -C ship merge-base --is-ancestor origin/main HEAD; then
-           echo "evolve: the content checkout already carries origin/main"
-         else
-           git -C ship rebase origin/main
-         fi \
-      && scripts/ship.sh --check ) \
-    || die "the ship checkout is not current and published; refusing to stage an evolution"
-  local home_ship="$HOME_DIR/ship"
-  if [ -d "$home_ship/.git" ]; then
-    git -C "$home_ship" fetch origin main \
-      || die "cannot refresh $home_ship; refusing to stage an evolution"
-    local home_tip=main
-    if git -C "$home_ship" show-ref --verify --quiet refs/heads/local; then
-      if git -C "$home_ship" merge-base --is-ancestor origin/main local; then
-        echo "evolve: $home_ship/local already carries origin/main"
-      else
-        git -C "$home_ship" rebase origin/main local \
-          || die "cannot rebase $home_ship/local; refusing to stage an evolution"
-      fi
-      home_tip=local
-    elif [ "$(git -C "$home_ship" symbolic-ref --short -q HEAD || true)" = main ]; then
-      git -C "$home_ship" merge --ff-only origin/main \
-        || die "cannot fast-forward $home_ship/main; refusing to stage an evolution"
-    else
-      git -C "$home_ship" branch -f main origin/main \
-        || die "cannot update $home_ship/main; refusing to stage an evolution"
-    fi
-    git -C "$home_ship" merge-base --is-ancestor origin/main "$home_tip" \
-      || die "$home_ship/$home_tip does not contain official main; refusing to stage"
-  fi
-
   local stamp
   stamp="$(date +%Y%m%d-%H%M%S)"
   take_lease "$stamp"

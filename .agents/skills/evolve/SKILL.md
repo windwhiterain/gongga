@@ -37,11 +37,11 @@ $S clean --artifacts
 
 ## stage 做什么
 
-1. fetch 内容仓，把 `local` rebase 到官方 `main`，跑 `ship.sh --check`；
-2. 同步 `$GONGGA_HOME/ship`；
-3. 取 `.dev/evolve-lease/`，跑 `mbx build`；
-4. 把四个二进制复制到 `.dev/evolve-<stamp>/`，逐个核对 `--version`；
-5. 写 manifest：parts、build、owner、各二进制路径、旧 server argv 和 launcher。
+1. 取 `.dev/evolve-lease/`，跑 `mbx build`；
+2. 把四个二进制复制到 `.dev/evolve-<stamp>/`，逐个核对 `--version`；
+3. 写 manifest：parts、build、owner、各二进制路径、旧 server argv 和 launcher。
+
+内容 fetch 和协议检查由 server 启动时负责，evolve 不重复执行。
 
 暂存目录与运行目录分离，因此 Windows 上正在运行的 exe 不会挡住构建。`clean --artifacts`
 会删除非 current、非 live 的旧暂存目录；仍被进程持有的目录会留下并报告。
