@@ -603,7 +603,7 @@ cmd_stage() {
   echo "== build =="
   ( cd "$ROOT" && mbx build ) || die "building the harness failed"
 
-  local suffix="" stage program source build
+  local suffix="" stage program source build sha
   [ -f "$ROOT/target/debug/gongga-server.exe" ] && suffix=".exe"
   stage="$RUN/evolve-$stamp"
   mkdir -p "$stage" || die "cannot create $stage"
@@ -612,8 +612,18 @@ cmd_stage() {
     [ -f "$source" ] || die "no built $source"
     cp "$source" "$stage/$program$suffix" || die "copying $program failed"
   done
-  build="$("$stage/gongga-client$suffix" --version | awk '{print $NF}')"
-  [ -n "$build" ] || die "staged client did not report a build"
+  if [ -n "${GONGGA_BUILD:-}" ]; then
+    build="$GONGGA_BUILD"
+  else
+    sha="$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || true)"
+    if [ -z "$sha" ]; then
+      build=unknown
+    elif [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
+      build="$sha-dirty"
+    else
+      build="$sha"
+    fi
+  fi
 
   local old_pid old_home="$HOME_DIR" old_bind="$BIND" old_parent="" old_dir=""
   local argsfile="$RUN/evolve-$stamp-args" launcher="" exe="$stage/gongga-server$suffix"

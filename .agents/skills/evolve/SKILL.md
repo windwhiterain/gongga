@@ -38,7 +38,7 @@ $S clean --artifacts
 ## stage 做什么
 
 1. 取 `.dev/evolve-lease/`，跑 `mbx build`；
-2. 把四个二进制复制到 `.dev/evolve-<stamp>/`，读取一次 `--version` 作为 manifest 的 build id；
+2. 把四个二进制复制到 `.dev/evolve-<stamp>/`，用 `GONGGA_BUILD` 或 git sha/dirty 状态生成 manifest 的 build id；
 3. 写 manifest：parts、build、owner、各二进制路径、旧 server argv 和 launcher。
 
 内容 fetch 和协议检查由 server 启动时负责，evolve 不重复执行。
