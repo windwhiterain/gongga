@@ -149,9 +149,10 @@ conflicting skills reported unavailable.
   context_limit/thinking_effort/timestamps), but `config_of_session` needs the full published row
   (`config` incl. `subagent_config`, `remote`, `cache_tier`, `dream`, `live_compact`). So
   `self_config` / `new_configured_subagent` lose those fields for configured sessions. Cause: the
-  brief said "use ls_session" without checking its row shape. Fix: make `ls_session` publish the
-  same `session_info` row the greeting does (unify the session-row shape). Safe: `ls_session`'s
-  only consumers are `subagent` (which needs the full row) and prose; the Rust client/TUI use the
-  greeting/deltas, not `ls_session`.
-- Next: apply the ls_session fix, then Piece 3 (PTC content). A permanent L3 verification script
+  brief said "use ls_session" without checking its row shape. Disposition (user): `ls_session`'s
+  row shape is NOT part of cmd RPC — the transport carries any cmd and its answer regardless of
+  what `ls_session` returns. Do NOT change `ls_session` here. The config-loss is a separate
+  content-level follow-up, not a cmd-RPC blocker.
+- Next: Piece 3 (PTC content) — the thing the cmd RPC is for. The `ls_session` shape /
+  subagent config-loss is tracked as a separate follow-up. A permanent L3 verification script
   (scripts/) is still to be written.
