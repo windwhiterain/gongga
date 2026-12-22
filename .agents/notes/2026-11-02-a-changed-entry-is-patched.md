@@ -41,7 +41,7 @@ tree: SPEC/AGENTS forbid writing tests without the user's permission.
 ## how the template reached the pin
 
 It did not go the way it was supposed to. The machine had no route to the content
-repository (`flm` absent, `github.com` resetting the connection), so
+repository (the proxy was absent, `github.com` resetting the connection), so
 `reference_revision` was written into `ship/config/config.toml` of the main checkout and
 left uncommitted, with the note saying the tolerance was dormant until a release.
 
