@@ -1782,17 +1782,18 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             name: "ls_skill".into(),
             description: "List the skills a session can open, one row per skill, under \
                       `path`. A row's `id` is the skill's own name, and `bucket` says \
-                      which root it came from: `project` for the checkout's own, `harness` \
-                      for the home's, `general` for the machine's. A path is either a \
-                      skill's name or a bucket's word, so `ls_skill harness` is every \
-                      skill the home installed and no path is every skill there is."
+                      which layer it came from: `session` for the session's own imports, \
+                      `project` for the checkout's own, `harness` for the home's, \
+                      `general` for the machine's. A path is either a skill's name or a \
+                      bucket's word, so `ls_skill harness` is every skill the home \
+                      installed and no path is every skill there is."
                 .into(),
             args: vec![
                 pos(
                     "path",
-                    "Where to look: a skill's name, or a bucket's word (`harness`, `general`, \
-                     `project`), or nothing for all of them. Matched by component, so `har` \
-                     matches nothing.",
+                    "Where to look: a skill's name, or a bucket's word (`session`, \
+                     `harness`, `general`, `project`), or nothing for all of them. Matched \
+                     by component, so `har` matches nothing.",
                     false,
                     Some("path"),
                     CompletionSource::None,
@@ -1801,6 +1802,72 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                     "session",
                     "Whose skills: its directory is the `project` layer, and the machine \
                      it stands on decides whether that layer is read at all. Omitted is the caller's own session.",
+                    false,
+                    "session",
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+            ],
+        },
+        CommandSpec {
+            unescape: None,
+            skill: None,
+            target: CommandTarget::Server,
+            name: "import_skill".into(),
+            description: "Import a skill at any path into this session's own namespace: \
+                      the directory must hold a readable SKILL.md. The import is a row \
+                      of this session only -- it shadows an installed name here and \
+                      nowhere else, and `del_skill` takes it back. A second import of \
+                      the same name states it again with the new path."
+                .into(),
+            args: vec![
+                pos(
+                    "path",
+                    "The directory holding SKILL.md, in any path spelling: a bare path \
+                     is read where the session stands, `remote://<name>/<abs>` on that \
+                     machine.",
+                    true,
+                    Some("path"),
+                    CompletionSource::Paths,
+                ),
+                pos(
+                    "name",
+                    "The address the import answers to. Omitted is the name the header \
+                     declares, else the directory's own.",
+                    false,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                kind_pos(
+                    "session",
+                    "Whose namespace the import enters. Omitted is the caller's own session.",
+                    false,
+                    "session",
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+            ],
+        },
+        CommandSpec {
+            unescape: None,
+            skill: None,
+            target: CommandTarget::Server,
+            name: "del_skill".into(),
+            description: "Remove one import from this session's namespace. Installed \
+                      layers are untouched: a name the import shadowed resolves to the \
+                      installed skill again. `ls_skill session` lists what can be removed."
+                .into(),
+            args: vec![
+                pos(
+                    "name",
+                    "The import's own address, as `ls_skill session` spells it.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                kind_pos(
+                    "session",
+                    "Whose namespace the import leaves. Omitted is the caller's own session.",
                     false,
                     "session",
                     Some("name"),
@@ -2250,6 +2317,8 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "clone_session" => clone_session(d, args).await,
         "sync_session" => sync_session(d, args).await,
         "ls_skill" => ls_skill(d, args, origin.session()).await,
+        "import_skill" => import_skill(d, args, origin.session()).await,
+        "del_skill" => del_skill(d, args, origin.session()).await,
         "events" => events(d, args, origin.session()).await,
         "subscribe" => subscribe(d, args, origin.session()).await,
         "del_subscription" => del_subscription(d, args, origin.session()).await,
@@ -2578,7 +2647,7 @@ async fn expand_message(
     // Where this message's references are read: the machine the session stands on,
     // unless a reference names another.
     let space = session.space();
-    let machines = crate::meta::Machines::of(&space, &d.sessions);
+    let machines = crate::meta::Machines::of(&space, &d.sessions, session.name());
     let llm = d.agent.route(session.name(), &session.tuning()).ok();
     let llm = llm.as_ref().map(|(client, _, _)| client.as_ref());
     let home = session.cwd();
@@ -4234,7 +4303,8 @@ async fn list_skills(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             std::env::current_dir().unwrap_or_default(),
         ),
     };
-    let rows: Vec<serde_json::Value> = crate::tools::skill::installed_in(&space, &cwd)
+    let imports = crate::tools::skill::imported(&d.sessions, &named).await;
+    let rows: Vec<serde_json::Value> = crate::tools::skill::installed_in(&space, &cwd, &imports)
         .await
         .iter()
         .map(crate::tools::skill::found_row)
@@ -4273,7 +4343,9 @@ async fn ls_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
         Ok(handle) => handle,
         Err(e) => return Outcome::err(e.to_string()),
     };
-    let installed = crate::tools::skill::installed_in(&handle.space(), &handle.cwd()).await;
+    let imports = crate::tools::skill::imported(&d.sessions, &session).await;
+    let installed =
+        crate::tools::skill::installed_in(&handle.space(), &handle.cwd(), &imports).await;
     let listed: Vec<serde_json::Value> = installed
         .iter()
         .filter(|skill| under(&skill.name, &path) || under(&skill.bucket, &path))
@@ -4283,6 +4355,126 @@ async fn ls_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
         return Outcome::ok(format!("{session}: no skill matches {path:?}"));
     }
     Outcome::ok(serde_json::Value::Array(listed).to_string())
+}
+
+/// SPEC's `import_skill`: a skill at any path, in this session's own namespace.
+///
+/// # Invariant
+///
+/// The import is a row of this session, not a file anywhere: nothing is copied or
+/// installed, and `del_skill` takes it back whole. The path is validated once here;
+/// what the skill *is* at call time stays the runner's one door. A second import of the
+/// same name states it again with the new path. The row's delta carries the whole list.
+/// See `docs/notes/server-tools-skill.md`.
+async fn import_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
+    let session = match caller_session("import_skill", args, caller) {
+        Ok(session) => session,
+        Err(refusal) => return refusal,
+    };
+    let handle = match d.sessions.get(&session) {
+        Ok(handle) => handle,
+        Err(e) => return Outcome::err(e.to_string()),
+    };
+    let raw = args.word("path").unwrap_or("").trim();
+    if raw.is_empty() {
+        return Outcome::err(
+            "import_skill needs a path: the directory holding SKILL.md, on any machine \
+             this server configures",
+        );
+    }
+    // The path's own machine; a bare one is read where the session stands, a relative
+    // one off its cwd (SPEC `## Path`).
+    let (space, plain) = match crate::space::machine_of(raw) {
+        Some((name, plain)) => match d.sessions.space_on(name) {
+            Ok(space) => (space, plain.to_string()),
+            Err(e) => {
+                return Outcome::err(format!("import_skill cannot reach {raw}: {e:#}"));
+            }
+        },
+        None => (handle.space(), raw.to_string()),
+    };
+    let dir = space.spell(&handle.cwd(), &plain);
+    let dir = dir.trim_end_matches(['/', '\\']).to_string();
+    let skill_file = format!("{dir}/SKILL.md");
+    let Some(bytes) = space.read_bytes(&skill_file).await else {
+        return Outcome::err(format!(
+            "{raw} holds no readable SKILL.md: a skill is a directory that states one"
+        ));
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Outcome::err(format!("{skill_file} is not text this server can read"));
+    };
+    let declared = ::skill::declared_of(&text, &dir);
+    let name = match args.word("name").map(str::trim).filter(|n| !n.is_empty()) {
+        Some(named) => path_of(named),
+        None => declared.0,
+    };
+    if name.is_empty() {
+        return Outcome::err(format!(
+            "{raw} declares no name and its directory spells none; state one with `name`"
+        ));
+    }
+    let stored = crate::tools::skill::spelled(space.name(), &dir);
+    let mut imports =
+        crate::tools::skill::imports_of(d.sessions.skill_imports(&session).as_deref());
+    match imports.iter_mut().find(|import| import.name == name) {
+        Some(existing) => existing.path = stored.clone(),
+        None => imports.push(crate::tools::skill::Imported {
+            name: name.clone(),
+            path: stored.clone(),
+        }),
+    }
+    if let Err(e) = d.store.set_session_skills(
+        handle.id(),
+        Some(&crate::tools::skill::imports_json(&imports)),
+    ) {
+        return Outcome::err(format!("could not store the import: {e:#}"));
+    }
+    publish_sessions(d);
+    Outcome::ok_with(
+        format!("{session}: imported {name} from {stored}"),
+        json!({"name": name, "path": stored, "bucket": "session"}),
+    )
+}
+
+/// SPEC's `del_skill`: take one import back, leaving every installed layer untouched.
+///
+/// # Invariant
+///
+/// Only this session's row changes: an import that shadows an installed name leaves
+/// that name resolving to the installed skill again, which is what the shadow always
+/// meant. A name this session never imported is refused, not silently accepted.
+async fn del_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
+    let session = match caller_session("del_skill", args, caller) {
+        Ok(session) => session,
+        Err(refusal) => return refusal,
+    };
+    let handle = match d.sessions.get(&session) {
+        Ok(handle) => handle,
+        Err(e) => return Outcome::err(e.to_string()),
+    };
+    let name = path_of(args.word("name").unwrap_or(""));
+    if name.is_empty() {
+        return Outcome::err("del_skill needs a name: the import's own address");
+    }
+    let mut imports =
+        crate::tools::skill::imports_of(d.sessions.skill_imports(&session).as_deref());
+    let before = imports.len();
+    imports.retain(|import| import.name != name);
+    if imports.len() == before {
+        return Outcome::err(format!(
+            "{session} has no import named {name:?}; `ls_skill session` lists them"
+        ));
+    }
+    let stored = match imports.is_empty() {
+        true => None,
+        false => Some(crate::tools::skill::imports_json(&imports)),
+    };
+    if let Err(e) = d.store.set_session_skills(handle.id(), stored.as_deref()) {
+        return Outcome::err(format!("could not store the removal: {e:#}"));
+    }
+    publish_sessions(d);
+    Outcome::ok(format!("{session}: import {name} removed"))
 }
 
 /// Runs one skill's function as the caller's session: a package's request on its stdin.
@@ -4317,7 +4509,8 @@ async fn skill_command(
         Ok(handle) => handle,
         Err(e) => return Outcome::err(e.to_string()),
     };
-    let roots = crate::tools::skill::installed_in(&handle.space(), &handle.cwd()).await;
+    let imports = crate::tools::skill::imported(&d.sessions, &session).await;
+    let roots = crate::tools::skill::installed_in(&handle.space(), &handle.cwd(), &imports).await;
     // One resolver, and the walk behind it is `ls_skill`'s.
     let Some(found) = roots.iter().find(|skill| skill.name == id) else {
         let known: Vec<String> = roots.iter().map(|skill| skill.name.clone()).collect();
@@ -4340,11 +4533,7 @@ async fn skill_command(
                 .map(|(_, plain)| plain)
                 .unwrap_or(&found.path),
         ),
-        bucket: match found.bucket.as_str() {
-            "project" => ::skill::Bucket::Project,
-            "harness" => ::skill::Bucket::Harness,
-            _ => ::skill::Bucket::General,
-        },
+        bucket: crate::tools::skill::bucket_of(&found.bucket),
     };
     // The schema states async functions and one optional result path.
     let document = ::skill::schema_of(skill.dir()).ok();

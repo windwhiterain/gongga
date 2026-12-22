@@ -257,6 +257,16 @@ memorize(summary: str, session: Session = caller()) -> MemoryCommit
 recall(ids: list[str], session: Session = caller()) -> MemoryRecall
   # unmask original spans in argument order; the harness masks the earliest entries
   # in the current unmasked set when the session's `unmasked_ctx_limit` is exceeded.
+fn import_skill(path: path, name: optional[str] = none, session: Session = caller())
+  # the directory holding SKILL.md, in any path spelling; a bare path is read where
+  # the session stands, a relative one hangs off its cwd. The import is a row of this
+  # session only: it shadows an installed name here and nowhere else, and the row's
+  # delta carries it in the session's `state`. A second import of the same name states
+  # it again with the new path. `name` omitted is the header's name, else the
+  # directory's own. A directory whose SKILL.md cannot be read is refused.
+fn del_skill(name: str, session: Session = caller())
+  # removes one import; installed layers are untouched, and a name the import
+  # shadowed resolves to the installed skill again.
 ```
 ## Python Cmd
 provided by a shipped uv python package.
@@ -470,6 +480,12 @@ searching directory:
 - <cwd>/.agents/skills/
 - ~/.agents/skills/
 - ~/<GONGGA_HOME>/ship/skills/
+
+A session also holds its own imports, the `session` layer: `import_skill` adds a skill
+at any path to this session's namespace, `del_skill` removes one. Precedence is
+session > project > harness > general; an import shadows an installed name in that
+session only. Imports are rows of the session, not files anywhere: nothing is copied,
+and the session's delete takes them along.
 
 ## Skill: Self Control
 do whatever user can do to the server.

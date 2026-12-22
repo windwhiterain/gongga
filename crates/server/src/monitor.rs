@@ -450,7 +450,8 @@ async fn draw_model(d: &Dispatch, kind: Kind) -> Result<(), String> {
 /// a second opinion that goes stale the first time the skill's weights change.
 async fn drawn(d: &Dispatch, kind: Kind) -> Result<String, String> {
     let handle = d.sessions.get(kind.session).map_err(|e| e.to_string())?;
-    let roots = crate::tools::skill::installed_in(&handle.space(), &handle.cwd()).await;
+    let imports = crate::tools::skill::imported(&d.sessions, kind.session).await;
+    let roots = crate::tools::skill::installed_in(&handle.space(), &handle.cwd(), &imports).await;
     let found = roots
         .iter()
         .find(|skill| skill.name == MODEL_POOL)
@@ -463,11 +464,7 @@ async fn drawn(d: &Dispatch, kind: Kind) -> Result<String, String> {
                 .map(|(_, plain)| plain)
                 .unwrap_or(&found.path),
         ),
-        bucket: match found.bucket.as_str() {
-            "project" => ::skill::Bucket::Project,
-            "harness" => ::skill::Bucket::Harness,
-            _ => ::skill::Bucket::General,
-        },
+        bucket: crate::tools::skill::bucket_of(&found.bucket),
     };
     let table = d.agent.tools();
     let skills = table

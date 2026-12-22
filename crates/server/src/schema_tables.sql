@@ -132,7 +132,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- keyed by field name; NULL is a session that holds none. A skill adding a field
     -- needs no migration, because its name is the key. See
     -- `docs/notes/server-session-config.md`.
-    extensions TEXT
+    extensions TEXT,
+    -- The skills this session imported by `import_skill`, one JSON array of
+    -- {name, path} objects; NULL is a session that imported none. The session layer
+    -- of the skill walk: an import shadows an installed name in this session only,
+    -- and the row is published whole in the session's `state`, so a client reads it
+    -- without a second event. See `docs/notes/server-tools-skill.md`.
+    skills TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_by_status ON sessions(status);
 

@@ -187,17 +187,120 @@ pub struct Found {
     pub bucket: String,
 }
 
+/// One skill a session imported: the name it answers to and the directory it lives in.
+///
+/// # Invariant
+///
+/// `path` is the directory holding `SKILL.md`, spelled for the machine that holds it
+/// (a `remote://` prefix when it is a peer's), exactly as `import_skill` stored it.
+/// The stored `name` is the whole address: a header re-read at walk time must not
+/// rename what a call already spells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Imported {
+    pub name: String,
+    pub path: String,
+}
+
+/// The imports a session row stores, parsed from its JSON array; anything else is none.
+///
+/// # Invariant
+///
+/// The row was written by `import_skill` as one JSON array of `{name, path}` objects;
+/// a row that is not one is read as no imports, never as a panic or a guess.
+pub fn imports_of(raw: Option<&str>) -> Vec<Imported> {
+    let Some(text) = raw else {
+        return Vec::new();
+    };
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            Some(Imported {
+                name: item.get("name")?.as_str()?.to_string(),
+                path: item.get("path")?.as_str()?.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The JSON array [`imports_of`] reads back: one `{name, path}` object per import.
+///
+/// # Invariant
+///
+/// One spell for the row, written here and read there, so the store and the walk
+/// cannot drift apart.
+pub fn imports_json(imports: &[Imported]) -> String {
+    Value::Array(
+        imports
+            .iter()
+            .map(|import| json!({"name": import.name, "path": import.path}))
+            .collect(),
+    )
+    .to_string()
+}
+
+/// The session layer: every import whose `SKILL.md` can be read, as a row.
+///
+/// # Invariant
+///
+/// An import names one skill directory, not a root: one read each, no walk. The machine
+/// is the path's own word; a name this server cannot configure is skipped with a warning,
+/// never quietly this machine's (SPEC `## Path`). An unreadable import is no row, but the
+/// stored import stays, so a call names it and is refused.
+pub async fn imported(sessions: &crate::session::SessionManager, session: &str) -> Vec<Found> {
+    let mut out = Vec::new();
+    for import in imports_of(sessions.skill_imports(session).as_deref()) {
+        let (machine, plain) = match crate::space::machine_of(&import.path) {
+            Some((name, plain)) => (name.map(str::to_string), plain.to_string()),
+            None => (None, import.path.clone()),
+        };
+        let space = match sessions.space_on(machine.as_deref()) {
+            Ok(space) => space,
+            Err(why) => {
+                tracing::warn!(
+                    skill = %import.name,
+                    path = %import.path,
+                    "an import names a machine this server cannot reach; skipped: {why:#}"
+                );
+                continue;
+            }
+        };
+        let dir = plain.trim_end_matches(['/', '\\']);
+        let skill_file = format!("{dir}/SKILL.md");
+        let Some(bytes) = space.read_bytes(&skill_file).await else {
+            continue;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        let declared = ::skill::declared_of(&text, dir);
+        out.push(Found {
+            name: import.name,
+            description: declared.1,
+            path: spelled(space.name(), &skill_file),
+            dir: spelled(space.name(), dir),
+            bucket: skill::Bucket::Session.as_str().to_string(),
+        });
+    }
+    out
+}
+
 /// Every skill a session standing on `space`'s machine in `cwd` can open.
 ///
 /// # Invariant
 ///
-/// One walk, shared with the command layer and with `@skill(...)`: a name this lists is
-/// a name a skill call takes. The project layer is the checkout the session stands in,
-/// so on a peer it is the peer's own `.agents/skills` read through that peer's space;
-/// the home's and the machine's layers are this server's, wherever the session works.
-/// See `docs/notes/server-tools-skill.md`.
-pub async fn installed_in(space: &crate::space::Space, cwd: &Path) -> Vec<Found> {
-    let mut out = Vec::new();
+/// One walk, shared with the command layer and `@skill(...)`: a name this lists is a
+/// name a skill call takes. Imports come first and shadow an installed name in this
+/// session only; then the project layer on the session's own machine, then this server's
+/// home and machine layers. See `docs/notes/server-tools-skill.md`.
+pub async fn installed_in(
+    space: &crate::space::Space,
+    cwd: &Path,
+    imports: &[Found],
+) -> Vec<Found> {
+    let mut out: Vec<Found> = imports.to_vec();
     // The project layer first: the most specific, and the session's own checkout,
     // which may be a peer's.
     let project = space.spell(cwd, ".agents/skills");
@@ -265,10 +368,16 @@ async fn read_layer(space: &crate::space::Space, dir: &str, bucket: &str) -> Vec
 ///
 /// # Invariant
 ///
-/// The precedence is `Bucket::ALL`: a project's own skill beats this home's, which
-/// beats the machine's, and a name in two layers is the first one read.
-pub async fn find(space: &crate::space::Space, cwd: &Path, name: &str) -> Option<Found> {
-    installed_in(space, cwd)
+/// The precedence is `Bucket::ALL`: a session's import beats the checkout's own skill,
+/// which beats this home's, which beats the machine's, and a name in two layers is the
+/// first one read.
+pub async fn find(
+    space: &crate::space::Space,
+    cwd: &Path,
+    name: &str,
+    imports: &[Found],
+) -> Option<Found> {
+    installed_in(space, cwd, imports)
         .await
         .into_iter()
         .find(|skill| skill.name == name)
@@ -310,4 +419,20 @@ pub(crate) fn row(skill: &Skill) -> Value {
         "path": skill.path.display().to_string(),
         "bucket": skill.bucket.as_str(),
     })
+}
+
+/// The bucket a row's word names, for the door that runs what a walk found.
+///
+/// # Invariant
+///
+/// One reader for every door that turns a found row into a runnable skill, so the
+/// session layer is spelled once; a word this build does not know is the machine's,
+/// which is what a row written before a layer existed reads.
+pub fn bucket_of(word: &str) -> ::skill::Bucket {
+    match word {
+        "session" => ::skill::Bucket::Session,
+        "project" => ::skill::Bucket::Project,
+        "harness" => ::skill::Bucket::Harness,
+        _ => ::skill::Bucket::General,
+    }
 }

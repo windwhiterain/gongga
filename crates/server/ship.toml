@@ -103,4 +103,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # `GONGGA_HTTP`), and PTC runs through the `gongga-ptc` launcher and the manifest `ptc`
 # project. A protocol-37 build has neither the HTTP door nor the PTC launcher, so
 # `gongga.connect()` and the `ptc` channel would fail; it must keep content 37.
-protocol = 38
+# 39: `import_skill` and `del_skill` are server commands this build dispatches, and
+# the session layer of the skill walk reads the `skills` column the 20-to-21 migrator
+# adds. Content 38 teaches neither command, so this build requires content 39.
+protocol = 39

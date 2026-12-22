@@ -651,7 +651,7 @@ impl Store {
                     s.live_compact_mode,
                     s.prefix_cache_plan, s.tape_tokens,
                     (SELECT g.state FROM goals g WHERE g.session_id = s.id) AS goal,
-                    s.extensions
+                    s.extensions, s.skills
              FROM sessions s";
 
     /// Every session in `error` because of a provider, with what a monitor turn
@@ -869,6 +869,7 @@ impl Store {
                 .get::<_, Option<String>>(30)?
                 .map(|word| crate::goal::State::of(Some(&word))),
             extensions: r.get(31)?,
+            skills: r.get(32)?,
         })
     }
 
@@ -1009,6 +1010,21 @@ impl Store {
         self.lock().execute(
             "UPDATE sessions SET extensions = ?1, updated_at = ?2 WHERE id = ?3",
             params![extensions, now_millis(), id],
+        )?;
+        Ok(())
+    }
+
+    /// Records the skills this session imported, as their JSON array, or `None`
+    /// when it holds none.
+    ///
+    /// # Invariant
+    ///
+    /// One write for the whole list, so no reader sees an import half applied: the
+    /// command that changes one name states the whole list it leaves behind.
+    pub fn set_session_skills(&self, id: i64, skills: Option<&str>) -> anyhow::Result<()> {
+        self.lock().execute(
+            "UPDATE sessions SET skills = ?1, updated_at = ?2 WHERE id = ?3",
+            params![skills, now_millis(), id],
         )?;
         Ok(())
     }
@@ -4343,6 +4359,15 @@ pub struct SessionRow {
     pub goal: Option<crate::goal::State>,
     /// The fields skills declare on `SessionConfig`, as JSON; `None` is none held.
     pub extensions: Option<String>,
+    /// The skills this session imported, as a JSON array of `{name, path}`; `None`
+    /// is a session that imported none.
+    ///
+    /// # Invariant
+    ///
+    /// The session layer of the skill walk, and this session's alone: an import
+    /// shadows an installed name here and nowhere else. Published whole in the
+    /// session's `state`, so the row's delta carries it without a second event.
+    pub skills: Option<String>,
 }
 
 /// A dream clone: dreaming off, live compact explicitly off, the default mode.

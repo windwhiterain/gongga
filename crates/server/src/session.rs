@@ -1534,6 +1534,8 @@ impl SessionManager {
                 goal: None,
                 // Its declared fields are written by the command that created it.
                 extensions: None,
+                // A session that just came into existence has imported nothing.
+                skills: None,
             },
             &mut live,
         )
@@ -1775,6 +1777,15 @@ impl SessionManager {
             .ok()
             .flatten()
             .and_then(|row| row.remote)
+    }
+
+    /// The skills this session imported, as its row stores them: the JSON array, or `None`.
+    pub fn skill_imports(&self, name: &str) -> Option<String> {
+        self.store
+            .get_session(name)
+            .ok()
+            .flatten()
+            .and_then(|row| row.skills)
     }
 
     fn materialise_locked(

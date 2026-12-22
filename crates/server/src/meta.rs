@@ -321,7 +321,10 @@ async fn content(
     match kind {
         Reference::Image => None,
         Reference::File => read_text(&space, &space.spell(home, value), max_chars).await,
-        Reference::Skill => skill_body(&space, home, value, max_chars).await,
+        Reference::Skill => {
+            let imports = crate::tools::skill::imported(machines.sessions, machines.name).await;
+            skill_body(&space, home, value, max_chars, &imports).await
+        }
     }
 }
 
@@ -373,8 +376,9 @@ async fn skill_body(
     home: &Path,
     name: &str,
     max_chars: usize,
+    imports: &[crate::tools::skill::Found],
 ) -> Option<String> {
-    let found = crate::tools::skill::find(space, home, name).await?;
+    let found = crate::tools::skill::find(space, home, name, imports).await?;
     // The path says which machine holds it; its prefix is the spelling, not the path.
     let here = crate::space::Space::local();
     let (path, space) = match crate::space::machine_of(&found.path) {
@@ -410,6 +414,8 @@ pub struct Machines<'a> {
     pub session: &'a crate::space::Space,
     /// The server's one remotes snapshot, shared with paths and channels.
     sessions: &'a crate::session::SessionManager,
+    /// The session these references belong to; its imports are a skill name's first layer.
+    pub name: &'a str,
 }
 
 impl<'a> Machines<'a> {
@@ -417,8 +423,13 @@ impl<'a> Machines<'a> {
     pub fn of(
         session: &'a crate::space::Space,
         sessions: &'a crate::session::SessionManager,
+        name: &'a str,
     ) -> Machines<'a> {
-        Machines { session, sessions }
+        Machines {
+            session,
+            sessions,
+            name,
+        }
     }
 
     /// The space one reference is read in.
@@ -526,6 +537,7 @@ pub async fn expand(
     rooted: Option<&[String]>,
 ) -> Expanded {
     let mut out = Expanded::default();
+    let imports = crate::tools::skill::imported(machines.sessions, machines.name).await;
     let mut cursor = 0;
     for mention in mentions(text) {
         if mention.start < cursor {
@@ -564,6 +576,7 @@ pub async fn expand(
                 &machines.in_space(mention.remote.as_deref()),
                 home,
                 &mention.value,
+                &imports,
             )
             .await
             {

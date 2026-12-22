@@ -17,10 +17,13 @@ const SKILL: &str = "SKILL.md";
 ///
 /// `ALL` is the precedence order, and it is the same one the server expands
 /// `@skill(...)` with and the command layer completes against: a name in more than one
-/// root is the first one read, so a project's own skill beats the home's, which
-/// beats the machine's.
+/// layer is the first one read, so a session's own import beats the checkout's, which
+/// beats the home's, which beats the machine's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Bucket {
+    /// A skill this session imported by `import_skill`: a row it holds, not a root
+    /// on disk, and visible to this session only.
+    Session,
     /// The checkout the session works in.
     Project,
     /// This harness's own content, installed under its home by the pin.
@@ -31,11 +34,17 @@ pub enum Bucket {
 
 impl Bucket {
     /// Every bucket, most specific first: the order a name is resolved in.
-    pub const ALL: [Bucket; 3] = [Bucket::Project, Bucket::Harness, Bucket::General];
+    pub const ALL: [Bucket; 4] = [
+        Bucket::Session,
+        Bucket::Project,
+        Bucket::Harness,
+        Bucket::General,
+    ];
 
     /// The word a table's `bucket` column says, and the one a prompt already uses.
     pub fn as_str(self) -> &'static str {
         match self {
+            Bucket::Session => "session",
             Bucket::Project => "project",
             Bucket::Harness => "harness",
             Bucket::General => "general",
@@ -66,8 +75,15 @@ impl Roots {
     }
 
     /// Where `bucket` keeps its skills, when that layer is on this disk.
+    ///
+    /// # Invariant
+    ///
+    /// The session layer is no directory: its skills are the rows a session holds,
+    /// resolved by the server's walk, so an instance reading these roots never sees
+    /// one session's imports.
     fn dir(&self, bucket: Bucket) -> Option<&Path> {
         match bucket {
+            Bucket::Session => None,
             Bucket::Project => self.project.as_deref(),
             Bucket::Harness => Some(&self.home),
             Bucket::General => self.machine.as_deref(),

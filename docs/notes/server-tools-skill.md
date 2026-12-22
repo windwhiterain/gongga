@@ -110,16 +110,25 @@ context a tool call gets), its output is capped and spilled the same way, and
 `explore::after_job` looks at the workspace afterwards as it does after a shell -- a
 skill is a program of the named session's choosing.
 
-## The three roots
+## The layers
 
-`installed_in` walks three layers, nearest first, and `@skill(...)` expansion, `ls_skill`
+`installed_in` walks four layers, nearest first, and `@skill(...)` expansion, `ls_skill`
 and a skill call all read that one walk:
 
 | bucket | whose | where |
 | --- | --- | --- |
+| `session` | this session | the directories its `import_skill` calls named, on the machine each path spells |
 | `project` | this checkout | the session's `.agents/skills`, on the session's own machine |
 | `harness` | the content repository | the home's `skills`, here |
 | `general` | this machine | `~/.agents/skills`, here |
+
+The session layer is rows, not a directory: `sessions.skills` holds one JSON array of
+`{name, path}` objects, `imported` reads each import's `SKILL.md` through the space its
+path names, and the walk prepends the rows it could read. An import whose machine this
+server cannot configure is skipped with a warning, never quietly read as this machine's;
+an import whose file cannot be read is no row, and the stored import stays, so a call
+names it and is refused. The stored `name` is the address: the header is not re-read to
+rename what a call already spells.
 
 The project layer is read on the machine the session stands on, through its `Space`: a
 session on a peer gets that checkout's own skills, exactly as a local session gets its
@@ -132,13 +141,30 @@ is what spells it (`Space::name`). No caller passes a machine into the walk: the
 read is the evidence, and a path handed to a reader carries the machine that must read it
 back.
 
-A name in two roots is two rows with one name, and a skill call runs the nearer one --
+A name in two layers is two rows with one name, and a skill call runs the nearer one --
 the row `@skill(...)` already read. There is no second spelling for "the other one":
 where a row came from is its `bucket`, and a call never says it.
 
-`roots` is that construction, so a caller with no session can ask the same question: the
-catalog is built before any client is greeted, and the command a piece of content
-declares is a function of the home's or the machine's skills, never of one checkout's.
+`roots` is the instance's construction, so a caller with no session can ask the same
+question: the catalog is built before any client is greeted, and the command a piece of
+content declares is a function of the home's or the machine's skills, never of one
+checkout's or one session's. `Roots::dir(Bucket::Session)` is `None` for that reason: an
+import is a row a session holds, and the instance never sees one.
+
+## Session imports
+
+`import_skill(path, name?, session)` validates one directory -- a readable `SKILL.md`
+through the space the path names, a bare path read where the session stands -- and states
+the whole import list back into `sessions.skills`, so no reader sees an import half
+applied. A second import of the same name replaces its path; `name` omitted is the
+header's name, else the directory's own. `del_skill(name, session)` removes one and
+refuses a name the session never imported. Both call `publish_sessions`, the one door
+every session-row delta goes through, so the import travels in the row's `state` without
+a second event type. Nothing is copied and no installed layer is touched: an import
+shadows an installed name in that session only, and the session's delete takes its rows
+along (`del_session` deletes the row; `clone_session` copies every column, imports
+included). What the skill *is* at call time stays `Skills::run`'s one door: a prose-only
+import is accepted and refused there with the same sentence as in any layer.
 
 ## What proves it
 
@@ -152,3 +178,9 @@ entry in its frontmatter -- naming the package to make. It is also where
 the command layer's refusal naming the `exec` door, the CLI running an async function in
 its own process (the channel's own spawn shape included), and a real turn whose `exec`
 call starts the CLI as a channel and reads its answer back.
+
+`bash scripts/session_skill_selftest.sh` runs the session layer on real processes: import,
+the stored row, `ls_skill session`, the call, an alias, re-import, shadowing an installed
+name in one session while another sees only the installed row, the prose-only refusal, the
+no-`SKILL.md` refusal, `del_skill`, persistence across a restart, and the 20-to-21 migrator
+adding `sessions.skills` to a real version-20 home.
