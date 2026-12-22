@@ -106,6 +106,38 @@ Rust gates not run. Takes effect at the live server's next evolve.
 Also this turn: feature/ptc rebased onto main edf96360 (docs commits d92abe54,
 bfc6bc06 on top); merge to main + worktree/branch cleanup still pending.
 
+## Continuation turn (2026-12-23, after the unescape fix)
+
+- Workers deleted by exact path: ptc/http-door, ptc/gongga-http, ptc/repl (mentors kept
+  as archives). `.dev/prime-agent` already gone.
+- feature/ptc merge to main DEFERRED: the main checkout carries another session's
+  staged WIP (AGENTS.md, README.md, scripts/*, cmd_result, ship gitlink; session `why`
+  Running). No stash/merge/pop into an active checkout. feature/ptc holds the docs
+  commits (d92abe54, bfc6bc06, ff827389) rebased onto edf96360.
+- **One fetch per process**: `ship::update`'s `start_fetch` invariant
+  (`crates/server/src/ship.rs`, "One round trip per process, shared through fetched")
+  means `update_ship` within a running server settles the checkout it already has;
+  it does not re-fetch. The live home therefore gets new content only at the next
+  server start/evolve. Observed: update_ship answered "content settled at 8362282d
+  (the home's local commit on 444cc79); catalog unchanged" while origin/main was
+  already 68f13a0. AGENTS's "hourly fetch" claim has no code behind it in this build
+  (lib.rs's 2s tick is nudge_inboxes + monitor::sweep; ship::update callers are the
+  startup paths only) -- documentation/code drift, reported to the user, not fixed.
+- Baseline selftest on the rebased worktree: PASS, 33.98s, build ff827389, content
+  68f13a0.
+- **P1 published: content c7a971d** -- `gongga_repl.skill_imports` rewritten: any
+  directory with `__init__.py` loads as a package via spec under its name with
+  hyphens -> underscores (web-search -> web_search), the directory on sys.path for
+  absolute sibling imports (self-control's documented convention); non-package
+  directories keep the module glob with their directory on sys.path; prose-only
+  directories are silent. Verified with the venv interpreter against the live skill
+  roots: `unavailable: {}` (was 10 failures), aliases web_search/self_control/
+  daily_signin/clean_disk/theme_cli import, search/ask callable. Serving mirror
+  fast-forwarded to c7a971d. No protocol bump (pure skill Python, minimum stays 39).
+- Still open: the stateful API scope choice (file handle in ship vs browser in the
+  community source repo); project-bucket skills are not scanned by the driver
+  (evolve not importable) -- needs server-side env wiring, deferred.
+
 ## Pending from the previous handoff (not done this turn)
 
 - merge docs commit `027b80cd` to main; delete `feature/ptc` + `.worktrees/ptc`;
