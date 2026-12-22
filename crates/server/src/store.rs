@@ -2849,6 +2849,7 @@ impl Store {
         expanded: &crate::meta::Expanded,
         kind: Kind,
         mute_keepalive: bool,
+        render: Option<&ToolResultRender>,
     ) -> anyhow::Result<i64> {
         // Emptied: rows but no `text` one. Fresh: no rows, so its checkpoint stands.
         let no_text = tx.query_row(
@@ -2862,7 +2863,7 @@ impl Store {
             // No text row survives: whatever stood before is not this lineage's history.
             Self::reset_live_compact_lineage(tx, session_id)?;
         }
-        let index = Self::append_message_conn(tx, session_id, kind, &user_row(expanded))?;
+        let index = Self::append_message_conn(tx, session_id, kind, &user_row(expanded, render))?;
         let keepalive_handoff_at = mute_keepalive.then(now_millis);
         tx.execute(
             "UPDATE sessions SET keepalive_handoff_at = ?2 WHERE id = ?1",
@@ -2896,7 +2897,7 @@ impl Store {
             ],
         )?;
         let id = tx.last_insert_rowid();
-        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false, None)?;
         tx.commit()?;
         Ok((
             id,
@@ -2904,6 +2905,7 @@ impl Store {
                 lines: vec![OperatorLine {
                     text: expanded.text.clone(),
                     injected: false,
+                    render: None,
                 }],
                 index,
             },
@@ -2931,12 +2933,13 @@ impl Store {
         } else {
             Kind::Inject
         };
-        let index = self.append_user_conn(&tx, session_id, expanded, kind, first_prompt)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, kind, first_prompt, None)?;
         tx.commit()?;
         Ok(OperatorRows {
             lines: vec![OperatorLine {
                 text: expanded.text.clone(),
                 injected: !first_prompt,
+                render: None,
             }],
             index,
         })
@@ -2958,12 +2961,13 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         Self::reset_live_compact_lineage(&tx, session_id)?;
-        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false, None)?;
         tx.commit()?;
         Ok(OperatorRows {
             lines: vec![OperatorLine {
                 text: expanded.text.clone(),
                 injected: false,
+                render: None,
             }],
             index,
         })
@@ -3196,11 +3200,27 @@ impl Store {
             let context_only_first = first_prompt && !continue_turn;
             let terminal_notice = !continue_turn && payload.get("context_notice").is_some();
             let ends_turn = context_only_first || terminal_notice;
-            written.index =
-                self.append_user_conn(&tx, session_id, &expanded, kind, context_only_first)?;
+            let render = payload
+                .get("render")
+                .cloned()
+                .and_then(|render| serde_json::from_value::<ToolResultRender>(render).ok())
+                .or_else(|| {
+                    (kind == Kind::Inject)
+                        .then(|| injected_tool_result(&expanded.text, &format!("pending:{id}")))
+                        .flatten()
+                });
+            written.index = self.append_user_conn(
+                &tx,
+                session_id,
+                &expanded,
+                kind,
+                context_only_first,
+                render.as_ref(),
+            )?;
             written.lines.push(OperatorLine {
                 text: expanded.text.clone(),
                 injected: !first_prompt,
+                render,
             });
             if let Some(next) = next_interval {
                 tx.execute(
@@ -4171,8 +4191,9 @@ pub struct SubscriptionRow {
 /// # Invariant
 ///
 /// One publisher for both live and replayed rows: `commands::row_event` draws such
-/// a row as `ResponsePart::Input`, so a caller publishes these lines and only then
-/// announces `index`. A window reads the announcement as "this row is drawn".
+/// a row as `ResponsePart::Input`, or as the stored tool-result rendering when the
+/// line carries one, so a caller publishes these lines and only then announces
+/// `index`. A window reads the announcement as "this row is drawn".
 #[derive(Debug, Clone, Default)]
 pub struct OperatorRows {
     /// The lines, in the order they landed.
@@ -4182,11 +4203,29 @@ pub struct OperatorRows {
 }
 
 /// One line a transaction wrote, and whose words they are.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OperatorLine {
     pub text: String,
     /// The harness's own words: drawn as its own block, never as the operator's.
     pub injected: bool,
+    /// The original UI rendering, when an injected message is a late tool result.
+    pub render: Option<ToolResultRender>,
+}
+
+/// The UI description of a tool result carried by an injected message.
+///
+/// # Invariant
+///
+/// The provider still receives the injection's user-role text. This metadata changes
+/// only how live and replayed rows are drawn, so a late result keeps its original
+/// tool-result rendering without changing the canonical message.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ToolResultRender {
+    pub call_id: String,
+    pub tool: String,
+    pub stream: protocol::ToolStream,
+    pub text: String,
+    pub head: protocol::Head,
 }
 
 /// A row of unfinished work, replayed on the next start.
@@ -4465,6 +4504,9 @@ pub struct MessageRow {
     /// The structured summary of a command or its result, when the row kept one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<protocol::Head>,
+    /// The original UI rendering of an injected tool result, when the row kept it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub render: Option<ToolResultRender>,
 }
 
 /// What one row of the transcript is, as a closed set.
@@ -4572,6 +4614,10 @@ impl MessageRow {
                 .get("head")
                 .cloned()
                 .and_then(|head| serde_json::from_value(head).ok()),
+            render: value
+                .get("render")
+                .cloned()
+                .and_then(|render| serde_json::from_value(render).ok()),
         };
         match Kind::parse(kind) {
             Some(Kind::Text) => {
@@ -4674,9 +4720,9 @@ impl MessageRow {
     /// # Invariant
     ///
     /// A tool result's body is the exact output stored in its wire item, because that
-    /// is the projection the agent saw. A channel notice is a late exec result, so its
-    /// injection body uses that same `/output` projection. `display` keeps the original
-    /// answer and never substitutes for a missing wire item.
+    /// is the projection the agent saw. An injected channel result keeps its canonical
+    /// text unchanged and carries separate UI render metadata; older raw envelopes are
+    /// recognized here without rewriting the stored row.
     pub(crate) fn parse_stored(index: i64, kind: &str, display: &str, wire: Option<&str>) -> Self {
         let mut row = Self::parse(index, kind, display);
         if row.kind == Kind::ToolResult.as_str() {
@@ -4689,31 +4735,63 @@ impl MessageRow {
                         .map(str::to_string)
                 })
                 .unwrap_or_default();
-        } else if row.kind == Kind::Inject.as_str()
-            && let Some(projected) = projected_injection(&row.text)
-        {
-            row.text = projected;
+        } else if row.kind == Kind::Inject.as_str() && row.render.is_none() {
+            row.render = injected_tool_result(&row.text, &format!("row:{index}"));
         }
         row
     }
 }
 
-/// Projects a channel notice's stored exec envelope for a reader.
+/// Rebuilds the UI rendering of a stored channel notice without changing its text.
 ///
 /// # Invariant
 ///
-/// A channel notice is a late `exec` result. Its raw envelope is recognized by the
-/// fields every channel result carries, and its body is rendered exactly like the
-/// ordinary tool result's `/output` projection.
-fn projected_injection(text: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+/// A channel notice is a late `exec` result. Its envelope is recognized by the fields
+/// every channel result carries, and the returned description uses the ordinary
+/// tool-result `/output` projection and verdict head.
+fn injected_tool_result(text: &str, identity: &str) -> Option<ToolResultRender> {
+    let (envelope, _) = text.split_once('\n').unwrap_or((text, ""));
+    let value: serde_json::Value = serde_json::from_str(envelope).ok()?;
     if !["id", "time", "waited", "matched", "exit"]
         .iter()
         .all(|key| value.get(*key).is_some())
     {
         return None;
     }
-    crate::tools::unescaped_result(&value, "/output")
+    let projected = if value.get("output").and_then(serde_json::Value::as_str) == Some("<unescape>")
+    {
+        text.to_string()
+    } else {
+        crate::tools::unescaped_result(&value, "/output")?
+    };
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("channel");
+    let ok = value
+        .get("exit")
+        .and_then(serde_json::Value::as_i64)
+        .map_or(true, |code| code == 0);
+    let elapsed_ms = value
+        .get("time")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|time| {
+            if let Some(milliseconds) = time.strip_suffix("ms") {
+                milliseconds.parse::<u64>().ok()
+            } else {
+                time.strip_suffix('s')
+                    .and_then(|seconds| seconds.parse::<f64>().ok())
+                    .map(|seconds| (seconds * 1000.0).round() as u64)
+            }
+        })
+        .unwrap_or(0);
+    Some(ToolResultRender {
+        call_id: format!("channel:{id}:{identity}"),
+        tool: "exec".to_string(),
+        stream: protocol::ToolStream::Stdout,
+        text: projected,
+        head: crate::agent::result_head(ok, elapsed_ms),
+    })
 }
 
 /// The plan line: which references the head carries, never their bodies.
@@ -4892,7 +4970,10 @@ pub(crate) fn reasoning_item(
 }
 
 /// The stored row of a user message: its text, and the pictures it named.
-fn user_row(expanded: &crate::meta::Expanded) -> serde_json::Value {
+fn user_row(
+    expanded: &crate::meta::Expanded,
+    render: Option<&ToolResultRender>,
+) -> serde_json::Value {
     let mut row = json!({"role": "user", "text": expanded.text});
     if !expanded.images.is_empty() {
         row["images"] = json!(
@@ -4902,6 +4983,9 @@ fn user_row(expanded: &crate::meta::Expanded) -> serde_json::Value {
                 .map(|i| i.to_json())
                 .collect::<Vec<_>>()
         );
+    }
+    if let Some(render) = render {
+        row["render"] = json!(render);
     }
     row
 }

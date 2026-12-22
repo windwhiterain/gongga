@@ -838,7 +838,7 @@ async fn notice_one_end(
             ("log", log.as_str()),
         ],
     ));
-    if let Err(e) = crate::commands::deliver_injected(session, message, true).await {
+    if let Err(e) = crate::commands::deliver_injected(session, message, true, None).await {
         tracing::warn!(session, name, error = %e, "could not notice a detached bash's end");
     }
 }
@@ -868,7 +868,7 @@ async fn notice_gone(store: &Store, row: &DetachedRow, why: &str) {
             ("log", log.as_str()),
         ],
     ));
-    if let Err(e) = crate::commands::deliver_injected(&row.session, message, true).await {
+    if let Err(e) = crate::commands::deliver_injected(&row.session, message, true, None).await {
         tracing::warn!(session = %row.session, pid = row.pid, error = %e,
             "could not notice a detached bash that did not survive the restart");
     }

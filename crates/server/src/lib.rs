@@ -453,12 +453,30 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                         peer,
                     };
                     let result = outcome.result(capped_at, &place);
-                    // A late channel end is an exec result and uses the same provider projection.
-                    let message = crate::tools::unescaped_result(&result, "/output")
-                        .unwrap_or_else(|| result.to_string());
+                    // The provider text stays byte-for-byte the ordinary Result envelope.
+                    let message = result.to_string();
+                    // UI metadata preserves the original tool-result rendering path.
+                    static CHANNEL_NOTICE: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(0);
+                    let notice = CHANNEL_NOTICE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let render_id =
+                        format!("channel:{}:{}-{notice}", end.id, crate::store::now_millis());
+                    let render = crate::tools::unescaped_result(&result, "/output").map(|text| {
+                        crate::store::ToolResultRender {
+                            call_id: render_id,
+                            tool: "exec".to_string(),
+                            stream: protocol::ToolStream::Stdout,
+                            text,
+                            head: crate::agent::result_head(
+                                end.exit.map_or(true, |code| code == 0),
+                                end.time.as_millis().try_into().unwrap_or(0),
+                            ),
+                        }
+                    });
                     // Invariant: late channel results use the ordinary message branch.
                     if let Err(e) =
-                        crate::commands::deliver_injected(&end.session, message, end.waited).await
+                        crate::commands::deliver_injected(&end.session, message, end.waited, render)
+                            .await
                     {
                         tracing::warn!(
                             session = %end.session, channel = %end.id,
@@ -557,6 +575,29 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                     call_id: call_id.map(str::to_string),
                 };
                 crate::commands::dispatch(&dispatch, &cmd, &origin).await
+            })
+        }
+
+        fn deliver_injected<'a>(
+            &'a self,
+            session: &'a str,
+            message: String,
+            continue_turn: bool,
+            render: Option<crate::store::ToolResultRender>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>
+        {
+            Box::pin(async move {
+                let Some(dispatch) = self.0.upgrade() else {
+                    return Err("the server is stopping".to_string());
+                };
+                crate::commands::deliver_injected_with_render(
+                    &dispatch,
+                    session,
+                    message,
+                    continue_turn,
+                    render,
+                )
+                .await
             })
         }
     }

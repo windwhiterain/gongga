@@ -2409,6 +2409,19 @@ impl Agent {
     /// See `docs/notes/server-agent.md`.
     pub(crate) fn announce_operator_rows(&self, session: &str, rows: crate::store::OperatorRows) {
         for line in &rows.lines {
+            if let Some(render) = &line.render {
+                self.bus.publish(Event::ToolAnswer(ToolAnswerEvent {
+                    session: session.to_string(),
+                    call_id: render.call_id.clone(),
+                    index: 0,
+                    tool: render.tool.clone(),
+                    stream: render.stream,
+                    text: render.text.clone(),
+                    done: true,
+                    head: Some(render.head.clone()),
+                }));
+                continue;
+            }
             // The harness's own words are its own block: the operator's echo is
             // drawn as theirs, and this as the harness talking.
             let part = match line.injected {
@@ -2445,6 +2458,7 @@ impl Agent {
                 lines: vec![crate::store::OperatorLine {
                     text,
                     injected: true,
+                    render: None,
                 }],
                 index,
             },

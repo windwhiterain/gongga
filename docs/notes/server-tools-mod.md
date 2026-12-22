@@ -108,9 +108,11 @@ answer also removes its old projection, so projected text can never bypass
 
 Native tools declare the same optional path through `Cmd::unescape`. `exec` uses
 `/output` relative to its own result object, and the registry applies that projection
-after the shared cap has run. A channel end notice is a late `exec` result: the notifier
-applies the same projection before queueing the injection, and replay projects a stored
-raw channel envelope when it flattens the row for a reader.
+after the shared cap has run. A channel end notice keeps the ordinary `Result`
+envelope as its canonical injection text. Optional `ToolResultRender` metadata
+carries the projected text and verdict head for the UI, so live and replay publish a
+`ToolAnswer` while the provider still receives the unchanged user-role message. Older
+raw channel envelopes are recognized when a row is read, without rewriting it.
 
 ## ToolContext::wait_limit
 

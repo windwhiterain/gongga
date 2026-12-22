@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::Agent;
 use crate::bus::EventBus;
 use crate::session::{SessionHandle, SessionManager};
-use crate::store::{Dream, Kind, MessageRow, PendingTask, Store, Transcript};
+use crate::store::{Dream, Kind, MessageRow, PendingTask, Store, ToolResultRender, Transcript};
 
 /// How long `cancel` waits before pulling the plug, so the acknowledgement
 /// still reaches whoever asked for it.
@@ -2197,6 +2197,14 @@ pub trait CmdLayer: Send + Sync {
         cmd: protocol::Cmd,
         call_id: Option<&'a str>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Outcome> + Send + 'a>>;
+
+    fn deliver_injected<'a>(
+        &'a self,
+        session: &'a str,
+        message: String,
+        continue_turn: bool,
+        render: Option<ToolResultRender>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
 }
 
 static LAYER: std::sync::OnceLock<std::sync::Arc<dyn CmdLayer>> = std::sync::OnceLock::new();
@@ -2626,7 +2634,7 @@ async fn send_message(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         .get(&name)
         .map(|session| first_prompt_for(&d.store, session.id()))
         .unwrap_or(false);
-    deliver(d, &name, message, first_prompt, continue_turn).await
+    deliver(d, &name, message, first_prompt, continue_turn, None).await
 }
 
 /// Resolves a message's `@image(...)`, `@skill(...)` and `@file(...)` references before it
@@ -2717,25 +2725,40 @@ pub(crate) async fn deliver_injected(
     session: &str,
     message: String,
     continue_turn: bool,
+    render: Option<ToolResultRender>,
 ) -> Result<(), String> {
     let Some(layer) = layer() else {
         return Err("the command layer is not installed".to_string());
     };
-    let mut args = protocol::Args::new();
-    args.insert("session".to_string(), session.to_string());
-    args.insert("message".to_string(), message);
-    args.insert("continue".to_string(), continue_turn.to_string());
-    let outcome = layer
-        .run(
-            session,
-            protocol::Cmd {
-                name: "send_message".to_string(),
-                args,
-                skill: None,
-            },
-            None,
-        )
-        .await;
+    layer
+        .deliver_injected(session, message, continue_turn, render)
+        .await
+}
+
+/// Delivers one asynchronous result through the ordinary message branch.
+///
+/// # Invariant
+///
+/// The message text is expanded, queued and delivered exactly like `send_message`.
+/// The optional render metadata changes only the UI event, never the provider text.
+pub(crate) async fn deliver_injected_with_render(
+    d: &Dispatch,
+    session: &str,
+    message: String,
+    continue_turn: bool,
+    render: Option<ToolResultRender>,
+) -> Result<(), String> {
+    let handle = d.sessions.get(session).map_err(|e| e.to_string())?;
+    let first_prompt = first_prompt_for(&d.store, handle.id());
+    let outcome = deliver(
+        d,
+        session,
+        message,
+        first_prompt,
+        continue_turn,
+        render.as_ref(),
+    )
+    .await;
     if outcome.ok {
         Ok(())
     } else {
@@ -2757,6 +2780,7 @@ pub(crate) async fn deliver(
     message: String,
     first_prompt: bool,
     continue_turn: bool,
+    render: Option<&ToolResultRender>,
 ) -> Outcome {
     let session = match d.sessions.get(name) {
         Ok(s) => s,
@@ -2771,12 +2795,7 @@ pub(crate) async fn deliver(
     };
     // SPEC's `cancel` queues notices: a turn started in the stop window is cut by it.
     if d.shutting_down.load(Ordering::SeqCst) || d.shutdown.is_cancelled() {
-        let mut payload = message.to_json();
-        payload["session"] = json!(name);
-        payload["continue"] = json!(continue_turn);
-        if first_prompt {
-            payload["first_prompt"] = json!(true);
-        }
+        let payload = pending_payload(&message, name, first_prompt, continue_turn, render);
         return match d.store.add_pending_task(&name, "inject", &payload) {
             Ok(_) => {
                 tracing::info!(
@@ -2802,15 +2821,11 @@ pub(crate) async fn deliver(
     if !continue_turn {
         let guard = session.try_claim();
         if guard.is_none() {
-            return match d.store.add_pending_task(name, "inject", &{
-                let mut payload = message.to_json();
-                payload["session"] = json!(name);
-                payload["continue"] = json!(continue_turn);
-                if first_prompt {
-                    payload["first_prompt"] = json!(true);
-                }
-                payload
-            }) {
+            return match d.store.add_pending_task(
+                name,
+                "inject",
+                &pending_payload(&message, name, first_prompt, continue_turn, render),
+            ) {
                 Ok(_) => {
                     session.note_message();
                     Outcome::ok(format!(
@@ -2849,15 +2864,11 @@ pub(crate) async fn deliver(
                 Err(e) => Outcome::err(format!("could not write the first prompt: {e}")),
             };
         }
-        match d.store.add_pending_task(name, "inject", &{
-            let mut payload = message.to_json();
-            payload["session"] = json!(name);
-            payload["continue"] = json!(continue_turn);
-            if first_prompt {
-                payload["first_prompt"] = json!(true);
-            }
-            payload
-        }) {
+        match d.store.add_pending_task(
+            name,
+            "inject",
+            &pending_payload(&message, name, first_prompt, continue_turn, render),
+        ) {
             Ok(_) => {
                 session.note_message();
                 tracing::info!(
@@ -2871,6 +2882,31 @@ pub(crate) async fn deliver(
             Err(e) => Outcome::err(format!("could not record the pending message: {e}")),
         }
     }
+}
+
+/// The pending payload for one delivered message.
+///
+/// # Invariant
+///
+/// Render metadata is optional and lives beside the unchanged message text. It is
+/// consumed only by UI publication and never becomes provider content.
+fn pending_payload(
+    message: &crate::meta::Expanded,
+    session: &str,
+    first_prompt: bool,
+    continue_turn: bool,
+    render: Option<&ToolResultRender>,
+) -> serde_json::Value {
+    let mut payload = message.to_json();
+    payload["session"] = json!(session);
+    payload["continue"] = json!(continue_turn);
+    if first_prompt {
+        payload["first_prompt"] = json!(true);
+    }
+    if let Some(render) = render {
+        payload["render"] = json!(render);
+    }
+    payload
 }
 
 /// Creates `name` the way `set_session` does, and answers why not when it will not.
@@ -5808,10 +5844,22 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
         }),
         Some(Kind::Text) if row.role.as_deref() == Some("user") => said(ResponsePart::Input, None),
         Some(Kind::Text) => said(ResponsePart::Output, row.call_id.clone()),
+        Some(Kind::Inject) => match &row.render {
+            Some(render) => Event::ToolAnswer(ToolAnswerEvent {
+                session: name.to_string(),
+                call_id: render.call_id.clone(),
+                index: row.index,
+                tool: render.tool.clone(),
+                stream: render.stream,
+                text: render.text.clone(),
+                done: true,
+                head: Some(render.head.clone()),
+            }),
+            None => said(ResponsePart::Inject, None),
+        },
         // The harness's own words, drawn as the harness, not as the operator.
         Some(
-            Kind::Inject
-            | Kind::ThinkingMark
+            Kind::ThinkingMark
             | Kind::Notice
             | Kind::LiveCompactRequest
             | Kind::System
