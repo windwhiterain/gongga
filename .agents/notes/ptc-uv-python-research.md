@@ -284,6 +284,50 @@ failures are result fields, not transport errors.
 - No new budgets or limits: waits stay the channel's existing mechanism; output stays
   under the existing `max_output_chars` cap and spill.
 
+## Minimal probe — measured 2026-12-22, zero harness changes
+
+The user's simplification: install the skills into one uv project and run interactive
+Python in it. Built and ran it: `.dev/ptc-min` (removed after) with
+`uv add --editable ship/skills/harness-python` plus `tree-sitter`/`tree-sitter-rust`
+(the `file` skill's own dependencies), channel
+`exec bin=uv args=[run, --project, .dev/ptc-min, python, -u, -i] until=">>> "`.
+
+What worked, with real frames:
+
+- `import gongga; s = gongga.connect(); s.ls_skill(path="/")` answered from the live
+  server as this session — the channel's inherited `GONGGA_SERVER`/`GONGGA_HOME`/
+  `GONGGA_SESSION` are sufficient; rows travel in `Reply.message` (JSON), `data` is None.
+- `sys.path.insert(0, "ship/skills"); import file; file.read(path="SPEC.md", limit=2)`
+  answered the structured dict in-process, tree-sitter resolved from the shared venv.
+- Namespace persists across cells (`x = 6*7` then `print(x)` → 42).
+- Tracebacks are visible in replies: the relay merges stderr into `out` unless
+  `split_streams` is set (`relay.rs`, default false).
+- A wait cut leaves the cell running and its answer arrives as a notice — observed
+  live when a 30s wait ended before the cell's traceback arrived.
+
+What broke, and is the real design delta:
+
+1. **An idle client connection dies.** A second `ls_skill` on a connection idle for
+   ~30s raised `Unreachable: sent and never answered`; a fresh `connect()` worked at
+   once. The client acknowledges only while receiving (`gongga.py::_acknowledge`), and
+   the server gives up retransmitting to a silent client (the lesson already in
+   `python-client.md`). PTC needs a background reader/ack thread in the client, or a
+   reconnect per call. Content-side fix.
+2. **Prompt framing mis-attributes output.** A write carrying `print(x)` plus a
+   multi-line `for` block ended its reply at the first idle `>>> `; the block's output
+   (`0 42 / 1 42 / 2 42`) leaked into a later cell's reply, and the block needed a
+   separate blank-line write to complete. Output containing a literal `>>> ` would
+   truncate a reply the same way. The per-write sentinel driver is the fix.
+3. **Only two shipped skills are uv projects** (`file`, `harness-python`); the rest
+   are bare packages with no `pyproject.toml`. "Install every skill into the project"
+   means editable installs for the projects and path injection for the rest (their
+   dependencies, if any, declared in the PTC project). Most have no third-party
+   dependencies, so path injection alone serves them.
+
+Verdict: the minimal form **is** Python PTC and runs today; the productized form is
+that plus the sentinel driver (framing), the client keepalive (idle survival), and a
+sync step for the environment when skills change.
+
 ## Open questions for the user
 
 1. Tool surface: a `[channel.ptc]` preset spoken through `exec`, or a dedicated tool
