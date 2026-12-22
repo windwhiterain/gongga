@@ -31,13 +31,7 @@ pub struct Prompt {
     /// The start card: name, build, the first turn's time and cwd. Stamped once.
     #[serde(default)]
     pub tail: Option<String>,
-    /// What every call may carry besides its own arguments, introduced once.
-    ///
-    /// # Invariant
-    ///
-    /// Only a head whose tool row states no section keeps it here, and a request sends it
-    /// where that head wrote it: context is append and cut, so a session already under way
-    /// is sent as it was. Every other head stamps the section with its schema.
+    /// Legacy field, never sent. Current heads keep shared arguments in the tool row.
     #[serde(default)]
     pub parameters: Option<String>,
     /// The spellings `plan` carries, so a mention of one stays literal.

@@ -184,9 +184,7 @@ unconfigured server mints one and writes it down rather than starting open.
 It writes it to `server.key`, beside the config and not inside it. A config file
 is content the harness ships, a reader edits, and the two merge; a minted secret
 has no business in a document with two authors, because the merge would either
-overwrite the secret or be blocked by it. A home that predates the split keeps
-working: `[server] key` in its config.toml is still read, after the key file and
-before a fresh mint, so no home is told its own clients are suddenly wrong.
+overwrite the secret or be blocked by it. `[server] key` is not read.
 
 ## Config::load_with_home (remotes are not here)
 

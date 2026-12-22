@@ -267,7 +267,7 @@ verify() { # 0 agreed and published, 1 disagreement, 3 remote silent
       drifted=1
     elif [[ $content_protocol != "$local_protocol" ]]; then
       disagree "MISMATCH the content speaks protocol $content_protocol; this build reads $local_protocol"
-      disagree "         a server walks back to the newest commit it can read, or refuses to start"
+      disagree "         a server reads only an exact protocol match and refuses to start"
       drifted=1
     fi
   fi

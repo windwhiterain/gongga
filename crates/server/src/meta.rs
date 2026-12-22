@@ -383,16 +383,13 @@ async fn skill_body(
         None => (found.path.clone(), space),
     };
     let mut body = read_text(space, &path, max_chars).await?;
-    let prompts = crate::prompts::shared();
-    if let Some(template) = prompts.text(crate::prompts::SKILL_ARGUMENTS) {
-        let beside = format!("{}/schema.json", found.dir.trim_end_matches('/'));
-        if let Some(arguments) = read_text(space, &beside, max_chars).await {
-            body.push_str("\n\n");
-            body.push_str(&crate::prompts::substitute(
-                &template,
-                &[("arguments", arguments.trim())],
-            ));
-        }
+    let beside = format!("{}/schema.json", found.dir.trim_end_matches('/'));
+    if let Some(arguments) = read_text(space, &beside, max_chars).await {
+        body.push_str("\n\n");
+        body.push_str(&crate::prompts::substitute(
+            &crate::prompts::shared().render(crate::prompts::SKILL_ARGUMENTS, &[]),
+            &[("arguments", arguments.trim())],
+        ));
     }
     Some(limit_text(body, max_chars))
 }

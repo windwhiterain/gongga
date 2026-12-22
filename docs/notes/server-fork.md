@@ -28,9 +28,8 @@ A path is a checkout this module may write to only if its **own `.git`** names a
 directory whose **common** directory is that same `.git` (`git_dir`, then `owned`).
 Ownership is the common directory, not `--show-toplevel`: a worktree of somebody else's
 repository has a toplevel of its own and still shares that repository's config, so
-`remote set-url` there renames *their* origin. A bare legacy cache is the one case
-asked differently -- `ship::adopt` names its git directory outright before converting
-it, because a bare repository has no worktree to ask about.
+`remote set-url` there renames *their* origin. A bare legacy cache is not a checkout
+this module may write; it is left alone.
 
 That is how this project's own `origin` twice became the content repository's URL. A
 test home lives inside the worktree (AGENTS.md asks for that), so a stale `<home>/ship`

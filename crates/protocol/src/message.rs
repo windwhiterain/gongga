@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -190,9 +190,7 @@ fn json_kind(value: &Value) -> &'static str {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cmd {
     pub name: String,
-    #[serde(default)]
     pub args: Args,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
 }
 
@@ -209,7 +207,6 @@ pub enum ClientMessage {
         id: u64,
         name: String,
         args: Args,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         skill: Option<String>,
     },
     /// An operation, beside the commands: what a window's gestures ask for.
@@ -222,7 +219,6 @@ pub enum ClientMessage {
 pub struct ClientInfo {
     pub version: String,
     /// The build of the program dialing: see [`crate::BUILD`].
-    #[serde(default)]
     pub build: String,
     /// Free-form label shown by the server in logs, e.g. `gongga-tui/pid-1234`.
     ///
@@ -241,7 +237,6 @@ pub struct ClientInfo {
     /// one, while the *caller* is the session it was run from -- and only the
     /// process knows which. `subscribe` is what needs it: it notices the session
     /// that subscribed, not the one the pattern mentions.
-    #[serde(default)]
     pub session: Option<String>,
     /// The program that started this one, as `name/pid`, when the platform says.
     ///
@@ -251,7 +246,6 @@ pub struct ClientInfo {
     /// records a `cancel` has to answer "who asked" past the client's own pid: a
     /// client started by a shell is only placeable through the shell, and a pid
     /// alone outlives nothing worth reading. See `docs/notes/protocol-message.md`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
 }
 
@@ -271,10 +265,8 @@ pub enum ServerMessage {
         ///
         /// A copy is a copy: a client whose home was stamped with another number
         /// deletes its copies and takes the greeting again, because two shapes have
-        /// no row in common. `0` is a server that states none -- one that predates
-        /// this field -- and is compared as a number like any other.
-        /// See `docs/notes/client-store.md`.
-        #[serde(default)]
+        /// no row in common. It is required in protocol 7 and compared as a number
+        /// like any other. See `docs/notes/client-store.md`.
         ship: u32,
         server: ServerInfo,
         commands: Vec<CommandSpec>,
@@ -288,7 +280,6 @@ pub enum ServerMessage {
         /// with, and a difference means a gap to fetch when that window is read.
         sessions: Vec<SessionInfo>,
         /// The models a request could run on here, and what each of them takes.
-        #[serde(default)]
         models: Vec<ModelInfo>,
         /// The stream position this connection starts from: every event this
         /// server publishes afterwards is numbered above it.
@@ -298,7 +289,6 @@ pub enum ServerMessage {
         /// The counter restarts with the process, so this number is only
         /// comparable with events of the same [`ServerInfo::pid`]; a client that
         /// redials a different server starts its stream from that one's cursor.
-        #[serde(default)]
         cursor: u64,
     },
     /// The key was wrong. The connection is closed right after this.
@@ -311,32 +301,12 @@ pub enum ServerMessage {
     /// client that skipped one sees the jump. `None` is an event that is only this
     /// connection's answer -- a command's rows or its result -- and so has no place in
     /// the stream everybody else sees. See `docs/notes/protocol-message.md`.
-    Event {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        index: Option<u64>,
-        event: Event,
-    },
+    Event { index: Option<u64>, event: Event },
     /// A command's stored transcript row; its number is never a stream cursor.
     Row {
         id: u64,
         index: Option<u64>,
         event: Event,
-    },
-    /// An event whose `t` this build does not know, or whose shape it cannot read.
-    ///
-    /// # Invariant
-    ///
-    /// A new kind of event is not a breaking change: the bytes are kept as they arrived,
-    /// so a reader shows an unknown kind instead of losing the connection. See
-    /// `docs/notes/protocol-message.md`.
-    Unknown {
-        /// The event exactly as it arrived, so a front-end can pass it on.
-        event: serde_json::Value,
-        #[serde(default)]
-        index: Option<u64>,
-        /// Why this build could not read it: what a reader needs to tell a newer
-        /// server from a corrupt frame.
-        why: String,
     },
 }
 
@@ -344,18 +314,15 @@ pub enum ServerMessage {
 pub struct ServerInfo {
     pub version: String,
     /// The build of the program that owns this session: see [`crate::BUILD`].
-    #[serde(default)]
     pub build: String,
     pub pid: u32,
     pub started_at: i64,
     /// The home this server owns, so a client can tell it reached its own.
-    #[serde(default)]
     pub home: String,
     pub cwd: String,
     pub model: String,
     /// The process this server's lifetime belongs to (`--parent`): closing it stops
     /// the server.
-    #[serde(default)]
     pub owner: Option<u32>,
     /// The watchdog this server runs under, when it runs under one.
     ///
@@ -365,7 +332,6 @@ pub struct ServerInfo {
     /// spawned, which is the watchdog and not the pid answering here. Without
     /// this, a window would read its own server as somebody else's, and a stop
     /// that kills the answering process alone would be undone by a restart.
-    #[serde(default)]
     pub supervisor: Option<u32>,
     /// Whether this server is finishing a `cancel`: it answers for a short
     /// notice window and starts no new turn.
@@ -375,7 +341,6 @@ pub struct ServerInfo {
     /// Stated so a window can tell "the server is stopping" from "the server is
     /// gone". Both look like silence on a wire, and a reader who has to guess
     /// guesses wrong -- a slow cancel looked exactly like a crash.
-    #[serde(default)]
     pub draining: bool,
     /// The machines `[remotes]` names, as a caller spells them in a path.
     ///
@@ -386,7 +351,6 @@ pub struct ServerInfo {
     /// this side. Published here because a path is the only thing that names a
     /// machine, so a window that completes paths needs them wherever it completes one.
     /// See `docs/notes/server-remotes.md`.
-    #[serde(default)]
     pub remotes: Vec<String>,
 }
 
@@ -412,7 +376,6 @@ pub enum Event {
         id: u64,
         name: String,
         args: Args,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         skill: Option<String>,
     },
     /// Terminal outcome of a command.
@@ -420,7 +383,6 @@ pub enum Event {
         id: u64,
         ok: bool,
         message: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
         data: Option<serde_json::Value>,
     },
     /// Streamed model response belonging to a session.
@@ -453,7 +415,6 @@ pub enum Event {
     Transcript {
         session: String,
         index: i64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         first: Option<i64>,
     },
     /// The models a request could run on here changed.
@@ -492,9 +453,7 @@ pub enum Event {
     Status {
         session: String,
         status: SessionStatus,
-        #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<TurnOutcome>,
     },
     /// A line about the server, or about one session when `session` names it.
@@ -507,9 +466,7 @@ pub enum Event {
     Log {
         level: LogLevel,
         message: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         index: Option<i64>,
     },
     /// What a session's last completed request measured. See [`UsageEvent`].
@@ -527,7 +484,6 @@ pub enum Event {
         id: i64,
         /// Where this sits in the session's own index, when it has one.
         index: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
         session: Option<String>,
         kind: String,
         payload: serde_json::Value,
@@ -730,7 +686,6 @@ pub struct ResponseEvent {
     /// this is what tells a turn's second answer from its first: the block a part
     /// belongs to is keyed by it, and two steps of one turn are two blocks.
     /// A read that cannot say leaves 0.
-    #[serde(default)]
     pub step: u64,
     /// The provider's item this part belongs to, minted when the item was created.
     ///
@@ -739,7 +694,6 @@ pub struct ResponseEvent {
     /// A block is named from here, never from `(turn, step, part)`: those labels repeat
     /// -- a restart restarts the turn count -- so a reused slot hands a killed item's
     /// block the next item's text. Empty is a row that cannot say; a reader falls back.
-    #[serde(default)]
     pub item_id: String,
     /// The transcript row this item is written as, reserved when it began.
     ///
@@ -750,7 +704,6 @@ pub struct ResponseEvent {
     /// a restart that starts its turn count over -- while a row's number is never
     /// handed out twice. `0` is a part with no row reserved: a tool call's arguments,
     /// whose block is its call id.
-    #[serde(default)]
     pub index: i64,
     pub part: ResponsePart,
     pub text: String,
@@ -763,7 +716,6 @@ pub struct ResponseEvent {
     /// A call streams under the id its result will carry, so a front-end draws one
     /// block for it from the first delta to the verdict, and the structured
     /// [`ToolCallEvent`] that follows fills the same block rather than a second one.
-    #[serde(default)]
     pub call_id: Option<String>,
 }
 
@@ -787,7 +739,6 @@ pub enum ToolStream {
 pub struct Head {
     pub kind: HeadKind,
     /// The item's own name -- a tool's, for a call -- or empty when it has none.
-    #[serde(default)]
     pub name: String,
     /// What the item is for, in the words it was asked in; empty when it says nothing.
     ///
@@ -798,7 +749,6 @@ pub struct Head {
     /// item can afford one line of prose. It is not a [`Field`]: an argument with
     /// no label of its own would be spelled a second time under a name the row
     /// already said.
-    #[serde(default)]
     pub description: String,
     /// The item's arguments, each with the label it is read under.
     ///
@@ -808,7 +758,6 @@ pub struct Head {
     /// named by the schema in `docs/notes/protocol-message.md` and filled in by
     /// whoever knows the tool. A front-end composes both rows from this, so
     /// expanding never asks the server again.
-    #[serde(default)]
     pub fields: Vec<Field>,
 }
 
@@ -816,12 +765,10 @@ pub struct Head {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Field {
     /// The argument's name, as SPEC spells it; empty for a value with no name.
-    #[serde(default)]
     pub label: String,
     /// The value, already spelled: the server owns units and digits.
     pub value: String,
     /// Whether SPEC puts it in the `abstract`, the folded row.
-    #[serde(default)]
     pub summary: bool,
 }
 
@@ -1000,7 +947,6 @@ pub struct ToolCallEvent {
     /// The row is written before the event is published, so the call, its output
     /// and the answer are one ordering -- the table's -- and a front-end files the
     /// block by this number and no other.
-    #[serde(default)]
     pub index: i64,
     /// The call's arguments, each marked with whether SPEC's `abstract` shows it.
     pub head: Head,
@@ -1014,7 +960,6 @@ pub struct ToolCallEvent {
     /// the same number in every window, and a window opened mid-run counts from the
     /// beginning rather than from its own arrival. The verdict's own duration
     /// remains the server's spelling of the same measurement.
-    #[serde(default)]
     pub started_at: i64,
 }
 
@@ -1024,7 +969,6 @@ pub struct ToolAnswerEvent {
     pub call_id: String,
     /// The transcript row this output is written as; `0` while only a stream of
     /// chunks is arriving and no row holds it yet.
-    #[serde(default)]
     pub index: i64,
     pub tool: String,
     pub stream: ToolStream,
@@ -1036,7 +980,6 @@ pub struct ToolAnswerEvent {
     ///
     /// Only the final chunk carries it: a stream that ended is the only place a
     /// result exists. The time is spelled here because the server measured it.
-    #[serde(default)]
     pub head: Option<Head>,
 }
 
@@ -1074,8 +1017,7 @@ pub struct SessionInfo {
     ///
     /// The key its stored rows carry, so a client that keeps the server's tables can
     /// file a transcript under the same `session_id` the server did -- one state,
-    /// two databases. `0` is a build that did not state one.
-    #[serde(default)]
+    /// two databases. It is required in protocol 7.
     pub id: i64,
     pub name: String,
     pub status: SessionStatus,
@@ -1090,7 +1032,6 @@ pub struct SessionInfo {
     /// client can put a changed row back where it belongs without asking for the
     /// list again. A session that never finished a turn stands at `created_at`,
     /// which every client already has.
-    #[serde(default)]
     pub ended_at: Option<i64>,
     pub messages: u64,
     /// The index of its last stored row, or 0 for an empty transcript.
@@ -1101,13 +1042,11 @@ pub struct SessionInfo {
     /// with this session; one that is behind it fetches the rest lazily. It is
     /// the same number `Event::Transcript` publishes, read from the same table,
     /// so a reader that compares them is comparing one fact with itself.
-    #[serde(default)]
     pub transcript: i64,
     /// Its own shell's directory: a value completed for it is read from where a
     /// tool reads. Never the server's.
     pub cwd: String,
     /// The last measurement, so a window attached now draws it without a turn.
-    #[serde(default)]
     pub usage: Usage,
     /// SPEC's `SessionConfig` as this session states it.
     ///
@@ -1116,21 +1055,16 @@ pub struct SessionInfo {
     /// The server resolves the same row and live tuning as the fields below, so a
     /// client can make the selected session's complete configuration sticky without
     /// guessing which flattened fields belong to which nested object.
-    #[serde(default)]
     pub config: serde_json::Value,
     /// The model a turn here would spend on, `provider/model_name`; `None` is a
     /// server that does not know what it would send.
-    #[serde(default)]
     pub model: Option<String>,
     /// Reasoning level in force, in the roster's spelling; `None` is a model that
     /// publishes no level.
-    #[serde(default)]
     pub thinking_effort: Option<String>,
     /// The share of the window a context notice is sent at, when this session has one.
-    #[serde(default)]
     pub context_limit: Option<u8>,
     /// The worktree this session was born in, when it has one and it has been read.
-    #[serde(default)]
     pub worktree: Option<Worktree>,
     /// The remote this session's shells run on; `None` is this machine.
     ///
@@ -1138,19 +1072,14 @@ pub struct SessionInfo {
     ///
     /// Published so a front-end can complete a value that belongs to that machine
     /// without the operator repeating `--remote`: the session already says it.
-    #[serde(default)]
     pub remote: Option<String>,
     /// SPEC's `SessionConfig.dream`: whether this session considers dreaming near cache expiry.
-    #[serde(default)]
     pub dream: bool,
     /// The cache tier every request sends; `None` is the shortest the model declares.
-    #[serde(default)]
     pub cache_tier: Option<String>,
     /// SPEC's `Mode`: `work` may change the workspace, `explore` only reads it.
-    #[serde(default)]
     pub mode: Option<String>,
     /// SPEC's `LiveCompact` as this session states it; every `None` follows `[agent]`.
-    #[serde(default)]
     pub live_compact: Option<LiveCompactState>,
     /// SPEC's Goal state, when this session holds one; `None` is no standing instruction.
     ///
@@ -1159,7 +1088,6 @@ pub struct SessionInfo {
     /// A field and not only a column of `state`: a window draws the goal next to the model
     /// and the mode, and a reader that had to look for a row named `goal` in a map of the
     /// session's columns would be guessing which of them matter.
-    #[serde(default)]
     pub goal: Option<String>,
     /// Every column of the session's own row, by its column name.
     ///
@@ -1168,7 +1096,6 @@ pub struct SessionInfo {
     /// The table's own column list is the source, so a column a migration adds is
     /// published without another edit here: a reader draws what it is given, and a
     /// field nobody remembers to hand-copy is the one that goes missing.
-    #[serde(default)]
     pub state: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -1180,12 +1107,9 @@ pub struct SessionInfo {
 /// for it: a reader cannot tell from a resolved number what a session never chose.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveCompactState {
-    #[serde(default)]
     pub enabled: Option<bool>,
-    #[serde(default)]
     pub interval_tokens: Option<u64>,
     /// SPEC's `mode`, `cut` or `mask`.
-    #[serde(default)]
     pub mode: Option<String>,
 }
 
@@ -1280,7 +1204,6 @@ pub enum Operation {
     RenderSession {
         session: String,
         show: bool,
-        #[serde(default)]
         solo: bool,
     },
     /// A click on a session row whose selection meaning the client resolves.
@@ -1330,10 +1253,8 @@ pub struct CommandSpec {
     pub description: String,
     pub args: Vec<ArgSpec>,
     /// Who runs it. Published by the server, so no front-end keeps a list.
-    #[serde(default)]
     pub target: CommandTarget,
     /// The skill whose function this row is: a front-end fills `Cmd.skill` from it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
 }
 
@@ -1644,7 +1565,7 @@ pub struct ArgSpec {
     /// The SPEC spelling, never its JSON image: `crate::argtype` is the one table that
     /// maps one to the other, so the schema a model reads, the value a typed line
     /// becomes and the check a call is held to cannot disagree.
-    #[serde(rename = "type", default = "string_type")]
+    #[serde(rename = "type")]
     pub type_of: String,
     /// Name without leading dashes, e.g. `message`. The binding key on the wire.
     ///
@@ -1665,7 +1586,6 @@ pub struct ArgSpec {
     /// its syntax. Every non-optional argument may also be spelled by order alone
     /// (SPEC: "all non optional named argument's name can be ommited via argument
     /// order"); an optional one needs its flag.
-    #[serde(default)]
     pub positional: bool,
     /// Shown as the value placeholder during completion.
     pub value_hint: Option<String>,
@@ -1677,7 +1597,6 @@ pub struct ArgSpec {
     /// one sticky entry wherever they appear, whatever their names spell; the
     /// kinds the published catalog declares are the only sticky entries there
     /// are, and an argument with no kind never fills from `Sticky`.
-    #[serde(default)]
     pub kind: Option<String>,
     /// Where the CLI should source completion candidates.
     ///
@@ -1687,7 +1606,6 @@ pub struct ArgSpec {
     /// offers ten percentages and accepts any of a hundred. When the set is
     /// closed, [`Self::accepts`] says so and this is [`CompletionSource::None`],
     /// so there is one list per argument and not two that can disagree.
-    #[serde(default)]
     pub completions: CompletionSource,
     /// The values this argument accepts, when the set is closed; `None` when any
     /// value is accepted.
@@ -1698,7 +1616,6 @@ pub struct ArgSpec {
     /// the source of these values, so a client can answer "is this value taken?"
     /// from the published catalog alone, and no front-end derives it from the
     /// roster a second time.
-    #[serde(default)]
     pub accepts: Option<Accepts>,
     /// SPEC's `(sticky to <kind>)`: this argument's entry is forgotten when that
     /// one changes.
@@ -1709,7 +1626,6 @@ pub struct ArgSpec {
     /// to a model or a machine is not carried to the next one, and the reader that
     /// keeps the entries applies the rule without knowing a single name. A
     /// follower of a kind that never changes is never forgotten.
-    #[serde(default)]
     pub sticky_to: Option<String>,
     /// A structured value's shape: the JSON Schema of that object.
     ///
@@ -1717,7 +1633,6 @@ pub struct ArgSpec {
     ///
     /// One document, read by both paths: the completion inside the object and the
     /// fill that stands a sticky entry in for the leaves the line left open.
-    #[serde(default)]
     pub schema: Option<serde_json::Value>,
     /// SPEC's `T{..}`: a struct update, not a value of the type.
     ///
@@ -1726,7 +1641,6 @@ pub struct ArgSpec {
     /// An update is never filled from a sticky entry: it says what changes, and a
     /// fill would turn "change one field" into "restate the whole config". What it
     /// stated is written back instead. See `docs/notes/tui-state.md`.
-    #[serde(default)]
     pub update: bool,
 }
 
@@ -1909,35 +1823,7 @@ pub fn encode_server(msg: &ServerMessage) -> Result<Vec<u8>, serde_json::Error> 
     serde_json::to_vec(msg)
 }
 
-/// Reads one message, keeping an event it does not recognise rather than failing.
-///
-/// # Invariant
-///
-/// Only a message that *is* an event falls back: a corrupt frame stays an error, or a bug
-/// becomes a silent gap. A known tag with unreadable fields falls back too.
+/// Reads one exact protocol message; an unknown tag or shape is an error.
 pub fn decode_server(bytes: &[u8]) -> Result<ServerMessage, serde_json::Error> {
-    let error = match serde_json::from_slice::<ServerMessage>(bytes) {
-        Ok(message) => return Ok(message),
-        Err(error) => error,
-    };
-    match unrecognised_event(bytes) {
-        Some(unknown) => Ok(unknown),
-        None => Err(error),
-    }
-}
-
-/// The event a build cannot read, if that is what these bytes are.
-fn unrecognised_event(bytes: &[u8]) -> Option<ServerMessage> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    if value.get("t").and_then(|t| t.as_str()) != Some("event") {
-        return None;
-    }
-    let envelope = value.get("v")?;
-    let event = envelope.get("event")?.clone();
-    event.get("t").and_then(|t| t.as_str())?;
-    Some(ServerMessage::Unknown {
-        index: envelope.get("index").and_then(|index| index.as_u64()),
-        event,
-        why: "this build does not know that kind of event".to_string(),
-    })
+    serde_json::from_slice(bytes)
 }

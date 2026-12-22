@@ -462,18 +462,14 @@ pub struct SessionDefaults {
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct FileConfig {
     server: Option<FileServer>,
-    /// `[model]`; `[provider]` is where this table used to live.
-    #[serde(alias = "provider")]
+    /// `[model]`.
     model: Option<FileModel>,
     tools: Option<FileTools>,
     /// `[tool.<name>]`: one row per tool this home declares. See `server-tools-spec`.
     tool: Option<std::collections::BTreeMap<String, crate::tools::spec::ToolSpec>>,
     /// `[channel.<name>]`: what a program is, as `exec` reads it. See `server-channel`.
     channel: Option<std::collections::BTreeMap<String, crate::tools::spec::ChannelSpec>>,
-    /// Where the rows used to live. Read for nothing, so an old home is not refused.
-    tool_text: Option<toml::Table>,
     /// Never honoured: `crate::remotes` reads them from the machine.
-    #[serde(alias = "targets")]
     remotes: Option<std::collections::BTreeMap<String, crate::remotes::FileRemote>>,
     scripts: Option<FileScripts>,
     ship: Option<FileShip>,
@@ -511,7 +507,6 @@ struct FileSession {
 struct FileServer {
     home: Option<PathBuf>,
     bind: Option<String>,
-    key: Option<String>,
     /// Room left below which the disk counts as out of room, in MiB; `0` turns the
     /// reading off.
     disk_low_mb: Option<u64>,
@@ -533,7 +528,6 @@ struct FileModel {
     /// name finds the provider that has it.
     provider: Option<String>,
     base_url: Option<String>,
-    #[serde(alias = "model")]
     model_name: Option<String>,
     api_key_env: Option<String>,
     temperature: Option<f32>,
@@ -555,14 +549,7 @@ struct FileModel {
 struct FileTools {
     /// The longest answer one tool call returns, in characters; `0` is no cap.
     max_output_chars: Option<usize>,
-    /// Where this number used to live. Kept so an older home keeps its value.
-    bash: Option<FileLegacyBash>,
     python: Option<FilePython>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-struct FileLegacyBash {
-    max_output_chars: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -588,7 +575,6 @@ struct FileAgent {
     prefix_cache_plan: Option<bool>,
     cache_invalid_rate: Option<f64>,
     cache_ttl_secs: Option<u64>,
-    #[serde(alias = "index_change_tolerance")]
     plan_change_tolerance: Option<f64>,
     context_limit_percent: Option<u8>,
 }
@@ -696,7 +682,6 @@ impl Config {
         let key_path = home.join("server.key");
         let key = env_or("GONGGA_KEY")
             .or_else(|| read_key_file(&key_path))
-            .or_else(|| file.server.as_ref().and_then(|s| s.key.clone()))
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| {
                 let generated = generate_key();
@@ -846,22 +831,6 @@ impl Config {
         let tools = ToolsConfig {
             max_output_chars: tools_file
                 .max_output_chars
-                .or_else(|| {
-                    // One cap now: an old home's number is that cap. Dropping it would
-                    // change what every call returns, silently.
-                    let legacy = tools_file
-                        .bash
-                        .as_ref()
-                        .and_then(|bash| bash.max_output_chars);
-                    if let Some(max) = legacy {
-                        tracing::warn!(
-                            max_output_chars = max,
-                            "`[tools.bash] max_output_chars` is `[tools] max_output_chars` now: \
-                             one cap for every call, not one per tool"
-                        );
-                    }
-                    legacy
-                })
                 .or_else(|| env_or("GONGGA_MAX_OUTPUT_CHARS").and_then(|v| v.parse().ok()))
                 .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS),
             rows,

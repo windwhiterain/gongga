@@ -366,18 +366,14 @@ pub fn parse_show(raw: &str) -> Result<bool, String> {
     }
 }
 
-/// A stored value as a show state, including the three words a mode once spelled.
+/// A stored value as a show state.
 fn stored_show(raw: &str) -> Option<bool> {
     match raw.trim() {
-        "true" | "full" | "line" => Some(true),
-        "false" | "none" => Some(false),
+        "true" => Some(true),
+        "false" => Some(false),
         _ => None,
     }
 }
-
-/// The pre-rename key for sticky arguments: read once, then rewritten
-/// under `sticky_cmd_arguments`.
-const OLD_STICKY_KEY: &str = "persistant_cmd_arguments";
 
 /// `~/.gongga-client/client.toml`.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -897,62 +893,15 @@ impl State {
     }
 }
 
-/// Copies a `client.toml` from the harness home into a client home that has none.
-///
-/// # Invariant
-///
-/// The file used to live in the harness home, so a home that predates the move
-/// keeps what the operator set: the copy is what later writes keep, and the
-/// original is left in place for a build that still reads it. Copying happens
-/// only when the destination is absent, so a second window never rewinds a
-/// first one's settings.
-pub fn adopt_legacy(home: &Path, client_home: &Path) {
-    let old = home.join("client.toml");
-    let new = client_home.join("client.toml");
-    if new.exists() || !old.is_file() {
-        return;
-    }
-    if std::fs::create_dir_all(client_home).is_ok() {
-        let _ = std::fs::copy(&old, &new);
-    }
-}
-
 /// Reads what is on disk so one writer keeps the other's section.
 fn read_file(path: &Path) -> File {
     let Ok(text) = std::fs::read_to_string(path) else {
         return File::default();
     };
-    let Ok(mut value) = toml::from_str::<toml::Value>(&text) else {
+    let Ok(value) = toml::from_str::<toml::Value>(&text) else {
         return File::default();
     };
-    fold_old_sticky_key(&mut value);
     File::deserialize(value).unwrap_or_default()
-}
-
-/// Moves the pre-rename key under the current one.
-///
-/// # Invariant
-///
-/// A file carrying both keys keeps every pair; on a name clash the current key
-/// wins, because that is the one a later write keeps.
-fn fold_old_sticky_key(value: &mut toml::Value) {
-    let Some(root) = value.as_table_mut() else {
-        return;
-    };
-    let Some(old) = root.remove(OLD_STICKY_KEY) else {
-        return;
-    };
-    let mut merged = old.as_array().cloned().unwrap_or_default();
-    match root.get("sticky_cmd_arguments") {
-        Some(toml::Value::Array(new)) => merged.extend(new.iter().cloned()),
-        // A malformed current key is left for the parser to reject.
-        Some(_) => return,
-        None => {}
-    }
-    root.insert(
-        "sticky_cmd_arguments".to_string(),
-        toml::Value::Array(merged),
-    );
 }
 
 fn write_file(path: &Path, file: &File) -> anyhow::Result<()> {

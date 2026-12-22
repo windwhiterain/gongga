@@ -72,10 +72,10 @@ for it: an empty system prompt is a *statement* -- since 2026-11-13 the content 
 empty and everything procedural is a skill's -- while a template nobody answers is a
 broken install. The guard is about the second. A home, or a pin, that mentions nothing at
 all still starts with no system prose and no refusal; what can no longer happen is the
-silent half-install above, because the other thirty-two names are still required.
+silent half-install above, because every other required name is still checked.
 
 `TABLE` is the one section read. The rest of the config is the loader's business, and
-this module must not learn to parse `[provider]` -- two readers of one file disagreeing
+this module must not learn to parse `[model]` -- two readers of one file disagreeing
 about what a bad line means is worse than one of them being blind to it.
 
 ## Installed snapshot
@@ -118,20 +118,13 @@ It is not a sentence on each tool's schema: the two names are the call layer's, 
 paragraph copied into six tools is the same paragraph sent six times in every request.
 Where they are declared is `tools::laws` -- one list, which is also what keeps a new tool
 from silently dropping them. It is not the system instructions: those bytes are identity
-and open every request of every directory, while this is a fact about calls. And it
-is not in [`REQUIRED`]: like `reference_revision`, a home whose content predates the
-template runs without the section rather than refusing to start over prose it may
-never need.
+and open every request of every directory, while this is a fact about calls. It is in
+[`REQUIRED`]: content without the section refuses startup.
 
 It belongs to the tool row: its words are about a call's arguments, so it is stamped
 with the schema and sent as the message right after the tool block -- the first message
 of a request. One text in one row rather than a row of its own, because a reader who
 opens the tool block is exactly the reader it is for.
-
-A head stamped before this move keeps the section in its info row, where it was written,
-and a request sends it there: that session is sent as it was. That is the price of
-"context has two operations" -- the section reaches a session that starts after it
-ships, or one whose prompt is re-stamped by a move -- and one head never states it twice.
 
 ## reference_index
 
@@ -148,10 +141,8 @@ What introduces a patch for an entry of the plan that has changed since it was s
 `@@`-headed hunks, each under the spelling it corrects. `{{revisions}}` is the whole
 body, in the order the entries are emitted.
 
-Deliberately absent from `REQUIRED`. A home installed before this template existed has an
-plan and no use for a patch, and refusing to start over prose it may not need is the
-wrong trade; `Agent::index_tolerance` asks whether the template is there and stops
-patching when it is not -- the same answer a tolerance of `0` gives.
+Required. A patch is appended only under its introducing prose, so content without the
+template refuses startup rather than sending an unexplained second copy of an entry.
 
 ## monitor_error, monitor_disk
 
@@ -199,9 +190,8 @@ templates, and none of them is a sentence in the binary:
   store could no longer hand over.
 - `live_compact_notice`, the interval asking for a fold, and `thinking_mark`, the row that
   is the turn boundary a provider demanded.
-- `keepalive_handoff_notice`, the second heartbeat of a checkpoint asking for handoff.
-  Like `DREAM_NOTICE`, it has a fallback in `commands.rs`; unlike the required notices,
-  it is outside `REQUIRED`, so content that predates the name still starts.
+- `keepalive_notice`, the heartbeat asking whether to hand off, mute, continue, or spawn
+  a document dreamer. It is required; there is no binary fallback.
 
 Two composition rules, and the second is the one that is easy to get wrong. A sentence
 with two shapes is two templates, never a conditional inside one -- `substitute` has no
@@ -223,14 +213,10 @@ survived a rewrite of its text for exactly that reason).
 
 It is also a **protocol step**, not only an ordering rule. The protocol is the promise
 that content speaking that number is content this build can start on, and a name the
-build requires and the content may lack breaks that promise: without the step, the
-walk-back keeps handing such a build the last commit of the old protocol, which is
-exactly the content it cannot start on. Protocol 15 is `memory_mask_notice` for this
-reason -- measured: a home whose checkout still spoke 14 refused every start
-(`config.toml says nothing about ["memory_mask_notice"]`), and the fetch that would have
-carried the template died with the process that refused. See `docs/notes/server-ship.md`
-for the start that now makes its own fetch; the rule above is still what keeps a machine
-from paying that wait when the content is already there.
+build requires and the content may lack breaks that promise. A mismatch refuses startup;
+the server never walks back to older content. Protocol 34 makes `keepalive_notice`,
+`reference_revision`, `general_parameters`, `resume_mark`, and `skill_arguments` required
+for this reason.
 
 ## dynamic_tail
 

@@ -2,22 +2,19 @@
 #
 # Nothing here names a commit, and nothing in this repository names one either: a
 # home keeps the content as a checkout of this URL, personal commits (`local`) on
-# top of official ones (`main`), and installs the newest commit of it that speaks
+# top of official ones (`main`), and installs the newest commit at the exact
 # `protocol`. A content change -- a skill's prose, a new skill, a path retired --
 # reaches a machine by a restart, with no edit here and no rebuild.
 #
 # `protocol` is the one thing a content change can require here, and only when the
 # *shape* of the content moves in a way this build cannot read. The content
 # declares the same number in its own `ship.toml`, beside the mapping (where the
-# config and the skills live) that a reader of that protocol needs.
-#
-# A build that reads an older protocol still installs: it takes the newest commit
-# that speaks its own, so an upstream which has moved on leaves it the prose it was
-# tested with instead of a server that cannot start.
+# config and the skills live) that a reader of that protocol needs. A mismatch is
+# a refusal; the server never walks history to find older content.
 #
 # 18: a tool row may pin its own arguments (`preset`), so `bash` is `exec` with the
 # shell already assembled. A row naming a key a server does not know is refused, not
-# ignored, so that server walks back instead of exiting while it starts.
+# ignored.
 #
 # 19: `goal_notice` is one of the templates the server requires (`prompts::REQUIRED`), so
 # content that does not carry it cannot serve a build that reads this protocol. A build
@@ -92,4 +89,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # command, and `session` is reserved for the caller; a function's target uses
 # `target`. A protocol-32 server would strip the old `ask(session=...)` argument
 # or refuse a user-started TUI's skill call, so it must keep content 32.
-protocol = 33
+# 34: `keepalive_notice`, `reference_revision`, `general_parameters`, `resume_mark`
+# and `skill_arguments` are required. A protocol-33 server still accepts content
+# without them, so it must keep content 33.
+protocol = 34

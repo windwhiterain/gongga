@@ -41,20 +41,11 @@ const COMMAND_TIMEOUT: Duration = Duration::from_millis(crate::config::CALL_TIME
 /// A skill is bounded by the skill runner instead.
 const OWN_CLOCK: &[&str] = &["input_channel", "cancel"];
 
-/// What a heartbeat asks, when the content has no template for it.
-const KEEPALIVE_NOTICE_FALLBACK: &str = "(keepalive notice: this session's cached context is \
-nearing cold. Decide now: call @skill(dreamer) to spawn a disposable copy that tidies the \
-workspace documents, call @skill(handoff) with continue = false if the work itself needs \
-a fresh context, or continue the current work without calling either skill; the timer is \
-re-armed when this turn ends. Calling @skill(dreamer)'s mute_keep_alive only suppresses \
-future heartbeat notices without choosing either action. A new message to this session \
-restarts the timer.)";
-/// The heartbeat notice: a template in the content, with a fallback for older homes.
-fn keepalive_notice() -> String {
+/// The required heartbeat notice from the content.
+fn keepalive_notice() -> Option<String> {
     crate::prompts::shared()
         .text(crate::prompts::KEEPALIVE_NOTICE)
         .filter(|text| !text.trim().is_empty())
-        .unwrap_or_else(|| KEEPALIVE_NOTICE_FALLBACK.to_string())
 }
 
 #[derive(Clone)]
@@ -373,7 +364,14 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
         {
             return;
         }
-        let message = match expand_message(d.as_ref(), &session, keepalive_notice()).await {
+        let Some(notice) = keepalive_notice() else {
+            tracing::warn!(
+                session = %session.name(),
+                "the required keepalive notice template is missing"
+            );
+            return;
+        };
+        let message = match expand_message(d.as_ref(), &session, notice).await {
             Ok(message) => message,
             Err(e) => {
                 tracing::warn!(

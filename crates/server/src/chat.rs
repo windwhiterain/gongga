@@ -28,10 +28,9 @@ pub fn head(
     session_key: Option<&str>,
     cache_tier: Option<&str>,
     planning: (crate::anthropic::Framing, Option<&str>),
-    parameters: (Option<&str>, Option<&str>),
+    parameters: Option<&str>,
     card: Option<&str>,
 ) -> Vec<u8> {
-    let (parameters, parameters_before_card) = parameters;
     let (framing, plan) = planning;
     let mut body = json!({
         "model": model,
@@ -82,9 +81,6 @@ pub fn head(
                 crate::llm::PlanTurn::Assistant(text) => messages.push(message("assistant", text)),
             }
         }
-    }
-    if let Some(parameters) = parameters_before_card.filter(|text| !text.is_empty()) {
-        messages.push(message("user", parameters));
     }
     if let Some(card) = card.filter(|card| !card.is_empty()) {
         messages.push(message("user", card));

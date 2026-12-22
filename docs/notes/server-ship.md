@@ -15,11 +15,12 @@ are `<checkout>/<declared skills>/<name>`, and `GONGGA_SKILL_LIB` names
 
 ## MANIFEST, link
 
-`ship.toml` is compiled in, and it names no commit: the newest one that speaks `protocol` is
-read, so content moves by a restart rather than by a rebuild. `protocol` is the one number
-that can force a rebuild, so it moves only when the *shape* of the content changes. A
-manifest that does not parse is a build bug, so `link()` panics instead of degrading into a
-server that reads nothing.
+`ship.toml` is compiled in, and it names no commit: the newest one at the exact
+`protocol` is read, so content moves by a restart rather than by a rebuild. A protocol
+mismatch refuses start; the server never walks history to find older content. `protocol`
+is the one number that can force a rebuild, so it moves only when the *shape* of the
+content changes. A manifest that does not parse is a build bug, so `link()` panics instead
+of degrading into a server that reads nothing.
 
 That number is two things, because one commit declares both. It is the shape of the content
 a home reads, and the shape of the state written beside it: `schema_tables.sql` and
@@ -43,8 +44,8 @@ checkout in the home (`<home>/ship`). The machine's skills -- `proxy`, `remote`,
 same procedure, so they are not here at all.
 
 The checkout is kept the way the community roster is (`fork`): official `main`, personal
-`local`, rebased. `ship.git` was the old bare cache, and `adopt` turns one into the other
-without a network.
+`local`, rebased. A legacy `ship.git` bare cache is not adopted; a missing checkout is
+cloned from the configured URL.
 
 ## Declared, declared_at
 
@@ -59,17 +60,16 @@ publishes as commands of the home's own (see `server-content-commands.md`).
 
 ## update resolution, settle
 
-`update` reads the checkout's tip with Git and names the newest commit, walking first
-parents *back* until one speaks this build's protocol. Walking back rather than forward is
-the invariant: content that has moved to a protocol this build cannot read still serves this
-build the last commit it could. Git belongs to this writing/recovery path, not validation.
+`update` reads the checkout's tip with Git and requires that exact commit to speak this
+build's protocol. A newer protocol is a refusal, not a reason to search history. Git belongs
+to this writing/recovery path, not validation.
 
 `settle` is what makes that commit the one on disk, because nothing is copied: the files a
 home reads are the checkout's own working tree, so the tree has to *be* the content this
 build reads. In the normal start it already is, and `settle` runs no git at all. When the
-walk-back named an older commit, git moves the tree there -- onto the branch that names that
-commit, or detached when no branch does -- and logs it. Work in the tree that would have to
-go is a refusal: it is the reader's, and discarding it is not the server's to do.
+resolved commit differs, git moves the tree there -- onto the branch that names that commit,
+or detached when no branch does -- and logs it. Work in the tree that would have to go is a
+refusal: it is the reader's, and discarding it is not the server's to do.
 
 ## validate, update, inspect
 
@@ -77,11 +77,11 @@ go is a refusal: it is the reader's, and discarding it is not the server's to do
 only the working tree's `ship.toml`, requires its protocol to match this build, and checks
 the declared config/skills/python paths. Whether the checkout is old, ahead, behind or on
 the wrong ref is `update`'s concern. Validation leaves the commit identity empty and never
-clones, adopts, fetches, checks out or tidies anything.
+clones, fetches, checks out or tidies anything.
 
-`update` is the only writing path. It adopts an old `ship.git`, clones a missing checkout,
-points `origin` at the URL the config names, fetches, fast-forwards `main`, rebases `local`,
-settles the readable commit, tidies old copies, and replaces the live answer. Normal
+`update` is the only writing path. It clones a missing checkout, points `origin` at the URL
+the config names, fetches, fast-forwards `main`, rebases `local`, settles the exact-protocol
+commit, tidies old copies, and replaces the live answer. Normal
 startup spawns it on its own thread after the port binds and never joins it.
 
 Validation failure is the one exception: when update may recover the home, startup awaits

@@ -9,9 +9,8 @@ use std::sync::{Mutex, OnceLock};
 /// What introduces a patch for an entry of the plan that has changed since.
 ///
 /// # Invariant
-///
-/// Deliberately not in [`REQUIRED`]: a home that predates this template indexes and
-/// re-sends as before, rather than refusing to start over prose it may never need.
+/// In [`REQUIRED`]: a patch without its introducing prose would be an unexplained
+/// second copy of the entry.
 pub const REVISION: &str = "reference_revision";
 
 /// The start card: what the session is, where it stands, and when. Stamped once.
@@ -20,12 +19,9 @@ pub const TAIL: &str = "dynamic_tail";
 /// What a call may carry besides the arguments its own row lists, said once.
 ///
 /// # Invariant
-///
-/// Deliberately not in [`REQUIRED`], and deliberately not a sentence on the shared
-/// arguments of each tool's schema: the same four names would be spelled once per
-/// tool in every request, and they belong to the call layer rather than to any tool.
-/// A home that predates this template runs without the section rather than refusing
-/// to start over prose it may never need.
+/// In [`REQUIRED`], and deliberately not a sentence on the shared arguments of each
+/// tool's schema: the same names would be spelled once per tool in every request,
+/// and they belong to the call layer rather than to any tool.
 pub const PARAMETERS: &str = "general_parameters";
 
 /// What opens the request, before the plan. See `docs/reference/prefix-cache.md`.
@@ -133,9 +129,8 @@ pub const GOAL_NOTICE: &str = "goal_notice";
 /// What a dream timer fire asks a session to decide: dream, hand off, continue, or mute.
 ///
 /// # Invariant
-///
-/// Deliberately not in [`REQUIRED`]: a home whose content predates this name
-/// still sends the fallback notice rather than refusing to start over prose.
+/// In [`REQUIRED`]: a fire without the decision prompt would leave the model to
+/// ignore the notice and re-arm the chain.
 pub const KEEPALIVE_NOTICE: &str = "keepalive_notice";
 
 /// What an archive is told when its request gets big: the measurement, no request.
@@ -154,19 +149,15 @@ pub const THINKING_MARK: &str = "thinking_mark";
 /// What fills the boundary a request would otherwise end on, being the model's own words.
 ///
 /// # Invariant
-///
-/// Deliberately not in [`REQUIRED`]: a home that predates this template resumes as it did
-/// before -- the request stands as it is -- rather than refusing to start over a mark it
-/// may never need. See [`REVISION`].
+/// In [`REQUIRED`]: a request that ends on the model's own words needs a user row to
+/// answer, or the next turn has no boundary to continue from.
 pub const RESUME_MARK: &str = "resume_mark";
 
 /// What introduces the arguments a skill's publisher generated, beside its prose.
 ///
 /// # Invariant
-///
-/// Deliberately not in [`REQUIRED`]: a home that predates this template reads a skill
-/// as it always did -- its prose alone -- rather than refusing to start. The document
-/// it introduces is the generated file, appended as written, never re-rendered here.
+/// In [`REQUIRED`]: the generated document is appended as written, never re-rendered,
+/// so a skill's prose and its callable signature cannot disagree.
 pub const SKILL_ARGUMENTS: &str = "skill_arguments";
 
 /// Every template the code asks for by name.
@@ -213,6 +204,11 @@ pub const REQUIRED: &[&str] = &[
     MEMORY_MASK_NOTICE,
     GOAL_NOTICE,
     THINKING_MARK,
+    REVISION,
+    PARAMETERS,
+    KEEPALIVE_NOTICE,
+    RESUME_MARK,
+    SKILL_ARGUMENTS,
 ];
 
 /// Wraps a harness-injected prompt so the model can tell it from the operator's words.
@@ -359,7 +355,7 @@ impl Prompts {
             snapshot.complained = !problems.is_empty();
         }
         for name in templates.keys() {
-            let known = REQUIRED.contains(&name.as_str()) || name == SYSTEM || name == PARAMETERS;
+            let known = REQUIRED.contains(&name.as_str()) || name == SYSTEM;
             if !self.pinned.contains_key(name) && !known {
                 tracing::warn!(prompt = %name, "no prompt uses this template; is the name misspelled?");
             }

@@ -42,10 +42,9 @@ pub fn head(
     effort: Option<&str>,
     temperature: Option<f32>,
     planning: (Framing, Option<&str>),
-    parameters: (Option<&str>, Option<&str>),
+    parameters: Option<&str>,
     card: Option<&str>,
 ) -> Vec<u8> {
-    let (parameters, parameters_before_card) = parameters;
     let (framing, plan) = planning;
     let mut body = json!({
         "model": model,
@@ -96,13 +95,6 @@ pub fn head(
     if let Some(plan) = plan.filter(|plan| !plan.is_empty()) {
         head.push_str(
             &json!({"role": "user", "content": [{"type": "text", "text": plan}]}).to_string(),
-        );
-        head.push(',');
-    }
-    // Before the card: an older head keeps the words where it wrote them.
-    if let Some(parameters) = parameters_before_card.filter(|text| !text.is_empty()) {
-        head.push_str(
-            &json!({"role": "user", "content": [{"type": "text", "text": parameters}]}).to_string(),
         );
         head.push(',');
     }

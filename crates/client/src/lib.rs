@@ -73,7 +73,7 @@ pub struct Connection {
     /// server's. Defaults to `~/.gongga-client`.
     #[arg(long, global = true)]
     pub client_home: Option<PathBuf>,
-    /// Connection key. Defaults to `[server] key` in ~/.gongga/config.toml.
+    /// Connection key. Defaults to `server.key` in the harness home.
     #[arg(long, global = true)]
     pub key: Option<String>,
 }
@@ -1700,26 +1700,6 @@ impl Client {
             }
             ServerMessage::Event { index, event } => self.handle_delta(index, event, sink),
             ServerMessage::Row { id, index, event } => self.handle_row(id, index, event, sink),
-            // A kind this build does not know: the tag is what a reader needs;
-            // the payload is the sending side's business.
-            ServerMessage::Unknown { event, index, .. } => {
-                if let Some(index) = index {
-                    self.advance_cursor(index);
-                }
-                let kind = event
-                    .get("t")
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("?")
-                    .to_string();
-                let session = event.get("session").and_then(|s| s.as_str());
-                sink.note(
-                    LineKind::System,
-                    &format!(
-                        "[{kind}] an event this build does not know (session: {})",
-                        session.unwrap_or("-")
-                    ),
-                );
-            }
         }
     }
 
@@ -3933,12 +3913,6 @@ async fn run_once(client: &mut Client, link: &mut Link, command: &[String]) -> a
         };
         let event = match decode_server(&bytes)? {
             ServerMessage::Event { event, .. } | ServerMessage::Row { event, .. } => event,
-            // A kind this build does not know: printed as it arrived, never
-            // attributed to a session; `--json` gets the bytes.
-            ServerMessage::Unknown { event, .. } => {
-                println!("{}", serde_json::to_string(&event)?);
-                continue;
-            }
             // The greeting and the refusal are the handshake's, not this answer's.
             ServerMessage::Hello { .. } | ServerMessage::Denied { .. } => continue,
         };
@@ -4468,19 +4442,17 @@ pub(crate) fn key_of(home: &Path) -> Option<String> {
     process_env("GONGGA_KEY").or_else(|| key_from_home(home))
 }
 
-/// What a home says its key is: `server.key` first, then a `[server] key` a home
-/// written before that still has.
+/// What a home says its key is: `server.key`.
 ///
 /// # Invariant
 ///
 /// One reader for both questions -- "what do I present" and "is anything
 /// there" -- so the two can never disagree about which key a home means.
 pub(crate) fn key_from_home(home: &Path) -> Option<String> {
-    let written = std::fs::read_to_string(home.join("server.key"))
+    std::fs::read_to_string(home.join("server.key"))
         .ok()
         .map(|t| t.trim().to_string())
-        .filter(|v| !v.is_empty());
-    written.or_else(|| config_in(home, |c| c.server.as_ref().and_then(|s| s.key.clone())))
+        .filter(|v| !v.is_empty())
 }
 
 #[derive(serde::Deserialize)]
@@ -4491,7 +4463,6 @@ struct FileConfig {
 #[derive(serde::Deserialize)]
 struct FileServer {
     bind: Option<String>,
-    key: Option<String>,
 }
 
 fn config_value(args: &Connection, pick: impl Fn(&FileConfig) -> Option<String>) -> Option<String> {

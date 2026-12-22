@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # The section on the arguments every call shares, on real processes: a new head
-# stamps it with the tool row and the request sends it as the first message; a head
-# stamped before that move keeps it in its info row and is sent before the card.
+# stamps it with the tool row and the request sends it as the first message.
 set -uo pipefail
 
 native() { cygpath -m "$1" 2>/dev/null || echo "$1"; }
@@ -66,7 +65,7 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf "$home"; mkdir -p "$home"
-cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
+cp -r "$root/ship" "$home/ship" 2>/dev/null
 : > "$log"
 export FAKE_LLM_DUMP="$dump"
 : > "$dump"
@@ -94,6 +93,7 @@ cache_ttl_secs = 0
   name = "Fake Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/params-roster.toml"
@@ -110,7 +110,7 @@ server_pid=$(read_pid "$home/server.lock")
 cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 [[ -x "${cli[0]}" ]] || cli=("$home/bin/gongga-cli.exe" --home "$home" --server "127.0.0.1:$port")
 
-created=$("${cli[@]}" '{"name":"set_session","args":{"id":"fresh","model":"fake/flash-fake","cwd":"'$(native "$root")'"}}' 2>&1)
+created=$("${cli[@]}" '{"name":"set_session","args":{"id":"fresh","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'$(native "$root")'"}}}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]]; ok "a session is created" $?
 "${cli[@]}" '{"name":"send_message","args":{"session":"fresh","message":"say one word"}}' >/dev/null 2>&1
 for _ in $(seq 1 240); do grep -q 'turn end session=fresh' "$log" && break; sleep 0.3; done
@@ -142,50 +142,7 @@ assert first.get("tools"), "the request lost its tool block"
 INNER
 ok "a new head sends the section first, once, right after the tool block" $?
 
-"${cli[@]}" '{"name":"set_session","args":{"id":"legacy","model":"fake/flash-fake","cwd":"."}}' >/dev/null 2>&1
-"$root/scripts/uv-python.sh" - "$home" <<'INNER'
-import json, sqlite3, sys
-c = sqlite3.connect(sys.argv[1] + "/gongga.db")
-fresh = c.execute("select id from sessions where name='fresh'").fetchone()[0]
-legacy = c.execute("select id from sessions where name='legacy'").fetchone()[0]
-assert c.execute("select count(*) from messages where session_id=? and [index] in (1,2,3,4,5)",
-                 (legacy,)).fetchone()[0] == 0, "the older session already has a head"
-tools = json.loads(c.execute("select display from messages where session_id=? and [index]=2", (fresh,)).fetchone()[0])
-tools.pop("parameters", None)
-rows = [
-    (1, "instructions", {"instructions": ""}),
-    (2, "tools", tools),
-    (3, "agents_md", {"agents_md": ""}),
-    (4, "index", {"plan": None, "rooted": [], "plan_explicit": [], "plan_cached": []}),
-    (5, "info", {"tail": "Session `legacy`.", "parameters": "OLDER SECTION WORDS",
-                 "cwd": ".", "model": "fake/flash-fake", "remote": None}),
-]
-for index, kind, payload in rows:
-    c.execute("insert into messages (session_id, [index], kind, content, display, call_id, turn, step, created_at) "
-              "values (?, ?, ?, NULL, ?, NULL, NULL, NULL, 1)", (legacy, index, kind, json.dumps(payload)))
-c.commit()
-INNER
-ok "a head stamped before the move is planted with the section in its info row" $?
 
-: > "$dump"
-"${cli[@]}" '{"name":"send_message","args":{"session":"legacy","message":"say one word"}}' >/dev/null 2>&1
-for _ in $(seq 1 240); do grep -q 'turn end session=legacy' "$log" && break; sleep 0.3; done
-grep -q 'turn end session=legacy outcome=Done' "$log"; ok "its turn finishes" $?
-
-"$root/scripts/uv-python.sh" - "$dump" <<'INNER'
-import json, sys
-bodies = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
-assert bodies, "the older head's request never reached the endpoint"
-texts = [part.get("text", "") if isinstance(part, dict) else part
-         for item in bodies[0].get("input") or []
-         for part in ([item.get("content")] if isinstance(item.get("content"), str)
-                      else item.get("content") or [])]
-assert texts and texts[0] != "OLDER SECTION WORDS", [t[:40] for t in texts[:2]]
-assert sum(1 for t in texts if t == "OLDER SECTION WORDS") == 1, [t[:40] for t in texts]
-card = next(t for t in texts if "Session `legacy`" in t)
-assert texts.index("OLDER SECTION WORDS") == texts.index(card) - 1, [t[:40] for t in texts[-3:]]
-INNER
-ok "an older head is sent as it was: its section before the card, never first" $?
 
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 echo

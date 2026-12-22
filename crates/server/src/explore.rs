@@ -34,10 +34,6 @@ impl Mode {
     pub const ALL: &'static str = "all";
     /// The word that puts the jail in force.
     pub const READ: &'static str = "read";
-    /// The word this mode stopped having: `all` is what it now means, and the
-    /// account it named went with it.
-    const RETIRED_NO_DEL_HOME: &'static str = "no-del-home";
-
     pub fn as_str(self) -> &'static str {
         match self {
             Mode::All => Self::ALL,
@@ -49,9 +45,7 @@ impl Mode {
     ///
     /// # Invariant
     ///
-    /// `no-del-home` is refused rather than read as `all`: a caller that says it
-    /// has been taught a mode this build does not have, and the refusal is where
-    /// it learns that. A row is not a caller -- see [`Mode::of`].
+    /// Only the two current words are accepted; a retired word is an unknown mode.
     pub fn parse(word: &str) -> Result<Mode, String> {
         let word = word.trim();
         if word.is_empty() || word.eq_ignore_ascii_case(Self::ALL) {
@@ -59,13 +53,6 @@ impl Mode {
         }
         if word.eq_ignore_ascii_case(Self::READ) {
             return Ok(Mode::Read);
-        }
-        if word.eq_ignore_ascii_case(Self::RETIRED_NO_DEL_HOME) {
-            return Err(format!(
-                "mode {word:?} was removed: `{}` is what it now means, and the home's own \
-                 deletion is left to the harness's match on a command's shape",
-                Self::ALL
-            ));
         }
         Err(format!(
             "unknown mode {word:?}: say `{}` or `{}`",
@@ -78,18 +65,15 @@ impl Mode {
     ///
     /// # Invariant
     ///
-    /// A row that stored no mode never asked, and gets the default. The retired
-    /// mode's word is `all` under an old name -- `15-to-16.py` rewrites it -- so it
-    /// reads as `all`, which is what it meant. Any other word is a row a newer
-    /// build wrote, and the one thing it must not do to this build is hand it every
-    /// right: it reads as `read`.
+    /// A row that stored no mode never asked, and gets the default. Any unknown word
+    /// is a row this build cannot read, and the one thing it must not do is hand it
+    /// every right: it reads as `read`.
     pub fn of(column: Option<&str>) -> Mode {
         let Some(word) = column else {
             return Mode::All;
         };
         match Self::parse(word) {
             Ok(mode) => mode,
-            Err(_) if word.trim().eq_ignore_ascii_case(Self::RETIRED_NO_DEL_HOME) => Mode::All,
             Err(_) => Mode::Read,
         }
     }

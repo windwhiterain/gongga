@@ -43,11 +43,9 @@ added there.
 ## Mode
 
 Two words, `all` and `read`, and `all` is what an absent word means. `Mode::parse`
-refuses `no-del-home` by name — a caller that says it has been taught a mode this build
-does not have — and `Mode::of` reads that word in a *row* as `all`, because that is what
-it meant: `15-to-16.py` rewrites those rows, so a row still carrying it is a home that
-has not migrated. Any other word is a row a newer build wrote, and it reads as `read`:
-the one thing this build must not do with a word it cannot read is hand it every right.
+accepts only those words. `15-to-16.py` rewrites retired rows during migration. Any unknown
+word still found in a row reads as `read`: the one thing this build must not do with a word
+it cannot read is hand it every right.
 
 ## Watch
 

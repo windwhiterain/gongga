@@ -17,11 +17,6 @@ directory, and the last writer won. The home is already claimed by `client.lock`
 `config.toml` and `server.key` stay in the harness home: those are the server's, and
 every window dialling that server reads the same ones.
 
-A home that predates the move is not reset: `window_state::adopt_legacy` copies
-`<harness-home>/client.toml` into a client home that has no file of its own, once, and
-leaves the original for a build that still reads it. A client home that already has a
-file is never rewritten from the old one.
-
 The rule this file exists for: **client state is the window's**. A one-shot
 `gongga-cli` reads none of it and writes none of it -- it is a script or a model that
 names every argument it means -- so `client.toml` has exactly one reader and one writer.

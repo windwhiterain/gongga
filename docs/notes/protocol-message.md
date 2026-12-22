@@ -7,34 +7,12 @@ is not the smallest encoding available, but this protocol carries human-scale
 events at human speed, and being able to read a datagram in a packet dump is
 worth more than the bytes.
 
-## ServerMessage::Unknown, and why events are not a closed set
+## Exact protocol
 
-`Event` is an internally tagged enum, and serde refuses a `t` it does not know.
-That made adding a kind of event a *breaking* change: the server learned a new
-word, and a front-end built before it failed to parse the frame and lost the
-connection. Every addition was a lockstep upgrade of every client, which is why
-"publish one event" used to look expensive.
-
-`decode_server` now falls back. When the outer tag says `event` and the payload is
-an envelope containing an `event` with its own `t`, the bytes and stream position
-are kept as `Unknown { event, index, why }`. The client advances its cursor and
-shows the kind instead of dying. Two shapes reach it:
-
-* a `t` this build does not know — a newer server's event;
-* a `t` this build knows, in a shape it cannot read — the server learned a
-  required field first.
-
-Both are the same situation from the reader's side, and neither is worth losing
-the connection over.
-
-The fallback stops where the frame stops being an event. A corrupt frame, an
-outer tag nobody publishes, or an `event` payload with no tag of its own is still
-an error: a tolerant decoder that accepts anything turns a bug into a silent gap.
-
-The one-shot CLI prints an unknown event's bytes to stdout and never attributes it
-to a session, because it cannot read which one it names. The window draws a
-system line naming the kind. `crates/bridge` ignores it, which is right: a bridge
-relays messages, and an event it cannot read is not one of them.
+Protocol 7 is lockstep. `decode_server` decodes the exact `ServerMessage` shape; an
+unknown tag, missing field, or unreadable event is an error. There is no unknown-event
+fallback and no serde defaults. A client and server pair only when their wire protocol
+numbers match, so a new event or field ships with the protocol bump that declares it.
 
 ## ClientMessage::Hello
 
@@ -48,9 +26,8 @@ the server so a client can tell whether the shape of the copy it keeps is the sh
 this server stores. It is not the wire's `protocol`: one says whether these two
 programs can read each other, the other says what is written down between them.
 
-`#[serde(default)]`, so a greeting from a build without the field reads as `0`, which
-is compared as a number like any other: a client takes the copy it holds to be of a
-shape nothing vouches for, and clears it. See `docs/notes/client-store.md`.
+The field is required. A greeting without it is not a protocol-7 greeting. See
+`docs/notes/client-store.md`.
 
 ## ServerMessage::Hello — models
 
@@ -60,8 +37,7 @@ that is the set the command will not refuse -- the roster is only how the server
 it out. An entry with no levels in it is not a hole in the roster: such a model takes
 whatever it is sent, which is what an absent `PerModel` key says.
 
-`#[serde(default)]`, so a greeting from a build without the table reads as a roster
-that publishes none.
+The table is required; a greeting without it is not a protocol-7 greeting.
 
 ## ServerMessage::Event — the stream's cursor
 
@@ -347,10 +323,8 @@ next to it -- and `#[serde(flatten)]` keeps the wire shape flat. Sent per step,
 not per turn, because the title says "latest": a step is a request, and a turn
 that calls three tools made three of them.
 
-The fields on `SessionInfo` are `#[serde(default)]`, so a client of a later build
-reads a greeting from a server that has never heard of them instead of failing to
-decode it: a window against an older server draws titles without numbers, which is
-what that server measured.
+Every field on `SessionInfo` is required in protocol 7. A greeting missing one is a
+protocol error, not a partial title.
 
 ## ClientInfo — no owner
 
@@ -365,10 +339,9 @@ shares (`--parent`), which is a fact, not a claim.
 ## ClientInfo — session
 
 `session` is the session this process was started from, read off `$GONGGA_SESSION` by
-the client and sent as `#[serde(default)]` so a bridge, a window, and a server that
-never heard of it all keep working. Only the process knows it: a command's `session`
-argument names who it *acts on*, and `subscribe` is the one command where the two
-questions are different -- a pattern names what to watch, the caller is who hears
+the client. It is required and may be `null`. Only the process knows it: a command's
+`session` argument names who it *acts on*, and `subscribe` is the one command where the
+two questions are different -- a pattern names what to watch, the caller is who hears
 about it.
 
 ## Event::Log
@@ -376,8 +349,8 @@ about it.
 A log line may name a session, and `index` optionally names the transcript row it
 is. Without an index it is status news and never enters the model's context. With
 one it is the stored row itself: the client draws it in that session's window and
-joins it to the window interval before the following transcript stamp. The field
-is `#[serde(default)]`, so an older reader still decodes a log that has none.
+joins it to the window interval before the following transcript stamp. The field is
+required and may be `null`.
 
 ## Event::name
 
@@ -405,8 +378,8 @@ The distinction exists so `cli::Client` can ask the one question it has to answe
 without reading prose: was this turn stopped by somebody? `Sink::stopped` is told
 about a turn that ended, and a cancelled turn was ended by an operator asking for it,
 so it is not announced on the desktop and its session is not marked as having
-finished out of sight. `serde(default)`, so a status from a build without the field
-reads as "outcome unknown" and is announced, which is what that build meant.
+finished out of sight. The field is required and may be `null`; a status without it
+is not protocol 7.
 
 ## SessionInfo — model, thinking_effort, context_limit
 
@@ -415,8 +388,7 @@ session rather than with a turn. They are what the session would send *now*: the
 and the notice share are resolved on the server, because only the server holds the
 roster, while `thinking_effort` is the level the session was given -- the server stores
 a model's default as a level rather than adding one to the title, so the title never
-claims a level the request does not carry. All three are `#[serde(default)]`, so an
-older server's greeting still decodes into a client that expects them.
+claims a level the request does not carry. All three are required in protocol 7.
 
 `model` carries the whole model, `provider/model_name`, and not the provider alone: a
 provider is only half of what a turn spends, and a title that named it without the
@@ -436,8 +408,7 @@ session can copy the whole configuration into its sticky entries without guessin
 which title field belongs to `model_config` or `workspace`. The server states the
 workspace's recorded `cwd`, prefixed with `remote://` when the session is on a peer;
 the separate `cwd` field remains the shell's current directory, because that is
-where a tool reads. `#[serde(default)]` makes an older server's absent config an
-empty value, and an older client ignores the additional field.
+where a tool reads. `config` is required in protocol 7.
 
 ## Event::Models
 
@@ -574,9 +545,9 @@ grab under it, and `0` is a shape an operator picks rather than the absence of o
 
 `ServerInfo::draining` is true when the server is finishing a `cancel`: it is still
 answering through the notice window, and it will not start another turn.
-`serde(default)`, so a greeting from a build without it reads as "not draining". A
-window already attached learns the same fact from the `server_stop` row the cancel
-writes -- see `SERVER_STOP` and `docs/notes/client-lib.md`.
+The field is required in protocol 7. A window already attached learns the same fact
+from the `server_stop` row the cancel writes -- see `SERVER_STOP` and
+`docs/notes/client-lib.md`.
 
 The field exists because both states look like silence on a wire. A `cancel` now
 interrupts every turn and leaves, but the quarter-second acknowledgement window is
@@ -589,8 +560,7 @@ interrupted and it is leaving".
 ## `supervisor`
 
 `ServerInfo::supervisor` is the watchdog a server runs under, when it runs under
-one. It is `Option` and `serde(default)`, so a greeting from a server with no
-watchdog reads exactly as it did before.
+one. It is required and may be `null`.
 
 The field exists because the process a front-end spawned is no longer the process
 answering: without it, "did I start this server" is not answerable, and a stop that
@@ -634,9 +604,8 @@ the two cases that matter -- a window opened halfway through a four-minute tool
 printed `100ms`, and two windows on one session disagreed about the same call. A
 client is a copy of the server's state; an instant it invented is not part of it.
 
-The field is `serde(default)`, so a row written before this build reads as `0`, and
-`0` says "no start was kept" rather than a moment in 1970: the reader counts from its
-own arrival, which is the earliest instant such a row can honestly claim.
+The field is required in protocol 7; `0` says "no start was kept" rather than a
+moment in 1970.
 
 `spent` moved here from `server/agent.rs` for the same reason. The verdict spells a
 finished call's duration with it, and a window spells a running one with it: two

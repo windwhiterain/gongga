@@ -1275,8 +1275,7 @@ impl SessionManager {
     ///
     /// Answers bare names and whether each is a directory, with the directory really
     /// read: an empty `directory` is the machine's own starting directory, which the
-    /// machine reports for `.` -- a runner that predates this reading of an empty path
-    /// answers `stat(".")` all the same, so an installed peer needs no replacement.
+    /// machine reports for `.`.
     pub async fn list_paths(
         &self,
         remote: Option<&str>,

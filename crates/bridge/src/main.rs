@@ -40,7 +40,7 @@ struct Args {
     /// Harness home holding config.toml and bridge.toml. Defaults to `~/.gongga`.
     #[arg(long)]
     home: Option<PathBuf>,
-    /// Connection key. Defaults to `[server] key` in config.toml.
+    /// Connection key. Defaults to `server.key` in the harness home.
     #[arg(long)]
     key: Option<String>,
 }
@@ -722,7 +722,6 @@ struct FileConfig {
 #[derive(Default, serde::Deserialize)]
 struct FileServer {
     bind: Option<String>,
-    key: Option<String>,
 }
 
 fn file_config(home: &Path) -> FileConfig {
@@ -762,5 +761,8 @@ fn resolve_key(args: &Args, home: &Path) -> Option<String> {
             return Some(key);
         }
     }
-    file_config(home).server.key
+    std::fs::read_to_string(home.join("server.key"))
+        .ok()
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
 }

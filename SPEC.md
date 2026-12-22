@@ -434,7 +434,7 @@ def serve(port: Port, home: path = "~/.gongga")
 ```
 
 ## Git Managed Config
-auto choose the latest commit within same protocol, personal(local) change rebase on official(remote).
+auto choose the latest commit at the exact same protocol; a mismatch refuses to start, personal(local) change rebase on official(remote).
 
 ## Bundled binary: Remote Runner, Relay...
 Bundle or binaries placed in the same directory should:

@@ -417,7 +417,6 @@ impl LlmClient {
         instructions: &str,
         plan: Option<&str>,
         parameters: Option<&str>,
-        parameters_before_card: Option<&str>,
         tail: Option<&str>,
         source: &RequestSource,
         tools: &Value,
@@ -443,7 +442,6 @@ impl LlmClient {
         let instructions_owned = instructions.to_string();
         let plan_owned = plan.map(str::to_string);
         let parameters_owned = parameters.map(str::to_string);
-        let parameters_before_card_owned = parameters_before_card.map(str::to_string);
         let tail_owned = tail.map(str::to_string);
         let tools_owned = tools.clone();
         let cache_tier_owned = cache_tier.map(str::to_string);
@@ -451,7 +449,6 @@ impl LlmClient {
             instructions,
             plan,
             parameters,
-            parameters_before_card,
             tail,
             &session_id,
             tools,
@@ -671,7 +668,6 @@ impl LlmClient {
                         &instructions_owned,
                         plan_owned.as_deref(),
                         parameters_owned.as_deref(),
-                        parameters_before_card_owned.as_deref(),
                         tail_owned.as_deref(),
                         &session_id,
                         &tools_owned,
@@ -726,7 +722,6 @@ impl LlmClient {
                             &instructions_owned,
                             plan_owned.as_deref(),
                             parameters_owned.as_deref(),
-                            parameters_before_card_owned.as_deref(),
                             tail_owned.as_deref(),
                             &session_id,
                             &tools_owned,
@@ -754,7 +749,6 @@ impl LlmClient {
                             &instructions_owned,
                             plan_owned.as_deref(),
                             parameters_owned.as_deref(),
-                            parameters_before_card_owned.as_deref(),
                             tail_owned.as_deref(),
                             &session_id,
                             &tools_owned,
@@ -998,7 +992,6 @@ impl LlmClient {
         instructions: &str,
         plan: Option<&str>,
         parameters: Option<&str>,
-        parameters_before_card: Option<&str>,
         card: Option<&str>,
         session_key: &str,
         tools: &Value,
@@ -1027,7 +1020,7 @@ impl LlmClient {
                 self.cache_affinity.then_some(session_key),
                 directive,
                 (plan_framing(), plan),
-                (parameters, parameters_before_card),
+                parameters,
                 card,
             );
         }
@@ -1043,7 +1036,7 @@ impl LlmClient {
                 effort,
                 self.temperature,
                 (plan_framing(), plan),
-                (parameters, parameters_before_card),
+                parameters,
                 card,
             );
         }
@@ -1162,17 +1155,6 @@ impl LlmClient {
                 }
                 head.push(',');
             }
-        }
-        // Before the card: an older head keeps the words where it wrote them.
-        if let Some(parameters) = parameters_before_card.filter(|text| !text.is_empty()) {
-            head.push_str(
-                &json!({
-                    "role": "user",
-                    "content": [{"type": "input_text", "text": parameters}],
-                })
-                .to_string(),
-            );
-            head.push(',');
         }
         if let Some(card) = card.filter(|card| !card.is_empty()) {
             head.push_str(

@@ -30,8 +30,6 @@ pub(crate) struct FileRemote {
 /// The file as it is written: one table per remote.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct File {
-    /// `[targets.<name>]`: where these lived before the word changed.
-    #[serde(default, alias = "targets")]
     remotes: BTreeMap<String, FileRemote>,
 }
 

@@ -23,9 +23,6 @@ const DECLARATION: &str = "ship.toml";
 /// Where a home keeps the content checkout: the files it reads, and nothing else.
 const CHECKOUT: &str = "ship";
 
-/// What an older build kept the content in: a bare cache, adopted into a checkout.
-const LEGACY: &str = "ship.git";
-
 /// What an older build merged its own copies against; this build keeps no copies.
 const BASE: &str = ".ship-base";
 
@@ -334,9 +331,9 @@ pub fn inspect(home: &Path) -> anyhow::Result<Paths> {
 ///
 /// # Invariant
 ///
-/// This is the only writing path: adopt, clone, point, fetch, settle and tidy all live
-/// here. The server calls it in the background after validation, or synchronously only
-/// when validation failed and this update may make the home readable.
+/// This is the only writing path: clone, point, fetch, settle and tidy all live here.
+/// The server calls it in the background after validation, or synchronously only when
+/// validation failed and this update may make the home readable.
 pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
     let _ = ROOTS.set(Roots::of(home));
     let fork = Fork::at(&checkout(home));
@@ -344,7 +341,6 @@ pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
         .map(str::to_string)
         .or_else(|| crate::config::ship_url_of(&config_at_rest(home)));
     let url = url(named.as_deref());
-    adopt(home, &url)?;
     if !fork.exists() {
         match fork.ensure(&[url.clone()])? {
             Sync::Foreign => anyhow::bail!(
@@ -453,7 +449,6 @@ fn disk_declared(fork: &Fork) -> anyhow::Result<Declared> {
 
 /// Git-based resolution used only by `update`, after its fetch has answered.
 fn resolve_current(fork: &Fork) -> anyhow::Result<Content> {
-    // Before the walk: walking back is for content that advanced, not a written-on branch.
     fork.refuse_ahead()?;
     let link = link();
     let tip = fork.content().ok_or_else(|| {
@@ -463,9 +458,20 @@ fn resolve_current(fork: &Fork) -> anyhow::Result<Content> {
             link.protocol
         )
     })?;
-    let commit = newest_for(fork, &tip, link)?;
-    let declared = declared_at(fork, &commit)?;
-    Ok(Content { commit, declared })
+    let declared = declared_at(fork, &tip)?;
+    if declared.protocol != link.protocol {
+        anyhow::bail!(
+            "{} speaks protocol {}, and this build reads {protocol}; content protocol must \
+             match exactly",
+            fork.dir().display(),
+            declared.protocol,
+            protocol = link.protocol
+        );
+    }
+    Ok(Content {
+        commit: tip,
+        declared,
+    })
 }
 
 /// Where this home reads the content this commit describes, refusing a checkout that
@@ -520,9 +526,9 @@ fn inside(fork: &Fork, declared: &str, what: &str) -> anyhow::Result<PathBuf> {
 /// # Invariant
 ///
 /// Nothing is copied, so the checkout *is* what a home reads, and it has to stand on the
-/// commit the walk-back named. A start that finds it already there runs no git; when it
-/// does not, git moves the tree, onto the branch that names that commit or detached when
-/// none does. Work in the tree that would have to go is a refusal: it is the reader's.
+/// resolved commit. A start that finds it already there runs no git; when it does not,
+/// git moves the tree, onto the branch that names that commit or detached when none does.
+/// Work in the tree that would have to go is a refusal: it is the reader's.
 fn settle(fork: &Fork, commit: &str) -> anyhow::Result<()> {
     if fork.head().as_deref() == Some(commit) {
         return Ok(());
@@ -548,83 +554,6 @@ fn settle(fork: &Fork, commit: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Turns the bare cache an older build kept into this home's checkout.
-///
-/// # Invariant
-///
-/// An upgrade must not need the network: the cache already holds every commit it did,
-/// so a home installed before this build can still start on a machine that is offline.
-fn adopt(home: &Path, url: &str) -> anyhow::Result<()> {
-    let dir = checkout(home);
-    let old = home.join(LEGACY);
-    if Fork::at(&dir).exists() || !old.is_dir() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(&dir)?;
-    std::fs::rename(&old, dir.join(".git"))?;
-    // An explicit git dir: the cache is bare, and a relative question would be
-    // answered by the repository above this home.
-    let git_dir = dir.join(".git");
-    let named = crate::fork::git_at(&git_dir, None, &["rev-parse", "--git-dir"]);
-    if !named.status.success() {
-        let _ = std::fs::rename(&git_dir, &old);
-        anyhow::bail!(
-            "{} is not a repository, so it is not this home's content; left where it is",
-            old.display()
-        );
-    }
-    crate::fork::git_ok(&dir, &["config", "core.bare", "false"])?;
-    // Converted, it must answer as this directory's own checkout -- see `Fork::exists`.
-    if !Fork::at(&dir).exists() {
-        anyhow::bail!(
-            "{} was adopted but is not a checkout of this home",
-            dir.display()
-        );
-    }
-    if crate::fork::git(&dir, &["remote", "get-url", "origin"])
-        .status
-        .success()
-    {
-        crate::fork::git_ok(&dir, &["remote", "set-url", "origin", url])?;
-    } else {
-        crate::fork::git_ok(&dir, &["remote", "add", "origin", url])?;
-    }
-    // Best effort: the old refspec named `refs/heads/ship/*`.
-    let _ = crate::fork::git(
-        &dir,
-        &[
-            "fetch",
-            "-q",
-            "origin",
-            "+refs/heads/*:refs/remotes/origin/*",
-        ],
-    );
-    let has = |name: &str| {
-        crate::fork::git(&dir, &["rev-parse", "--verify", "-q", name])
-            .status
-            .success()
-    };
-    let official = crate::fork::OFFICIAL;
-    let source = if has(&format!("refs/heads/{official}")) {
-        None
-    } else if has(&format!("refs/heads/ship/{official}")) {
-        Some(format!("refs/heads/ship/{official}"))
-    } else if has(&format!("refs/remotes/origin/{official}")) {
-        Some(format!("refs/remotes/origin/{official}"))
-    } else {
-        anyhow::bail!(
-            "{} holds no {official} to adopt, so this home has no content to read",
-            old.display()
-        );
-    };
-    if let Some(source) = source {
-        crate::fork::git_ok(&dir, &["branch", "-f", official, &source])?;
-    }
-    crate::fork::git_ok(&dir, &["checkout", "-q", "-f", official])?;
-    tracing::info!(checkout = %dir.display(), "the old content cache is now a checkout");
-    Ok(())
-}
-
 /// Points an existing checkout's `origin` at the repository this home names.
 ///
 /// # Invariant
@@ -647,61 +576,6 @@ fn point(home: &Path, fork: &Fork, url: &str) -> anyhow::Result<()> {
         "content: the checkout's origin follows this home's config"
     );
     crate::fork::git_ok(fork.dir(), &["remote", "set-url", "origin", url])
-}
-
-/// The newest commit from `tip` back, following first parents, that speaks the
-/// protocol this build reads.
-fn newest_for(fork: &Fork, tip: &str, link: &Link) -> anyhow::Result<String> {
-    // The common case is the tip itself: one read instead of a walk.
-    if protocol_at(fork, tip)? == Some(link.protocol) {
-        return Ok(tip.to_string());
-    }
-    let out = crate::fork::git(fork.dir(), &["rev-list", "--first-parent", tip]);
-    if !out.status.success() {
-        anyhow::bail!(
-            "cannot read the history of {}: {}",
-            fork.dir().display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    let mut walked = 0usize;
-    for commit in String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-    {
-        walked += 1;
-        if protocol_at(fork, commit)? == Some(link.protocol) {
-            return Ok(commit.to_string());
-        }
-    }
-    let why = match declared_at(fork, tip) {
-        Ok(declared) => format!("speaks {}", declared.protocol),
-        Err(e) => format!("does not parse: {e}"),
-    };
-    tracing::warn!(
-        commit = %tip,
-        walked,
-        "walked the history and found no declaration of this build's protocol: the newest one {why}"
-    );
-    anyhow::bail!(
-        "no commit on {} speaks protocol {}; the newest one {} and this build reads {}. Build \
-         a server that reads the new protocol, or publish content for this one",
-        crate::fork::OFFICIAL,
-        link.protocol,
-        why,
-        link.protocol
-    )
-}
-
-/// The protocol one commit declares, when it declares one this build can parse.
-fn protocol_at(fork: &Fork, commit: &str) -> anyhow::Result<Option<u32>> {
-    let Some(bytes) = fork.blob(commit, DECLARATION) else {
-        return Ok(None);
-    };
-    Ok(toml::from_str::<Declared>(&String::from_utf8_lossy(&bytes))
-        .ok()
-        .map(|declared| declared.protocol))
 }
 
 /// What one commit declares about itself.

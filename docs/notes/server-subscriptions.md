@@ -125,10 +125,9 @@ may count on the ones before it having run. The `subscription` row says how far 
 finished.
 
 It is stored as one column, `action`, holding `{"cmds":[{"name":…,"args":{…}}, …]}`; the
-row is the record, so a restart resumes both the watching and the running. A row armed by
-an earlier build holds one command object instead of the list, and reads as a list of one
--- a home that was running before this existed keeps its subscriptions. The outcome is
-written as an event-log row of kind `subscription` -- whether every command answered,
+row is the record, so a restart resumes both the watching and the running. No older action
+shape is accepted. The outcome is written as an event-log row of kind `subscription` --
+whether every command answered,
 what the last one said, and which commands there were -- so `events` reads what the
 watcher saw.
 

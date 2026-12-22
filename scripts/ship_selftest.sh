@@ -7,7 +7,7 @@
 # remote apart from a disagreement. A real server against a scratch home whose
 # `GONGGA_SHIP_URL` is a scratch repository: what actually landed on disk is the one
 # claim no unit of this repository can make, because resolution is a clone, a rebase
-# and a walk over real commits. And the personal branch itself: a commit on `local`
+# and exact protocol matching over real commits. And the personal branch itself: a commit on `local`
 # has to survive an upstream change and still be what the home installs.
 #
 # Every scenario that starts a server starts its own: "the newest commit changed" is
@@ -208,23 +208,6 @@ wait_log() { # file, text
   return 1
 }
 
-# Waits for the state a start owes: the checkout standing on a commit this build reads.
-# It is not enough to wait for the checkout to *move* -- a fetch moves it onto the newer
-# protocol first, and `settle` is what puts it back on the last commit this build can
-# read, so the moved state is the one on the way, not the one to assert on.
-wait_pin() { # home, previous -> 0 once the checkout reads this build's protocol
-  local for_=0
-  while [[ $for_ -lt 150 ]]; do
-    if [[ "$(installed_commit "$1")" != "$2" ]] &&
-      git -C "$1/ship" show HEAD:ship.toml 2>/dev/null | grep -q "^protocol = $proto$"; then
-      return 0
-    fi
-    sleep 0.2
-    for_=$((for_ + 1))
-  done
-  return 1
-}
-
 wait_file() { # path
   local for_=0
   while [[ $for_ -lt 150 ]]; do
@@ -281,22 +264,20 @@ git -C "$checkout" merge-base --is-ancestor "$commit_d" HEAD; rc=$?
 ok "with the personal commit rebased onto the new upstream" $rc
 stop_server "$pid" "$home"
 
-say "== content that moves to a newer protocol still installs what this build reads"
+say "== content that moves to a newer protocol refuses instead of walking back"
 commit_c=$(content_commit "$content" "$drift" "C" "protocol $drift: C")
 git -C "$content" push -q origin main
-was=$(installed_commit "$home")
 log=$work/home-4.log
 pid=$(start_server "$home" "$remote" "$log")
-wait_pin "$home" "$was"; rc=$?
-ok "the install moved the home's pin to this content" $rc
-got=$(installed_commit "$home")
-git -C "$checkout" cat-file -e "$got^{commit}"; rc=$?
-ok "and that commit is one the content has (${got:0:7})" $rc
-git -C "$checkout" show "$got:ship.toml" | grep -q "^protocol = $proto$"; rc=$?
-ok "which speaks this build's protocol" $rc
+wait_log "$log" "content protocol must match exactly"; rc=$?
+ok "the server refuses the newer protocol" $rc
+wait_log "$log" "speaks protocol $drift"; rc=$?
+ok "and names what the content does speak" $rc
+git -C "$home/ship" show HEAD:ship.toml | grep -q "^protocol = $drift$"; rc=$?
+ok "the checkout stays on the refused protocol, not an older fallback" $rc
 stop_server "$pid" "$home"
 
-say "== a content with no commit this build can read refuses, and says which protocols it found"
+say "== a content with no commit this build can read refuses, and says which protocol it speaks"
 fresh=$work/content-2; mkdir -p "$fresh"
 seed_content "$fresh"
 content_commit "$fresh" "$drift" "seven" "protocol $drift only" >/dev/null
@@ -304,22 +285,25 @@ remote7=$work/remote7.git
 git clone -q --bare "$fresh" "$remote7" 2>/dev/null
 home7=$work/home-7; mkdir -p "$home7"; log7=$work/home-7.log
 pid=$(start_server "$home7" "$remote7" "$log7")
-wait_log "$log7" "no commit on main speaks protocol $proto"; rc=$?
+wait_log "$log7" "content protocol must match exactly"; rc=$?
 ok "the server refuses to start and names the protocol" $rc
-wait_log "$log7" "the newest one speaks $drift"; rc=$?
+wait_log "$log7" "speaks protocol $drift"; rc=$?
 ok "and names what the content does speak" $rc
 stop_server "$pid" "$home7"
 
-say "== a home from an older build adopts its bare cache instead of needing the network"
+say "== a home from an older build clones a checkout and leaves its bare cache alone"
+remote8=$work/remote8.git
+git clone -q --bare "$remote" "$remote8" 2>/dev/null
+git --git-dir="$remote8" update-ref refs/heads/main "$commit_d"
 home8=$work/home-8; mkdir -p "$home8"
-git clone -q --bare "$remote" "$home8/ship.git" 2>/dev/null
-git --git-dir="$home8/ship.git" fetch -q "$remote" '+refs/heads/*:refs/heads/ship/*'
+git clone -q --bare "$remote8" "$home8/ship.git" 2>/dev/null
+git --git-dir="$home8/ship.git" fetch -q "$remote8" '+refs/heads/*:refs/heads/ship/*'
 log8=$work/home-8.log
-pid=$(start_server "$home8" "$remote" "$log8")
-wait_log "$log8" 'the old content cache is now a checkout'; rc=$?
-ok "the old cache is adopted" $rc
+pid=$(start_server "$home8" "$remote8" "$log8")
 wait_marker "$home8" D; rc=$?
-ok "and the home installs from it (marker $(marker "$home8"))" $rc
+ok "the home installs from a new checkout (marker $(marker "$home8"))" $rc
+[[ -d "$home8/ship/.git" && -d "$home8/ship.git" ]]; rc=$?
+ok "the old bare cache is not adopted or removed" $rc
 stop_server "$pid" "$home8"
 
 # ------------------------------------------------------------------ the tool ---

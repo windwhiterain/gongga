@@ -255,10 +255,8 @@ impl Action {
     ///
     /// # Invariant
     ///
-    /// Three shapes read as this one, because a home armed before the list existed keeps
-    /// its rows: `{"name": .., "args": ..}` is that one command, `{"cmds": [..]}` is the
-    /// list, and a bare array is the list too. A command with no name is dropped -- it
-    /// would fire and do nothing, which is the one failure a registry cannot notice.
+    /// One shape: `{"cmds": [..]}`. A command with no name is dropped -- it would fire
+    /// and do nothing, which is the one failure a registry cannot notice.
     fn of(row: &SubscriptionRow) -> Option<Action> {
         Action::from_stored(row.action.as_deref())
     }
@@ -268,26 +266,13 @@ impl Action {
     /// # Invariant
     ///
     /// One reader for every row that carries commands: a subscription's `action` and a
-    /// schedule's `cmds` are the same text, so a shape an older home wrote reads the
-    /// same way wherever it is found.
+    /// schedule's `cmds` are the same text.
     pub fn from_stored(stored: Option<&str>) -> Option<Action> {
         let stored = stored?.trim();
         if stored.is_empty() {
             return None;
         }
-        // The full object first, so a stored `when` survives; then the list and the
-        // one command, which carry none.
-        let mut action = serde_json::from_str::<Action>(stored)
-            .or_else(|_| {
-                serde_json::from_str::<Vec<Command>>(stored).map(|cmds| Action { cmds, when: None })
-            })
-            .or_else(|_| {
-                serde_json::from_str::<Command>(stored).map(|one| Action {
-                    cmds: vec![one],
-                    when: None,
-                })
-            })
-            .ok()?;
+        let mut action = serde_json::from_str::<Action>(stored).ok()?;
         action.cmds.retain(|cmd| !cmd.name.trim().is_empty());
         (!action.cmds.is_empty()).then_some(action)
     }

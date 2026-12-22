@@ -72,8 +72,7 @@ the first, so there is one shape rather than a first-turn case and a later-turn 
 
 It is in `prompts::REQUIRED`: a goal turn with no words is a chain that spends a request
 saying nothing, so a home whose content predates the template refuses to start. That is
-why its arrival is content protocol 19 -- a protocol-18 build walks back to the last
-commit that speaks 18, which is what keeps it on the content it reads.
+why its arrival is content protocol 19 -- a protocol-18 build cannot read this content.
 
 ## What is not here
 

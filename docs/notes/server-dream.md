@@ -2,11 +2,12 @@
 
 SPEC's `## Dream`: a turn end arms a timer. When the cache window enters the
 dangerous band, the server sends one notice and stops there. The receiving agent
-decides whether to spawn a dreamer, hand off, continue the current work, or mute the
-timer. The server no longer forks a dream and no longer hands off on its own; the
-model owns those decisions through `@skill(dreamer)` and `@skill(handoff)`, while
-continuing needs no tool call. A dream-triggered handoff passes `continue = false` so
-the handoff does not start another turn.
+decides what the context needs. Long context hands off with `continue = false` before
+the cache goes cold and the next request re-reads it. Short context, or important
+unfinished work that must stay in this trajectory, calls `mute_keep_alive()` and
+continues. `dream()` is only for a disposable copy that organizes documents. The
+server no longer forks a dream and no longer hands off on its own; the model owns
+those decisions through `@skill(dreamer)` and `@skill(handoff)`.
 
 ## The timer
 
@@ -21,13 +22,13 @@ check prevents an old task from clearing its replacement's slot. A generation ch
 
 A fire claims the session gate before any durable write, re-checks the armed
 identity under it, and only then writes a `keepalive_notice` event and delivers
-`keepalive_notice()` -- a `[prompts]` template with a fallback for homes whose
-content predates it. The notice lands as a fresh turn (`turn_under_gate`) or is
+`keepalive_notice()` -- a required `[prompts]` template; content without it refuses
+startup. The notice lands as a fresh turn (`turn_under_gate`) or is
 dropped: a busy session never receives it as an inbox injection mid-turn. It names
 the choices and nothing else happens server-side; what the agent calls is its own
-decision. Continuing the current work calls neither skill, and the turn's epilogue
-re-arms the timer. Handing off passes `continue = false`, as SPEC's dream contract
-requires.
+decision. Doing nothing re-arms the timer, so the notice explicitly tells the model to
+mute before continuing short or important unfinished work. Handing off passes
+`continue = false`, as SPEC's dream contract requires.
 
 ## Mute
 
