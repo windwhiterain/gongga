@@ -692,6 +692,73 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every session still retrying a provider request.
+    ///
+    /// # Invariant
+    ///
+    /// A retry is not a terminal failure: the session stays running. The event's
+    /// `turn` and `step` name the request episode, so the monitor can report it once
+    /// without treating the session as failed. See `docs/notes/server-monitor.md`.
+    pub fn retrying(&self) -> anyhow::Result<Vec<Retry>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT s.id, s.name, COALESCE(s.model, s.model_name),
+                    s.monitor_index,
+                    COALESCE((SELECT MAX(m.[index]) FROM messages m WHERE m.session_id = s.id), 0),
+                    e.id,
+                    COALESCE(json_extract(e.payload, '$.turn'), 0),
+                    COALESCE(json_extract(e.payload, '$.step'), 0)
+             FROM sessions s
+             JOIN events e ON e.id = (
+                    SELECT id FROM events
+                     WHERE session_id = s.id AND kind = 'llm_attempt'
+                     ORDER BY id DESC LIMIT 1
+             )
+             WHERE s.status IN ('running', 'wait')
+               AND json_extract(e.payload, '$.outcome') = 'send_failed'
+             ORDER BY s.id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(Retry {
+                    failure: Failure {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        model: r.get(2)?,
+                        monitor_index: r.get(3)?,
+                        last_index: r.get(4)?,
+                    },
+                    event_id: r.get(5)?,
+                    turn: r.get(6)?,
+                    step: r.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// One event row by id, when the log still holds it.
+    pub fn event(&self, id: i64) -> anyhow::Result<Option<EventRow>> {
+        let conn = self.lock();
+        Ok(conn
+            .query_row(
+                "SELECT id, [index], session_id, kind, payload, created_at \
+                 FROM events WHERE id = ?1",
+                params![id],
+                |r| {
+                    Ok(EventRow {
+                        id: r.get(0)?,
+                        index: r.get(1)?,
+                        session_id: r.get(2)?,
+                        kind: r.get(3)?,
+                        payload: r.get(4)?,
+                        created_at: r.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     /// Records that a monitor turn has had this session's transcript, up to `index`.
     ///
     /// # Invariant
@@ -4290,6 +4357,15 @@ pub struct Failure {
     pub monitor_index: i64,
     /// The session's newest row: this is what a monitor turn has not seen yet.
     pub last_index: i64,
+}
+
+/// One running request whose latest provider attempt failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retry {
+    pub failure: Failure,
+    pub event_id: i64,
+    pub turn: i64,
+    pub step: i64,
 }
 
 /// One row of the event log, as stored: `payload` JSON, parsed by the caller.

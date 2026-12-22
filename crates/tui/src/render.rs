@@ -606,6 +606,7 @@ fn draw_header(f: &mut Frame, s: &Screen, area: Rect) {
     // Painted by the status's kind: a failure and a fact are not equally urgent.
     let bg = match s.status_kind {
         LineKind::Error => Color::Red,
+        LineKind::Warning => Color::Yellow,
         LineKind::Command | LineKind::Result => Color::Green,
         _ => Color::Cyan,
     };
@@ -1478,6 +1479,9 @@ pub(crate) fn style_for(kind: LineKind) -> Style {
         // A command's answer, and a failure, keep the two ends of the traffic
         // light that already mean "fine" and "look here".
         LineKind::Result => Style::default().fg(Color::Green),
+        LineKind::Warning => Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
         LineKind::Error => Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
     }
 }

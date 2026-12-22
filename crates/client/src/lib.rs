@@ -356,6 +356,7 @@ impl LineKind {
             LineKind::ToolOutput => "\u{2713}",
             LineKind::ToolError => "\u{2715}",
             LineKind::Result => "\u{2192}",
+            LineKind::Warning => "\u{26a0}",
             LineKind::Error => "!",
         }
     }
@@ -421,6 +422,8 @@ pub enum LineKind {
     ToolOutput,
     ToolError,
     Result,
+    /// A recoverable problem the harness reports without failing the turn.
+    Warning,
     Error,
 }
 
@@ -2166,7 +2169,8 @@ impl Client {
             } => {
                 let kind = match level {
                     LogLevel::Debug | LogLevel::Info => LineKind::System,
-                    LogLevel::Warn | LogLevel::Error => LineKind::Error,
+                    LogLevel::Warn => LineKind::Warning,
+                    LogLevel::Error => LineKind::Error,
                 };
                 match (session, index) {
                     // An indexed session log is the stored row, not a status note.

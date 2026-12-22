@@ -18,7 +18,7 @@ change about a monitor that keeps failing.
 
 | kind | session | watches | skill |
 | --- | --- | --- | --- |
-| providers | `@monitor/providers` | a turn whose `turn_failed` says `origin: provider` | `providers` |
+| providers | `@monitor/providers` | a turn whose `turn_failed` says `origin: provider`, or a running turn whose latest `llm_attempt` is `send_failed` | `providers` |
 | disk | `@monitor/disk` | the room left, read after every tool call | `clean-disk` |
 
 The trigger is narrower than "a session is in error", and deliberately so: SPEC's
@@ -28,6 +28,13 @@ writes `origin: provider` into its `turn_failed` row, and only that origin is ha
 over. A session that broke anywhere else stays in `error` and is nobody's report --
 which is why the origin travels on the failure rather than being read back out of
 the wording of a log line.
+
+A request that is still retrying is also provider business, but it is not a terminal
+failure. `retrying()` therefore selects a `running` or `wait` session whose latest
+`llm_attempt` says `send_failed`. The event's `turn` and `step` name the request
+episode: the first report stores that event id in `monitor_state`, and later
+attempts of the same request are skipped. A new request in the same session is
+still news, and the session keeps running throughout.
 
 `Kind` in `monitor.rs` is that table. The disk kind's trigger is a free space
 reading compared against a threshold, and it has its own note: `server-disk.md`.

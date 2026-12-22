@@ -140,7 +140,7 @@ drawn -- or found by a click.
 
 ## style_for — one look per kind
 
-Ten kinds of line, and no two look alike — colour *and* modifier, because a colour
+Eleven kinds of line, and no two look alike — colour *and* modifier, because a colour
 that means two things means neither:
 
 | kind | look | what it is |
@@ -154,6 +154,7 @@ that means two things means neither:
 | `ToolOutput` | light blue | what it printed |
 | `ToolError` | light red | what it complained |
 | `Result` | green | a command's answer |
+| `Warning` | yellow, bold | a recoverable problem, such as a retry |
 | `Error` | red, bold | something needs looking at |
 
 `Command` exists because the echo used to be `System`: a reader scrolling back for
