@@ -235,8 +235,10 @@ request. Without it "why did that turn fail" was unanswerable a minute later.
 
 ## Agent::deliver_inbox
 
-This is the *only* place a mid-turn message enters a running turn, and it is
-called at step boundaries on purpose. A message that arrived while tools were
+Channel and detached results reach this inbox through `commands::deliver_injected`,
+which uses the ordinary `send_message` / `deliver` branch rather than writing pending
+rows directly. This is the *only* place a mid-turn message enters a running turn, and
+it is called at step boundaries on purpose. A message that arrived while tools were
 running cannot be written the moment it arrives: a user line between a
 `function_call` and its `function_call_output` is a request the provider
 rejects. At a step boundary the previous step is complete, so the user line is a

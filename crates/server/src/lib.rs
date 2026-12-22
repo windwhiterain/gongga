@@ -421,43 +421,41 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             let capped_at = cfg.tools.max_output_chars;
             let spill_dir = output_dir.clone();
             Arc::new(move |end: crate::tools::channel::ChannelEnd| {
-                // A deleted session owes nothing, and its rows would be stranded.
-                if matches!(store.get_session(&end.session), Ok(None)) {
-                    return;
-                }
-                // The notice is the call's own answer, late: the same `Result` a
-                // `exec` returns, built by the same one builder.
-                let outcome = crate::tools::channel::Outcome {
-                    id: end.id.clone(),
-                    output: end.output.clone(),
-                    time: end.time,
-                    // A notice is owed to no call's wait: that call is over, so the row
-                    // states zero rather than repeating `time`.
-                    waited: std::time::Duration::ZERO,
-                    matched: end.matched,
-                    exit: end.exit,
-                };
-                let peer = matches!(store.get_session(&end.session), Ok(Some(row)) if row.remote.is_some());
-                let place = crate::tools::spill::Place {
-                    dir: &spill_dir,
-                    peer,
-                };
-                let message = outcome.result(capped_at, &place).to_string();
-                // SPEC: `cancel` queues what it leaves; a queued row starts no turn.
-                let mut payload = serde_json::json!({
-                    "session": end.session.clone(),
-                    "message": message,
-                    "notice": "channel",
-                });
-                if !end.waited {
-                    payload["queued"] = serde_json::json!(true);
-                }
-                if let Err(e) = store.add_pending_task(&end.session, "inject", &payload) {
-                    tracing::warn!(
-                        session = %end.session, channel = %end.id,
-                        error = %e, "could not notice a finished channel"
-                    );
-                }
+                let store = store.clone();
+                let spill_dir = spill_dir.clone();
+                Box::pin(async move {
+                    // A deleted session owes nothing, and its rows would be stranded.
+                    if matches!(store.get_session(&end.session), Ok(None)) {
+                        return;
+                    }
+                    // The notice is the call's own answer, late: the same `Result` a
+                    // `exec` returns, built by the same one builder.
+                    let outcome = crate::tools::channel::Outcome {
+                        id: end.id.clone(),
+                        output: end.output.clone(),
+                        time: end.time,
+                        // A notice is owed to no call's wait: that call is over, so the row
+                        // states zero rather than repeating `time`.
+                        waited: std::time::Duration::ZERO,
+                        matched: end.matched,
+                        exit: end.exit,
+                    };
+                    let peer = matches!(store.get_session(&end.session), Ok(Some(row)) if row.remote.is_some());
+                    let place = crate::tools::spill::Place {
+                        dir: &spill_dir,
+                        peer,
+                    };
+                    let message = outcome.result(capped_at, &place).to_string();
+                    // Invariant: late channel results use the ordinary message branch.
+                    if let Err(e) =
+                        crate::commands::deliver_injected(&end.session, message, end.waited).await
+                    {
+                        tracing::warn!(
+                            session = %end.session, channel = %end.id,
+                            error = %e, "could not notice a finished channel"
+                        );
+                    }
+                })
             })
         },
     ));
@@ -527,6 +525,34 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         }
     });
     clock.step("dispatch");
+
+    // The command layer a tool reaches. Weak: the dispatch owns the agent.
+    struct Layer(std::sync::Weak<Dispatch>);
+    impl crate::commands::CmdLayer for Layer {
+        fn run<'a>(
+            &'a self,
+            session: &'a str,
+            cmd: protocol::Cmd,
+            call_id: Option<&'a str>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = crate::commands::Outcome> + Send + 'a>,
+        > {
+            Box::pin(async move {
+                let Some(dispatch) = self.0.upgrade() else {
+                    return crate::commands::Outcome::err("the server is stopping");
+                };
+                // The caller rides in the origin, never in the arguments.
+                let origin = crate::commands::Origin::Tool {
+                    session: session.to_string(),
+                    call_id: call_id.map(str::to_string),
+                };
+                crate::commands::dispatch(&dispatch, &cmd, &origin).await
+            })
+        }
+    }
+    if !crate::commands::install_layer(std::sync::Arc::new(Layer(Arc::downgrade(&dispatch)))) {
+        tracing::warn!("a command layer was already installed; a tool runs the first one");
+    }
 
     // Read before any turn, so a forwarding row renders from its function, greeted or not.
     dispatch.catalog().await;
@@ -610,34 +636,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         elapsed_ms = adoption_started.elapsed().as_millis() as u64,
         "detached jobs adopted from the previous run"
     );
-
-    // The command layer a tool reaches. Weak: the dispatch owns the agent.
-    struct Layer(std::sync::Weak<Dispatch>);
-    impl crate::commands::CmdLayer for Layer {
-        fn run<'a>(
-            &'a self,
-            session: &'a str,
-            cmd: protocol::Cmd,
-            call_id: Option<&'a str>,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = crate::commands::Outcome> + Send + 'a>,
-        > {
-            Box::pin(async move {
-                let Some(dispatch) = self.0.upgrade() else {
-                    return crate::commands::Outcome::err("the server is stopping");
-                };
-                // The caller rides in the origin, never in the arguments.
-                let origin = crate::commands::Origin::Tool {
-                    session: session.to_string(),
-                    call_id: call_id.map(str::to_string),
-                };
-                crate::commands::dispatch(&dispatch, &cmd, &origin).await
-            })
-        }
-    }
-    if !crate::commands::install_layer(std::sync::Arc::new(Layer(Arc::downgrade(&dispatch)))) {
-        tracing::warn!("a command layer was already installed; a tool runs the first one");
-    }
 
     // SPEC's `set_schedule`: an overdue job fires at once, so this waits for the layer.
     let armed_schedules = schedules.arm_all();

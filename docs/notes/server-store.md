@@ -597,7 +597,9 @@ whatever is still in this table is what the next start owes.
 ## Store::deliver_pending
 
 An operator's message and a background job's result remain owed until they are
-appended. A context notice is different: it is advice about a measurement, and a
+appended. Channel and detached producers call `commands::deliver_injected`, so their
+text enters the same `send_message` / `deliver` branch as an ordinary message; only
+the durable inbox representation is shared. A context notice is different: it is advice about a measurement, and a
 handover can make that measurement obsolete while the notice waits in the inbox.
 Marked notices carry their context generation and token limit. A database trigger
 advances the generation whenever a handover resets a nonzero context to zero.

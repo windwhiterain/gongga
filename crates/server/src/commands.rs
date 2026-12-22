@@ -2638,6 +2638,42 @@ fn turn_under_gate(
     }
 }
 
+/// Delivers one asynchronous result through the ordinary message branch.
+///
+/// # Invariant
+///
+/// Channel and detached results use `send_message` and `deliver`, never a private
+/// pending-task write, so expansion, queueing and turn ownership have one path.
+pub(crate) async fn deliver_injected(
+    session: &str,
+    message: String,
+    continue_turn: bool,
+) -> Result<(), String> {
+    let Some(layer) = layer() else {
+        return Err("the command layer is not installed".to_string());
+    };
+    let mut args = protocol::Args::new();
+    args.insert("session".to_string(), session.to_string());
+    args.insert("message".to_string(), message);
+    args.insert("continue".to_string(), continue_turn.to_string());
+    let outcome = layer
+        .run(
+            session,
+            protocol::Cmd {
+                name: "send_message".to_string(),
+                args,
+                skill: None,
+            },
+            None,
+        )
+        .await;
+    if outcome.ok {
+        Ok(())
+    } else {
+        Err(outcome.message)
+    }
+}
+
 /// Delivers `message`: a turn when free, an inbox row when busy.
 ///
 /// `continue_turn=false` writes context, not a turn.
