@@ -429,6 +429,10 @@ fn parse_manifest(reply: &Value, script: &Path) -> Result<Vec<CommandSpec>, Stri
             .unwrap_or_default();
         out.push(CommandSpec {
             skill: None,
+            unescape: entry
+                .get("unescape")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             name: name.to_string(),
             description,
             args,

@@ -26,7 +26,7 @@ use crate::tools::spec::{Argument as Row, ToolSpec};
 const MANIFEST_DEADLINE: Duration = Duration::from_secs(10);
 
 /// The derived manifest cache format, independent of the content protocol.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 /// The cache lives under the home, never in the content checkout.
 const CACHE_FILE: &str = "content-commands.json";
 
@@ -56,6 +56,8 @@ struct Manifest {
     skill: String,
     function: String,
     arguments: Vec<Signature>,
+    #[serde(default)]
+    unescape: Option<String>,
 }
 
 /// One argument of one declared function, as the contract answered it.
@@ -92,7 +94,7 @@ struct State {
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
 struct Fingerprint {
     commit: String,
-    declarations: Vec<(String, String, String)>,
+    declarations: Vec<(String, String, String, Option<String>)>,
     packages: Vec<PackageFile>,
 }
 
@@ -248,7 +250,14 @@ impl ContentCommands {
             commit: crate::ship::resolved_commit().unwrap_or_default(),
             declarations: declared
                 .iter()
-                .map(|c| (c.name.clone(), c.skill.clone(), c.function.clone()))
+                .map(|c| {
+                    (
+                        c.name.clone(),
+                        c.skill.clone(),
+                        c.function.clone(),
+                        c.unescape.clone(),
+                    )
+                })
                 .collect(),
             packages: declared
                 .iter()
@@ -333,6 +342,7 @@ impl ContentCommands {
             skill: declaration.skill.clone(),
             function: declaration.function.clone(),
             arguments: signature_of(&reply, &declaration.function)?,
+            unescape: declaration.unescape.clone(),
         })
     }
 }
@@ -496,6 +506,7 @@ fn spec_of(manifest: &Manifest, row: Option<&ToolSpec>) -> CommandSpec {
         })
         .collect();
     CommandSpec {
+        unescape: manifest.unescape.clone(),
         target: CommandTarget::Server,
         skill: Some(manifest.skill.clone()),
         name: manifest.name.clone(),

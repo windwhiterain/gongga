@@ -275,6 +275,8 @@ pub(crate) fn standing_dir(cwd: &std::path::Path) -> PathBuf {
 pub struct ToolOutcome {
     /// What the model is handed back: a JSON document, or the text.
     pub output: Value,
+    /// The provider-only projection when a command named one result path to unescape.
+    pub wire_output: Option<String>,
     pub ok: bool,
     /// Whether this call ends the turn: no further request follows it.
     pub end_turn: bool,
@@ -295,10 +297,17 @@ impl ToolOutcome {
     pub fn of(output: Value, ok: bool) -> Self {
         Self {
             output,
+            wire_output: None,
             ok,
             end_turn: false,
             result_index: None,
         }
+    }
+
+    /// States the exact provider text for this answer, leaving `output` unchanged.
+    pub fn with_wire_output(mut self, output: String) -> Self {
+        self.wire_output = Some(output);
+        self
     }
 }
 
@@ -317,6 +326,14 @@ pub fn document(text: String) -> Value {
         Ok(value) if value.is_object() || value.is_array() => value,
         _ => Value::String(text),
     }
+}
+
+/// Projects one string below its JSON; a missing or non-string path changes nothing.
+fn unescaped_result(result: &Value, path: &str) -> Option<String> {
+    let text = result.pointer(path)?.as_str()?;
+    let mut projected = result.clone();
+    *projected.pointer_mut(path)? = Value::String("<unescape>".into());
+    Some(format!("{}\n{text}", projected.to_string()))
 }
 
 /// A tool the model can call; a boxed future instead of `async_trait`, one macro less.
@@ -571,6 +588,7 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     let began = std::time::Instant::now();
     let done = layer.run(session, cmd, Some(call_id)).await;
     let rows = answer_rows(&done.events);
+    let unescape = done.unescape.clone();
     // A JSON command answer stays an object, not a string a reader must unescape.
     let output = document(done.message);
     let mut answer = json!({
@@ -584,7 +602,11 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     if !rows.is_empty() {
         answer["events"] = Value::Array(rows);
     }
+    let wire_output = unescape.and_then(|path| unescaped_result(&answer, &path));
     let mut outcome = ToolOutcome::of(answer, done.ok);
+    if let Some(projected) = wire_output {
+        outcome = outcome.with_wire_output(projected);
+    }
     // A command may state it ended the turn or stored its result row; the loop
     // honors both, naming no command.
     if let Some(data) = &done.data {
@@ -1385,14 +1407,22 @@ pub(crate) fn capped(
         shared.description.as_deref(),
         &ctx.call_id,
     );
+    let output = crate::tools::spill::cap_answer(
+        crate::prompts::shared(),
+        &outcome.output,
+        max,
+        &place,
+        &label,
+    );
+    // A changed answer invalidates its projection, so capped text cannot leak.
+    let wire_output = if output == outcome.output {
+        outcome.wire_output.clone()
+    } else {
+        None
+    };
     ToolOutcome {
-        output: crate::tools::spill::cap_answer(
-            crate::prompts::shared(),
-            &outcome.output,
-            max,
-            &place,
-            &label,
-        ),
+        output,
+        wire_output,
         ..outcome
     }
 }

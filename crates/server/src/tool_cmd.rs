@@ -168,6 +168,7 @@ pub fn catalog(tools: &crate::tools::ToolRegistry) -> Vec<protocol::CommandSpec>
             }
             protocol::CommandSpec {
                 skill: None,
+                unescape: None,
                 name: tool.name().to_string(),
                 description: format!("Run the `{}` tool for one session.", tool.name()),
                 args,

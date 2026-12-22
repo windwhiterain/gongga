@@ -89,6 +89,20 @@ The trade is a reference the model must resolve across the tool list. It can, be
 every tool is visible in the same request; what it cannot do is follow a pointer into
 a note, so no description defers to prose that is not itself a tool.
 
+## Command result unescape
+
+A command declaration may name one optional JSON Pointer in its tool-facing
+`Result`. `tools::unescaped_result` keeps the result's JSON, replaces that string
+with `<unescape>`, and appends the original string below it. A path that is absent
+or names a non-string leaves the ordinary JSON projection alone. There is no
+recursive field walk: one command configures one path.
+
+The original answer stays in `display`; only `wire_item` receives the projected
+text. This keeps replay and front-end rendering unchanged, leaves old transcript
+rows byte-for-byte intact, and makes the projection part of the write-time request
+shape rather than a request-time rewrite. A cap that replaces the answer also
+removes its old projection, so projected text can never bypass `max_output`.
+
 ## ToolContext::wait_limit
 
 The active model tier's cache window, when the roster states one. `ToolContext::wait`

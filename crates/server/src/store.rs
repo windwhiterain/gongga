@@ -10,6 +10,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+/// Provider-only tool result text; `wire_item` consumes it, never `display`.
+pub(crate) const WIRE_OUTPUT: &str = "wire_output";
+
 /// The prose one stretch of requests was built from, stored when it was rendered.
 ///
 /// # Invariant
@@ -1068,7 +1071,7 @@ impl Store {
                 session_id,
                 kind.as_str(),
                 wire_item(kind, content).map(|item| item.to_string()),
-                serde_json::to_string(content)?,
+                serde_json::to_string(&display_content(content))?,
                 content.get("call_id").and_then(|v| v.as_str()),
                 content
                     .get("turn")
@@ -1128,7 +1131,7 @@ impl Store {
                 index,
                 kind.as_str(),
                 wire_item(kind, content).map(|item| item.to_string()),
-                serde_json::to_string(content)?,
+                serde_json::to_string(&display_content(content))?,
                 content.get("call_id").and_then(|v| v.as_str()),
                 content
                     .get("turn")
@@ -1494,7 +1497,7 @@ impl Store {
                 index,
                 kind.as_str(),
                 wire_item(kind, content).map(|item| item.to_string()),
-                serde_json::to_string(content)?,
+                serde_json::to_string(&display_content(content))?,
                 now_millis()
             ],
         )?;
@@ -4775,6 +4778,17 @@ fn check_tool_result(
     Ok(())
 }
 
+fn display_content(value: &serde_json::Value) -> std::borrow::Cow<'_, serde_json::Value> {
+    if value.get(WIRE_OUTPUT).is_none() {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    let mut display = value.clone();
+    if let Some(fields) = display.as_object_mut() {
+        fields.remove(WIRE_OUTPUT);
+    }
+    std::borrow::Cow::Owned(display)
+}
+
 fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value> {
     let text_of = |key: &str| {
         value
@@ -4838,12 +4852,16 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
         Kind::ToolResult => Some(json!({
             "type": "function_call_output",
             "call_id": text_of("call_id"),
-            // A document answer travels as its JSON text: this field is text.
-            "output": match value.get("output") {
-                Some(serde_json::Value::String(text)) => text.clone(),
-                Some(other) if !other.is_null() => other.to_string(),
-                _ => String::new(),
-            },
+            // Projection is provider-only; `display` keeps the original answer.
+            "output": value
+                .get(WIRE_OUTPUT)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| match value.get("output") {
+                    Some(serde_json::Value::String(text)) => text.clone(),
+                    Some(other) if !other.is_null() => other.to_string(),
+                    _ => String::new(),
+                }),
         })),
         Kind::BuiltinCall => {
             let item = value.get("item")?;

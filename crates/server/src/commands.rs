@@ -504,6 +504,8 @@ pub struct Outcome {
     pub ok: bool,
     pub message: String,
     pub data: Option<serde_json::Value>,
+    /// One JSON Pointer in the tool-facing `Result` to append below its JSON.
+    pub unescape: Option<String>,
     /// The events this answer is made of, each with the number it was stored at.
     ///
     /// # Invariant
@@ -522,6 +524,7 @@ impl Outcome {
             ok: true,
             message: message.into(),
             data: None,
+            unescape: None,
             events: Vec::new(),
         }
     }
@@ -531,6 +534,7 @@ impl Outcome {
             ok: true,
             message: message.into(),
             data: Some(data),
+            unescape: None,
             events: Vec::new(),
         }
     }
@@ -540,6 +544,7 @@ impl Outcome {
             ok: false,
             message: message.into(),
             data: None,
+            unescape: None,
             events: Vec::new(),
         }
     }
@@ -547,6 +552,14 @@ impl Outcome {
     /// Attaches the rows this command answers with, oldest first.
     pub fn with_events(mut self, events: Vec<(Option<u64>, Event)>) -> Self {
         self.events = events;
+        self
+    }
+
+    /// States the one result path this command wants projected below its JSON.
+    pub fn with_unescape(mut self, path: Option<String>) -> Self {
+        if path.is_some() {
+            self.unescape = path;
+        }
         self
     }
 }
@@ -576,6 +589,7 @@ pub(crate) fn server_catalog_static() -> &'static [CommandSpec] {
 fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
     vec![
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "send_message".into(),
@@ -608,6 +622,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "mute_keepalive".into(),
@@ -632,6 +647,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "set_raw_sse".into(),
@@ -647,6 +663,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "new_session".into(),
@@ -659,6 +676,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 .collect(),
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "set_session".into(),
@@ -669,6 +687,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             args: session_config_args(remotes, true),
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "list_paths".into(),
@@ -690,6 +709,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "del_session".into(),
@@ -707,6 +727,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "ls_session".into(),
@@ -722,6 +743,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "interrupt_session".into(),
@@ -741,6 +763,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "set_goal".into(),
@@ -782,6 +805,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "ls_goal".into(),
@@ -799,6 +823,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "del_goal".into(),
@@ -815,6 +840,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "set_state".into(),
@@ -874,6 +900,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "get_state".into(),
@@ -914,6 +941,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "ls_state".into(),
@@ -953,6 +981,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "del_state".into(),
@@ -994,6 +1023,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "cancel".into(),
@@ -1017,6 +1047,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "events".into(),
@@ -1059,6 +1090,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "subscribe".into(),
@@ -1135,6 +1167,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "ls_subscription".into(),
@@ -1161,6 +1194,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "del_subscription".into(),
@@ -1186,6 +1220,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "set_schedule".into(),
@@ -1244,6 +1279,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "ls_schedule".into(),
@@ -1261,6 +1297,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "del_schedule".into(),
@@ -1276,6 +1313,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "trigger_event".into(),
@@ -1293,6 +1331,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "request_evolve".into(),
@@ -1340,6 +1379,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "update_providers".into(),
@@ -1349,6 +1389,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             args: vec![],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "update_skills".into(),
@@ -1358,6 +1399,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             args: vec![],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "update_config".into(),
@@ -1368,6 +1410,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             args: vec![],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "update_remotes".into(),
@@ -1377,6 +1420,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             args: vec![],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "update_ship".into(),
@@ -1386,6 +1430,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             args: vec![],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "update_agents".into(),
@@ -1395,6 +1440,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             args: vec![],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "new_channel".into(),
@@ -1436,6 +1482,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "new_channel_id".into(),
@@ -1463,6 +1510,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "input_channel".into(),
@@ -1512,6 +1560,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "ls_channel".into(),
@@ -1538,6 +1587,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "del_channel".into(),
@@ -1564,6 +1614,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "rename_channel".into(),
@@ -1596,6 +1647,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "get_trajectory".into(),
@@ -1641,6 +1693,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "clone_session".into(),
@@ -1678,6 +1731,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "sync_session".into(),
@@ -1702,6 +1756,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "list_skills".into(),
@@ -1721,6 +1776,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             )],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "ls_skill".into(),
@@ -1753,6 +1809,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "live_compact".into(),
@@ -1795,6 +1852,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "memorize".into(),
@@ -1821,6 +1879,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             ],
         },
         CommandSpec {
+            unescape: None,
             skill: None,
             target: CommandTarget::Server,
             name: "recall".into(),
@@ -2145,13 +2204,19 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
     // `offered` controls the tool list, not command access: a model that starts a
     // channel must be able to end it.
     if spec.target == CommandTarget::ServerScript {
-        return d.scripts.run(name, args).await;
+        return d
+            .scripts
+            .run(name, args)
+            .await
+            .with_unescape(spec.unescape.clone());
     }
     // Before the tool arm: a row forwarding to this name would hand it back for ever.
     if let Some(route) = d.declared.route(name).await {
-        return declared_command(d, &route, args, origin.session()).await;
+        return declared_command(d, &route, args, origin.session())
+            .await
+            .with_unescape(spec.unescape.clone());
     }
-    match name {
+    let outcome = match name {
         "send_message" => send_message(d, args, origin).await,
         "mute_keepalive" => mute_keepalive(d, args, origin).await,
         "set_raw_sse" => set_raw_sse(d, args).await,
@@ -2221,7 +2286,8 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         other => Outcome::err(format!(
             "{other} is published as a server command but has no handler"
         )),
-    }
+    };
+    outcome.with_unescape(spec.unescape.clone())
 }
 
 /// Finds the command a call names, or says why it cannot run here.
@@ -4244,16 +4310,21 @@ async fn skill_command(
             _ => ::skill::Bucket::General,
         },
     };
-    // The publisher's schema states which functions are async; an unmarked function
-    // stays with the runner.
-    if let Ok(document) = ::skill::schema_of(skill.dir())
-        && document
-            .get("functions")
-            .and_then(serde_json::Value::as_object)
-            .and_then(|functions| functions.get(function))
-            .and_then(|schema| schema.get("async"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
+    // The schema states async functions and one optional result path.
+    let document = ::skill::schema_of(skill.dir()).ok();
+    let function_schema = document
+        .as_ref()
+        .and_then(|document| document.get("functions"))
+        .and_then(serde_json::Value::as_object)
+        .and_then(|functions| functions.get(function));
+    let unescape = function_schema
+        .and_then(|schema| schema.get("unescape"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    if function_schema
+        .and_then(|schema| schema.get("async"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
     {
         return Outcome::err(format!(
             "{id}.{function} is async; run it through exec with bin=\"gongga_cli\""
@@ -4281,6 +4352,7 @@ async fn skill_command(
         true => Outcome::ok(crate::tools::answer_text(&outcome.output)),
         false => Outcome::err(crate::tools::answer_text(&outcome.output)),
     }
+    .with_unescape(unescape)
 }
 
 /// Runs one command the content declares: the skill's function, as the caller's session.

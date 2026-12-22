@@ -12,7 +12,7 @@ use protocol::{
     Event, LogLevel, ResponseEvent, ResponsePart, SessionInfo, SessionStatus, ToolAnswerEvent,
     ToolStream, TurnOutcome,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::bus::EventBus;
@@ -2214,8 +2214,11 @@ impl Agent {
             .iter()
             .map(crate::image::ImageRef::to_json)
             .collect();
-        let content = json!({"call_id": call_id, "output": output, "images": images,
+        let mut content = json!({"call_id": call_id, "output": output, "images": images,
                     "turn": turn, "step": step, "ok": outcome.ok, "elapsed_ms": run_ms});
+        if let Some(projected) = outcome.wire_output {
+            content[crate::store::WIRE_OUTPUT] = Value::String(projected);
+        }
         // A command may end the turn or store its own result row; a stored row is
         // read back, never appended twice.
         let ends_turn = outcome.end_turn;
