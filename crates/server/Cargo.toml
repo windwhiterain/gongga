@@ -32,6 +32,9 @@ home_lock = { workspace = true }
 relay = { workspace = true }
 
 tokio = { workspace = true }
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -38,8 +38,11 @@ sync. Research and the A/B/C analysis: `ptc-uv-python-research.md`.
   No session list / deltas — that is the sync stream's job.
 - Streaming cmd output (exec's ToolStream): chunked transfer, one JSON event per chunk, the
   final chunk the Reply. [open: chunked vs SSE]
-- Events/deltas stay on UDP. `Outcome.events` still publish to the bus -> UDP sync
-  subscribers. HTTP is pull-only; the cmd door pushes nothing unsolicited.
+- Events/deltas stay on UDP. Harness-state writes go through UDP's `persist_command`,
+  which stores their trajectory rows and publishes the corresponding bus events. A read
+  command's `Outcome.events` are its answer rows, not state deltas: HTTP returns them in
+  `rows: [{index, event}]` and never publishes them. HTTP is pull-only; the cmd door pushes
+  nothing unsolicited.
 - Keep-alive reuses one TCP connection across calls; no liveness contract; silence is
   harmless, so a blocking single-threaded client is correct by construction.
 
@@ -47,8 +50,9 @@ sync. Research and the A/B/C analysis: `ptc-uv-python-research.md`.
 
 1. `crates/server/src/net_http.rs`: `serve_http(cfg, dispatch, bus)` on hyper + hyper-util
    over tokio, bound to loopback. Routes `POST /cmd`, `GET /hello`. Build `Cmd` +
-   `Origin::Client` from headers/body, call `dispatch`, serialize `Outcome` to
-   `{ok, message, data}`; publish `Outcome.events` to the bus via the existing path. Every
+   `Origin::Client` from headers/body, call `dispatch`, persist harness-state writes
+   through UDP's `persist_command`, and serialize `Outcome` to
+   `{ok, message, data, rows}`; read rows stay local to the HTTP answer. Every
    failure is a response/refusal — no unwrap/panic. No new timeout/cap: reuse dispatch's
    `COMMAND_TIMEOUT`.
 2. `config.rs`: `Config.http_bind` + `FileConfig.server.http_bind` + `GONGGA_HTTP_BIND`.
@@ -80,7 +84,10 @@ sync. Research and the A/B/C analysis: `ptc-uv-python-research.md`.
 Temp home + session doorplate, kernel-assigned port, explicit key, scrubbed env; one server
 lifetime, scenarios:
 - `/hello` returns the catalog only with the right key; wrong key refused.
-- `POST /cmd` native `add` answers a Reply; a skill call (`skill=...`) answers as the session.
+- `POST /cmd` native `set_state` and a skill call (`skill=...`, function `add`) answer
+  as Replies; the skill call answers as the session.
+- A harness-state write is stored and readable through `get_trajectory`; the read's rows
+  are returned in the HTTP response rather than broadcast.
 - `gongga.connect()` over HTTP as the session; `ls_skill` rows.
 - PTC: a cell, namespace persistence, import a fixture skill, an error cell keeps serving.
 - exec streaming over chunked; a wait-cut leaves the cell running and answers via notice.

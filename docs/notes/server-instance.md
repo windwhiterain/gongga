@@ -9,7 +9,8 @@
 [`home-lock.md`](home-lock.md) for the claim itself, the stale-pid rule, and why
 an empty lock is waited out rather than taken over.
 
-What is left here is the one thing only a server writes: the directory it runs in.
+What is left here is what only a server writes: the directory it runs in and the
+bound HTTP command endpoint.
 
 ## Why one server per home
 
@@ -36,3 +37,11 @@ Not removed when the claim is dropped, and a failure to write it is a warning
 rather than a refusal: the file is read only while a live claim stands, so a
 leftover costs nothing, and a server that cannot write it still serves -- only the
 next handover loses the directory.
+
+## record_http
+
+After the HTTP listener binds, its actual kernel-assigned address is written to
+`<home>/server.http`. `server.lock` remains a pid-only file because process
+supervision and every probe read it as one. `server.http` is a sibling record, read
+by local command clients and probes; `GONGGA_HTTP` carries the same address to
+children. A failure to write the record warns without refusing service.

@@ -31,6 +31,7 @@ mod meta;
 mod migrate;
 mod monitor;
 mod net;
+mod net_http;
 mod prefix_cache;
 mod probe;
 mod process;
@@ -340,8 +341,14 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     if command.is_none() {
         tracing::warn!(home = %cfg.home.display(), "no bin/ in this home: a shell cannot find gongga-cli");
     }
+    let http_listener = tokio::net::TcpListener::bind(cfg.http_bind).await?;
+    let http_addr = http_listener.local_addr()?;
+    instance::record_http(&cfg.home, http_addr);
+    clock.step("HTTP bind");
+
     let mut base_env = vec![
         ("GONGGA_SERVER".to_string(), cfg.bind.to_string()),
+        ("GONGGA_HTTP".to_string(), http_addr.to_string()),
         ("GONGGA_HOME".to_string(), cfg.home.display().to_string()),
     ];
     // Named and absolute, so a script does not resolve it through a `PATH` a
@@ -735,7 +742,33 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         commands::stop(&signalled).await
     });
 
-    let served = net::serve(cfg, socket, dispatch, bus).await;
+    let http = {
+        let cfg = cfg.clone();
+        let dispatch = dispatch.clone();
+        let bus = bus.clone();
+        tokio::spawn(async move {
+            let result = net_http::serve_http(cfg, http_listener, dispatch.clone(), bus).await;
+            if result.is_err() {
+                dispatch.shutdown.cancel();
+            }
+            result
+        })
+    };
+    let stop = dispatch.clone();
+    let served = async move {
+        let joined = tokio::try_join!(
+            async move {
+                http.await
+                    .map_err(|e| anyhow::anyhow!("HTTP server task failed: {e}"))?
+            },
+            net::serve(cfg, socket, dispatch, bus),
+        );
+        if joined.is_err() {
+            stop.shutdown.cancel();
+        }
+        joined.map(|_| ())
+    }
+    .await;
     // Nothing new may fire once the socket stopped; turns were interrupted already.
     stop_watching.cancel();
     let _ = matcher.await;

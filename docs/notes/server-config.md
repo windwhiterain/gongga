@@ -396,7 +396,9 @@ things come out of it, and they are not the same kind:
 | what | when it is read | why |
 | --- | --- | --- |
 | the model, the timeouts, the retries, the shell, the tool rows, the `[channel.*]` names, the agent numbers, the disk threshold | from the installed snapshot (`Current::now`) | an edit changes the next request or channel after `update_config`, without a restart |
-| `home`, `db_path`, `bind`, `key` | once, at startup (`Current::anchor`) | a database and a listening socket do not move |
+| `home`, `db_path`, `bind`, `http_bind`, `key` | once, at startup (`Current::anchor`) | a database and listening sockets do not move |
+
+`http_bind` is loopback-only in this build and defaults to `127.0.0.1:0`; the kernel chooses its port. The bound address is written to `<home>/server.http` and exported as `GONGGA_HTTP`. It is an anchor value because a listener cannot move after startup.
 
 `commands::refresh_config` is the one refresh door. It validates a complete
 read, installs the config snapshot, rebuilds the tool registry, replaces the
