@@ -296,8 +296,11 @@ async fn read_to_end(
             return ToolOutcome::of(answer, true);
         }
         if ctx.cancel.is_cancelled() {
+            let mut answer = outcome.to_json();
+            answer["output"] = Value::String(std::mem::take(&mut said));
+            answer["waited"] = Value::String(format!("{:?}", spent.elapsed()));
             let _ = ctx.channels.stop(&ctx.session, id).await;
-            return ToolOutcome::err("the call was cancelled before the program ended");
+            return ToolOutcome::of(answer, false);
         }
         spent = spent;
     }
