@@ -151,8 +151,13 @@ conflicting skills reported unavailable.
   `self_config` / `new_configured_subagent` lose those fields for configured sessions. Cause: the
   brief said "use ls_session" without checking its row shape. Disposition (user): `ls_session`'s
   row shape is NOT part of cmd RPC — the transport carries any cmd and its answer regardless of
-  what `ls_session` returns. Do NOT change `ls_session` here. The config-loss is a separate
-  content-level follow-up, not a cmd-RPC blocker.
+  what `ls_session` returns. Do NOT change `ls_session` here. RESOLVED (user: "直接读db"):
+  `subagent._published` now reads the stored session row read-only from the home's `gongga.db`
+  (`mode=ro`), including the `extensions` column that holds `subagent_config` — the field no
+  session-list command returns. `config_of_session` stays the one mapper. Verified: `self_config`
+  on the configured `ptc` session returns the full config incl. `subagent_config` (step-5), no
+  server connection. Content commit `94b3d4c`; skill_contract/comments/test-layout/diff exit 0.
+  Trade-off accepted: reads stored settings (not live tuning) and couples to the schema columns.
 - Piece 3 (PTC) DONE on `feature/ptc`, unpublished. Content HEAD `ac3f0ff` in the
   nested `ship` source repo; harness changes are in this worktree. Added the `ptc` uv
   project/driver, per-home generation environment, `gongga-ptc` shims, manifest `ptc`
