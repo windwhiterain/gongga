@@ -10,10 +10,9 @@ Python projects inside skills are imported as packages. References named by the 
 - Prime Agent: shallow clone at `.dev/prime-agent`, commit `b386e18e8d4f` (2026-12-21, MIT,
   Rust workspace `crates/pa-*` + Python kernel runtime `prime-agent-runtime/`).
   Paper: arXiv 2608.23552 "Prime Agent: A Self-Improving RLM Harness".
-- DeepSeek Harness: `c:/resource/deepseek-harness`, branch `local/master` at `39163dd30f`
-  (merge of release 0.2.2-rc.3). `git fetch origin` started this session; rebase and
-  re-verification of the facts below happen when it lands (slow SSH link, pack still
-  downloading at the time of writing).
+- DeepSeek Harness: `c:/resource/deepseek-harness`, branch `local/master`, fast-forwarded
+  this session from `39163dd30f` (0.2.2-rc.3) to `9e7a095561` (0.3.0-rc.4, 4833 commits).
+  The facts below were re-verified on the updated tree.
 - Web: Anthropic advanced tool use (2025-11-24) and code execution tool docs; Cloudflare
   Code Mode (cited by the DeepSeek PTC note).
 - This repository: SPEC.md, `docs/notes/skill-package.md`, `docs/notes/skill-lib.md`,
@@ -136,7 +135,10 @@ budget) while the cell keeps running — its completion arrives as a notice.
   execution provider remained, maintaining a second language (renderers, output
   semantics, binding-name restrictions) without a consumer, no profile replay. The
   Python SDK (`python/sdk`, NDJSON JSON-RPC over stdio) stays as a supported *client*.
-  `packages/experimental/ptc-runtime-python/` is now build output only.
+  `packages/experimental/ptc-runtime-python/` is still build output only on 0.3.0-rc.4
+  (no source). The 79 PTC-touching commits in the update refine the Node provider
+  (`disableNodeApi`: sealed globals, no module loading, no string codegen; binding calls
+  carry the evaluation's AbortSignal and are aborted before revoke) — no Python revival.
   Relevance to us: their tool surface is TypeScript-native, so Python PTC was a second
   language there. Gongga's skill surface is already Python — a Python PTC here adds no
   second language, it is the interactive form of the existing skill contract. Their
@@ -311,3 +313,6 @@ old build could not read the new content.
 No Rust tests written; no panicking code; no compatibility fallback; no new limits or
 budgets; content edited only in the source repo's `ship/`; installed home copies are
 read-only for diagnosis; SPEC untouched (amendments need the user's permission).
+
+Reference checkout: `.dev/prime-agent` (shallow, `b386e18e8d4f`) stays while this feature
+is open and is removed when the feature ends, per the `.dev/` cleanup rule.
