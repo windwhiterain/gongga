@@ -130,5 +130,28 @@ conflicting skills reported unavailable.
 - Checkpoint merge to main DEFERRED: the main checkout holds another session's uncommitted
   WIP (AGENTS.md, scripts/*, untracked cmd_result); merging would disturb it. Work is safe on
   `feature/ptc`; merge + squash when main is clean / the feature is complete.
-- Next: Piece 2 (gongga.py -> stdlib HTTP client, protocol bump 36->37), then Piece 3 (PTC
-  content). A permanent L3 verification script (scripts/) is still to be written.
+- Piece 2 (gongga.py -> stdlib HTTP client) DONE by worker `ptc/gongga-http`, committed in the
+  nested `ship` source repo as `020d618` (detached, UNPUBLISHED; no protocol bump, no merge).
+  `gongga.py` is HTTP-only (`http.client`, zero deps); `sessions`/`pump` removed;
+  `subagent._published` calls `ls_session`; `gongga_cli.py` prints an HTTP-era `cmd_result`
+  frame; `remote/_remote.py` no longer imports the removed `gongga._event`. Real temp-home
+  probe exit 0 (connect/catalog, new_session, ls_skill, skill self_config, direct self_config,
+  CLI). Gates exit 0: mbx build/fmt, comments-check, test-layout, submodule_clean,
+  skill_contract; `ship.sh --check` exit 1 (expected: publication deferred, detached WIP, stale
+  main).
+- INCIDENT (worker probe, recorded honestly): one intermediate probe's cleanup matcher used
+  PowerShell's automatic `$home` variable (the user profile), matched unrelated process command
+  lines, and issued `taskkill /T` at them before terminating itself. The live server pid 38532
+  survived and answers (verified read-only). The full impact on other processes cannot be
+  determined from the available evidence. All later cleanup used an exact-home match plus a
+  `gongga-server.exe` name filter and killed only the pid the home's `server.lock` names.
+- REVIEW FINDING (regression, parent): `ls_session` returns a sparse row (name/status/model/cwd/
+  context_limit/thinking_effort/timestamps), but `config_of_session` needs the full published row
+  (`config` incl. `subagent_config`, `remote`, `cache_tier`, `dream`, `live_compact`). So
+  `self_config` / `new_configured_subagent` lose those fields for configured sessions. Cause: the
+  brief said "use ls_session" without checking its row shape. Fix: make `ls_session` publish the
+  same `session_info` row the greeting does (unify the session-row shape). Safe: `ls_session`'s
+  only consumers are `subagent` (which needs the full row) and prose; the Rust client/TUI use the
+  greeting/deltas, not `ls_session`.
+- Next: apply the ls_session fix, then Piece 3 (PTC content). A permanent L3 verification script
+  (scripts/) is still to be written.
