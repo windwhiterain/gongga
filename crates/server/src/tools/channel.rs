@@ -1023,7 +1023,7 @@ impl Channels {
             },
         };
         let upto = row.upto;
-        // Whole lines already streamed, kept for an interrupted answer.
+        // Whole lines already streamed, kept for a stopped wait's answer.
         let mut shown = 0usize;
         let mut streamed = String::new();
         loop {
@@ -1058,16 +1058,10 @@ impl Channels {
                 tokio::select! {
                     read = &mut read => read?,
                     _ = cancel_fired(cancel) => {
-                        let read_to = upto + streamed.len() as u64;
-                        return self.answer(
-                            row, streamed, false, read_to, None, None, since, began,
-                        );
+                        return self.answer_stopped_wait(row, streamed, upto, since, began);
                     }
                     _ = inbox_arrived(inbox) => {
-                        let read_to = upto + streamed.len() as u64;
-                        return self.answer(
-                            row, streamed, false, read_to, None, None, since, began,
-                        );
+                        return self.answer_stopped_wait(row, streamed, upto, since, began);
                     }
                 }
             };
@@ -1101,18 +1095,35 @@ impl Channels {
                     began,
                 );
             }
-            // What is left is the clock: the read found nothing, so a wait run out answers
-            // now.
+            // The clock ends the wait after this look's whole lines have been streamed.
             if Instant::now() >= deadline {
                 // SPEC: only a call that *ran out* leaves the flag, and a flag with no
                 // marker is still a wait. Other ends are queued.
                 self.store
                     .set_channel_wait(session, id, marker.as_deref().unwrap_or(""))
                     .map_err(quiet)?;
-                return self.answer(row, String::new(), false, upto, None, None, since, began);
+                return self.answer_stopped_wait(row, streamed, upto, since, began);
             }
             tokio::time::sleep(LOOK).await;
         }
+    }
+
+    /// Records the whole lines a stopped wait already streamed, and answers with them.
+    ///
+    /// # Invariant
+    ///
+    /// Every stop owns exactly the bytes its stream delivered. The unread tail stays
+    /// beyond the cursor for the next call or the timeout watcher to deliver.
+    fn answer_stopped_wait(
+        &self,
+        row: ChannelRow,
+        streamed: String,
+        upto: u64,
+        since: i64,
+        began: Instant,
+    ) -> Result<Outcome, String> {
+        let read_to = upto + streamed.len() as u64;
+        self.answer(row, streamed, false, read_to, None, None, since, began)
     }
 
     /// Records what a call read, and answers with it.

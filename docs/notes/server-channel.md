@@ -157,10 +157,10 @@ poll shows the newly-arrived whole lines (`sayable`), holding back a partial lin
 line break that ends the window -- a split marker is never drawn, and the cut at the
 marker cannot retract what was already shown. When the call answers, the remainder (its
 last, partial line) goes out before the verdict, so the streamed body and the answer are
-the same bytes. A call interrupted by a stop or an arriving message answers with the
-whole lines it already streamed and advances the cursor past them; the model therefore
-receives the same bytes the window saw. A call that ran out of waiting answers empty and
-leaves the window unread; the watcher still saw it grow.
+the same bytes. A call whose stop, arriving message, or wait clock ends the wait answers
+with the whole lines it already streamed and advances the cursor past them; the model
+therefore receives the same bytes the window saw. A call that ran out of waiting also
+leaves the wait flag, so the watcher later delivers only the unread remainder.
 
 The agent's forwarder counts what it published, and a count above zero is why the
 verdict chunk carries no body ("a result's body arrives once" in
@@ -364,9 +364,9 @@ already stopped waiting, not a fresh answer. `exit: null` marked the call's own 
 the notice says it in words, appended inside `output` the way the cancelled end does --
 `[a call's wait ran out before this arrived; this is the rest of that call's answer]` --
 and SPEC's `Result` keeps its shape. Measured on this machine: a call with no `wait`
-answered after 4 s with `exit: null`, and the tail arrived as one notice when the program
-ended. A reader that took the first half as the whole answer reported a command's
-echoes as missing.
+answered after 4 s with `exit: null` and the whole lines it had already streamed; the
+unread tail arrived as one notice when the program ended. A reader that took the first
+half as the whole answer reported a command's echoes as missing.
 
 ## An end is the row's end
 
