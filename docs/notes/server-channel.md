@@ -162,8 +162,10 @@ poll shows the newly-arrived whole lines (`sayable`), holding back a partial lin
 line break that ends the window -- a split marker is never drawn, and the cut at the
 marker cannot retract what was already shown. When the call answers, the remainder (its
 last, partial line) goes out before the verdict, so the streamed body and the answer are
-the same bytes. A call that ran out of waiting answers empty and leaves the window
-unread; the watcher still saw it grow.
+the same bytes. A call interrupted by a stop or an arriving message answers with the
+whole lines it already streamed and advances the cursor past them; the model therefore
+receives the same bytes the window saw. A call that ran out of waiting answers empty and
+leaves the window unread; the watcher still saw it grow.
 
 The agent's forwarder counts what it published, and a count above zero is why the
 verdict chunk carries no body ("a result's body arrives once" in

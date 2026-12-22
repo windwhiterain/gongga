@@ -86,12 +86,11 @@ pub struct Tail<'a> {
 impl Tail<'_> {
     /// One chunk of what arrived. An empty piece is not sent; a receiver that is gone
     /// stops the stream.
-    async fn say(&self, session: &str, text: &str) {
+    async fn say(&self, session: &str, text: &str) -> bool {
         if text.is_empty() {
-            return;
+            return false;
         }
-        let _ = self
-            .sink
+        self.sink
             .send(ToolAnswerEvent {
                 session: session.to_string(),
                 call_id: self.call_id.to_string(),
@@ -102,7 +101,8 @@ impl Tail<'_> {
                 done: false,
                 head: None,
             })
-            .await;
+            .await
+            .is_ok()
     }
 }
 
@@ -1325,8 +1325,9 @@ impl Channels {
             },
         };
         let upto = row.upto;
-        // How much of the unread window the watcher has already been shown.
+        // Whole lines already streamed, kept for an interrupted answer.
         let mut shown = 0usize;
+        let mut streamed = String::new();
         loop {
             // The peer reads race the stop, the clock and a message, so none may hold the
             // call. The clock is read, not slept on.
@@ -1359,10 +1360,16 @@ impl Channels {
                 tokio::select! {
                     read = &mut read => read?,
                     _ = cancel_fired(cancel) => {
-                        return self.answer(row, String::new(), false, upto, None, None, since, began);
+                        let read_to = upto + streamed.len() as u64;
+                        return self.answer(
+                            row, streamed, false, read_to, None, None, since, began,
+                        );
                     }
                     _ = inbox_arrived(inbox) => {
-                        return self.answer(row, String::new(), false, upto, None, None, since, began);
+                        let read_to = upto + streamed.len() as u64;
+                        return self.answer(
+                            row, streamed, false, read_to, None, None, since, began,
+                        );
                     }
                 }
             };
@@ -1371,8 +1378,10 @@ impl Channels {
             if let Some(tail) = tail {
                 let end = sayable(&looked.window);
                 if end > shown {
-                    tail.say(session, looked.window.get(shown..end).unwrap_or(""))
-                        .await;
+                    let chunk = looked.window.get(shown..end).unwrap_or("");
+                    if tail.say(session, chunk).await {
+                        streamed.push_str(chunk);
+                    }
                     shown = end;
                 }
             }
