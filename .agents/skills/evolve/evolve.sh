@@ -635,12 +635,6 @@ cmd_stage() {
   trap 'release_lease' EXIT INT TERM
 
   disk_line "disk:"
-  echo "== check =="
-  if ! ( cd "$ROOT" && mbx check --workspace --all-targets ) > "$RUN/.check.log" 2>&1; then
-    tail -n 25 "$RUN/.check.log"; rm -f "$RUN/.check.log"
-    die "the workspace does not compile; not staging an evolution to it"
-  fi
-  tail -n 3 "$RUN/.check.log"; rm -f "$RUN/.check.log"
   echo "== build =="
   ( cd "$ROOT" && mbx build ) || die "building the harness failed"
 

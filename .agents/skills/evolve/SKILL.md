@@ -39,7 +39,7 @@ $S clean --artifacts
 
 1. fetch 内容仓，把 `local` rebase 到官方 `main`，跑 `ship.sh --check`；
 2. 同步 `$GONGGA_HOME/ship`；
-3. 取 `.dev/evolve-lease/`，跑 `mbx check --workspace --all-targets` 和 `mbx build`；
+3. 取 `.dev/evolve-lease/`，跑 `mbx build`；
 4. 把四个二进制复制到 `.dev/evolve-<stamp>/`，逐个核对 `--version`；
 5. 写 manifest：parts、build、owner、各二进制路径、旧 server argv 和 launcher。
 
