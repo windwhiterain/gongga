@@ -49,7 +49,7 @@ receives it.
 
 ## What it is now
 
-`ask(session, question)` does four things and returns:
+`ask(target, question)` does four things and returns:
 
 1. `get_messages -1:-1` for the cursor -- the answer is at or after `cursor + 1`;
 2. `new_channel_id(prefix="/ask")` -- the server mints `<prefix>/<n>`, the smallest free n;

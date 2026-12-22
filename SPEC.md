@@ -266,8 +266,11 @@ fn clone_session(source: path, dest: path, dream_of: bool = false)
   # dream_of=true marks a disposable dreamer: its true turn end discards it.
 ```
 
-A skill's function is reached by `Cmd.skill`, not by a command of its own: the call runs
-as the caller's session, and `args` are the function's own parameters.
+A skill's function is reached by `Cmd.skill`, not by a command of its own. The call
+takes the same optional sticky `session` argument as other commands: it runs as the
+named session, or as the caller's session when `session` is omitted. `session` is
+reserved for the caller and is removed before `args` bind the function's own
+parameters; a function's target session uses another name such as `target`.
 
 ## Server State
 everything in database (sqlite) under a home directory, structured for agentic retrieval/mutation.

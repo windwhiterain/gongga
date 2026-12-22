@@ -88,4 +88,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 32: read mode uses the server's Windows restricted-token launcher instead of a
 # local account. The exec-setup skill and `[exec.setup]` are gone, so a protocol-31
 # server must keep the last content that speaks 31.
-protocol = 32
+# 33: a skill call takes the same optional sticky `session` argument as a native
+# command, and `session` is reserved for the caller; a function's target uses
+# `target`. A protocol-32 server would strip the old `ask(session=...)` argument
+# or refuse a user-started TUI's skill call, so it must keep content 32.
+protocol = 33

@@ -871,9 +871,10 @@ without `__init__.py` is refused before a process starts, and the refusal names 
 about it -- make it a package (see `server-tools-skill.md`).
 
 The name resolves against the same walk and picks one root, which is the reason the name
-exists: a name two roots spell is two rows, and the nearer one answers. The session is the
-caller's; the shared arguments (`description`, `max_output`) are taken off before the
-function binds its parameters.
+exists: a name two roots spell is two rows, and the nearer one answers. The session is
+the one the call names, else the caller's, through the same `session_of` rule as a
+native command. The shared arguments (`session`, `description`, `max_output`) are taken
+off before the function binds its parameters.
 
 `skill_command` runs the skill through `tools::skill::Skills::run` -- the same door the
 config's tool rows meet at, reached directly rather than through a registered tool, so it
@@ -892,9 +893,11 @@ about a function leaves it to the runner, which drives a coroutine to completion
 
 The catalog publishes one row per function a package skill publishes
 (`skill_commands::rows`), each carrying its `skill`, so an operator's line completes from
-the function's own arguments and the client fills `Cmd.skill` from the row. The arguments
-are the generated `schema.json`'s own; a name this build already answers is not a skill's
-to take.
+the function's own arguments and the client fills `Cmd.skill` from the row. Every row
+also carries the shared optional `session` argument with sticky kind `session`, so a
+user-started window can name the session without a shell behind it. The function's own
+arguments are the generated `schema.json`'s; a name this build already answers is not a
+skill's to take.
 
 The skill's own exit code is the call's, and its output is the answer: `[exit status
 N]`, capped like any other result. Neither is re-encoded, because a skill's answer is

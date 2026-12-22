@@ -32,9 +32,12 @@ server commands and a skill is reached by a call that states `skill` alone.
 ## The call
 
 A skill call is SPEC's `Cmd := {name, args, skill}`: `name` is the function the package
-publishes, `skill` names the package, and `args` is that function's keyword arguments, an object. What the skill
-receives is one JSON line on stdin, `{"skill": ..., "function": ..., "args": ...}` --
-nothing a caller wrote is on a command line at all.
+publishes, `skill` names the package, and `args` carries the function's keyword arguments
+plus the shared optional `session`. The server resolves `session` through `session_of`,
+removes it with `description` and `max_output`, and only then binds the function's own
+parameters. What the skill receives is one JSON line on stdin,
+`{"skill": ..., "function": ..., "args": ...}` -- nothing a caller wrote is on a command
+line at all.
 
 An `args` list is refused, naming the shape: a function's arguments are keyword arguments,
 and a call has a shape rather than a position. `tools::skill` spells one word,
@@ -105,7 +108,7 @@ there, which is what `image`'s `show` joins a relative path against. See
 The run is the session's work: it holds the turn (`tool_cmd::context` is the same
 context a tool call gets), its output is capped and spilled the same way, and
 `explore::after_job` looks at the workspace afterwards as it does after a shell -- a
-skill is a program of the caller's choosing.
+skill is a program of the named session's choosing.
 
 ## The three roots
 

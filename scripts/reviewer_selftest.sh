@@ -193,7 +193,7 @@ ok "G a done turn in read mode is not reviewed" $?
 
 # --- H: manual review without auto ---------------------------------------------
 "${cli[@]}" '{"name":"set_session","args":{"id":"manual","config":{'"$model"','"$cwd"'}}}' >"$work/h.out" 2>&1
-GONGGA_SESSION=manual "${cli[@]}" '{"name":"review","skill":"reviewer","args":{}}' >"$work/h-review.out" 2>&1
+env -u GONGGA_SESSION "${cli[@]}" '{"name":"review","skill":"reviewer","args":{"session":"manual"}}' >"$work/h-review.out" 2>&1
 grep -q 'review sent to manual/@reviewer' "$work/h-review.out"; h_ok=$?
 [[ $h_ok == 0 ]]; ok "H manual review() names the reviewer: $(head -1 "$work/h-review.out")" $?
 await 'manual/@reviewer' 1 || hard "the manual reviewer's turn never ended"

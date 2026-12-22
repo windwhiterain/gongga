@@ -61,13 +61,14 @@ this contract say", and the copy in the binary is the one nobody can edit.
 
 ## What a package's process is given
 
-`GONGGA_SKILL_LIB`, `GONGGA_SKILL` and the session's own environment (`SessionHandle::env`): the
-first puts the home's `ship/skills/harness-python` -- `gongga_skill.py` and `gongga.py` -- on `sys.path` for the
-package's own imports, the second is the skill's own name -- what its state namespace is built
-from (`skill/<name>`, see `server-state.md`) -- and the third makes `import gongga` reach *this*
-server as *this* session. Without the third a skill written in Python would have to shell out to
+`GONGGA_SKILL_LIB`, `GONGGA_SKILL` and the named session's own environment
+(`SessionHandle::env`): the first puts the home's `ship/skills/harness-python` --
+`gongga_skill.py` and `gongga.py` -- on `sys.path` for the package's own imports, the second
+is the skill's own name -- what its state namespace is built from (`skill/<name>`, see
+`server-state.md`) -- and the third makes `import gongga` reach *this* server as *this*
+session. Without the third a skill written in Python would have to shell out to
 `gongga-cli` for every command, and its `$GONGGA_SESSION` would be the launcher's, not the
-caller's.
+session the call named.
 
 ## `schema.json`: what the publisher generates
 

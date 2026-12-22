@@ -4,7 +4,7 @@
 # caller reaches it.
 #
 #   E  the package publishes `ask`, and nothing else
-#   F  `ask` asks another session, waits, and prints its answer
+#   F  `ask` names its caller and target, arms delivery, and returns; the answer reaches the caller
 #   H  the contract as a process takes the same call on stdin
 #
 # What this file used to drive -- `new_session` through the skill, copying the caller's
@@ -223,13 +223,22 @@ ok "$e_label" $?
 # --- F: `ask` asks, waits and prints the answer ---------------------------------
 "${cli[@]}" '{"name":"set_session","args":{"id":"mentor","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$project_native"'"}}}}' >"$work/mentor.out" 2>&1
 # SPEC's `Cmd.args` is a dict end to end, and a function's arguments are its keyword
-# arguments: the call names `ask`'s own parameters, never a word list.
-answer=$(GONGGA_SESSION=source timeout -k 5 120 "${cli[@]}" '{"name":"ask","skill":"self-control","args":{"session":"mentor","question":"What did I ask?"}}' 2>"$work/ask-f.err")
+# arguments: the shared `session` names the caller, `target` names the asked session,
+# and neither is a word list.
+answer=$(env -u GONGGA_SESSION timeout -k 5 120 "${cli[@]}" '{"name":"ask","skill":"self-control","args":{"session":"source","target":"mentor","question":"What did I ask?"}}' 2>"$work/ask-f.err")
 f=$?
 printf '%s' "$answer" > "$work/ask-f.out"
-f_label="ask asks, waits and prints the answer: exit $f, '$answer' $(first_line "$work/ask-f.out" "$work/ask-f.err")"
-[[ $f == 0 && "$answer" == *"hello from the fake"* ]]
+f_label="ask arms delivery and returns: exit $f, $(first_line "$work/ask-f.out" "$work/ask-f.err")"
+[[ $f == 0 && "$answer" == *"asked mentor"* && "$answer" == *"subscription"* ]]
 ok "$f_label" $?
+delivered=0
+for _ in $(seq 1 100); do
+  delivered=$(query "select count(*) from messages where session_id=(select id from sessions where name='source') and kind='text' and display like '%mentor ended a turn%' and display like '%hello from the fake%'")
+  [[ "$delivered" -ge 1 ]] && break
+  sleep 0.2
+done
+[[ "$delivered" -ge 1 ]]
+ok "the mentor's answer reaches the caller through the subscription: $delivered" $?
 
 # --- H: the contract as a process runs the same call ----------------------------
 # One JSON request on stdin, the same two names: the skill has no argv form, so this
@@ -237,12 +246,12 @@ ok "$f_label" $?
 # own `skills/harness-python/gongga_skill.py`, which is what `GONGGA_SKILL_LIB` names: the home
 # reads the contract in place, and the runner points that variable at it. A bare
 # process has to be told, or the skill's client has nowhere to look for `gongga.py`.
-answer=$(printf '{"skill": "%s", "function": "ask", "args": {"session": "mentor", "question": "What did I ask?"}}\n' "$(native "$home/ship/skills/self-control")" \
-  | GONGGA_SKILL_LIB="$(native "$home/ship/skills/harness-python")" timeout -k 5 120 "$root/scripts/uv-python.sh" "$home/ship/skills/harness-python/gongga_skill.py" 2>"$work/ask-h.err")
+answer=$(printf '{"skill": "%s", "function": "ask", "args": {"target": "mentor", "question": "What did I ask?"}}\n' "$(native "$home/ship/skills/self-control")" \
+  | GONGGA_SESSION=source GONGGA_SKILL_LIB="$(native "$home/ship/skills/harness-python")" timeout -k 5 120 "$root/scripts/uv-python.sh" "$home/ship/skills/harness-python/gongga_skill.py" 2>"$work/ask-h.err")
 h=$?
 printf '%s' "$answer" > "$work/ask-h.out"
-h_label="the contract as a process runs ask: exit $h, '$answer' $(first_line "$work/ask-h.out" "$work/ask-h.err")"
-[[ $h == 0 && "$answer" == *"hello from the fake"* ]]
+h_label="the contract as a process runs the same nonblocking ask: exit $h, $(first_line "$work/ask-h.out" "$work/ask-h.err")"
+[[ $h == 0 && "$answer" == *"asked mentor"* && "$answer" == *"subscription"* ]]
 ok "$h_label" $?
 
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)

@@ -9,11 +9,10 @@ use serde_json::Value;
 ///
 /// # Invariant
 ///
-/// The row carries the skill it belongs to (`CommandSpec.skill`): a front-end fills
-/// `Cmd.skill` from it, so the wire states which skill answered. A name this build
-/// already answers is not a skill's to take, and a second skill publishing it is left
-/// out. The arguments are the generated schema's own, never a second opinion about
-/// the signature: see `skill::schema_of`.
+/// The row carries its skill (`CommandSpec.skill`), so the wire states which skill
+/// answered. A native name is not a skill's to take, and a duplicate function is left
+/// out. Function arguments come from `schema.json`; the catalog adds the shared
+/// session argument after assembly.
 pub fn rows(known: &[CommandSpec]) -> Vec<CommandSpec> {
     let mut out: Vec<CommandSpec> = Vec::new();
     for skill in crate::tools::skill::roots(None).all() {
@@ -85,6 +84,25 @@ fn arguments(schema: &Value) -> Vec<ArgSpec> {
             }
         })
         .collect()
+}
+
+/// The session a skill call runs as, with the same sticky rule as a native command.
+pub(crate) fn session_arg() -> ArgSpec {
+    let (completion, hint) = crate::tools::spec::worded("session");
+    ArgSpec {
+        type_of: "session".into(),
+        name: "session".into(),
+        description: "Session to run as. Omitted is the caller's own session.".into(),
+        required: false,
+        positional: false,
+        value_hint: hint.map(str::to_string),
+        completions: completion.source(),
+        kind: Some("session".into()),
+        accepts: None,
+        sticky_to: None,
+        schema: None,
+        update: false,
+    }
 }
 
 /// The SPEC type a schema property is: the one table reads both spellings.

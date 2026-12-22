@@ -168,11 +168,12 @@ say "$created"
 [[ "$created" == *'"ok":true'* ]]
 ok "a session stands in the checkout that holds the three skills" $?
 
-# (a) the package runs, and what it answers is what it printed
-out=$(GONGGA_SESSION=reader "${cli[@]}" '{"name":"probe","skill":"pkg","args":{"text":"hello"}}' 2>&1)
+# (a) the package runs without a caller environment because the call names its session,
+# and what it answers is what it printed
+out=$(env -u GONGGA_SESSION "${cli[@]}" '{"name":"probe","skill":"pkg","args":{"session":"reader","text":"hello"}}' 2>&1)
 say "$out"
 [[ "$out" == *"pkg:hello|"* && "$out" == *'"ok":true'* ]]
-ok "a package's function is called with keyword arguments and its output returned" $?
+ok "a package's named session replaces the caller environment and its output is returned" $?
 
 # (d) the package's own `import gongga` is this home's client, not a launcher's. The
 # answer travels as a JSON line, so a separator is an escape there and a slash in the

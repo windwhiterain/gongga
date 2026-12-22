@@ -2291,6 +2291,12 @@ impl Dispatch {
         all.extend(scripts);
         // A package skill's functions are rows of their own, each saying which skill it is.
         all.extend(crate::skill_commands::rows(&all));
+        // Skill-backed rows take the same sticky session as native commands.
+        for spec in &mut all {
+            if spec.skill.is_some() && !spec.args.iter().any(|arg| arg.name == "session") {
+                spec.args.push(crate::skill_commands::session_arg());
+            }
+        }
         all
     }
 }
@@ -4184,8 +4190,9 @@ async fn ls_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
 ///
 /// SPEC's `Cmd.skill`, and the one runner there is: the name is resolved here, because
 /// a name two roots spell is two skills, and what a skill *is* is decided in one place,
-/// [`skill::Skills::run`]. The session is the caller's; the shared arguments are the
-/// call layer's own, taken off before the function binds its keyword arguments.
+/// [`skill::Skills::run`]. The session is the one the call names, else the caller's; the
+/// shared arguments are the call layer's own, taken off before the function binds its
+/// keyword arguments.
 ///
 /// # Safety
 ///
@@ -4200,11 +4207,9 @@ async fn skill_command(
     args: &Args,
     caller: Option<&str>,
 ) -> Outcome {
-    let Some(session) = caller.map(str::trim).filter(|name| !name.is_empty()) else {
-        return Outcome::err(format!(
-            "{function} runs as the session that called it: run it from a session's shell, \
-             where `$GONGGA_SESSION` names one"
-        ));
+    let session = match caller_session(function, args, caller) {
+        Ok(session) => session,
+        Err(refusal) => return refusal,
     };
     let id = path_of(id);
     let handle = match d.sessions.get(&session) {
@@ -4268,6 +4273,7 @@ async fn skill_command(
     // The shared arguments are the call layer's: a function has no parameter of those
     // names, and this is the command door.
     let mut own = args.clone();
+    own.remove("session");
     for (name, _, _) in crate::tools::laws::ALL {
         own.remove(*name);
     }
