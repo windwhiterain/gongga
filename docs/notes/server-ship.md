@@ -113,7 +113,6 @@ validation recovery. Its rule is bytes, because provenance is not on disk:
 | `<home>/lib/<file>` | the content's `python` tree has that name and the bytes are its | it differs, or the name is not the content's |
 | `<home>/.ship-base`, `<home>/.ship-pin` | always: a record of a merge that no longer happens | -- |
 | `<machine>/<retired path>` | always: the content dropped a path an earlier commit installed there | -- |
-| `<home>/<retired path>` | always: the content dropped a harness skill it previously shipped | -- |
 
 A copy that differs -- an older protocol's, or one somebody edited -- stays exactly where it
 is and is named in the log. That is a cleanup, not a decision about whose work a file is, and

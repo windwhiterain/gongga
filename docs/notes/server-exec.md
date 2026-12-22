@@ -69,6 +69,7 @@ binary first on this machine; the native executable is the compatibility check.
 
 The following are gone: `[exec.read]`, `[exec.setup]`, `ExecAccount`, the seclogon launcher,
 password files and setup stamps, per-channel account ACL grants, and the `exec-setup`
-skill. Content protocol 32 retires `skills/exec-setup`; protocol 31 keeps the last content
-that still carries it. Existing unknown `[exec]` tables are ignored by the config loader,
+skill. Harness skills are read directly from `<home>/ship/skills`, so deleting the
+skill from the content checkout removes it; there is no home retirement path. Content
+protocol 32 keeps the last content that still carries it for protocol-31 builds. Existing unknown `[exec]` tables are ignored by the config loader,
 but no code reads them and no account is created from them.

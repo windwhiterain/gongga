@@ -87,8 +87,8 @@ All thirteen assertions pass; the probe's final line is `PASS · read-only restr
    `server-channel.md`, `server-explore.md`, `server-config.md`, `server-commands.md`, and
    mode descriptions.
 2. Removed `[exec.read]`, `[exec.setup]`, account setup state, password paths, and the
-   `exec-setup` skill. Content protocol 32 retires the installed skill through the new
-   harness retirement root.
+   `exec-setup` skill. Harness skills are read directly from `<home>/ship/skills`, so
+   the content deletion removes the skill without a home retirement path.
 3. Added the relay-side Windows restricted-token launcher; Unix `read` remains refused.
 4. Replaced the account selftest with `scripts/relay_read_only_selftest.sh` and retained
    the 13-check native probe.

@@ -128,10 +128,6 @@ python = "python"
 
 [skills]
 harness = "skills"
-
-[[skills.retired]]
-path = "skills/exec-setup"
-root = "harness"
 TOML
   cat > "$repo/skills/marker/SKILL.md" <<SKILL
 ---
@@ -244,7 +240,7 @@ marker() { sed -n 's/^marker \(.*\)$/\1/p' "$1/ship/skills/marker/SKILL.md" 2>/d
 installed_commit() { git -C "$1/ship" rev-parse HEAD 2>/dev/null | tr -d '\r\n'; }
 
 say "== a fresh home clones the content and installs it"
-home=$work/home-1; mkdir -p "$home/skills/exec-setup"; printf '%s\n' 'retired skill' >"$home/skills/exec-setup/SKILL.md"; log=$work/home-1.log
+home=$work/home-1; mkdir -p "$home"; log=$work/home-1.log
 pid=$(start_server "$home" "$remote" "$log")
 wait_marker "$home" B; rc=$?
 ok "the branch's content is installed (marker $(marker "$home"))" $rc
@@ -252,9 +248,6 @@ got=$(installed_commit "$home"); [[ "$got" == "$commit_b" ]]; rc=$?
 ok "the home pins the commit it installed (${got:0:7})" $rc
 [[ -d "$home/ship/.git" ]]; rc=$?
 ok "the content is a checkout in the home, not a bare cache" $rc
-for _ in $(seq 1 150); do [[ ! -e "$home/skills/exec-setup" ]] && break; sleep 0.2; done
-[[ ! -e "$home/skills/exec-setup" ]]; rc=$?
-ok "a retired harness skill is removed from the home" $rc
 stop_server "$pid" "$home"
 
 # A personal commit is read where it sits: on top of a commit this build can read.
