@@ -84,9 +84,11 @@ writes that same row without starting a continuation. The written marker stays i
 make the continuation request `continue=false` forbade.
 
 The note goes back to the session through `gongga-cli`, so on the wire it is a
-`Client` origin, not a tool's. A handoff no longer writes `keepalive_handoff_at`:
-mute belongs to `@skill(dreamer)`, and every `send_message` clears it. There is no
-window/RPC distinction on the greeting; see `server-dream.md`.
+`Client` origin, not a tool's. Origin therefore cannot decide the keepalive mute.
+`handoff(continue=false)` is identified by its `first_prompt` and `continue=false`:
+writing that terminal context mutes keepalive in the same transaction. A message
+that starts or continues a turn clears the mute. There is no window/RPC distinction
+on the greeting; see `server-dream.md`.
 
 `handoff` sends it rather than inserting the row itself: `send_message` is what
 expands the note's references (`expand_message`) and what the server knows as a

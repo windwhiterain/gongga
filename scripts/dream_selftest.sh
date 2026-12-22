@@ -2,7 +2,8 @@
 # SPEC's Keep Alive, on real processes: a cache window sends one notice naming the
 # dreamer and handoff skills, nothing is forked by the server, an explicit mute is
 # quiet until any message clears it, `continue=false` writes context without a
-# turn, and legacy dream_of rows left by older builds are still swept at startup.
+# turn, a handoff ends the chain until a new prompt, and legacy dream_of rows left
+# by older builds are still swept at startup.
 #
 # One home, one fake endpoint; the cancel/restart and sweep scenarios restart the
 # server on the same home, which is what they are about. One line of verdict at
@@ -242,6 +243,55 @@ for _ in $(seq 1 150); do
 done
 [[ "$now" -gt "$before" ]]
 ok "(b) the next turn end arms a fresh timer" $?
+
+# --- (c) handoff continue=false writes its note and ends the chain ---
+cli '{"name":"set_session","args":{"id":"dream/handoff","config":{"model_config":{"model":"fake/flash-fake","cache_tier":"2s"},"dream":true}}}' >/dev/null
+cli '{"name":"send_message","args":{"session":"dream/handoff","message":"start the handoff probe"}}' >/dev/null
+handoff_notice="select m.content from messages m join sessions s on m.session_id = s.id where s.name = 'dream/handoff' and m.content like '%keepalive notice%'"
+poll "$handoff_notice" "keepalive notice"
+ok "(c) the handoff session receives its keepalive notice" $?
+# The handoff skill's server-visible effects are the transcript cut and this
+# context-only first prompt. Do them while the notice's slow response is still
+# running, so the note takes the busy inbox path a real handoff call takes.
+"$root/scripts/uv-python.sh" - "$home" <<'PY'
+import sqlite3, sys, time
+home = sys.argv[1]
+c = sqlite3.connect(f"{home}/gongga.db")
+sid = c.execute("select id from sessions where name = 'dream/handoff'").fetchone()[0]
+rows = c.execute(
+    "select [index] from messages where session_id = ? order by [index] desc", (sid,)
+).fetchall()
+for (index,) in rows:
+    c.execute("delete from messages where session_id = ? and [index] = ?", (sid, index))
+c.execute(
+    "update sessions set context_tokens = 0, updated_at = ? where name = 'dream/handoff'",
+    (int(time.time() * 1000),),
+)
+c.commit()
+PY
+handoff_delivery=$(cli '{"name":"send_message","args":{"session":"dream/handoff","message":"handoff keepalive probe","continue":false}}' 2>&1)
+[[ "$handoff_delivery" == *"context queued"* ]]
+ok "(c) the context-only note waits at the running turn's step boundary" $?
+poll "select m.content from messages m join sessions s on m.session_id = s.id where s.name = 'dream/handoff' and m.content like '%handoff keepalive probe%'" "handoff keepalive probe"
+ok "(c) the handoff note is in the emptied session" $?
+[[ -z "$(q "select m.content from messages m join sessions s on m.session_id = s.id where s.name = 'dream/handoff' and m.content like '%start the handoff probe%'")" ]]
+ok "(c) the pre-handoff trajectory is gone" $?
+[[ -n "$(q "select keepalive_handoff_at from sessions where name = 'dream/handoff' and keepalive_handoff_at is not null")" ]]
+ok "(c) the context-only first prompt mutes keepalive" $?
+[[ -z "$(q "select id from pending_tasks where session = 'dream/handoff' and kind = 'turn'")" ]]
+ok "(c) no continuation turn remains owed" $?
+handoff_notices=$(q "select count(*) from events where kind = 'keepalive_notice' and session_id = (select id from sessions where name = 'dream/handoff')")
+sleep 5
+[[ "$(q "select count(*) from events where kind = 'keepalive_notice' and session_id = (select id from sessions where name = 'dream/handoff')")" == "$handoff_notices" ]]
+ok "(c) no later heartbeat arrives while the handoff is idle" $?
+cli '{"name":"send_message","args":{"session":"dream/handoff","message":"resume after handoff"}}' >/dev/null
+for _ in $(seq 1 150); do
+  now=$(q "select count(*) from events where kind = 'keepalive_notice' and session_id = (select id from sessions where name = 'dream/handoff')")
+  [[ "$now" -gt "$handoff_notices" ]] && break
+  sleep 0.2
+done
+[[ "$now" -gt "$handoff_notices" ]]
+ok "(c) a new user prompt starts a fresh keepalive chain" $?
 
 # --- (e) the startup sweep discards an orphan whose discard was lost to exit ---
 stop_server || exit 1

@@ -2752,17 +2752,17 @@ impl Store {
     ///
     /// # Invariant
     ///
-    /// The reset keys on "rows but no `text` row": an emptied session whose inbox
-    /// row landed before its note is not the lineage the note opens. A fresh session
-    /// has no rows, so its checkpoint stands. The reset lives here, not on
-    /// `begin_turn`. A delivered message spends the dream mute transactionally;
-    /// queue acceptance cannot clear a mute written after it. See `server-dream.md`.
+    /// "Rows but no `text` row" means an emptied session, not the lineage its note
+    /// opens; a fresh session keeps its checkpoint. A delivered turn message clears
+    /// the dream mute, while a context-only first prompt writes it. Both change the
+    /// mute in this transaction, never at queue acceptance. See `server-dream.md`.
     fn append_user_conn(
         &self,
         tx: &rusqlite::Transaction<'_>,
         session_id: i64,
         expanded: &crate::meta::Expanded,
         kind: Kind,
+        mute_keepalive: bool,
     ) -> anyhow::Result<i64> {
         // Emptied: rows but no `text` one. Fresh: no rows, so its checkpoint stands.
         let no_text = tx.query_row(
@@ -2777,9 +2777,10 @@ impl Store {
             Self::reset_live_compact_lineage(tx, session_id)?;
         }
         let index = Self::append_message_conn(tx, session_id, kind, &user_row(expanded))?;
+        let keepalive_handoff_at = mute_keepalive.then(now_millis);
         tx.execute(
-            "UPDATE sessions SET keepalive_handoff_at = NULL WHERE id = ?1",
-            params![session_id],
+            "UPDATE sessions SET keepalive_handoff_at = ?2 WHERE id = ?1",
+            params![session_id, keepalive_handoff_at],
         )?;
         Ok(index)
     }
@@ -2809,7 +2810,7 @@ impl Store {
             ],
         )?;
         let id = tx.last_insert_rowid();
-        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false)?;
         tx.commit()?;
         Ok((
             id,
@@ -2828,7 +2829,9 @@ impl Store {
     /// # Invariant
     ///
     /// `continue=false` is context only: the row lands where a user message
-    /// would, and the caller decides what runs next. No turn row is written.
+    /// would, and the caller decides what runs next. No turn row is written. A
+    /// first prompt is the handoff endpoint, so it mutes keepalive until a real
+    /// message starts another turn.
     pub fn append_context(
         &self,
         session_id: i64,
@@ -2842,7 +2845,7 @@ impl Store {
         } else {
             Kind::Inject
         };
-        let index = self.append_user_conn(&tx, session_id, expanded, kind)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, kind, first_prompt)?;
         tx.commit()?;
         Ok(OperatorRows {
             lines: vec![OperatorLine {
@@ -2869,7 +2872,7 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         Self::reset_live_compact_lineage(&tx, session_id)?;
-        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false)?;
         tx.commit()?;
         Ok(OperatorRows {
             lines: vec![OperatorLine {
@@ -3102,7 +3105,9 @@ impl Store {
             } else {
                 Kind::Inject
             };
-            written.index = self.append_user_conn(&tx, session_id, &expanded, kind)?;
+            let context_only_first = first_prompt && !continue_turn;
+            written.index =
+                self.append_user_conn(&tx, session_id, &expanded, kind, context_only_first)?;
             written.lines.push(OperatorLine {
                 text: expanded.text.clone(),
                 injected: !first_prompt,
@@ -3119,7 +3124,6 @@ impl Store {
                     &serde_json::json!({}),
                 )?;
             }
-            let context_only_first = first_prompt && !continue_turn;
             if context_only_first {
                 // The marker survives a crash: the resumed turn ends without requesting.
                 let mut marker = payload.clone();

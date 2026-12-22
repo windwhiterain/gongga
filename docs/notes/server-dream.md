@@ -34,16 +34,18 @@ requires.
 `keepalive_handoff_at` is still the durable mute. `@skill(dreamer)`'s
 `mute_keep_alive()` writes it through the `mute_keepalive` command, and
 `interrupt_session` writes it before stopping the turn so the epilogue cannot
-re-arm the timer. The same command with `mute=false` clears it. Every user-role
-row clears it in the transaction that writes the row -- a message is a new prompt,
-whoever sent it. Queue acceptance clears nothing: a notice queued behind a running
-turn spends the mute only when that turn's step boundary actually injects it, so a
-mute written after queueing still wins until delivery. That is why there is no
-`client` flag on the greeting any more: the distinction between a window and an RPC
-line never changed this rule.
+re-arm the timer. The same command with `mute=false` clears it. A delivered message
+that starts or continues a turn clears the mute in the transaction that writes the
+row. A context-only first prompt -- `handoff(continue=false)` -- writes the mute in
+that transaction instead, because no continuation request will warm the cache. Queue
+acceptance changes neither: a notice queued behind a running turn spends the mute
+only when that turn's step boundary actually injects it, so a mute written after
+queueing still wins until delivery. The note arrives as a client-origin command, so
+origin cannot distinguish it from a user's message; `first_prompt` plus
+`continue=false` is the handoff endpoint.
 
-A muted session's next turn epilogue arms nothing. The next delivered message starts
-a turn and, at its end, a fresh timer.
+A muted session's next turn epilogue arms nothing. The next message that starts a
+turn clears the mute and, at its end, arms a fresh timer.
 
 ## The dreamer
 
@@ -69,3 +71,6 @@ one. `handoff(continue=false)` still archives, verifies and empties the transcri
 Its note is the emptied session's first prompt, so the next step boundary writes it
 and ends the current turn there; the agent loop does not make a continuation request.
 The turn and its context remain, and other inbox rows wait for the next turn.
+Writing that context-only first prompt also mutes keepalive in the same transaction,
+so the handoff turn's epilogue cannot start another countdown. The next ordinary
+message clears the mute and starts a fresh chain.
