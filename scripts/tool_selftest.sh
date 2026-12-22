@@ -271,8 +271,8 @@ second=$(last_tool main)
 say "exec answered: $(printf '%s' "$second" | head -c 200)"
 ok "the second exec spoke to the channel the first opened" "$(has "$second" 'second' && echo 0 || echo 1)"
 
-# 4. `read` returns a structured document. Its replay must keep that document as
-#    the result body, exactly as the live stream presented it.
+# 4. `read` returns a structured document. Its replay must carry the provider
+#    projection: the JSON envelope keeps `<unescape>` and the original text follows it.
 fake_up read '{"path":"Cargo.toml","view":"text","limit":5}' || exit 1
 "${cli[@]}" '{"name":"send_message","args":{"message":"read the manifest","session":"main"}}' >/dev/null 2>&1
 wait_turn main
@@ -281,12 +281,20 @@ say "read replay: $replayed"
 "$root/scripts/uv-python.sh" -c '
 import json, sys
 event = json.loads(sys.argv[1])
+envelope, separator, body = event.get("text", "").partition("\n")
 try:
-    value = json.loads(event.get("text", ""))
+    value = json.loads(envelope)
 except json.JSONDecodeError:
     sys.exit(1)
 result = value.get("output", value) if isinstance(value, dict) else value
-sys.exit(0 if isinstance(result, dict) and result.get("view") == "text" and "text" in result else 1)
+ok = (
+    isinstance(result, dict)
+    and result.get("view") == "text"
+    and result.get("text") == "<unescape>"
+    and bool(separator)
+    and bool(body.strip())
+)
+sys.exit(0 if ok else 1)
 ' "$replayed"
 ok "a structured read result replays its body" "$?"
 

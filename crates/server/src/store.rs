@@ -1373,7 +1373,7 @@ impl Store {
             |r| Ok((r.get(0)?, parse_status(&r.get::<_, String>(1)?))),
         )?;
         let mut stmt = conn.prepare(
-            "SELECT [index], kind, display FROM messages
+            "SELECT [index], kind, display, content FROM messages
              WHERE session_id = ?1 AND [index] >= ?2 AND [index] <= ?3
              ORDER BY [index] ASC",
         )?;
@@ -1383,12 +1383,15 @@ impl Store {
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let messages = rows
             .into_iter()
-            .map(|(index, kind, content)| MessageRow::parse(index, &kind, &content))
+            .map(|(index, kind, display, wire)| {
+                MessageRow::parse_stored(index, &kind, &display, wire.as_deref())
+            })
             .collect();
         Ok(Transcript {
             last_index,
@@ -2609,21 +2612,27 @@ impl Store {
     }
 
     /// The output and status of a result row a command stored itself, by index.
+    ///
+    /// # Invariant
+    ///
+    /// The output is read from the row's wire item, so a command that stored its own
+    /// result is announced with the same provider projection the agent receives.
     pub fn stored_tool_result(
         &self,
         session_id: i64,
         index: i64,
     ) -> anyhow::Result<(String, bool)> {
-        let display: String = self.lock().query_row(
-            "SELECT display FROM messages
+        let (content, display): (String, String) = self.lock().query_row(
+            "SELECT content, display FROM messages
              WHERE session_id = ?1 AND [index] = ?2 AND kind = 'tool_result'",
             params![session_id, index],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        let value: serde_json::Value = serde_json::from_str(&display)?;
+        let value: serde_json::Value = serde_json::from_str(&content)?;
         let output =
             crate::tools::answer_text(value.get("output").unwrap_or(&serde_json::Value::Null));
-        let ok = value
+        let display: serde_json::Value = serde_json::from_str(&display)?;
+        let ok = display
             .get("ok")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
@@ -4625,6 +4634,29 @@ impl MessageRow {
                 row.text = activity_brief(item);
             }
             None => tracing::warn!("unknown message kind {kind}"),
+        }
+        row
+    }
+
+    /// Flattens one stored row for a reader, using the provider item for a tool result.
+    ///
+    /// # Invariant
+    ///
+    /// A tool result's body is the exact output stored in its wire item, because that
+    /// is the projection the agent saw. `display` keeps the original answer and never
+    /// substitutes for a missing wire item.
+    pub(crate) fn parse_stored(index: i64, kind: &str, display: &str, wire: Option<&str>) -> Self {
+        let mut row = Self::parse(index, kind, display);
+        if row.kind == Kind::ToolResult.as_str() {
+            row.text = wire
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                .and_then(|value| {
+                    value
+                        .get("output")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
         }
         row
     }

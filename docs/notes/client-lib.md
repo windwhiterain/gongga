@@ -60,8 +60,10 @@ The stream and the transcript do not always carry a row's number together:
   interval, so the streaming object can seal without drawing the row twice;
 * a structured `ToolCall` ends argument streaming and immediately opens a running
   result placeholder under the call. Output chunks grow that result; its final
-  verdict replaces the running label. That placeholder has no row, so a refill
-  page drops it: a page holds finished objects, and a running clock left in
+  verdict replaces the running label. When that verdict carries a provider projection,
+  its non-empty final body replaces the streamed chunks rather than appending a second
+  copy; `Sink::replace_stream` is that whole-body contract. That placeholder has no row,
+  so a refill page drops it: a page holds finished objects, and a running clock left in
   history would both freeze there and retire the key its verdict arrives on.
   `Window::running` records each live call's head and server start time; after a
   replacement, the client re-states the call and reopens its placeholder, so the

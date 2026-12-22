@@ -2196,10 +2196,12 @@ impl Agent {
         // The call layer capped this answer: nothing is done to it again, since a second
         // cap is a second answer.
         let capped = outcome.output.clone();
-        // A tool that streamed nothing owes its output to the final chunk.
-        let mut tail = match sent.load(Ordering::Relaxed) {
-            0 => said,
-            _ => String::new(),
+        let wire_output = outcome.wire_output.clone();
+        // A final projected answer is the whole body, replacing any streamed chunks.
+        let mut tail = if sent.load(Ordering::Relaxed) == 0 || wire_output.is_some() {
+            wire_output.as_deref().unwrap_or(&said).to_string()
+        } else {
+            String::new()
         };
         // What the tool said: the duration rides the head, not the text. `server-agent.md`.
         let mut output = capped;

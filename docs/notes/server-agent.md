@@ -536,11 +536,14 @@ A tool's result is exactly the text the tool returned. It used to end with
 `[elapsed 820ms]`, appended there because the model is shown no head and no label --
 those are how a front-end draws SPEC's `tool_result{ok, time (spent)}`.
 
-The stored output may be a structured value. `tools::answer_text` is the one
-conversion used by both the live stream and `MessageRow::parse`: a string stays
-itself, any other non-null value keeps its JSON spelling, and a missing or null
-output is empty. A replayed result therefore opens with the same body the operator
-saw while it ran.
+The stored output may be a structured value. `display` keeps that original
+answer; `content` keeps the provider item built from it. A live answer's final body
+and a replayed result both use the wire item's `output`, so the operator sees the
+same `<unescape>` projection as the agent. When output streamed, the client replaces
+those chunks with the final projected body rather than appending a second copy.
+`tools::answer_text` remains the conversion for an answer that has no separate
+projection: a string stays itself, any other non-null value keeps its JSON spelling,
+and a missing or null output is empty.
 
 The verdict and the duration have carriers of their own now: the head the front-end
 draws, and the row's `elapsed_ms`, which `tool_timing` reports against `attach_ms`. A

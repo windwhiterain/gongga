@@ -588,6 +588,17 @@ impl Sink for PipeSink<'_> {
             self.wire.push(message);
         }
     }
+    fn replace_stream(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        prefix: &str,
+        text: &str,
+    ) {
+        self.rewrite(window, key, text);
+        self.stream(window, key, kind, prefix, "", true);
+    }
     fn tool_call(
         &mut self,
         window: &str,

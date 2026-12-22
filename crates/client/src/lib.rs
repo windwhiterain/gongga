@@ -561,6 +561,23 @@ pub trait Sink {
     fn layout(&mut self, _layout: &Layout) {}
     /// Replaces the whole text of a block: a call's structure, once known.
     fn rewrite(&mut self, _window: &str, _key: &str, _text: &str) {}
+    /// Replaces a streamed block with its whole final body and seals it.
+    ///
+    /// # Invariant
+    ///
+    /// The final body is a projection, not a delta: appending it would show both the
+    /// streamed chunks and the agent's view. A sink that cannot rewrite uses the full
+    /// body as one terminal stream instead.
+    fn replace_stream(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        prefix: &str,
+        text: &str,
+    ) {
+        self.stream(window, key, kind, prefix, text, true);
+    }
     /// Describes a call with structured fields, and when it began:
     /// `started_at`, epoch ms, `0` when no row kept one.
     fn tool_call(
@@ -915,6 +932,13 @@ pub struct Client {
     client_sessions: Vec<String>,
     /// Calls that streamed their arguments, by id: their structure fills that block.
     calls: HashSet<String>,
+    /// Results that streamed output, by session and result key.
+    ///
+    /// # Invariant
+    ///
+    /// A terminal non-empty body for one of these replaces the streamed text: it is
+    /// the stored provider projection, not another delta.
+    streamed_results: HashSet<(String, String)>,
     /// Commands whose answers are still on their way.
     outstanding: HashSet<u64>,
     /// The structured command currently shown in the non-session area.
@@ -1520,6 +1544,7 @@ impl Client {
             unconfirmed: Vec::new(),
             last_command: None,
             calls: HashSet::new(),
+            streamed_results: HashSet::new(),
             sessions: Vec::new(),
             seeded: Vec::new(),
             model: "-".to_string(),
@@ -1555,6 +1580,7 @@ impl Client {
         self.open_copy(root, endpoint);
         // Another endpoint is another server: no window of that one is a window of this.
         self.windows.clear();
+        self.streamed_results.clear();
     }
 
     /// Opens the copy at `root`/`endpoint`, or says in the status line why not.
@@ -2331,6 +2357,15 @@ impl Client {
             // Output chunks keep the running result's label and kind.
             None => (LineKind::System, false),
         };
+        let stream_key = (e.session.clone(), key.clone());
+        if !command && !done {
+            self.streamed_results.insert(stream_key.clone());
+        }
+        let replace =
+            done && !command && !e.text.is_empty() && self.streamed_results.remove(&stream_key);
+        if done {
+            self.streamed_results.remove(&stream_key);
+        }
         if done
             && !command
             && let Some(window) = self.windows.get_mut(&e.session)
@@ -2344,7 +2379,11 @@ impl Client {
             None => "⠋".to_string(),
         };
         // A verdict changes the existing result's label, never its identity.
-        sink.stream(&e.session, &key, kind, &outcome, &e.text, done);
+        if replace {
+            sink.replace_stream(&e.session, &key, kind, &outcome, &e.text);
+        } else {
+            sink.stream(&e.session, &key, kind, &outcome, &e.text, done);
+        }
         if done {
             sink.relabel(&e.session, &key, &outcome, kind);
         }
@@ -2416,6 +2455,7 @@ impl Client {
     /// different transcript: the window goes rather than being stood on.
     fn forget_session(&mut self, name: &str) {
         self.windows.remove(name);
+        self.streamed_results.retain(|(session, _)| session != name);
         self.forget_copy(name);
     }
 

@@ -97,11 +97,14 @@ with `<unescape>`, and appends the original string below it. A path that is abse
 or names a non-string leaves the ordinary JSON projection alone. There is no
 recursive field walk: one command configures one path.
 
-The original answer stays in `display`; only `wire_item` receives the projected
-text. This keeps replay and front-end rendering unchanged, leaves old transcript
-rows byte-for-byte intact, and makes the projection part of the write-time request
-shape rather than a request-time rewrite. A cap that replaces the answer also
-removes its old projection, so projected text can never bypass `max_output`.
+The original answer stays in `display`; `wire_item` stores the projected text in
+`content`. A live answer's final body and trajectory replay both read that stored
+projection, so the front-end shows the same body the agent receives. If output
+streamed, the client replaces those chunks with the final projected body. Old
+transcript rows stay byte-for-byte intact, and the projection remains part of the
+write-time request shape rather than a request-time rewrite. A cap that replaces the
+answer also removes its old projection, so projected text can never bypass
+`max_output`.
 
 Native tools declare the same optional path through `Cmd::unescape`. `exec` uses
 `/output` relative to its own result object, and the registry applies that projection
