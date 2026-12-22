@@ -23,8 +23,11 @@ sync. Research and the A/B/C analysis: `ptc-uv-python-research.md`.
   `catalog_value` (`commands.rs:4869`); an unauthenticated peer must not see it (`net.rs:291`).
 - `Config.bind` (`config.rs:116`; `GONGGA_BIND` / `file.server.bind`). `base_env`
   `GONGGA_SERVER = cfg.bind` (`lib.rs:344`).
-- HTTP server wheels already in `Cargo.lock` via `reqwest`: `hyper` 1.12, `hyper-util`,
-  `http`, `http-body`, `tokio`. No new wheel — add `hyper`/`hyper-util` as direct server deps.
+- HTTP server wheels mostly in `Cargo.lock` via `reqwest`: `hyper` 1.12, `hyper-util`,
+  `http`, `http-body`, `http-body-util`, `tokio`. Add `hyper`/`hyper-util`/`http-body-util`
+  as direct server deps. Caveat (measured): hyper's mandatory `server` feature pulls
+  `httpdate` 1.0.4, which was not previously locked — one small new transitive wheel, not
+  zero. HTTP/2 (`h2`) is not enabled.
   No HTTP server exists in the workspace today.
 - Protocol is 36 in both `ship/ship.toml:126` and `crates/server/ship.toml:99`.
 
@@ -108,3 +111,24 @@ Per `subagent/config`: dispatch worker subagents for the atomic pieces (net_http
 config + lib wiring; gongga.py; PTC content), an explorer for any remaining read-only fact;
 review each against this plan and the gates. No Rust tests; no panicking code; no
 compatibility fallback; no new limits/budgets.
+
+## Implementation status
+
+Defaults approved by the user ("好"): Phase 1 first; streaming = chunked; HTTP port =
+kernel-assigned, published via `server.http` + `GONGGA_HTTP`; PTC venv per-home shared with
+conflicting skills reported unavailable.
+
+- Piece 1 (server-side HTTP cmd door) DONE and reviewed: commit `4d2ec479` on `feature/ptc`
+  (worker `ptc/http-door`). `net_http.rs` + config/instance/lib/net wiring; key-gated
+  `/hello` + `/cmd`; harness-state writes via UDP's `persist_command` (stored + broadcast),
+  read answer-rows returned in `rows`, never broadcast; `command_id` from an `AtomicU64`
+  starting at `1<<63` to avoid UDP call_id collision. Endpoint in `server.http` +
+  `GONGGA_HTTP` (server.lock stays pid-only). Gates exit 0: mbx build, mbx fmt --check,
+  comments-check, test-layout-check, submodule_clean_check, skill_contract, git_check; a real
+  temp-home curl probe (401/400/200, stored write readable via get_trajectory, read rows
+  returned, skill call as the session) with full cleanup. Caveat: `httpdate` is a new wheel.
+- Checkpoint merge to main DEFERRED: the main checkout holds another session's uncommitted
+  WIP (AGENTS.md, scripts/*, untracked cmd_result); merging would disturb it. Work is safe on
+  `feature/ptc`; merge + squash when main is clean / the feature is complete.
+- Next: Piece 2 (gongga.py -> stdlib HTTP client, protocol bump 36->37), then Piece 3 (PTC
+  content). A permanent L3 verification script (scripts/) is still to be written.
