@@ -49,9 +49,30 @@ def line(window, kind, text):
 
 
 def stream(key, kind, text, done):
+    return tagged_stream(key, kind, "", text, done)
+
+
+def tagged_stream(key, kind, prefix, text, done):
     return (
-        '{"type":"stream","window":"main","key":"%s","kind":"%s","prefix":"",'
-        '"text":%s,"done":%s}' % (key, kind, json.dumps(text), "true" if done else "false")
+        '{"type":"stream","window":"main","key":"%s","kind":"%s","prefix":%s,'
+        '"text":%s,"done":%s}'
+        % (key, kind, json.dumps(prefix), json.dumps(text), "true" if done else "false")
+    )
+
+
+def tool_call(key, name, description, fields):
+    head = {
+        "kind": "call",
+        "name": name,
+        "description": description,
+        "fields": [
+            {"label": label, "value": value, "summary": summary}
+            for label, value, summary in fields
+        ],
+    }
+    return (
+        '{"type":"tool_call","window":"main","key":"%s","head":%s,'
+        '"streamed":false,"started_at":0}' % (key, json.dumps(head))
     )
 
 
@@ -368,6 +389,62 @@ def case_widget_survives_scroll():
     return script, check, "filler 40", "up10"
 
 
+def case_tool_result_expands_once():
+    """An opened result keeps its verdict once and shows the canonical body."""
+    script = GREETING + [
+        tool_call("c:read-1", "read", "Read the payload", [("path", "note.txt", False)]),
+        tagged_stream("t:read-1", "system", "⠋ ", "", False),
+        "#wait 300",
+        tagged_stream(
+            "t:read-1", "tool_output", "362ms ", "READ_BODY\nSECOND_LINE", True
+        ),
+        '{"type":"relabel","window":"main","key":"t:read-1",'
+        '"tag":"362ms ","kind":"tool_output"}',
+        "#wait 400",
+    ]
+
+    def check(fs):
+        opened = [frame for frame in fs if has(frame, "READ_BODY")]
+        if not opened:
+            return False, "no opened frame shows the result body"
+        frame = opened[-1]
+        repeated = [row for row in frame if row.count("362ms") > 1]
+        return not repeated and has(frame, "SECOND_LINE"), (
+            "body visible, verdict time appears once per row (%d repeated row(s))"
+            % len(repeated)
+        )
+
+    return script, check, "362ms", "clickat:362ms"
+
+
+def case_tool_call_expands_once():
+    """An opened call reads its structured body without repeating its summary."""
+    script = GREETING + [
+        tool_call("c:read-1", "read", "Read the payload", [("path", "note.txt", False)]),
+        "#wait 400",
+    ]
+
+    def check(fs):
+        opened = [frame for frame in fs if has(frame, "name: read")]
+        if not opened:
+            return False, "no opened frame shows the structured call body"
+        frame = opened[-1]
+        repeated = [
+            row
+            for row in frame
+            if "read·Read the payload" in row and "name: read" in row
+        ]
+        return (
+            not repeated
+            and has(frame, "description: Read the payload")
+            and has(frame, "path: note.txt"),
+            "structured fields visible, summary not repeated (%d repeated row(s))"
+            % len(repeated),
+        )
+
+    return script, check, "Read the payload", "clickat:Read the payload"
+
+
 BUILT = {
     "user_mark": case_user_mark,
     "answer_no_mark": case_answer_no_mark,
@@ -380,6 +457,8 @@ BUILT = {
     "replace_does_not_move_view": case_replace_does_not_move_view,
     "expand_does_not_move_history": case_expand_does_not_move_history,
     "widget_survives_scroll": case_widget_survives_scroll,
+    "tool_result_expands_once": case_tool_result_expands_once,
+    "tool_call_expands_once": case_tool_call_expands_once,
 }
 
 

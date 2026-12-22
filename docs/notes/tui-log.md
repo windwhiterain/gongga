@@ -52,24 +52,27 @@ a spinner and elapsed clock on the result row; the call row never carries them.
 The reservation's height is its own expanded or folded state,
 not a cap that reflows history. An opened summary is an overlay over that
 reservation: a new stream stays underneath it until the overlay closes. Collapsing
-the reservation clears the overlay and reveals the stream again. The shown block
-keeps its own `inner` row across later deltas; only a newly opened block starts in
-follow-newest mode. A wheel scroll stores a concrete row, so streaming no longer
-pulls the operator back to the bottom on the next token. `Ctrl+Down` and the
-reservation's own bottom hint restore follow-newest mode.
+the reservation clears the overlay and reveals the stream again. The shown
+`OpenView` keeps its own `inner` row across later deltas; only a newly opened block
+starts in follow-newest mode. A wheel scroll stores a concrete row in the ledger,
+so streaming no longer pulls the operator back to the bottom on the next token.
+`Ctrl+Down` and the reservation's own bottom hint restore follow-newest mode.
 
 History and streaming are independent widgets. Their rectangles are disjoint and
 include the separator in the streaming rectangle; hit-testing, copy and drawing use
-the same split. A wheel over streaming changes only the shown entry's `inner` row,
-including on its separator, margins and rules, and reaching either scroll bound
-never passes that gesture to history. History keeps its pane offset.
+the same split. A wheel over streaming changes only the shown `OpenView`'s
+`inner` row, including on its separator, margins and rules, and reaching either
+scroll bound never passes that gesture to history. History keeps its pane offset.
 
 ## Blocks and drawing
 
-`Entry` caches wrapped row starts and the last row's display width, so an append
-resumes the wrap and a frame slices only visible rows. Markdown bodies are derived
-from their source and refitted at the window's width. Folding kinds keep their
-whole body; the summary is a display derivative made at the measured width.
+`Entry.text` is the only canonical body for every kind. A structured call
+materializes its name, description and fields into that text when its head arrives;
+a tool result keeps its output there; markdown keeps its source there. `tag` is
+label metadata and is never copied into the body. `starts`, `col`, `styled` and
+`fold` are derived caches, rebuilt when content, a call head or width changes. A
+plain append resumes the wrap and a frame slices only visible rows. Expansion and
+scrolling are ledger views: they never mutate an entry or reflow its body.
 
 A markdown document keeps each fenced code block's unwrapped source beside its
 rendered rows. The opening fence draws a right-aligned `[copy]` action; the same
@@ -77,11 +80,12 @@ row and column geometry used for item hit-testing finds it in history and in the
 streaming reservation. A click copies the whole source and never toggles the
 block.
 
-A call and its result are separate objects, paired by call id. An opened call shows
-its structured fields; an opened result keeps the verdict above its output. A result
-that has not received a verdict is discarded if its stream is sealed, so raw tool
-output can never become a history row on its own. When the last stream seals and no
-history item is open, the empty streaming reservation collapses so it cannot hide the
+A call and its result are separate objects, paired by call id. An opened call
+reads its structured body without repeating the folded summary. An opened result
+renders its verdict label once above the canonical output. A result that has not
+received a verdict is discarded if its stream is sealed, so raw tool output can
+never become a history row on its own. When the last stream seals and no history
+item is open, the empty streaming reservation collapses so it cannot hide the
 finished block or the history below it.
 The box has rules above and below and no side columns. Its edge margin and rules
 belong to the pane's wheel; a body with hidden rows belongs to the box. When the

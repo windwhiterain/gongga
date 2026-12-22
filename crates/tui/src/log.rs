@@ -21,7 +21,7 @@ use client::protocol;
 /// Stable identity of one rendered block within this Log.
 pub(crate) type BlockId = u64;
 use client::render_wire::{CodeBlock, PastRow};
-use client::window_index::Ledger;
+use client::window_index::{Ledger, OpenView};
 
 /// The action drawn on a fenced block's opening row.
 const COPY_LABEL: &str = "[copy]";
@@ -54,14 +54,22 @@ struct Entry {
     /// The caller's name for this block, so a click can find it again.
     key: String,
     /// The label this block was opened with, printed on its top visible row.
+    ///
+    /// # Invariant
+    ///
+    /// A label is never body content. Folded rows and reservation labels are
+    /// projections of this field; `text` never contains it. See `docs/notes/tui-log.md`.
     tag: String,
+    /// The only canonical body for every kind of entry.
+    ///
+    /// # Invariant
+    ///
+    /// Tool calls materialize their structured detail here when their head arrives;
+    /// tool results keep their output here; markdown keeps its source here. Every
+    /// derived row starts from this string. See `docs/notes/tui-log.md`.
     text: String,
     /// The columns this block was last wrapped at: the fold is cut to them.
     width: usize,
-    /// Whether the operator opened it: SPEC's click, and the only state a fold has.
-    expanded: bool,
-    /// The box's first visible row; `usize::MAX` follows the newest row.
-    inner: usize,
     /// Byte offset of each wrapped row's first character; its length is the row count.
     starts: Vec<usize>,
     /// Display columns used by the last row: the whole wrap state an append resumes.
@@ -72,22 +80,15 @@ struct Entry {
     in_history: bool,
     /// Structured call fields, once the call's head arrives.
     call: Option<client::protocol::Head>,
-    /// The expanded sections, cached at their measured width.
-    sections: String,
     /// Whether this block's rows came from the client, already parsed and fitted.
     document: bool,
-    /// The markdown document this block was written as, when it is one.
-    ///
-    /// # Invariant
-    ///
-    /// An answer's rows are derived from it, never appended to: one more delta can
-    /// change a row above the last one, and a table's columns depend on the width.
-    source: Option<String>,
     /// The rows of that document, already styled and already fitted to `width`.
     ///
     /// # Invariant
     ///
-    /// Non-empty exactly when `source` is: a row is a `Line` of runs, drawn as it is.
+    /// Derived from `text` by the client. A non-empty body keeps its source even
+    /// when fitted rows are present, so a later projection never needs a second
+    /// body string. See `docs/notes/tui-log.md`.
     styled: Vec<Line<'static>>,
     /// Fenced code kept whole, paired with the opening fence's document row.
     code_blocks: Vec<CodeBlock>,
@@ -99,6 +100,37 @@ struct Entry {
     /// made in `reflow` from the same text a frame draws: a `(line)` is cut, a block
     /// wraps. Nothing here is measured again per frame. See `docs/notes/tui-log.md`.
     fold: Vec<String>,
+}
+
+/// A structured call as the one body an opened call reads.
+///
+/// # Invariant
+///
+/// The head is materialized once, when it arrives. Folded summaries still read the
+/// head, but no expanded view keeps a second body string beside `Entry.text`. See
+/// `docs/notes/tui-log.md`.
+fn call_detail(call: &client::protocol::Head) -> String {
+    let mut rows: Vec<String> = Vec::new();
+    if !call.name.is_empty() {
+        rows.push(format!("name: {}", call.name));
+    }
+    if !call.description.is_empty() {
+        rows.push(format!("description: {}", call.description));
+    }
+    for field in &call.fields {
+        let name = match field.label.is_empty() {
+            true if call.name == "exec" => "args",
+            true => "value",
+            false => field.label.as_str(),
+        };
+        let mut lines = field.value.split('\n');
+        rows.push(match lines.next().unwrap_or_default() {
+            "" => format!("{name}:"),
+            first => format!("{name}: {first}"),
+        });
+        rows.extend(lines.map(str::to_string));
+    }
+    rows.join("\n")
 }
 
 impl Entry {
@@ -114,17 +146,13 @@ impl Entry {
             key: String::new(),
             tag: tag.to_string(),
             document: false,
-            source: None,
             text,
             width,
-            expanded: false,
-            inner: 0,
             starts: vec![0],
             col: 0,
             sealed: false,
             in_history: false,
             call: None,
-            sections: String::new(),
             styled: Vec::new(),
             code_blocks: Vec::new(),
             fold: Vec::new(),
@@ -156,7 +184,7 @@ impl Entry {
 
     /// The rows this block's whole body takes, as the reservation draws it.
     fn full_rows(&self) -> usize {
-        if self.document || self.source.is_some() {
+        if self.document {
             return self.styled.len().max(1);
         }
         self.starts.len()
@@ -252,9 +280,7 @@ impl Entry {
             _ => match &self.call {
                 Some(_) => self.call_label(),
                 None => match self.tag.trim_end() {
-                    "" if self.document || self.source.is_some() => {
-                        self.shown(0, false, true).text().into_owned()
-                    }
+                    "" if self.document => self.shown(0, false, true).text().into_owned(),
                     "" => self.row(0).to_string(),
                     label => label.to_string(),
                 },
@@ -286,59 +312,6 @@ impl Entry {
     /// Outcome first: long arguments cannot hide the elapsed time.
     fn summary(&self) -> String {
         self.tag.trim_end().to_string()
-    }
-
-    /// An opened call shows everything the folded summary omitted.
-    ///
-    /// # Invariant
-    ///
-    /// SPEC's expansion shows all information and displays no summary. The body
-    /// therefore carries the name, description and every field; the box's top rule
-    /// is blank. See `docs/notes/tui-log.md`.
-    fn section_text(&self, width: usize) -> Option<String> {
-        let Some(call) = self.call.as_ref() else {
-            if matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError)
-                && !self.tag.is_empty()
-            {
-                let rows = format!("{}\n{}", self.tag, self.text);
-                return Some(hanging_indent(&rows, width));
-            }
-            return None;
-        };
-        let mut rows: Vec<String> = Vec::new();
-        if !call.name.is_empty() {
-            rows.push(format!("name: {}", call.name));
-        }
-        if !call.description.is_empty() {
-            rows.push(format!("description: {}", call.description));
-        }
-        for field in &call.fields {
-            let name = match field.label.is_empty() {
-                true if call.name == "exec" => "args",
-                true => "value",
-                false => field.label.as_str(),
-            };
-            // A value starts at the left edge: an indent is columns it could have
-            // used. See `docs/notes/tui-log.md`.
-            let mut lines = field.value.split('\n');
-            rows.push(match lines.next().unwrap_or_default() {
-                "" => format!("{name}:"),
-                first => format!("{name}: {first}"),
-            });
-            rows.extend(lines.map(str::to_string));
-        }
-        Some(hanging_indent(&rows.join("\n"), width))
-    }
-
-    /// Expanded calls read their structured fields; other entries read their text.
-    fn body(&self) -> &str {
-        match self.expanded
-            && (self.call.is_some()
-                || matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError))
-        {
-            true => self.sections.as_str(),
-            false => self.text.as_str(),
-        }
     }
 
     /// Recomputes the block at `width`: its body, then the summary it folds into.
@@ -373,13 +346,6 @@ impl Entry {
             let label = self.call_label();
             self.tag = cut(&label, width.saturating_sub(self.kind.mark().width()));
         }
-        self.sections = match self.expanded {
-            true => self.section_text(width).unwrap_or_default(),
-            false => String::new(),
-        };
-        let structured = self.expanded
-            && (self.call.is_some()
-                || matches!(self.kind, LineKind::ToolOutput | LineKind::ToolError));
         self.width = width;
         if self.document {
             // A row the client wrapped is a row this window draws.
@@ -389,18 +355,10 @@ impl Entry {
             return;
         }
         self.starts.clear();
-        // The body starts inside the box's top border.
         let mut wrap = Wrap { width, col: 0 };
         // The first row of any block exists before a character is wrapped into it.
         self.starts.push(0);
-        if structured {
-            let text = self.sections.clone();
-            wrap.feed(&text, 0, &mut self.starts);
-            self.col = wrap.col;
-            return;
-        }
         let Self { text, starts, .. } = self;
-        let text = text.as_str();
         wrap.feed(text, 0, starts);
         self.col = wrap.col;
     }
@@ -414,8 +372,8 @@ impl Entry {
     /// width 0 nothing is measured, and nothing may pretend to be. See
     /// `docs/notes/tui-log.md`.
     fn append(&mut self, text: &str, width: usize) {
-        if let Some(source) = &mut self.source {
-            source.push_str(text);
+        if self.document {
+            self.text.push_str(text);
             self.reflow(width);
             return;
         }
@@ -450,7 +408,7 @@ impl Entry {
     /// it, so a trailing newline yields a final empty row. See
     /// `docs/notes/tui-log.md`.
     fn row(&self, row: usize) -> &str {
-        let text = self.body();
+        let text = self.text.as_str();
         let start = match self.starts.get(row) {
             Some(start) => *start,
             None => return "",
@@ -483,13 +441,7 @@ impl Entry {
                 None => Shown::Text(Cow::Borrowed("")),
             };
         }
-        match self.source {
-            Some(_) => match self.styled.get(row) {
-                Some(line) => Shown::Styled(&line.spans),
-                None => Shown::Text(Cow::Borrowed("")),
-            },
-            None => Shown::Text(self.view_row(row, labelled, full)),
-        }
+        Shown::Text(self.view_row(row, labelled, full))
     }
 
     /// How row `row` is drawn with the block's label in front of it.
@@ -507,10 +459,7 @@ impl Entry {
                 .code_blocks
                 .binary_search_by_key(&row, |block| block.row)
                 .is_ok();
-        if (!full && self.folded())
-            || !(self.document || self.source.is_some())
-            || (!labelled && !button)
-        {
+        if (!full && self.folded()) || !self.document || (!labelled && !button) {
             return self.shown(row, labelled, full);
         }
         let mut spans = Vec::new();
@@ -574,18 +523,18 @@ impl Entry {
             };
             return Cow::Owned(format!("{label}{summary}"));
         }
-        // The title is one horizontal unit: symbol, label, then body. Only the
-        // title is clipped.
+        // A full structured-call body already carries its fields, so it has no tag.
+        let tag = match full && self.call.is_some() {
+            true => "",
+            false => self.tag.as_str(),
+        };
         let row = self.row(row);
         match labelled {
             false => Cow::Borrowed(row),
             true => Cow::Owned(format!(
                 "{}{}{}",
                 self.kind.mark(),
-                cut(
-                    &self.tag,
-                    self.width.saturating_sub(self.kind.mark().width())
-                ),
+                cut(tag, self.width.saturating_sub(self.kind.mark().width())),
                 row
             )),
         }
@@ -625,39 +574,6 @@ fn cut(text: &str, width: usize) -> String {
         }
         out.push(ch);
         used += advance;
-    }
-    out
-}
-
-/// Soft-wraps rows keeping their indentation, in real spaces, so slicing and
-/// drawing measure one width.
-fn hanging_indent(text: &str, width: usize) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut column = 0usize;
-    let mut indent = 0usize;
-    let mut leading = true;
-    for ch in text.chars() {
-        if ch == '\n' {
-            out.push(ch);
-            column = 0;
-            indent = 0;
-            leading = true;
-            continue;
-        }
-        if leading && ch == ' ' {
-            indent += 1;
-        } else {
-            leading = false;
-        }
-        let advance = ch.width().unwrap_or(0).max(1);
-        let continuation = indent.min(width.saturating_sub(1));
-        if column + advance > width && column > continuation {
-            out.push('\n');
-            out.push_str(&" ".repeat(continuation));
-            column = continuation;
-        }
-        out.push(ch);
-        column += advance;
     }
     out
 }
@@ -932,7 +848,11 @@ impl Log {
             }
         }
         if let Some(ledger) = self.views.remove(window) {
-            for at in ledger.blocks.into_iter().chain(ledger.streaming) {
+            for at in ledger
+                .blocks
+                .into_iter()
+                .chain(ledger.streaming.map(|view| view.block))
+            {
                 self.entries.remove(&at);
             }
         }
@@ -1201,7 +1121,7 @@ impl Log {
                     name,
                     crate::LineKind::from_head(head.kind),
                     &head.name,
-                    String::new(),
+                    call_detail(head),
                     0,
                 );
                 entry.key = key.clone();
@@ -1230,7 +1150,6 @@ impl Log {
                         .collect();
                     entry.document = true;
                     entry.code_blocks = code_blocks.clone();
-                    entry.text.clear();
                 }
                 entry
             }
@@ -1259,10 +1178,11 @@ impl Log {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
         if self.entries[&at].in_history {
-            if let Some(ledger) = self.views.get_mut(&window)
-                && ledger.streaming == Some(at)
-            {
-                ledger.streaming = None;
+            if let Some(ledger) = self.views.get_mut(&window) {
+                if ledger.streaming.is_some_and(|view| view.block == at) {
+                    ledger.streaming = None;
+                }
+                ledger.open_inner.remove(&at);
             }
             return;
         }
@@ -1278,9 +1198,10 @@ impl Log {
             entry.in_history = true;
         }
         let ledger = self.views.entry(window).or_default();
-        if ledger.streaming == Some(at) {
+        if ledger.streaming.is_some_and(|view| view.block == at) {
             ledger.streaming = None;
         }
+        ledger.open_inner.remove(&at);
         ledger.blocks.push(at);
         self.reindex_window(&self.entries[&at].window.clone());
     }
@@ -1301,19 +1222,13 @@ impl Log {
         }
         self.share_window(at);
         let window = self.entries[&at].window.clone();
-        let key = self.entries[&at].key.clone();
-        let already_open = self
-            .open
-            .get(&window)
-            .is_some_and(|streams| streams.get(&key) == Some(&at));
         let ledger = self.views.entry(window).or_default();
         let was_sealed = ledger.blocks.iter().any(|id| *id == at);
         ledger.blocks.retain(|id| *id != at);
-        ledger.streaming = Some(at);
+        let inner = ledger.open_inner.get(&at).copied().unwrap_or(usize::MAX);
+        ledger.open_inner.insert(at, inner);
+        ledger.streaming = Some(OpenView { block: at, inner });
         if let Some(entry) = self.entries.get_mut(&at) {
-            if !already_open {
-                entry.inner = usize::MAX;
-            }
             entry.in_history = false;
         }
         if was_sealed {
@@ -1338,7 +1253,7 @@ impl Log {
         self.entries.get(&at).is_some_and(|entry| {
             self.views
                 .get(&entry.window)
-                .is_some_and(|ledger| ledger.streaming == Some(at))
+                .is_some_and(|ledger| ledger.streaming.is_some_and(|view| view.block == at))
         })
     }
 
@@ -1347,8 +1262,42 @@ impl Log {
         self.entries.get(&at).is_some_and(|entry| {
             self.views
                 .get(&entry.window)
-                .is_some_and(|ledger| ledger.viewed == Some(at))
+                .is_some_and(|ledger| ledger.viewed.is_some_and(|view| view.block == at))
         })
+    }
+
+    /// The reservation state for one block, if it is open or viewed.
+    fn open_view(&self, at: BlockId) -> Option<OpenView> {
+        let window = self.entries.get(&at)?.window.clone();
+        let ledger = self.views.get(&window)?;
+        if ledger.viewed.is_some_and(|view| view.block == at) {
+            return ledger.viewed;
+        }
+        ledger.streaming.filter(|view| view.block == at)
+    }
+
+    /// The same view state, mutable without borrowing the block's content.
+    fn open_view_mut(&mut self, at: BlockId) -> Option<&mut OpenView> {
+        let window = self.entries.get(&at)?.window.clone();
+        let ledger = self.views.get_mut(&window)?;
+        if ledger.viewed.is_some_and(|view| view.block == at) {
+            return ledger.viewed.as_mut();
+        }
+        ledger.streaming.as_mut().filter(|view| view.block == at)
+    }
+
+    /// Sets one open block's reservation row in the window's view state.
+    fn set_open_inner(&mut self, at: BlockId, inner: usize) {
+        let streaming = self.is_streaming(at);
+        if let Some(view) = self.open_view_mut(at) {
+            view.inner = inner;
+        }
+        if streaming
+            && let Some(window) = self.entries.get(&at).map(|entry| entry.window.clone())
+            && let Some(ledger) = self.views.get_mut(&window)
+        {
+            ledger.open_inner.insert(at, inner);
+        }
     }
 
     /// Whether this key's terminal frame has already been consumed.
@@ -1385,9 +1334,9 @@ impl Log {
             .blocks
             .iter()
             .rev()
-            .chain(ledger.streaming.as_ref())
+            .chain(ledger.streaming.iter().map(|view| &view.block))
+            .find(|at| self.entries[*at].key == key)
             .copied()
-            .find(|at| self.entries[&at].key == key)
     }
 
     /// Drops every block of one window, keeping the window itself.
@@ -1422,23 +1371,11 @@ impl Log {
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
-        match &mut entry.source {
-            // An answer's text is derived, so what changed is the document.
-            Some(source) => {
-                if source == text {
-                    return;
-                }
-                source.clear();
-                source.push_str(text);
-            }
-            None => {
-                if entry.text == text {
-                    return;
-                }
-                entry.text.clear();
-                entry.text.push_str(text);
-            }
+        if entry.text == text {
+            return;
         }
+        entry.text.clear();
+        entry.text.push_str(text);
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.reflow(width);
         }
@@ -1465,16 +1402,17 @@ impl Log {
             return false;
         };
         let bound = entry.full_rows().saturating_sub(body);
+        let Some(view) = self.open_view(at) else {
+            return false;
+        };
         // The stored row is shown first, so a notch into the past lowers it. `usize::MAX` means a running stream follows newest.
-        let current = if entry.inner == usize::MAX {
+        let current = if view.inner == usize::MAX {
             bound
         } else {
-            entry.inner.min(bound)
+            view.inner.min(bound)
         };
         let next = (current as i64 - rows).clamp(0, bound as i64) as usize;
-        if let Some(entry) = self.entries.get_mut(&at) {
-            entry.inner = next;
-        }
+        self.set_open_inner(at, next);
         next != current
     }
 
@@ -1524,31 +1462,20 @@ impl Log {
             if !self.toggle_streaming(&window) {
                 return false;
             }
-            if let Some(entry) = self.entries.get_mut(&at) {
-                entry.inner = usize::MAX;
-            }
+            self.set_open_inner(at, usize::MAX);
             return true;
         }
-        let width = self.width_of(&window);
-        let previous = self.views.get(&window).and_then(|ledger| ledger.viewed);
         let next = match self.is_viewed(at) {
             true => None,
-            false => Some(at),
+            false => Some(OpenView {
+                block: at,
+                inner: 0,
+            }),
         };
         if let Some(ledger) = self.views.get_mut(&window) {
             ledger.viewed = next;
             // The widget shows what was opened, so opening expands it and closing folds it back to one row.
             ledger.streaming_expanded = next.is_some();
-        }
-        for (id, open) in [(previous, false), (next, true)] {
-            let Some(id) = id else {
-                continue;
-            };
-            if let Some(entry) = self.entries.get_mut(&id) {
-                entry.expanded = open;
-                entry.inner = 0;
-                entry.reflow(width);
-            }
         }
         true
     }
@@ -1626,10 +1553,7 @@ impl Log {
         let tail = self.streaming_height(window, height);
         let total = tail + usize::from(tail > 0 && tail < height);
         (row < total)
-            .then(|| {
-                self.ledger(window)
-                    .and_then(|ledger| ledger.viewed.or(ledger.streaming))
-            })
+            .then(|| self.active_view(window).map(|view| view.block))
             .flatten()
     }
 
@@ -1652,16 +1576,13 @@ impl Log {
         if row >= tail_height {
             return None;
         }
-        let block = self
-            .ledger(window)?
-            .viewed
-            .or(self.ledger(window)?.streaming)?;
-        let entry = self.entries.get(&block)?;
+        let view = self.active_view(window)?;
+        let entry = self.entries.get(&view.block)?;
         let travel = entry.full_rows().saturating_sub(tail_height);
-        let start = if entry.inner == usize::MAX {
+        let start = if view.inner == usize::MAX {
             travel
         } else {
-            entry.inner.min(travel)
+            view.inner.min(travel)
         };
         entry.code_at(row.checked_add(start)?, column)
     }
@@ -1705,10 +1626,7 @@ impl Log {
         self.lay_out(window, width);
         let tail_height = self.streaming_height(window, height);
         let separator = tail_height > 0 && tail_height < height;
-        let block = self
-            .ledger(window)?
-            .viewed
-            .or(self.ledger(window)?.streaming)?;
+        let block = self.active_view(window)?.block;
         let expanded = self
             .views
             .get(window)
@@ -1809,8 +1727,8 @@ impl Log {
     /// The fields are the body: what the block streamed before this -- the
     /// arguments spelled out -- is dropped rather than kept beside them, because a
     /// described call is drawn either folded (its label) or opened (its fields).
-    /// Holding both was the same arguments twice. The buffer goes with the text:
-    /// clearing a `String` keeps the allocation that text needed.
+    /// The structured detail is materialized once into the same canonical text every
+    /// other entry uses.
     /// See `docs/notes/tui-log.md`.
     pub fn describe(&mut self, name: &str, key: &str, head: &client::protocol::Head) {
         if self.is_completed(name, key) {
@@ -1824,7 +1742,7 @@ impl Log {
                     name,
                     crate::LineKind::ToolCall,
                     &head.name,
-                    String::new(),
+                    call_detail(head),
                     width,
                 );
                 entry.key = key.to_string();
@@ -1843,7 +1761,7 @@ impl Log {
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
-        entry.text = String::new();
+        entry.text = call_detail(head);
         entry.kind = crate::LineKind::from_head(head.kind);
         entry.call = Some(head.clone());
         // A call's structure is complete independently of its result stream.
@@ -2071,7 +1989,6 @@ impl Log {
         entry.kind = kind;
         entry.tag = tag.to_string();
         entry.document = true;
-        entry.text.clear();
         entry.styled = rows
             .iter()
             .map(|row| Line::from(row.iter().map(document_span).collect::<Vec<_>>()))
@@ -2175,16 +2092,11 @@ impl Log {
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
-        // An answer's text is derived from its document: the document is trimmed.
-        let field = match &mut entry.source {
-            Some(source) => source,
-            None => &mut entry.text,
-        };
-        let kept = field.trim_end().len();
-        if kept == field.len() {
+        let kept = entry.text.trim_end().len();
+        if kept == entry.text.len() {
             return;
         }
-        field.truncate(kept);
+        entry.text.truncate(kept);
         if width > 0 {
             entry.reflow(width);
         } else {
@@ -2214,6 +2126,12 @@ impl Log {
     /// The ledger a window reads, or `None` for a name nobody has written to yet.
     fn ledger(&self, window: &str) -> Option<&Ledger> {
         self.views.get(window)
+    }
+
+    /// The opened block, else the stream underneath it.
+    fn active_view(&self, window: &str) -> Option<OpenView> {
+        let ledger = self.ledger(window)?;
+        ledger.viewed.or(ledger.streaming)
     }
 
     /// How many rows this window holds at `width`, laying it out first if needed.
@@ -2280,30 +2198,21 @@ impl Log {
     /// Whether the streaming reservation is showing a row before its newest.
     pub fn streaming_scrolled(&mut self, window: &str, width: usize, height: usize) -> bool {
         self.lay_out(window, width);
-        let Some(ledger) = self.views.get(window) else {
+        let Some(view) = self.active_view(window) else {
             return false;
         };
-        let Some(block) = ledger.viewed.or(ledger.streaming) else {
-            return false;
-        };
-        let Some(entry) = self.entries.get(&block) else {
+        let Some(entry) = self.entries.get(&view.block) else {
             return false;
         };
         let tail = self.streaming_height(window, height);
         let travel = entry.full_rows().saturating_sub(tail);
-        entry.inner != usize::MAX && entry.inner < travel
+        view.inner != usize::MAX && view.inner < travel
     }
 
     /// Returns the streaming reservation to its newest row.
     pub fn pin_streaming(&mut self, window: &str) {
-        let Some(ledger) = self.views.get(window) else {
-            return;
-        };
-        let Some(block) = ledger.viewed.or(ledger.streaming) else {
-            return;
-        };
-        if let Some(entry) = self.entries.get_mut(&block) {
-            entry.inner = usize::MAX;
+        if let Some(view) = self.active_view(window) {
+            self.set_open_inner(view.block, usize::MAX);
         }
     }
 
@@ -2316,14 +2225,11 @@ impl Log {
         height: usize,
     ) -> bool {
         self.lay_out(window, width);
-        let Some(block) = self
-            .ledger(window)
-            .and_then(|ledger| ledger.viewed.or(ledger.streaming))
-        else {
+        let Some(view) = self.active_view(window) else {
             return false;
         };
         let body = self.streaming_height(window, height);
-        self.scroll_block(block, rows, body)
+        self.scroll_block(view.block, rows, body)
     }
 
     /// Toggles the streaming reservation, even when it holds no active block.
@@ -2393,18 +2299,21 @@ impl Log {
                 Rule::Separator,
             ));
         }
-        let block = self
-            .ledger(window)
-            .and_then(|ledger| ledger.viewed.or(ledger.streaming));
-        let Some(entry) = block.and_then(|block| self.entries.get(&block).map(|e| (block, e)))
-        else {
+        let Some(view) = self.active_view(window) else {
             pad_rows(&mut rows, tail_height);
             return Viewport {
                 rows,
                 max_scroll: 0,
             };
         };
-        let (block, entry) = entry;
+        let Some(entry) = self.entries.get(&view.block) else {
+            pad_rows(&mut rows, tail_height);
+            return Viewport {
+                rows,
+                max_scroll: 0,
+            };
+        };
+        let block = view.block;
         if tail_height == 0 {
             return Viewport {
                 rows,
@@ -2413,10 +2322,10 @@ impl Log {
         }
         let total = entry.full_rows();
         let travel = total.saturating_sub(tail_height);
-        let start = if entry.inner == usize::MAX {
+        let start = if view.inner == usize::MAX {
             travel
         } else {
-            entry.inner.min(travel)
+            view.inner.min(travel)
         };
         let shown_blocks = [ShownBlock {
             block,
@@ -2566,16 +2475,19 @@ impl Log {
         ledger.blocks.retain(|at| self.entries.contains_key(at));
         if ledger
             .streaming
-            .is_some_and(|at| !self.entries.contains_key(&at))
+            .is_some_and(|view| !self.entries.contains_key(&view.block))
         {
             ledger.streaming = None;
         }
         if ledger
             .viewed
-            .is_some_and(|at| !self.entries.contains_key(&at))
+            .is_some_and(|view| !self.entries.contains_key(&view.block))
         {
             ledger.viewed = None;
         }
+        ledger
+            .open_inner
+            .retain(|at, _| self.entries.contains_key(at));
     }
 
     /// Places an unmeasured run once, after its first real-width layout.
@@ -2615,7 +2527,7 @@ impl Log {
             let blocks = ledger
                 .blocks
                 .iter()
-                .chain(ledger.streaming.as_ref())
+                .chain(ledger.streaming.iter().map(|view| &view.block))
                 .copied()
                 .collect::<Vec<_>>();
             (blocks, first_layout)

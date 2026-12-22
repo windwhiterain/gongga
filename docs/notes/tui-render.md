@@ -545,10 +545,11 @@ rows at all -- the mark, the fold and every kind meant to be read past stay quie
 An opened item's box is two rules and the rows between them. The box has no sides to
 pay for, so its rules are as wide as the window and every row of it starts at the
 window's left edge. The top rule keeps one column of air and ends in at least one dash,
-which is what tells it from a folded row at the same width. An expanded call draws no
-summary there: all information is in the body. A row of the body is drawn like any other
-row -- the kind's mark, then the quiet gray -- and the log already wrapped it, so the
-renderer pads nothing on the right and cuts nothing.
+which is what tells it from a folded row at the same width. An expanded call
+draws no summary there: all information is in the body. An expanded result draws
+its verdict once above the canonical output. A row of the body is drawn like any
+other row -- the kind's mark, then the quiet gray -- and the log already wrapped
+it, so the renderer pads nothing on the right and cuts nothing.
 
 `set_render --box_edge` is deliberately absent from this module: those columns are drawn
 exactly as the rest of the box, and the setting only decides where a wheel is the pane's

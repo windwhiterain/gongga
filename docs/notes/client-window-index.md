@@ -1,9 +1,14 @@
 # client/window_index.rs — one window's ordered ledger
 
-`Ledger` is the front-end log's per-window order. It holds stable block identities
-in drawing order, the one active streaming block, the opened block shown in the
-reservation, the reservation's expanded state and the width the blocks were last
+`Ledger` is the front-end log's per-window order and view state. It holds stable
+block identities in drawing order, the active streaming `OpenView`, the opened
+`OpenView` shown in the reservation, the row every open stream keeps while another
+is shown, the reservation's expanded state and the width the blocks were last
 laid out at.
+
+An `OpenView` belongs to the window, not to the block. Opening or scrolling a
+block changes no content and lays out no rows. `inner` is the first body row the
+reservation shows; `usize::MAX` follows the newest row.
 
 The ledger answers **which** objects a window holds, never **where**. Each block's
 integer `top` is assigned once when it enters the history. A frame draws
