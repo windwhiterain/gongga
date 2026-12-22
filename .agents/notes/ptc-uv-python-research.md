@@ -488,3 +488,44 @@ Status: proposal recorded, awaiting the user's verdict. It subsumes option C (it
 loopback endpoint" landing point, generalized). Bigger than local-IPC-only C, but it is the
 destination where the Python transport duplication dies for good and every cmd caller gets
 the same trivial dialect.
+
+## HTTP as the cmd-RPC wire (user, 2026-12-22)
+
+The user's refinement: use HTTP for cmd calls instead of a custom JSON-lines dialect.
+
+Verified wheels:
+
+- `reqwest` (HTTP client) is already a direct dep of `server` + `bridge` for the LLM API; it
+  pulls `hyper` 1.12, `hyper-util`, `http`, `http-body`, `tokio` into `Cargo.lock`. An HTTP
+  server (hyper + hyper-util over tokio) therefore adds NO new wheel to the tree — only a
+  direct dependency. No HTTP server exists in the workspace today.
+- The LLM client already speaks HTTP streaming (reqwest "stream" feature), so chunked/SSE is
+  familiar territory, not foreign.
+- Python stdlib `http.client` / `urllib` means `gongga.py` needs ZERO third-party deps as an
+  HTTP client.
+
+Mapping:
+
+- Server binds an HTTP endpoint (hyper over tokio): loopback for local, network for remote —
+  one mechanism. Each cmd call = one HTTP request: `POST /cmd`, JSON body `{name, args,
+  skill}`; key in an Authorization header, caller session in a header read from the caller's
+  env (the same `ClientInfo` invariant). Response = the `Reply` as JSON; keep-alive reuses one
+  TCP connection across calls.
+- Streaming cmd output (exec's ToolStream) = chunked transfer / SSE, one JSON event per chunk,
+  final chunk the Reply. Events/deltas stay on the UDP sync stream (HTTP is pull-only, which
+  is exactly right for a cmd door).
+- Dispatch seam unchanged: both doors call `commands::dispatch` with an `Origin`; storage in
+  dispatch, so "everything must store and send" is untouched.
+
+HTTP vs the runner JSON-lines dialect:
+
+- HTTP: standard request/response = cmd semantics; stdlib client in every language (Python
+  zero-dep); curl-debuggable; server stack already present; streaming a solved standard.
+  Cost: heavier per call than a bare line (headers/parsing); streaming needs chunked/SSE.
+- JSON-lines (runner dialect): minimal, already exists, but custom — Python still hand-rolls
+  a line client. It stays for the runner's SSH-stdio channel IO (a pipe, not a socket
+  server), a different seam.
+- "Simpler" here means standard + already-built, not fewer bytes.
+
+Status: refinement recorded, awaiting verdict. Open: HTTP/1.1 only (no h2); whether streaming
+cmd output rides chunked/SSE on the RPC connection or moves to the sync stream.
