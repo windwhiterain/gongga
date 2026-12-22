@@ -227,6 +227,40 @@ budget) while the cell keeps running — its completion arrives as a notice.
   skills as unavailable in the PTC env (they keep the ordinary route), or refuse the
   whole env build. No silent downgrade, no compatibility fallback.
 
+### Framing and launcher — verified against today's code
+
+The channel grammar already carries everything a request/response REPL needs
+(`crates/server/src/tools/channel.rs`): per write the server generates a fresh
+`__gongga-<uuid>__` sentinel, substitutes `{{input}}` and `{{sentinel}}` into the
+`write` spelling, matches `until` with the same substitution, and `exit_from_marker`
+reads the status digits after the marker. So a PTC channel is:
+
+```toml
+[channel.ptc]
+write = "{{input}}\n{{sentinel}}\n"   # request line, then the marker line
+until = "{{sentinel}}"
+exit_from_marker = true
+```
+
+The driver reads one JSON request line plus its marker line, runs the cell, streams
+captured output, and prints `<marker><status>` on a line of its own. Pairing is by
+order (the retired driver's rule), but the channel buffers stdin, so a write while a
+cell runs queues behind it and its own sentinel still ends its own reply — a wait cut
+leaves the cell running and the next read collects it, which is the channel's existing
+wait-flag/notice behavior, not the retired tool's kill-on-cut.
+
+The launcher follows the `gongga-cli` shim pattern (`crates/server/src/shell_command.rs`):
+the server writes a POSIX `sh` and a Windows `.cmd` into the home's `bin`, both running
+`uv run --project "$home/<content project>" python "$home/<content entry>"`, with the
+home expanded from `GONGGA_HOME` or the shim's own location. A second shim
+(`gongga-ptc`) pointing at the content's REPL driver gives `[channel.ptc]` a program
+name on the child's PATH (home `bin` leads it) with no absolute path in the shipped
+config — the shipped config is copied as-is and fills no placeholder. This is the one
+place a small harness addition is needed: the shim writer learns to place the REPL
+shim beside the CLI shim, and the content's `ship.toml` names the REPL entry/project
+(a new key there is a protocol step). Everything else — driver, bootstrap, venv sync,
+prompt prose, the tool row — is content.
+
 ### What a cell returns to the model
 
 Printed stdout/stderr, the trailing expression's repr, and a structured error
