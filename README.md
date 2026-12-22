@@ -29,6 +29,7 @@
 - Auto dreaming(manage documentation) and compact when the cache is nearing cold.
 - Schedule tasks even when computer asleep.
 - Dangerouse shell code detection so agent won't delete your home by accident.
+- Auto review.
 
 ### Quality of Life
 
@@ -42,7 +43,7 @@
 
 ## Environment requirement
 
-- python, uv (package manager)
+- uv (python package manager)
 - git
 - Github access
 
@@ -50,34 +51,23 @@
 
 ### Cargo (package manager)
 
+Tui:
 ```sh
 cargo install --git https://github.com/windwhiterain/gongga.git gongga-bundle
 gongga tui
 ```
 
+Desktop:
+```sh
+cargo install --git https://github.com/windwhiterain/gongga.git gongga-bundle --features desktop
+gongga desktop
+```
+
 ### LocalBuild
 ```sh
-mbx install --path crates/bundle --force
+cargo install --path crates/bundle --force
 gongga tui
 ```
-
-### Optional native desktop
-
-The Rune desktop is opt-in, so the ordinary build keeps the TUI's compile cost:
-
-```sh
-mbx build -p gongga-bundle --features desktop
-target/debug/gongga.exe desktop
-```
-
-To run the desktop directly during development, including the client-only flag:
-
-```sh
-mbx run -p gongga-desktop -- --client_only
-```
-
-The desktop starts `gongga-client` directly over a pipe. It adds no HTTP or
-WebSocket server; the default `gongga` / `gongga tui` entry remains the TUI.
 
 ## Use
 type this command in the tui to create your fist session:
