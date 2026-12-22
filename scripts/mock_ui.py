@@ -24,6 +24,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import tui_live as live  # noqa: E402
+from python_process import command as python_command
 
 
 def main():
@@ -81,7 +82,7 @@ def main():
         }
     )
     conpty = live.ConPty(
-        cols, rows, bridge, sys.executable, os.path.join(run_dir, "client.status")
+        cols, rows, bridge, python_command(), os.path.join(run_dir, "client.status")
     )
     # The window is started the way the live harness starts it: a window that does
     # not start a server of its own, with a home of this run's own.

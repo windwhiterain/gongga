@@ -97,7 +97,7 @@ rm -rf "$home"; mkdir -p "$home"
 # A leftover from an earlier run would fight this one for the home and the port.
 kill_home || { echo "a previous run still holds $home" >&2; exit 1; }
 
-[[ -x "$relay_bin" ]] || { echo "no gongga-relay beside the server: cargo build -p gongga-relay" >&2; exit 1; }
+[[ -x "$relay_bin" ]] || { echo "no gongga-relay beside the server: mbx build -p gongga-relay" >&2; exit 1; }
 
 cat > "$home/roster.toml" <<TOML
 [[provider]]

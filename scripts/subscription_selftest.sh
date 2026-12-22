@@ -2,7 +2,7 @@
 # A subscription, on a real server: a match runs its command, the command tells the
 # session that armed it, and both survive a stop.
 #
-# `cargo test` cannot see any of this -- it is a process, a shell and a round trip.
+# `mbx test` cannot see any of this -- it is a process, a shell and a round trip.
 # What this covers, in order:
 #   1. the action reaches the caller: `send_message` to `$GONGGA_SESSION` lands.
 #   2. the event rides the command: kind, session and payload are readable there.
@@ -25,7 +25,7 @@ ok() { # name, condition-result
 }
 
 [[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || {
-  echo "build first: cargo build -p gongga-server" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-server" >&2; exit 1; }
 
 server_bin="$bin/gongga-server.exe"; [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server"
 cli_bin="$home/bin/gongga-cli"; [[ -x "$cli_bin" ]] || cli_bin="$home/bin/gongga-cli"

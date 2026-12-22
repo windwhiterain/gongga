@@ -80,7 +80,8 @@ def ok(name, passed, detail=""):
     print("  %s%s%s" % ("ok   " if passed else "FAIL ", name, (" -- " + detail) if detail and not passed else ""))
 
 def cli(*args):
-    return subprocess.run([sys.executable, cli_py, "--home", home, "--server", addr, "--key", key, *args],
+    uv = os.environ.get("UV") or "uv"
+    return subprocess.run([uv, "run", "--no-project", "python", cli_py, "--home", home, "--server", addr, "--key", key, *args],
                           capture_output=True, text=True, timeout=20)
 
 def probe(name, tries=40):

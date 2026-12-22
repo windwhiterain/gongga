@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 
+from python_process import command as python_command
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRATCH = tempfile.mkdtemp(prefix="gongga-replay-")
 HOME = os.path.join(SCRATCH, "home")
@@ -65,7 +67,7 @@ def main():
     env["RUST_LOG"] = "info"
     fake_env = dict(env, FAKE_LLM_DUMP=DUMP, FAKE_LLM_TOOL="bash", FAKE_LLM_IMAGE_GEN="1")
 
-    fake = spawn([sys.executable, os.path.join(ROOT, "scripts", "fake_llm.py"), FAKE_PORT],
+    fake = spawn(python_command(os.path.join(ROOT, "scripts", "fake_llm.py"), FAKE_PORT),
                  env=fake_env)
     time.sleep(2)
     server = spawn([CLI, "--home", HOME, "serve", "--port", PORT],

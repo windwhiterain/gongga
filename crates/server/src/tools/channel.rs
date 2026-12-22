@@ -1787,7 +1787,6 @@ fn words_in(log: &str) -> String {
     }
 }
 
-
 ///
 /// # Invariant
 ///

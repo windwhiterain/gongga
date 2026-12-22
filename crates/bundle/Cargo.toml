@@ -13,7 +13,7 @@ description = "One file that carries the programs: the head of a release, nothin
 bindir = { workspace = true }
 
 [features]
-# Builds the programs and embeds them, so the file `cargo install` gives you is
+# Builds the programs and embeds them, so the file `mbx install` gives you is
 # the whole distribution. On by default, because installing one file is the
 # ordinary case and a flag there is a stumble for no one's benefit: the crate is
 # not in `default-members`, so the dev loop never builds it at all.
@@ -29,7 +29,7 @@ desktop = []
 # them; a build without them refuses a peer of another platform, naming this switch.
 remote = []
 
-# The command a person types. `cargo install gongga-bundle` puts it on PATH under
+# The command a person types. `mbx install gongga-bundle` puts it on PATH under
 # this name, and it dispatches to what it carries.
 [[bin]]
 name = "gongga"

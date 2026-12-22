@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Dev launcher for gongga.
 #
-# Why this exists: on Windows a running .exe is locked, so `cargo build` cannot
+# Why this exists: on Windows a running .exe is locked, so `mbx build` cannot
 # overwrite target/debug/*.exe while a dev instance is up. The usual reaction
 # is to taskkill everything named gongga — which also kills a TUI client someone
 # is typing in. Instead we run *copies* outside target/, each under a unique
@@ -69,13 +69,13 @@ stop_one() {
 
 case "${1:-help}" in
   build)
-    cargo build --workspace
+    mbx build --workspace
     ;;
   server)
     # The server is its own program: `gongga-server --bind 127.0.0.1:<p>`. The
     # home comes from the environment, so a second dev server on one machine is
     # `GONGGA_HOME=... dev.sh server --bind 127.0.0.1:9701`.
-    cargo build -p gongga-server || die "build failed"
+    mbx build -p gongga-server || die "build failed"
     stage "$ROOT/target/debug/gongga-server.exe" server >/dev/null
     exe="$(ls -t "$RUN"/server-*.exe | head -1)"
     case " $* " in
@@ -87,7 +87,7 @@ case "${1:-help}" in
   client)
     # The window is the `gongga-tui` binary. The command line the agent types,
     # `gongga`, is a different program: the cli crate's own front-end.
-    cargo build -p gongga-tui || die "build failed"
+    mbx build -p gongga-tui || die "build failed"
     stage "$ROOT/target/debug/gongga-tui.exe" client >/dev/null
     exe="$(ls -t "$RUN"/client-*.exe | head -1)"
     start_window client "$exe" "${@:2}"
@@ -95,7 +95,7 @@ case "${1:-help}" in
   bridge)
     # Long-lived like the server, so it gets the same treatment: a copy under
     # .dev/ that target/ can never lock.
-    cargo build -p gongga-bridge || die "build failed"
+    mbx build -p gongga-bridge || die "build failed"
     stage "$ROOT/target/debug/gongga-bridge.exe" bridge >/dev/null
     exe="$(ls -t "$RUN"/bridge-*.exe | head -1)"
     start_bg bridge "$exe" "${@:2}"

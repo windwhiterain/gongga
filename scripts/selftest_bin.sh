@@ -23,7 +23,7 @@ selftest_bin() { # root -> the directory on stdout, or a refusal on stderr and 1
   exe="$dir/gongga-server.exe"
   [[ -x "$exe" ]] || exe="$dir/gongga-server"
   if [[ ! -x "$exe" ]]; then
-    printf 'build first: cargo build -p gongga-server\n' >&2
+    printf 'build first: mbx build -p gongga-server\n' >&2
     printf '  no executable under %s\n' "$dir" >&2
     return 1
   fi
@@ -35,7 +35,7 @@ selftest_bin() { # root -> the directory on stdout, or a refusal on stderr and 1
     \( -name '*.rs' ! -name 'tests.rs' ! -name '*_test.rs' ! -path '*/tests/*' \) \
     -newer "$exe" -print -quit 2>/dev/null)
   if [[ -n "$newer" ]]; then
-    printf 'build first: cargo build -p gongga-server\n' >&2
+    printf 'build first: mbx build -p gongga-server\n' >&2
     printf '  %s is older than %s\n' "$exe" "$newer" >&2
     return 1
   fi

@@ -42,7 +42,7 @@ hard() {
 }
 
 [[ -x "$bin/gongga-server.exe" ]] || {
-  echo "build first: cargo build -p gongga-server" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-server" >&2; exit 1; }
 [[ -d "$skill" ]] || { echo "no skill at $skill" >&2; exit 1; }
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }

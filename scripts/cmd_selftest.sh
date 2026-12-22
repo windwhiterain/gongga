@@ -25,7 +25,7 @@ fails=0
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
 
 [[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || {
-  echo "build first: cargo build -p gongga-server" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-server" >&2; exit 1; }
 
 server_bin="$bin/gongga-server"; cli_bin="$home/bin/gongga-cli"
 [[ -x "$server_bin" ]] || { server_bin="$bin/gongga-server.exe"; cli_bin="$home/bin/gongga-cli"; }
@@ -44,6 +44,7 @@ sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
 wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; done; return 1; }
 wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
+wait_cli() { for _ in $(seq 1 150); do [[ -x "$cli_bin" ]] && return 0; sleep 0.2; done; return 1; }
 serving_home() {
   local win; win=$(cygpath -w "$home" 2>/dev/null || echo "$home")
   local posix; posix=$(cygpath -m "$home" 2>/dev/null || echo "$home")
@@ -90,21 +91,23 @@ key_env = "CMD_SELFTEST_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0, cache_read = 0, output = 0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/cmd-roster.toml"
 export CMD_SELFTEST_KEY=sk-fake
 env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$server_bin" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
+wait_cli || { echo "the command shim was not installed" >&2; exit 1; }
 server_pid=$(child_pid)
 cli=("$cli_bin" --home "$home" --server "127.0.0.1:$port")
 
 # The model never runs: no turn is started, so no provider is needed.
 
-# 1. Positional set_session.
-created=$("${cli[@]}" '{"name":"set_session","args":{"id":"main","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"}}' 2>&1)
+# 1. set_session with a config patch.
+created=$("${cli[@]}" '{"name":"set_session","args":{"id":"main","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]]
-ok "set_session main --model <model> --cwd <path>" $?
+ok "set_session main with model and workspace config" $?
 say "$created"
 
 # 2. Sticky session fills the omitted first positional of del_session's sibling.
@@ -185,7 +188,7 @@ say "$inter"
 
 # 14. The operation the window's gestures use crosses the wire: the protocol
 #     carries it beside the commands, and the server answers it like one.
-"${cli[@]}" '{"name":"set_session","args":{"id":"doomed","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"}}' >/dev/null 2>&1
+"${cli[@]}" '{"name":"set_session","args":{"id":"doomed","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}' >/dev/null 2>&1
 probe=$("$root/scripts/uv-python.sh" "$root/scripts/operation_probe.py" --port "$port" --key "$(cat "$home/server.key")" delete_session --session doomed 2>&1)
 [[ "$probe" == *'"ok":true'* ]]
 ok "the delete_session operation is answered" $?
@@ -243,7 +246,7 @@ say "$packed"
 
 inproc=$("$root/scripts/uv-python.sh" -c "
 import sys
-sys.path.insert(0, r'$(cygpath -m "$home")/skills/file')
+sys.path.insert(0, r'$(cygpath -m "$home")/ship/skills/harness-python')
 import gongga_skill
 print(gongga_skill.run(r'$(cygpath -m "$home")/ship/skills/echo-pkg', 'echo',
                        {'first': 'in', 'second': 'process'}), end='')
@@ -254,10 +257,10 @@ ok "the contract is importable: no process, no command line" $?
 # The Python client: one function per command the server publishes, no process and
 # no command line. It is installed beside the home like the skill contract.
 client=$(GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" -c "
-import sys; sys.path.insert(0, r'$(cygpath -m "$home")/skills/file')
+import sys; sys.path.insert(0, r'$(cygpath -m "$home")/ship/skills/harness-python')
 import gongga
 s = gongga.connect()
-s.set_session(id='from-python', model='fake/flash-fake')
+s.set_session(id='from-python', config={'model_config': {'model': 'fake/flash-fake'}, 'workspace': {'cwd': r'$(cygpath -m "$root")'}})
 s.pump()
 print('pid', s.pid > 0, '| sessions', 'from-python' in [x['name'] for x in s.sessions])
 try:

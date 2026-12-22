@@ -321,7 +321,7 @@ fn find_server(home: &Path, named: Option<&Path>, me: Option<&Path>) -> anyhow::
         tried.push(candidate);
     }
     anyhow::bail!(
-        "no `{SERVER}` to start: looked in {tried:?}. Build it (`cargo build -p gongga-server`), \
+        "no `{SERVER}` to start: looked in {tried:?}. Build it (`mbx build -p gongga-server`), \
          set {SERVER_BIN}, or start the server some other way"
     )
 }

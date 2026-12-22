@@ -17,9 +17,9 @@ verbose=${1:-}
 start=$SECONDS
 
 [[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || {
-  echo "build first: cargo build -p gongga-server -p gongga-client" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-server -p gongga-client" >&2; exit 1; }
 [[ -x "$bin/gongga-client.exe" || -x "$bin/gongga-client" ]] || {
-  echo "build first: cargo build -p gongga-client" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-client" >&2; exit 1; }
 
 server_bin="$bin/gongga-server"; client_bin="$bin/gongga-client"
 # The server writes a POSIX shim here, not an .exe: never test it with -x.

@@ -25,7 +25,7 @@ scenario() {
   local name=$1 read_only=$2
   local dir="$work/$name"
   mkdir -p "$dir/workspace"
-  python - "$dir" "$read_only" <<'PY'
+  "$root/scripts/uv-python.sh" - "$dir" "$read_only" <<'PY'
 import json
 import os
 import pathlib
@@ -67,7 +67,7 @@ PY
   local args=(--relay "$(native "$dir")" --protocol 2)
   [[ "$read_only" == read ]] && args+=(--read-only)
   "$relay_w" "${args[@]}" >"$dir/relay.log" 2>&1
-  python - "$dir" "$read_only" <<'PY'
+  "$root/scripts/uv-python.sh" - "$dir" "$read_only" <<'PY'
 import json
 import pathlib
 import sys
@@ -96,7 +96,7 @@ scenario all all
 scenario read read
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(native "$root/scripts/read_mode_token_probe.ps1")" \
   -OutputRoot "$(native "$work/token-probe")" >"$work/token-probe.log"
-python - "$work/token-probe" <<'PY'
+"$root/scripts/uv-python.sh" - "$work/token-probe" <<'PY'
 import json
 import pathlib
 import sys

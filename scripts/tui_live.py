@@ -94,7 +94,7 @@ between them. That is the traffic this harness exists to watch render.
     --attrs                             append per-row attribute codes
     --frames-out PATH                   frames file
     --home PATH                         server home, default .dev/live-home
-    --python PATH                       interpreter for the fake endpoint
+    --python PATH                       explicit interpreter; default runs Python through uv
     --server-exe/--client-exe           binaries (default target/debug)
     --client-arg                       an argument for the client itself, e.g. --client-only
     --replay FILE                       decode a captured raw.bin, no stack
@@ -130,6 +130,8 @@ from ctypes import (
     c_wchar_p,
     create_string_buffer,
 )
+
+from python_process import command as python_command
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEV = os.path.join(ROOT, ".dev")
@@ -342,7 +344,9 @@ class ConPty:
         payload = base64.b64encode(
             json.dumps({"command": command, "cwd": cwd, "status": self.status_path}).encode("utf-8")
         ).decode("ascii")
-        bridge_line = "%s -B -u %s %s" % (_quote(self.python), _quote(self.bridge_path), payload)
+        bridge_line = " ".join(
+            _quote(part) for part in [*self.python, "-B", "-u", self.bridge_path, payload]
+        )
         size = SIZE_T()
         kernel32.InitializeProcThreadAttributeList(None, 1, 0, byref(size))
         block = kernel32.LocalAlloc(ZERO_MEMORY, size)
@@ -2054,6 +2058,9 @@ class Stack:
     def __init__(self, options, run_dir, report=lambda stage: None):
         self.options = options
         self.run_dir = run_dir
+        self.python = (
+            [self.options.python] if self.options.python else python_command()
+        )
         self.report = report
         self.fake = None
         self.server = None
@@ -2089,7 +2096,7 @@ class Stack:
         else:
             script = os.path.join(ROOT, "scripts", "fake_llm.py")
         self.fake = subprocess.Popen(
-            [self.options.python, script, str(port)],
+            [*self.python, script, str(port)],
             cwd=ROOT,
             env=environment,
             stdout=self._log("fake-llm.log"),
@@ -2151,7 +2158,7 @@ class Stack:
         )
         bridge = os.path.join(self.run_dir, "pty_bridge.py")
         write_bridge(bridge)
-        self.conpty = ConPty(cols, rows, bridge, self.options.python, os.path.join(self.run_dir, "client.status"))
+        self.conpty = ConPty(cols, rows, bridge, self.python, os.path.join(self.run_dir, "client.status"))
         # The harness starts the server, so the window must not: a client with a
         # server to start first cancels the one already serving the address, and
         # what is left is a window whose link died before it drew. `--client_only`
@@ -2395,7 +2402,7 @@ def build_parser():
         help="pin the server's UDP port, so two runs of one client directory are "
         "the same endpoint; 0 lets the kernel pick and the address changes",
     )
-    parser.add_argument("--python", default=sys.executable, help="interpreter for the fake endpoint")
+    parser.add_argument("--python", default=None, help="explicit interpreter; default runs Python through uv")
     parser.add_argument("--fake", choices=("plain", "stream"), default="stream")
     parser.add_argument("--stream-chunks", type=int, default=24)
     parser.add_argument("--stream-delay-ms", type=float, default=35.0)

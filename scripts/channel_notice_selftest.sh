@@ -24,7 +24,7 @@ ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %
 has() { [[ "$1" == *"$2"* ]]; }
 
 [[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || {
-  echo "build first: cargo build -p gongga-server" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-server" >&2; exit 1; }
 server_bin="$bin/gongga-server"
 [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server.exe"
 # A channel's relay has to be this server's build: the pair names both numbers otherwise.

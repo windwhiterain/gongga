@@ -7,7 +7,7 @@
 #
 # There is nothing to append any more: the `payload` feature makes `gongga-bundle`
 # build the programs and embed them, so the file cargo produces *is* the
-# distribution. That is what makes `cargo install --features payload` enough to
+# distribution. That is what makes `mbx install --features payload` enough to
 # ship one, with no script and no post-processing step.
 set -euo pipefail
 

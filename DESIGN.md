@@ -1605,7 +1605,7 @@ Git Bash 自动探测常见安装路径，找不到再退回 PATH 上的 `bash`�
 
 | 项目 | 状态 |
 |---|---|
-| `cargo build --workspace` | 通过 |
+| `mbx build --workspace` | 通过 |
 | `cargo clippy --workspace --all-targets` | 无警告 |
 | 单元 + 集成测试（190 个） | 通过 |
 | 真实 UDP：200KB 分片往返 / 25% 丢包恢复 / 顺序性 | 通过 |

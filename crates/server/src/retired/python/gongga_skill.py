@@ -24,7 +24,7 @@ What the function answers is what a caller gets:
 
 This file is the contract, not a copy of one. A Python caller imports it for the
 in-process form; the harness carries the same file with `include_str!` and runs
-it as `python -c "<this file>" <skill dir> [function] [words...]`. Neither looks
+it as `uv run --no-project python -c "<this file>" <skill dir> [function] [words...]`. Neither looks
 for skills: a caller that has a *name* resolves it first, because "which file
 does this name open" is one answer and it is not Python's.
 """
@@ -219,7 +219,7 @@ def render(answer):
 
 
 def main(argv):
-    """`python gongga_skill.py <skill dir> [function] [words...]`: `run` as a process."""
+    """`uv run --no-project python gongga_skill.py <skill dir> [function] [words...]`: `run` as a process."""
     if not argv:
         print("gongga_skill: name a skill directory", file=sys.stderr)
         return 2

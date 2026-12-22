@@ -81,7 +81,7 @@ if git diff --cached --name-only | grep -qE '^crates/server/src/(tools/|config\.
     echo "pre-commit: cargo is not on PATH, so the tool words were not checked" >&2
     exit 1
   fi
-  if ! out=$(timeout 600 cargo test -q -p gongga-server --lib tools::text::tests 2>&1); then
+  if ! out=$(timeout 600 mbx test -q -p gongga-server --lib tools::text::tests 2>&1); then
     printf '%s\n' "$out" | tail -n 20 | sed 's/^/  /' >&2
     cat >&2 <<'WHY'
 

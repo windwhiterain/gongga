@@ -24,9 +24,9 @@ ok() { # name, condition-result
 }
 
 # The payload the bundle carries is only there with the feature on, and a plain
-# `cargo build` leaves it out.
+# `mbx build` leaves it out.
 [[ -x "$bundle" ]] || {
-  echo "build first: cargo build -p gongga-bundle --features payload" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-bundle --features payload" >&2; exit 1; }
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 
@@ -97,7 +97,7 @@ scenario() {
   GONGGA_HOME="$home" "$bundle" --version >/dev/null 2>&1
   local payload; payload=$(ls -d "$home"/payload/*/ 2>/dev/null | head -1)
   [[ -n "$payload" ]] || {
-    echo "the bundle placed no payload: build it with cargo build -p gongga-bundle --features payload" >&2
+    echo "the bundle placed no payload: build it with mbx build -p gongga-bundle --features payload" >&2
     return 1
   }
   rm -rf "$home/payload/older"

@@ -53,19 +53,19 @@
 
 Tui:
 ```sh
-cargo install --git https://github.com/windwhiterain/gongga.git gongga-bundle
+mbx install --git https://github.com/windwhiterain/gongga.git gongga-bundle
 gongga tui
 ```
 
 Desktop:
 ```sh
-cargo install --git https://github.com/windwhiterain/gongga.git gongga-bundle --features desktop
+mbx install --git https://github.com/windwhiterain/gongga.git gongga-bundle --features desktop
 gongga desktop
 ```
 
 ### LocalBuild
 ```sh
-cargo install --path crates/bundle --force
+mbx install --path crates/bundle --force
 gongga tui
 ```
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The parent-follow judgment, on real processes: a window of this protocol is
 # followed (its death stops the server), a window of another protocol is not.
-# `cargo test` cannot see a process die, so this covers the flag that replaced
+# `mbx test` cannot see a process die, so this covers the flag that replaced
 # --parent-build. One line of verdict at the end.
 set -uo pipefail
 

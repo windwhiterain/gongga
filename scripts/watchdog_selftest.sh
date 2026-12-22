@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The supervisor, on real processes. `cargo test` cannot see a process restart, so
+# The supervisor, on real processes. `mbx test` cannot see a process restart, so
 # this is the check that covers SPEC's watchdog: a child killed comes back, a
 # refusal does not come back, and `cancel` stops the pair.
 #
@@ -19,7 +19,7 @@ ok() { # name, condition-result
 }
 
 [[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || {
-  echo "build first: cargo build -p gongga-server" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-server" >&2; exit 1; }
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 # The pid of a server is the one holding its home's lock, never `$!`: Git Bash

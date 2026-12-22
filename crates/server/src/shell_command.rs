@@ -144,7 +144,7 @@ pub(crate) fn relay_source() -> Option<PathBuf> {
 /// # Invariant
 ///
 /// A build tree is rebuilt under a server that is still running. The installed copy is
-/// the pair this process started with, so a later `cargo build` cannot change the program
+/// the pair this process started with, so a later `mbx build` cannot change the program
 /// that holds its channels. It may be a copy `place` could not replace -- a relay still
 /// holding a channel pins the file -- and such a copy is what [`refresh_relay`] answers.
 pub(crate) fn relay_for_channel(home: &Path) -> PathBuf {

@@ -25,6 +25,8 @@ import re
 import subprocess
 import sys
 
+from python_process import command as python_command
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MOCK = os.path.join(HERE, "mock_ui.py")
@@ -388,7 +390,7 @@ def run_case(name):
     with open(script, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(script_lines) + "\n")
     out = subprocess.run(
-        [sys.executable, MOCK, script, "--until", until] + (["--then", then] if then else []),
+        python_command(MOCK, script, "--until", until) + (["--then", then] if then else []),
         capture_output=True,
         text=True,
         cwd=ROOT,

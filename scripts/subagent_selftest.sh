@@ -48,7 +48,7 @@ hard() {
 # Only the server is built here; `bin/gongga-cli` is what that server installs into its
 # home at start, so a fresh tree has no such file until the first run.
 [[ -x "$bin/gongga-server.exe" ]] || {
-  echo "build first: cargo build -p gongga-server" >&2; exit 1; }
+  echo "build first: mbx build -p gongga-server" >&2; exit 1; }
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
