@@ -523,8 +523,8 @@ impl Entry {
             };
             return Cow::Owned(format!("{label}{summary}"));
         }
-        // A full structured-call body already carries its fields, so it has no tag.
-        let tag = match full && self.call.is_some() {
+        // A structured-call body already carries its fields, so it never repeats the tag.
+        let tag = match self.call.is_some() {
             true => "",
             false => self.tag.as_str(),
         };
