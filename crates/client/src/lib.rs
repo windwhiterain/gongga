@@ -515,6 +515,27 @@ pub const CALL_KEY: &str = "c:";
 /// The key a call's output block is opened under: its result's.
 pub const RESULT_KEY: &str = "t:";
 
+/// The render-key namespace for one stored command row.
+pub const COMMAND_ROW_PREFIX: &str = "cmd-row:";
+
+/// One stored command row's render key, unique by transcript index.
+///
+/// # Invariant
+///
+/// One transcript index renders one object; command calls open no placeholder.
+pub fn command_call_key(index: i64) -> String {
+    format!("{CALL_KEY}{COMMAND_ROW_PREFIX}{index}")
+}
+
+/// One stored command result row's render key, unique by transcript index.
+///
+/// # Invariant
+///
+/// One transcript index renders one object; command calls open no placeholder.
+pub fn command_result_key(index: i64) -> String {
+    format!("{RESULT_KEY}{COMMAND_ROW_PREFIX}{index}")
+}
+
 /// The one command/result pair the non-session command area holds.
 const NON_SESSION_CALL_ID: &str = "cmd:non-session";
 
@@ -2244,7 +2265,17 @@ impl Client {
         sink: &mut dyn Sink,
         source: EventSource,
     ) {
-        let key = format!("{CALL_KEY}{}", e.call_id);
+        let command = e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX);
+        let key = if command {
+            command_call_key(e.index)
+        } else {
+            format!("{CALL_KEY}{}", e.call_id)
+        };
+        if command {
+            // Invariant: one transcript index renders one object; no result placeholder.
+            sink.tool_call(&e.session, &key, &e.head, false, e.started_at);
+            return;
+        }
         let first = self.calls.insert(e.call_id.clone());
         let streamed = !first;
         if source == EventSource::Live
@@ -2281,9 +2312,14 @@ impl Client {
         sink: &mut dyn Sink,
         _source: EventSource,
     ) {
-        let key = format!("{RESULT_KEY}{}", e.call_id);
+        let command = e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX);
+        let key = if command {
+            command_result_key(e.index)
+        } else {
+            format!("{RESULT_KEY}{}", e.call_id)
+        };
         let (kind, done) = match &e.head {
-            Some(head) if e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX) => {
+            Some(head) if command => {
                 let kind = match head.kind {
                     protocol::HeadKind::Ok => LineKind::Result,
                     protocol::HeadKind::Failed => LineKind::Error,
@@ -2295,13 +2331,16 @@ impl Client {
             // Output chunks keep the running result's label and kind.
             None => (LineKind::System, false),
         };
-        if done && let Some(window) = self.windows.get_mut(&e.session) {
+        if done
+            && !command
+            && let Some(window) = self.windows.get_mut(&e.session)
+        {
             window.running.remove(&e.call_id);
         }
         let outcome = match &e.head {
             Some(head) => head_label(head),
             // Keep the placeholder's label while output arrives.
-            None if self.calls.contains(&e.call_id) => String::new(),
+            None if !command && self.calls.contains(&e.call_id) => String::new(),
             None => "⠋".to_string(),
         };
         // A verdict changes the existing result's label, never its identity.

@@ -1265,6 +1265,14 @@ impl Tui {
         started_at: i64,
     ) {
         self.screen.panes.describe(name, key, head);
+        self.dirty = true;
+        // Invariant: a stored command row opens no result clock or placeholder.
+        if key
+            .strip_prefix(client::CALL_KEY)
+            .is_some_and(|row| row.starts_with(client::COMMAND_ROW_PREFIX))
+        {
+            return;
+        }
         let started_ms = match started_at > 0 {
             true => started_at,
             false => wall_millis(),
@@ -1281,7 +1289,6 @@ impl Tui {
                 drawn: String::new(),
             },
         );
-        self.dirty = true;
     }
 
     /// Whether a tool is running here: the one reason this window draws a frame no

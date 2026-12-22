@@ -130,8 +130,12 @@ Prose that expands to a command still uses the command mark here; its session
 message keeps the user mark. A new command clears the previous pair. A session
 window holds its transcript only. Native commands that write harness state are
 stored as `command` and `command_result` summary rows in the session they act on
-and render both live and after refill; read-only commands and workspace tool
-writes do not enter that history. Status is in the session header; an unindexed
-log line is a note, while an indexed session log is the transcript row it names.
+and render both live and after refill. Each stored command row's render key contains
+its transcript index, so a reused local command id cannot collapse two rows into one
+render object. A stored command call opens no call-id-keyed result placeholder; its
+result is the next transcript row. Provider tool calls keep their call-id pairing and
+running placeholders. Read-only commands and workspace tool writes do not enter that
+history. Status is in the session header; an unindexed log line is a note, while an
+indexed session log is the transcript row it names.
 
 See `client-refill.md`, `client-render-wire.md` and `client-store.md`.
