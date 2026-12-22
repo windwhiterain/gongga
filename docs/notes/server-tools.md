@@ -21,6 +21,10 @@ from a stored change.
 
 The block holds the harness's own tools, which every provider takes. A provider's
 own tool types (`builtin_tools`, e.g. `deepseek_web_search`) are not stored in it.
+Stored entries keep the face that first wrote them, so `LlmClient::offered_tool`
+normalizes both Chat Completions' `function` wrapper and Anthropic's `input_schema`
+before projecting the serving face; a model switch never sends another face's schema
+unchanged.
 On the Responses, Anthropic, and Chat Completions faces, each request projects the
 serving model's builtin types into function schemas in `LlmClient::offered`, so
 the model has a callable `name` and `parameters`/`input_schema` instead of an
