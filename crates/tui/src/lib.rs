@@ -945,7 +945,7 @@ impl Tui {
             columns: Vec::new(),
             viewed: Vec::new(),
             running: HashMap::new(),
-            input: vt_input::Input::open(),
+            input: vt_input::Input::open()?,
             restored: false,
             // The first frame has to happen even though nothing has changed.
             dirty: true,
@@ -1031,6 +1031,26 @@ impl Tui {
             self.screen.input.text().to_string(),
             self.screen.input.cursor(),
         )
+    }
+
+    /// Whether the startup cover is still visible.
+    ///
+    /// # Invariant
+    ///
+    /// A UI successor inherits this state: a cover the operator dismissed must not
+    /// return after evolution. See `docs/notes/client-ui-evolve.md`.
+    pub(crate) fn cover_visible(&self) -> bool {
+        self.screen.cover.is_some()
+    }
+
+    /// Releases this window's console reader before its successor starts.
+    ///
+    /// # Invariant
+    ///
+    /// The predecessor stays alive only as a supervisor; it must not keep a
+    /// blocking stdin read that can steal the successor's events.
+    pub(crate) fn stop_input(&mut self) {
+        self.input.close();
     }
 
     /// Drops the rows on screen when the client moved to another endpoint.

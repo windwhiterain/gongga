@@ -41,12 +41,18 @@ cannot accidentally start the staged server binary.
 
 For a UI request the client sends the local `RenderMessage::Evolve` control frame.
 The TUI restores the terminal, lets the old client exit normally, and starts the
-staged TUI with the same connection flags. The old TUI remains alive as a supervisor
-until the successor exits, so the shell and console host keep waiting on the original
-process.
+staged TUI with the same connection flags. Before the successor starts, the
+predecessor stops its input reader: on Windows the reader owns a non-inherited
+duplicate of stdin and waits on that handle, so it can be stopped and joined
+without touching the original handle the successor will inherit. The old process
+remains alive only as the console supervisor until the successor exits, so the shell
+and console host keep waiting on the original process without a second reader
+stealing keys, mouse events or terminal capability replies.
 
 The draft and byte cursor travel in `GONGGA_TUI_DRAFT` and `GONGGA_TUI_CURSOR`. The
-successor restores them before its first event wait.
+successor restores them before its first event wait. Cover visibility travels with
+the handoff as well: a cover the operator dismissed stays dismissed, while a cover
+still visible at the handoff is shown again.
 
 If the old server belonged to the TUI, normal client shutdown cancels it and keeps
 the pending turn. The successor TUI starts the same server binary and resumes. If the
@@ -73,4 +79,7 @@ home and kernel-assigned UDP port. It then runs two scenarios in that lifecycle:
    restarts with the old binary and `--parent` set to the new TUI.
 
 The script removes only processes whose pids it recorded from its own status/lock
-files and deletes its worktree-local home.
+files and deletes its worktree-local home. It starts with the real cover, dismisses
+it with a key, and after UI handoff verifies that the successor keeps the cover
+closed and reads a real `Ctrl+Q` from the pseudo-console. PID and lock checks alone
+cannot see two `EventStream`s competing for one console.

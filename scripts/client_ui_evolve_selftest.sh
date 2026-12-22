@@ -93,6 +93,7 @@ environment = tui_live._child_environment(
         "GONGGA_MODEL": "fake/flash-fake",
         "CLIENT_UI_EVOLVE_SELFTEST_KEY": "sk-fake",
         "GONGGA_NOTICE_DUMP": os.path.join(work, "notices.jsonl"),
+        "GONGGA_TUI_DEBUG_KEYS": os.path.join(work, "keys.log"),
     }
 )
 
@@ -197,6 +198,8 @@ def wait_cli(timeout=20.0):
 conpty = None
 reader = None
 reader_stop = threading.Event()
+output = bytearray()
+output_lock = threading.Lock()
 recorded = []
 try:
     bridge = os.path.join(work, "pty_bridge.py")
@@ -207,17 +210,45 @@ try:
     def drain():
         while not reader_stop.is_set():
             try:
-                conpty.read()
+                _, data = conpty.read()
+                with output_lock:
+                    output.extend(data)
             except tui_live.EndOfStream:
                 return
             except Exception:
                 return
 
+    def wait_output(needle, timeout=20.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            with output_lock:
+                if needle in output.decode("utf-8", "replace"):
+                    return True
+            time.sleep(0.05)
+        return False
+
+    def wait_output_after(start, needle, timeout=20.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            with output_lock:
+                if needle in output[start:]:
+                    return True
+            time.sleep(0.05)
+        return False
+
+    def wait_exit(pid, timeout=20.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if not alive(pid):
+                return True
+            time.sleep(0.1)
+        return not alive(pid)
+
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
     conpty.spawn(
         tui_bin,
-        ["--no_cover", "--home", home, "--client-home", client_home,
+        ["--home", home, "--client-home", client_home,
          "--server", addr, "--key", key],
         root,
         environment,
@@ -240,6 +271,9 @@ try:
     if not tui_pid:
         raise RuntimeError("the TUI did not start")
     recorded.append(tui_pid)
+    ok("the startup cover asked for a key", wait_output("press any key"))
+    conpty.write(b"x")
+    ok("the first key dismissed the cover", wait_output("Ctrl+Q"))
     ok("the temporary server answers a real dial", wait_cli())
     server_pid = wait_pid(os.path.join(home, "server.lock"))
     client_pid = wait_pid(os.path.join(client_home, "client.lock"))
@@ -291,6 +325,8 @@ try:
             ),
         )
 
+    with output_lock:
+        ui_output = len(output)
     request("ui")
     next_tui = wait_child(tui_pid, "gongga-tui.exe", different=tui_pid)
     ok("UI-only started a successor TUI", bool(next_tui))
@@ -301,6 +337,16 @@ try:
     ok("the old TUI supervises its successor", alive(tui_pid))
     if next_tui:
         recorded.append(next_tui)
+        line = command_line(next_tui)
+        ok(
+            "the successor keeps the dismissed cover closed",
+            "--no_cover" in line or "--no-cover" in line,
+            line,
+        )
+        ok(
+            "the successor drew its first frame",
+            wait_output_after(ui_output, b"gongga \xc2\xb7 connecting"),
+        )
     if next_client:
         recorded.append(next_client)
     if next_server:
@@ -312,10 +358,15 @@ try:
             line,
         )
         ok("the successor server follows the new TUI", ("--parent %s" % next_tui) in line, line)
+    if next_tui:
+        conpty.write(b"\x11")
+        ok("the successor TUI reads terminal input", wait_exit(next_tui))
 except Exception:
     traceback.print_exc()
     ok("the scenarios completed without an exception", False)
 finally:
+    with open(os.path.join(work, "tui.out"), "wb") as handle:
+        handle.write(output)
     reader_stop.set()
     if conpty is not None:
         try:
@@ -331,7 +382,8 @@ finally:
         if alive(pid):
             subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.5)
-    shutil.rmtree(work, ignore_errors=True)
+    if not os.environ.get("KEEP_EVOLVE_SELFTEST"):
+        shutil.rmtree(work, ignore_errors=True)
 
 if all(checks):
     sha = subprocess.check_output(["git", "-C", root, "describe", "--always", "--dirty"], text=True).strip()
