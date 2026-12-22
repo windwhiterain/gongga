@@ -1,0 +1,64 @@
+//! TUI process handoff.
+//!
+//! See `docs/notes/client-ui-evolve.md`.
+
+use std::process::Stdio;
+
+use anyhow::{Context, ensure};
+
+use client::{Args, evolve::UiEvolve};
+
+use crate::Tui;
+
+const DRAFT: &str = "GONGGA_TUI_DRAFT";
+const CURSOR: &str = "GONGGA_TUI_CURSOR";
+
+/// Restores the draft carried by a predecessor window, if this is a successor.
+pub fn restore_input(tui: &mut Tui) {
+    let Some(text) = std::env::var(DRAFT).ok() else {
+        return;
+    };
+    let cursor = std::env::var(CURSOR)
+        .ok()
+        .and_then(|word| word.parse::<usize>().ok())
+        .unwrap_or_else(|| text.len());
+    tui.restore_input_at(&text, cursor);
+}
+
+/// Starts the staged window and keeps this process as its console supervisor.
+pub async fn run(args: &Args, request: &UiEvolve, draft: (String, usize)) -> anyhow::Result<()> {
+    ensure!(
+        request.tui.is_file(),
+        "staged TUI {} is gone",
+        request.tui.display()
+    );
+    ensure!(
+        request.client.is_file(),
+        "staged client {} is gone",
+        request.client.display()
+    );
+    let mut command = tokio::process::Command::new(&request.tui);
+    command
+        .args(client::child::window_arguments(args))
+        .env(DRAFT, draft.0)
+        .env(CURSOR, draft.1.to_string())
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(false);
+    if let Some(server) = &request.server_bin {
+        command.env("GONGGA_SERVER_BIN", server);
+    }
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("starting staged TUI {}", request.tui.display()))?;
+    let pid = child
+        .id()
+        .ok_or_else(|| anyhow::anyhow!("staged TUI has no pid"))?;
+    let status = child
+        .wait()
+        .await
+        .with_context(|| format!("waiting for staged TUI {pid}"))?;
+    ensure!(status.success(), "staged TUI {pid} exited with {status}");
+    Ok(())
+}

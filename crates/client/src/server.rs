@@ -294,7 +294,7 @@ fn server_command(server: &Path, home: &Path, bind: &str) -> Command {
 /// sibling of this program (a build tree and an install both hold the pair
 /// together), then the copy in this home's `bin`. A `PATH` lookup would start
 /// whichever build answered it, which is the skew the install exists to prevent.
-fn server_program(home: &Path) -> anyhow::Result<PathBuf> {
+pub(crate) fn server_program(home: &Path) -> anyhow::Result<PathBuf> {
     let named = std::env::var_os(SERVER_BIN).map(PathBuf::from);
     find_server(
         home,

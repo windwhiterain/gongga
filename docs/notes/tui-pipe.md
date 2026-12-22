@@ -41,6 +41,15 @@ view state:
 `RenderMessage::StickySession` has no `Sink` method in this front-end, so it is
 handled here rather than by `apply_frame`'s drawing half.
 
+## Replacing the window
+
+An `Evolve` frame ends the event loop without drawing another frame. The TUI closes
+the old client's stdin, waits for it, restores the terminal, and starts the staged TUI
+with inherited standard streams. The predecessor remains as a supervisor until the
+successor exits, so the shell and console host do not return early. Draft text and
+cursor position are carried in the environment and restored before the successor
+waits for input.
+
 ## What the window no longer keeps
 
 `Tui::for_pipe` uses an empty `Completer`, sets `asks_client`, and takes

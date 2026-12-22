@@ -157,6 +157,8 @@ pub trait Frontend: WindowFacts + WindowView {
     /// Candidates for the token under the cursor, computed by the client.
     fn show_completion(&mut self, completion: &crate::Completion);
     fn set_server(&mut self, server: Option<Server>);
+    /// Replace this front-end and its client from a validated staged build.
+    fn evolve(&mut self, _request: &crate::evolve::UiEvolve) {}
     fn repoint(&mut self, client_home: &Path, endpoint: &str);
     fn restore_input(&mut self, text: &str);
     fn has_draft(&self) -> bool;
@@ -216,8 +218,17 @@ pub async fn run(
     let home = crate::home_of(args);
     // Both are this process's own: where a row lives never depends on a greeting.
     let client_home = crate::client_home_of(args);
-    // One client per home: two would write the same roster and journal.
-    let _held = home_lock::HomeLock::acquire(&client_home, "client.lock", "gongga client")?;
+    // One client per home. A successor adopts its predecessor's claim; see
+    // `docs/notes/home-lock.md`.
+    let _held = match args.evolve_from {
+        Some(predecessor) => home_lock::HomeLock::acquire_inherited(
+            &client_home,
+            "client.lock",
+            "gongga client",
+            predecessor,
+        )?,
+        None => home_lock::HomeLock::acquire(&client_home, "client.lock", "gongga client")?,
+    };
     // The window's own state, in its own home: two windows share no file.
     crate::window_state::adopt_legacy(&home, &client_home);
     let mut state = State::load(&home, &client_home);
@@ -248,9 +259,10 @@ pub async fn run(
     // Nothing owed a wait yet: the first dial is the first round's.
     let mut waiting: Option<Waiting> = None;
     let mut attempts: u32 = 0;
-    // Started once, before any dial; what it spawned is its to stop, so the
-    // server on the address is stopped first.
-    let spawned: Option<u32> = match starts_a_server(args.client_only) {
+    // A client starts its server once. A client-only successor skips this:
+    // the unchanged UI still owns the server.
+    let spawned: Option<u32> = match starts_a_server(args.client_only) && args.evolve_from.is_none()
+    {
         true => match crate::server_of(&conn) {
             Ok(addr) => match crate::stop(&conn, &home, addr).await {
                 Ok(old) => {
@@ -284,7 +296,7 @@ pub async fn run(
     let mut drawn_listings: u64 = 0;
     // What the window keeps for commands the server has not answered yet.
     let mut pending: Vec<(u64, crate::window_state::Follow)> = Vec::new();
-    let result = loop {
+    let result = 'events: loop {
         // Every arm keeps the keyboard branch, so no state stops it answering keys.
         let step = if let Some(open) = link.as_mut() {
             let closing = ui.closing();
@@ -488,6 +500,45 @@ pub async fn run(
                                 .note(LineKind::Error, &format!("bad message: {e}"));
                             break;
                         }
+                    }
+                }
+                if let Some(request) = client
+                    .take_evolve()
+                    .filter(|request| request.owner() == owner_pid)
+                {
+                    match crate::evolve::prepare(&request).await {
+                        Ok(prepared) if request.parts.ui => {
+                            let server_bin = crate::evolve::kept_server(
+                                &home,
+                                ui.server_is_ours(),
+                                request.parts,
+                            );
+                            ui.evolve(&crate::evolve::UiEvolve {
+                                build: prepared.request.build.clone(),
+                                client: prepared.client,
+                                tui: prepared.tui,
+                                server_bin,
+                            });
+                            break 'events Ok(());
+                        }
+                        Ok(prepared) => {
+                            if let Err(error) = crate::evolve::handoff_client(
+                                args,
+                                &_held,
+                                &prepared.client,
+                                request.parts,
+                            )
+                            .await
+                            {
+                                break 'events Err(error);
+                            }
+                            link = None;
+                            ui.set_server(None);
+                            break 'events Ok(());
+                        }
+                        Err(error) => ui
+                            .sink()
+                            .note(LineKind::Error, &format!("evolution refused: {error}")),
                     }
                 }
                 crate::window_sync::settle(&client, &mut state, &mut pending, &mut *ui);

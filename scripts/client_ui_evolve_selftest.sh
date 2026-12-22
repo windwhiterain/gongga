@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+# Selective client/UI evolution on real processes and a real pseudo-console.
+#
+# One temporary home, one TUI lifecycle, two scenarios: client-only keeps the
+# TUI and server pids; UI-only replaces the window and restarts the server binary
+# it already owned. One verdict line at the end.
+set -uo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+bin="$root/target/debug"
+work="$root/.dev/selftest/client-ui-evolve-$$"
+mkdir -p "$work"
+
+server_bin="$bin/gongga-server"; [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server.exe"
+client_bin="$bin/gongga-client"; [[ -x "$client_bin" ]] || client_bin="$bin/gongga-client.exe"
+tui_bin="$bin/gongga-tui"; [[ -x "$tui_bin" ]] || tui_bin="$bin/gongga-tui.exe"
+relay_bin="$bin/gongga-relay"; [[ -x "$relay_bin" ]] || relay_bin="$bin/gongga-relay.exe"
+for program in "$server_bin" "$client_bin" "$tui_bin" "$relay_bin"; do
+  [[ -x "$program" ]] || { echo "build first: mbx build" >&2; exit 1; }
+done
+
+root=$(cygpath -m "$root")
+work=$(cygpath -m "$work")
+server_bin=$(cygpath -m "$server_bin")
+client_bin=$(cygpath -m "$client_bin")
+tui_bin=$(cygpath -m "$tui_bin")
+relay_bin=$(cygpath -m "$relay_bin")
+
+uv run --no-project python - "$root" "$work" "$server_bin" "$client_bin" "$tui_bin" "$relay_bin" <<'PY'
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+root, work, server_bin, client_bin, tui_bin, relay_bin = sys.argv[1:7]
+scripts = os.path.join(root, "scripts")
+sys.path.insert(0, scripts)
+import tui_live
+
+home = os.path.join(work, "home")
+client_home = os.path.join(work, "client-home")
+os.makedirs(home, exist_ok=True)
+os.makedirs(client_home, exist_ok=True)
+
+# A worktree's submodule directories are empty until initialized. The main
+# checkout already has the content, so seed from it without a network fetch.
+if not os.path.isdir(os.path.join(root, "ship")) or not os.listdir(os.path.join(root, "ship")):
+    common = subprocess.check_output(
+        ["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        text=True,
+    ).strip()
+    tui_live.ROOT = os.path.dirname(common)
+seed = tui_live.seed_ship_checkout(home)
+if seed.startswith("cannot") or seed.startswith("no local"):
+    raise RuntimeError("cannot seed the temporary home's ship checkout: " + seed)
+
+port = tui_live.free_port("udp")
+addr = "127.0.0.1:%d" % port
+key = "client-ui-evolve-selftest-key"
+roster = os.path.join(work, "roster.toml")
+with open(roster, "w", encoding="utf-8") as handle:
+    handle.write(
+        '''[[provider]]
+id = "fake"
+name = "Fake"
+key_env = "CLIENT_UI_EVOLVE_SELFTEST_KEY"
+cache_ttl_tiers = { "5m" = 300, "1h" = 3600 }
+
+  [[provider.endpoint]]
+  id = "openai"
+  api = "openai-responses"
+  base_url = "http://127.0.0.1:1/v1"
+
+  [[provider.model]]
+  id = "flash-fake"
+  name = "Fake Flash"
+  context = 100000
+  modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
+'''
+    )
+
+environment = tui_live._child_environment(
+    {
+        "GONGGA_HOME": home,
+        "GONGGA_CLIENT_HOME": client_home,
+        "GONGGA_PROVIDERS_CATALOG": roster,
+        "GONGGA_MODEL": "fake/flash-fake",
+        "CLIENT_UI_EVOLVE_SELFTEST_KEY": "sk-fake",
+        "GONGGA_NOTICE_DUMP": os.path.join(work, "notices.jsonl"),
+    }
+)
+
+checks = []
+
+
+def ok(name, passed, detail=""):
+    checks.append(bool(passed))
+    print(("  ok   " if passed else "  FAIL ") + name + ((" -- " + detail) if detail and not passed else ""))
+
+
+def alive(pid):
+    if not pid:
+        return False
+    result = subprocess.run(
+        ["tasklist", "/FI", "PID eq %s" % pid, "/NH"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    return str(pid) in result.stdout
+
+
+def read_pid(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def wait_pid(path, timeout=20.0, different=None):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        pid = read_pid(path)
+        if pid.isdigit() and pid != different and alive(pid):
+            return pid
+        time.sleep(0.1)
+    return ""
+
+
+def powershell(command):
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", command],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def child_pid(parent, name):
+    said = powershell(
+        "(Get-CimInstance Win32_Process -Filter \"Name='%s'\") | "
+        "Where-Object { $_.ParentProcessId -eq %s } | "
+        "ForEach-Object { $_.ProcessId }" % (name, int(parent))
+    )
+    for word in said.split():
+        if word.isdigit() and alive(word):
+            return word
+    return ""
+
+
+def command_line(pid):
+    return powershell(
+        "(Get-CimInstance Win32_Process -Filter 'ProcessId=%s').CommandLine" % int(pid)
+    )
+
+
+def wait_child(parent, name, timeout=20.0, different=None):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        pid = child_pid(parent, name)
+        if pid and pid != different:
+            return pid
+        time.sleep(0.1)
+    return ""
+
+
+def cli(payload):
+    return subprocess.run(
+        ["bash", os.path.join(home, "bin", "gongga-cli"), "--home", home,
+         "--server", addr, "--key", key, json.dumps(payload)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=20,
+    )
+
+
+def wait_cli(timeout=20.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if os.path.exists(os.path.join(home, "bin", "gongga-cli")):
+            answer = cli({"name": "ls_session", "args": {"path": "/"}})
+            if answer.returncode == 0:
+                return True
+        time.sleep(0.1)
+    return False
+
+
+conpty = None
+reader = None
+reader_stop = threading.Event()
+recorded = []
+try:
+    bridge = os.path.join(work, "pty_bridge.py")
+    status = os.path.join(work, "tui.status")
+    tui_live.write_bridge(bridge)
+    conpty = tui_live.ConPty(100, 30, bridge, [sys.executable], status)
+
+    def drain():
+        while not reader_stop.is_set():
+            try:
+                conpty.read()
+            except tui_live.EndOfStream:
+                return
+            except Exception:
+                return
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    conpty.spawn(
+        tui_bin,
+        ["--no_cover", "--home", home, "--client-home", client_home,
+         "--server", addr, "--key", key],
+        root,
+        environment,
+    )
+    end = time.monotonic() + 20.0
+    tui_pid = ""
+    while time.monotonic() < end:
+        try:
+            with open(status, "r", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("started "):
+                        tui_pid = line.split()[1]
+                        break
+        except OSError:
+            pass
+        if tui_pid and alive(tui_pid):
+            break
+        time.sleep(0.1)
+    ok("the real TUI started", bool(tui_pid), status)
+    if not tui_pid:
+        raise RuntimeError("the TUI did not start")
+    recorded.append(tui_pid)
+    ok("the temporary server answers a real dial", wait_cli())
+    server_pid = wait_pid(os.path.join(home, "server.lock"))
+    client_pid = wait_pid(os.path.join(client_home, "client.lock"))
+    ok("the TUI-owned server and client wrote their locks", bool(server_pid and client_pid))
+    if not server_pid or not client_pid:
+        raise RuntimeError("the TUI did not start its server/client")
+    recorded.extend([server_pid, client_pid])
+    old_server_line = command_line(server_pid)
+    ok("the server follows the TUI", ("--parent %s" % tui_pid) in old_server_line, old_server_line)
+
+    stage = os.path.join(work, "stage")
+    os.makedirs(stage, exist_ok=True)
+    for source in (server_bin, client_bin, tui_bin, relay_bin):
+        shutil.copy2(source, stage)
+    staged_client = os.path.join(stage, os.path.basename(client_bin))
+    staged_tui = os.path.join(stage, os.path.basename(tui_bin))
+    build = subprocess.check_output([staged_client, "--version"], text=True).split()[-1]
+
+    def request(parts):
+        answer = cli(
+            {
+                "name": "request_evolve",
+                "args": {
+                    "owner": str(int(tui_pid)),
+                    "parts": parts,
+                    "build": build,
+                    "client": staged_client.replace("\\", "/"),
+                    "tui": staged_tui.replace("\\", "/"),
+                },
+            }
+        )
+        ok("request_evolve accepted %s" % parts, answer.returncode == 0, answer.stdout)
+        if answer.returncode != 0:
+            raise RuntimeError("evolve request refused: " + answer.stdout)
+
+    request("client")
+    next_client = wait_pid(os.path.join(client_home, "client.lock"), different=client_pid)
+    ok("client-only changed the client lock pid", bool(next_client))
+    ok("client-only kept the TUI pid", alive(tui_pid))
+    ok("client-only kept the server pid", read_pid(os.path.join(home, "server.lock")) == server_pid)
+    ok("the old client supervises its successor", alive(client_pid))
+    if next_client:
+        recorded.append(next_client)
+        client_pid = next_client
+        ok(
+            "the successor client completed its UDP handshake",
+            tui_live.wait_for_text(
+                os.path.join(home, "server.log"), "pid-%s" % next_client, 10.0, []
+            ),
+        )
+
+    request("ui")
+    next_tui = wait_child(tui_pid, "gongga-tui.exe", different=tui_pid)
+    ok("UI-only started a successor TUI", bool(next_tui))
+    next_client = wait_pid(os.path.join(client_home, "client.lock"), different=client_pid)
+    ok("UI-only changed the client lock pid", bool(next_client))
+    next_server = wait_pid(os.path.join(home, "server.lock"), different=server_pid)
+    ok("UI-only restarted the server it owned", bool(next_server))
+    ok("the old TUI supervises its successor", alive(tui_pid))
+    if next_tui:
+        recorded.append(next_tui)
+    if next_client:
+        recorded.append(next_client)
+    if next_server:
+        recorded.append(next_server)
+        line = command_line(next_server)
+        ok(
+            "the successor server keeps the old binary",
+            server_bin.lower().replace("\\", "/") in line.lower().replace("\\", "/"),
+            line,
+        )
+        ok("the successor server follows the new TUI", ("--parent %s" % next_tui) in line, line)
+except Exception:
+    traceback.print_exc()
+    ok("the scenarios completed without an exception", False)
+finally:
+    reader_stop.set()
+    if conpty is not None:
+        try:
+            conpty.close()
+        except Exception as error:
+            print("warning: closing pseudo-console: %s" % error, file=sys.stderr)
+    if reader is not None:
+        reader.join(timeout=2)
+    end = time.monotonic() + 10.0
+    while time.monotonic() < end and any(alive(pid) for pid in recorded):
+        time.sleep(0.1)
+    for pid in reversed(recorded):
+        if alive(pid):
+            subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.5)
+    shutil.rmtree(work, ignore_errors=True)
+
+if all(checks):
+    sha = subprocess.check_output(["git", "-C", root, "describe", "--always", "--dirty"], text=True).strip()
+    print("PASS · client-ui-evolve · %s" % sha)
+    sys.exit(0)
+print("FAIL · client-ui-evolve · %d check(s)" % sum(not passed for passed in checks))
+sys.exit(1)
+PY

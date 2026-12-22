@@ -72,6 +72,15 @@ normal interval refill sends its stored rows as `Replace`/`Older`/`Newer` frames
 This keeps a TUI with hundreds of sessions from serializing and painting events
 nobody has asked to see.
 
+## Evolution keeps the same pipes
+
+`RenderMessage::Evolve` is a local control frame, not a server wire message. For a
+client-only handoff the successor inherits the predecessor's stdin/stdout/stderr and
+the predecessor becomes a supervisor. For a UI handoff the client sends the frame and
+exits normally; the TUI restores the terminal before starting the successor window.
+The server request itself arrives as an `evolve` event-log record and is filtered by
+the client's original `--parent`.
+
 ## Terminal text is data
 
 `PipeSink` strips terminal control sequences before text reaches a renderer.

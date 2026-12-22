@@ -1,0 +1,76 @@
+# Selective client/UI evolution
+
+`evolve` stages independent binaries and can replace `server`, `client`, or `ui`.
+The default remains `server`; `ui` implies `client`. Bundle distribution is not part
+of the handover.
+
+## Request path
+
+`evolve.sh swap` calls the native `request_evolve` command with the target TUI pid,
+selected parts, staged build, and staged client/TUI paths. The server validates the
+request and writes it through `Agent::log_event` as a free-form event-log record:
+
+```json
+{
+  "owner": 1234,
+  "parts": { "server": false, "client": true, "ui": false },
+  "build": "...",
+  "client": ".../gongga-client.exe",
+  "tui": ".../gongga-tui.exe"
+}
+```
+
+This reuses `Event::Record`; the wire protocol does not change. Every client receives
+the broadcast, but only the client whose `--parent` matches `owner` acts on it.
+Before executing anything, the client canonicalizes both paths, requires them to be
+beside one another, checks their program names, and runs `--version` on each.
+
+## Client-only handoff
+
+The successor inherits the predecessor's standard streams. The predecessor writes
+the successor pid into `client.lock`, then waits without reading or writing the UI
+pipes. The successor adopts that lock and keeps the original `--parent`.
+
+A client-only successor skips the runtime's initial server stop/spawn branch. The
+server's lifetime still belongs to the unchanged TUI, so replacing the client must
+not restart it. When server evolution was not selected, the predecessor also passes
+its current server path through `GONGGA_SERVER_BIN`; a later UI handoff therefore
+cannot accidentally start the staged server binary.
+
+## UI handoff
+
+For a UI request the client sends the local `RenderMessage::Evolve` control frame.
+The TUI restores the terminal, lets the old client exit normally, and starts the
+staged TUI with the same connection flags. The old TUI remains alive as a supervisor
+until the successor exits, so the shell and console host keep waiting on the original
+process.
+
+The draft and byte cursor travel in `GONGGA_TUI_DRAFT` and `GONGGA_TUI_CURSOR`. The
+successor restores them before its first event wait.
+
+If the old server belonged to the TUI, normal client shutdown cancels it and keeps
+the pending turn. The successor TUI starts the same server binary and resumes. If the
+server is remote or unowned, it is left running. When `server` was selected, the
+successor may use the staged server; otherwise `GONGGA_SERVER_BIN` pins the old one.
+
+## Failure direction
+
+- Missing paths, mismatched builds, or a different owner leave the old processes up.
+- A client lock handoff failure kills the just-started successor before the old
+  client exits.
+- A UI successor that cannot start leaves the terminal restored; it never runs two
+  renderers over the same raw-mode console.
+- `evolve.sh` still requires the server successor to be launched, heartbeat-fresh,
+  outside the cancelled job, and able to run `--check-config` before server cancel.
+
+## Verification
+
+`scripts/client_ui_evolve_selftest.sh` starts one real TUI in a ConPTY with a temporary
+home and kernel-assigned UDP port. It then runs two scenarios in that lifecycle:
+
+1. `client`: client lock pid changes; TUI and server pids stay the same.
+2. `ui`: a successor TUI appears, the client lock changes again, and the owned server
+   restarts with the old binary and `--parent` set to the new TUI.
+
+The script removes only processes whose pids it recorded from its own status/lock
+files and deletes its worktree-local home.

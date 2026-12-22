@@ -210,6 +210,11 @@ impl Model {
                 }
             }
             RenderMessage::Repoint { .. } => self.entries.clear(),
+            RenderMessage::Evolve { build, .. } => {
+                self.ended = Some(format!(
+                    "UI evolution to build {build} needs the TUI front-end; restart this desktop window"
+                ));
+            }
             RenderMessage::Draft { text } => return Effect::Draft(text),
             RenderMessage::Render { .. } => {}
             RenderMessage::Vocabulary { .. } => {}

@@ -65,8 +65,20 @@ fn program() -> anyhow::Result<PathBuf> {
 }
 
 /// Only the connection flags the child needs; a layer word is not one of them.
-fn arguments(args: &Args) -> Vec<String> {
+pub(crate) fn arguments(args: &Args) -> Vec<String> {
     let mut out = vec!["--parent".to_string(), std::process::id().to_string()];
+    out.extend(window_arguments(args));
+    out
+}
+
+/// The flags a window carries to a successor window or client.
+///
+/// # Invariant
+///
+/// `--parent` is deliberately absent: it names the process that started a client,
+/// not a connection setting, and each composition root supplies its own.
+pub fn window_arguments(args: &Args) -> Vec<String> {
+    let mut out = Vec::new();
     if let Some(value) = &args.conn.server {
         out.push("--server".to_string());
         out.push(value.clone());
@@ -85,6 +97,9 @@ fn arguments(args: &Args) -> Vec<String> {
     }
     if args.client_only {
         out.push("--client_only".to_string());
+    }
+    if args.no_cover {
+        out.push("--no_cover".to_string());
     }
     if args.force {
         out.push("--force".to_string());

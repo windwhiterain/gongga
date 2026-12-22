@@ -1297,6 +1297,53 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
         CommandSpec {
             skill: None,
             target: CommandTarget::Server,
+            name: "request_evolve".into(),
+            description: "Ask one local UI to replace the selected client/UI processes from a \
+                      staged build. The request is an event-log record, so the wire protocol \
+                      does not change."
+                .into(),
+            args: vec![
+                kind_arg(
+                    "owner",
+                    "The Windows pid of the TUI that owns the client to replace.",
+                    true,
+                    "int",
+                    Some("pid"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "parts",
+                    "Comma-separated selection: server,client,ui. ui includes client.",
+                    true,
+                    Some("server,client,ui"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "build",
+                    "The build every staged binary reports from --version.",
+                    true,
+                    Some("build"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "client",
+                    "Absolute path to the staged gongga-client binary.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "tui",
+                    "Absolute path to the staged gongga-tui binary beside the client.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            skill: None,
+            target: CommandTarget::Server,
             name: "update_providers".into(),
             description: "Re-read providers.toml and keys.toml, then republish the model \
                       table and command catalog. Call it after editing either file."
@@ -2149,6 +2196,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "ls_schedule" => ls_schedule(d, args).await,
         "del_schedule" => del_schedule(d, args).await,
         "trigger_event" => trigger_event(d, args).await,
+        "request_evolve" => request_evolve(d, args).await,
         "update_providers" => update_providers(d).await,
         "update_skills" => update_skills(d).await,
         "update_config" => update_config(d).await,
@@ -2315,6 +2363,7 @@ pub(crate) fn writes_harness_state(name: &str) -> bool {
             | "set_schedule"
             | "del_schedule"
             | "trigger_event"
+            | "request_evolve"
             | "new_channel"
             | "input_channel"
             | "del_channel"
@@ -4915,6 +4964,104 @@ async fn trigger_event(d: &Dispatch, args: &Args) -> Outcome {
     }
     d.agent.log_event(None, event, &json!({}));
     Outcome::ok(format!("event `{event}` published"))
+}
+
+/// Asks one local window to replace the selected processes from a staged build.
+///
+/// # Invariant
+///
+/// The request travels as the event log's existing free-form `Record`, not as a new
+/// wire variant. The client still validates the paths and every binary's build before
+/// it executes anything; this command only refuses malformed requests and publishes
+/// the accepted one.
+async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
+    let Some(owner) = args
+        .word("owner")
+        .and_then(|word| word.trim().parse::<u32>().ok())
+        .filter(|pid| *pid != 0)
+    else {
+        return Outcome::err("request_evolve needs a non-zero --owner pid");
+    };
+    let Some(stated) = args.word("parts") else {
+        return Outcome::err("request_evolve needs --parts");
+    };
+    let mut server = false;
+    let mut client = false;
+    let mut ui = false;
+    for part in stated
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        match part {
+            "server" => server = true,
+            "client" => client = true,
+            "ui" => ui = true,
+            other => {
+                return Outcome::err(format!(
+                    "request_evolve does not know part {other:?}; choose server,client,ui"
+                ));
+            }
+        }
+    }
+    if ui {
+        client = true;
+    }
+    if !client && !ui {
+        return Outcome::err("request_evolve needs client or ui; server-only uses evolve swap");
+    }
+    let build = args.word("build").unwrap_or("").trim();
+    if build.is_empty() {
+        return Outcome::err("request_evolve needs --build");
+    }
+    let named_client = args.word("client").unwrap_or("").trim();
+    let named_tui = args.word("tui").unwrap_or("").trim();
+    if named_client.is_empty() || named_tui.is_empty() {
+        return Outcome::err("request_evolve needs --client and --tui paths");
+    }
+    let client_path = std::path::PathBuf::from(named_client);
+    let tui_path = std::path::PathBuf::from(named_tui);
+    if !client_path.is_absolute() || !tui_path.is_absolute() {
+        return Outcome::err("request_evolve needs absolute --client and --tui paths");
+    }
+    let client_path = match client_path.canonicalize() {
+        Ok(path) => path,
+        Err(error) => return Outcome::err(format!("staged client {named_client:?}: {error}")),
+    };
+    let tui_path = match tui_path.canonicalize() {
+        Ok(path) => path,
+        Err(error) => return Outcome::err(format!("staged TUI {named_tui:?}: {error}")),
+    };
+    if client_path.parent() != tui_path.parent() {
+        return Outcome::err("staged client and TUI must be beside one another");
+    }
+    let named = |path: &std::path::Path| {
+        path.file_stem()
+            .map(|stem| stem.to_string_lossy().starts_with("gongga-client"))
+            .unwrap_or(false)
+    };
+    if !named(&client_path) {
+        return Outcome::err("--client does not name a gongga-client binary");
+    }
+    let named = |path: &std::path::Path| {
+        path.file_stem()
+            .map(|stem| stem.to_string_lossy().starts_with("gongga-tui"))
+            .unwrap_or(false)
+    };
+    if !named(&tui_path) {
+        return Outcome::err("--tui does not name a gongga-tui binary");
+    }
+    let payload = json!({
+        "owner": owner,
+        "parts": { "server": server, "client": client, "ui": ui },
+        "build": build,
+        "client": client_path,
+        "tui": tui_path,
+    });
+    d.agent.log_event(None, "evolve", &payload);
+    Outcome::ok(format!(
+        "requested {stated} evolution for UI pid {owner} from build {build}"
+    ))
 }
 
 /// `set_goal`: writes a session's standing instruction and starts the turn that answers it.
