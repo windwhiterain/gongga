@@ -27,7 +27,7 @@ experimental 包删除（−7238 行），team 改为 subagent 树 + 四个任�
 `2026-10-29-inbox-only-agent-wait`、`2026-11-02-subagent-catalog-names`；升级指南
 `docs/upgrade-guide/v0.2.1-rc.2/agent-team-subagents/guide.md`。
 
-**arxiv 全文的可走网络路线（实测）：** mihomo 代理 + curl
+**arxiv 全文的可走网络路线（实测）：** flm 白名单模式（`arxiv.org` 在列）+ curl
 `--ssl-no-revoke -x http://127.0.0.1:7897`。之前的 TLS 失败是本机 schannel 吊销检查离线
 （CRYPT_E_REVOCATION_OFFLINE），不是代理节点；直连与 7890/10793 两个代理都失败，GitHub
 SSH 通但慢。DeepSeek web-search 的 fetch 端点把正文截到约 8.5KB（摘要够、全文不够）。

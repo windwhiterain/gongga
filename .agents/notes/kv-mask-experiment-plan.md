@@ -243,7 +243,7 @@ the box.
    is allowed. Host and remote name are already known (above); the subnet gap is not yet
    resolved.
 2. Whether the box reaches the internet directly (Qwen3.5-4B int4 ~3 GB + torch/triton). The
-   proxy routing is on the Windows machine; the Ubuntu box needs its own route. The offline
+   `flm` whitelist is on the Windows machine; the Ubuntu box needs its own route. The offline
    models on the stick do not substitute.
 3. Free disk (≥25 GB suggested) and the CUDA driver version.
 4. **Permission to write the experiment scripts** (research code, not repo unit tests).

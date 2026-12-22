@@ -55,7 +55,7 @@ reads back as `🇭🇰 香港 I1 | IEPL、豪华专享 | 3x`.
   its Hong Kong nodes probed on scratch ports (17897/15090) *while* the old core still
   served traffic; the switch was one verified step, not an experiment.
 - **`~/.proxy/local.toml` is the machine's memory of the provider**: `[refresh] api`,
-  `token_file` (a file holding `PROXY_TOKEN: …`), `mode_file` for the mode watcher. Without
+  `token_file` (a file holding `FLM_TOKEN: …`), `mode_file` for the mode watcher. Without
   it `global_to` refuses, because nothing would keep the mode across a reload.
 - No `system-proxy-follow` watcher is installed on this machine, so `mihomo-mode` is a
   declaration only; `config.yaml`'s `mode: global` is what survives a restart here.

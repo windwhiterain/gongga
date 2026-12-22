@@ -383,7 +383,7 @@ on 2026-11-08, when the user opened a proxy -- see the next section.
 `http://127.0.0.1:50274` (the tool's built-in proxy) reaches baidu but returns
 `CONNECT tunnel failed, response 502` for github.com. The user's proxy on
 `127.0.0.1:7890` returns 200 and works for git and for the server's own
-content-repo clone. The proxy listener was on `127.0.0.1:7890`. With
+content-repo clone. `flm` is at `C:\resource\kualemon-cli\flm.cmd`. With
 `http_proxy` / `https_proxy` set to 7890, `ship/` was initialised in the
 worktree (checked out `9dfad435...`, remote tip `5a0d615...`) and both
 `ship.sh --check --local` and `ship.sh --check` return **0, in agreement**
