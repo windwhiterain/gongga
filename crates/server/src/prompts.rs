@@ -68,6 +68,9 @@ pub const EXPLORE_NOTICE: &str = "explore_notice";
 /// The same when the mode becomes a writing one: it may write, nothing is reported.
 pub const WORK_NOTICE: &str = "work_notice";
 
+/// What a session is told when chat mode refuses every tool. Placeholders: none.
+pub const CHAT_NOTICE: &str = "chat_notice";
+
 /// Report a workspace change from a program's call while the session reads. Placeholders: `{{tool}}` and `{{changed}}`.
 pub const EXPLORE_CHANGED: &str = "explore_changed";
 
@@ -189,6 +192,7 @@ pub const REQUIRED: &[&str] = &[
     MONITOR_DISK,
     EXPLORE_NOTICE,
     WORK_NOTICE,
+    CHAT_NOTICE,
     EXPLORE_CHANGED,
     EXPLORE_REFUSAL,
     CHAT_REFUSAL,

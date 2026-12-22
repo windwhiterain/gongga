@@ -320,16 +320,18 @@ pub fn changed_notice(prompts: &crate::prompts::Prompts, tool: &str, changed: &[
 ///
 /// # Invariant
 ///
-/// One template per shape the notice has: `read` is a jail, and a writing mode
-/// says only that nothing is reported any more. `chat` says nothing: its first
-/// refused call carries the reason, and a notice would change the request.
+/// One template per shape the notice has: `read` is a jail, a writing mode says
+/// only that nothing is reported any more, and `chat` says that every tool is
+/// refused. The notice is appended after the stored head, never rendered into it.
 pub fn mode_notice(prompts: &crate::prompts::Prompts, mode: Mode) -> String {
     match mode {
         Mode::Read => {
             crate::prompts::harness_wrap(prompts.render(crate::prompts::EXPLORE_NOTICE, &[]))
         }
         Mode::All => crate::prompts::harness_wrap(prompts.render(crate::prompts::WORK_NOTICE, &[])),
-        Mode::Chat => String::new(),
+        Mode::Chat => {
+            crate::prompts::harness_wrap(prompts.render(crate::prompts::CHAT_NOTICE, &[]))
+        }
     }
 }
 

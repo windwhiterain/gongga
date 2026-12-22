@@ -11,11 +11,12 @@ tightest last:
 | `read` | Windows write-restricted Low-integrity token | no write, delete or rename; the relay alone writes channel state |
 | `chat` | none; every call is refused before lookup or execution | unchanged; no program starts |
 
-`chat` does not change the request. The stored tool head, shared parameter text and
+`chat` does not change the request head. The stored tool head, shared parameter text and
 provider-builtin projection stay as they were, because rewriting them would invalidate the
-prefix cache. The refusal is the second belt at `ToolRegistry::run`, so it also covers an
-unregistered name that would otherwise route to the command layer. Native server commands
-are not tools and remain available.
+prefix cache. Every mode change appends one explanatory notice after that head through the
+same pending-task path. The refusal is the second belt at `ToolRegistry::run`, so it also
+covers an unregistered name that would otherwise route to the command layer. Native server
+commands are not tools and remain available.
 
 `read` is a permission, not a sentence. The relay stays trusted and starts the program
 with the restricted token described in `docs/notes/server-exec.md`; the program and its
@@ -147,11 +148,11 @@ not touch, and it keeps its own kind so the pass leaves it alone.
 
 ## the sentences are templates
 
-None of what this module says is written here any more. The non-chat mode change is
-`explore_notice` or `work_notice` -- two templates rather than one with a conditional,
-because a session keeps the bytes it already sent and a prompt with two shapes is two
-templates. A transition to or from `chat` injects no notice: the request stays unchanged and
-the first refused call explains the mode through `chat_refusal` (`{{tool}}`). The late report
+None of what this module says is written here any more. A mode change is
+`explore_notice`, `work_notice` or `chat_notice` -- one template per shape rather than one
+with a conditional, because a session keeps the bytes it already sent and a prompt with
+three shapes is three templates. Every mode change uses the same appended-notice path; a
+later refused chat call carries `chat_refusal` (`{{tool}}`). The late report
 is `explore_changed` (`{{tool}}` and `{{changed}}`), and the read-mode refusal is
 `explore_refusal` (`{{tool}}`). They live in the home's `config.toml` over the pinned
 content, they are all in `prompts::REQUIRED`, and

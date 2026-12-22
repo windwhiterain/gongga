@@ -108,7 +108,8 @@ fn gongga_cli(
 ## Exec Permission
 A session's mode decides which tools may run. `chat` refuses every tool call before lookup
 or execution, states the refusal reason, and leaves the request's stored tool head unchanged;
-native server commands are not tools. `all` runs programs as this server. `read` keeps the
+native server commands are not tools. Every mode change appends one explanatory notice after
+the stored head; it never re-renders that head. `all` runs programs as this server. `read` keeps the
 relay as this server's trusted process and starts the program on Windows with a
 write-restricted, Low-integrity token; it needs no local account, password or ACL setup.
 - the restricted token carries the current logon SID and Everyone as its restricting SIDs,

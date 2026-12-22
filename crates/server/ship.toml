@@ -94,4 +94,6 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # without them, so it must keep content 33.
 # 35: `chat_refusal` is required. A protocol-34 server has no chat mode and would
 # refuse the mode word, so it must keep content 34.
-protocol = 35
+# 36: `chat_notice` is required. A protocol-35 server accepts chat mode but would
+# inject an empty explanation, so it must keep content 35.
+protocol = 36

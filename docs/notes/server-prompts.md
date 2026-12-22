@@ -180,8 +180,8 @@ protocol bump, not a prose change -- and a template nobody renders costs nothing
 Everything the server says to a session without being asked is one of these
 templates, and none of them is a sentence in the binary:
 
-- exploring, from `explore.rs`: `explore_notice`, `work_notice` (the two shapes of one
-  non-chat mode change), `explore_changed` (a program changed the workspace),
+- exploring, from `explore.rs`: `explore_notice`, `work_notice`, `chat_notice` (the
+  three mode-change explanations), `explore_changed` (a program changed the workspace),
   `explore_refusal` (a write-shaped call was refused), and `chat_refusal` (any tool
   call was refused while the session chats).
 - a detached bash, from `tools/detached.rs`: `detached_ended` with `detached_exit`,

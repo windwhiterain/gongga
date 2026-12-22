@@ -3294,7 +3294,7 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             return Outcome::err(format!("could not save the session's settings: {e}"));
         }
     }
-    // A non-chat mode change says so; chat's first refused call carries the reason.
+    // Every mode change says so through the same appended-notice path.
     if let Some(mode) = mode.filter(|mode| *mode != session.mode()) {
         let previous = session.mode();
         // Plan finish (read -> all) opens the starting checkpoint.
@@ -3309,18 +3309,15 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         }
         session.set_mode(mode);
         crate::explore::prime(session.explore(), session.cwd());
-        if previous != crate::explore::Mode::Chat
-            && mode != crate::explore::Mode::Chat
-            && let Err(e) = d.store.add_pending_task(
-                &name,
-                "inject",
-                &json!({
-                    "session": name,
-                    "message": crate::explore::mode_notice(crate::prompts::shared(), mode),
-                    "notice": "explore",
-                }),
-            )
-        {
+        if let Err(e) = d.store.add_pending_task(
+            &name,
+            "inject",
+            &json!({
+                "session": name,
+                "message": crate::explore::mode_notice(crate::prompts::shared(), mode),
+                "notice": "explore",
+            }),
+        ) {
             tracing::warn!(session = %name, error = %e, "could not say the session's mode");
         }
     }
