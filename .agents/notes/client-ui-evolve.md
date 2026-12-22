@@ -1,8 +1,8 @@
 # Client/UI selective evolution
 
-- Branch: `feature/client-ui-evolve`
+- Branch: `feature/client-ui-evolve` (merged into `main` as `89268006`).
 - Scope: stage independent binaries; selective server/client/UI handover; no bundle dependency.
-- Status: implementation and verification complete; ready to commit and merge.
+- Status: complete and verified on the merged tree.
 
 ## Decisions
 
@@ -13,12 +13,7 @@
 - UI handoff restores the terminal, starts the staged TUI, and keeps the old TUI as supervisor.
 - Unselected server binary is pinned through `GONGGA_SERVER_BIN`.
 
-## Verification
-
-- `mbx build` — exit 0.
-- `bash scripts/client_ui_evolve_selftest.sh` — PASS; client-only kept TUI/server pids, UI-only changed window/client and restarted the old server binary under the new TUI.
-
-## Gates
+## Verification on merged main
 
 - `mbx build` — exit 0.
 - `mbx check --workspace --all-targets` — exit 0.
@@ -27,10 +22,12 @@
 - `test-layout-check --config test-layout.toml` — exit 0.
 - `bash scripts/skill_contract.sh` — exit 0.
 - `bash scripts/evolve_selftest.sh` — exit 0, PASS 30s.
-- `bash scripts/client_ui_evolve_selftest.sh` — exit 0, PASS 23.125s.
-- `bash scripts/ship.sh --check` — exit 0 after aligning this temporary worktree's submodule with the main checkout.
-- Evidence: `.dev/verify/d671dddc-dirty-client-ui-evolve.json`.
+- `bash scripts/client_ui_evolve_selftest.sh` — exit 0, PASS 27.782s.
+- `bash scripts/ship.sh --check` — exit 0.
+- Evidence: `.dev/verify/89268006-client-ui-evolve.json`.
 
-## Remaining
+## Process evidence
 
-- Commit, merge checkpoint, remove feature branch/worktree per session rules.
+- Client-only changed the client lock pid while keeping the TUI and server pids.
+- UI-only produced a successor TUI, changed the client lock again, and restarted the owned server with the old binary under the new TUI parent.
+- The old client/TUI remained alive as supervisors until their successors exited.
