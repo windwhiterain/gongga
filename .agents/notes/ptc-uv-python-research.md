@@ -328,6 +328,74 @@ Verdict: the minimal form **is** Python PTC and runs today; the productized form
 that plus the sentinel driver (framing), the client keepalive (idle survival), and a
 sync step for the environment when skills change.
 
+## Client lifecycle and the disconnect root cause (design discussion, continued)
+
+### gongga.py's designed scope — one invocation, not long-lived
+
+- Verified: a skill call is one process (`uv run … gongga_skill.py`, one JSON request on
+  stdin → function → answer → exit); the connection lives inside that process. The only
+  shipped skill using `gongga.connect()` is `subagent` (`__init__.py:135` caches a
+  module-level `_CONNECTION` singleton, reused within the call, dies with the process).
+- The CLI is a consumer of the library, not its predecessor: `gongga_cli.py:37 import
+  gongga`, `:87 return gongga.connect()`. The CLI adds the process contract (exit codes
+  0/1/2/3, `--home/--server/--key` flags, events one per line, the async-skill
+  local-execution door — "one contract, two doors"). The actual legacy is
+  `crates/server/src/retired/python/` (build-written copies replaced by content shipping
+  at protocol 12).
+- Three speakers of one wire protocol: Rust crate `client` (UI, continuous reader loop),
+  Python CLI (one Cmd per process, never idles), Python library `gongga.py` (blocking,
+  single-threaded, socket I/O only inside `call()`).
+
+### The disconnect, reframed
+
+- The probe's idle-death is NOT a skill-path bug: within one call commands flow
+  back-to-back, no model round-trip inside, so the connection never idles into the death
+  window. It appears only when PTC holds `s` across cells (= across model turns) — a
+  usage `gongga.py` was never designed for.
+- Process alive ≠ connection alive. The protocol defines liveness as bidirectional
+  packet flow, not process existence. Between cells the REPL blocks on stdin; the OS
+  buffers the server's keepalives/events into the socket receive buffer, but no thread
+  reads them, so no acks flow back. The server cannot distinguish "alive but unread"
+  from "dead" — both are silence — and retires the connection.
+- Verified constants (`crates/protocol/src/channel.rs` `ChannelConfig`): keepalive 2s,
+  idle_timeout 60s (no inbound packet → dead), max_retransmits 12 (RTO 200ms doubling,
+  capped 5s → ~40s). `gongga.py` has no `threading` import; per-command timeout=30.0.
+  The probe's "30s" was the inter-cell gap (incidental) and the client command timeout
+  (a constant), not the server death window.
+
+### The decision on the table (my judgment, UNCONFIRMED by the user)
+
+User's question: make `gongga.py` concurrent, or make the server tolerate long-silent
+clients?
+
+- **A — concurrent gongga.py** (background reader/ack thread): honors the protocol's
+  "client is a continuous participant" contract, as the Rust UI client already does;
+  content-only, no protocol/server change; enables live event receipt in the REPL and
+  fixes the rare >40s-gap-within-a-call case. Cost: the Python transport hand-copy grows
+  (the duplication worsens).
+- **B — server tolerates silence**: argued against. Death detection bounds the
+  unacked-event queue; tolerating silence forces an unbounded queue (leak), bounded
+  drops (wrong client state), or retained-forever state (leak). It either weakens a
+  transport invariant for everyone or carves a per-connection "sparse caller" variant
+  (a special case). It reduces to a leak or to reconnect-in-disguise; no clean landing.
+- **C — Python stops speaking reliable UDP**: a trivial local JSON-lines dialect to a
+  Rust-owned bridge (server loopback endpoint / relay / REPL-driver host bridge). The
+  Rust bridge is the continuous participant; Python does blocking request/response over
+  a local pipe where silence is harmless. Dissolves the A/B dilemma AND the duplication;
+  `gongga.py` shrinks to a JSON client, the skill `import gongga` API unchanged. This is
+  what prime-agent (host_request/host_reply over NDJSON) and dsh (Python SDK JSON-RPC to
+  a bundled runtime) do. Cost: a new harness surface + a protocol step.
+- Recommendation: **A > B**; **C is the cleaner destination** and retires the "Python
+  speaks the transport" choice itself. Minimal PTC can meanwhile reconnect-per-cell
+  (zero changes, within the library's designed lifecycle).
+- Status: awaiting the user's verdict. No implementation started.
+
+### Next action
+
+The user chooses: (1) a direction — A vs C (B not recommended) — or (2) asks for concrete
+A/C改造 plans (landing point, protocol impact, verification script). Minimal PTC
+reconnect-per-cell is available regardless of that choice.
+
 ## Open questions for the user
 
 1. Tool surface: a `[channel.ptc]` preset spoken through `exec`, or a dedicated tool
