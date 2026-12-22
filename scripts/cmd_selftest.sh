@@ -33,12 +33,12 @@ server_bin="$bin/gongga-server"; cli_bin="$home/bin/gongga-cli"
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -186,7 +186,7 @@ say "$inter"
 # 14. The operation the window's gestures use crosses the wire: the protocol
 #     carries it beside the commands, and the server answers it like one.
 "${cli[@]}" '{"name":"set_session","args":{"id":"doomed","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"}}' >/dev/null 2>&1
-probe=$(python "$root/scripts/operation_probe.py" --port "$port" --key "$(cat "$home/server.key")" delete_session --session doomed 2>&1)
+probe=$("$root/scripts/uv-python.sh" "$root/scripts/operation_probe.py" --port "$port" --key "$(cat "$home/server.key")" delete_session --session doomed 2>&1)
 [[ "$probe" == *'"ok":true'* ]]
 ok "the delete_session operation is answered" $?
 say "$probe"
@@ -241,7 +241,7 @@ packed=$(GONGGA_SESSION=main "${cli[@]}" '{"name":"echo","skill":"echo-pkg","arg
 ok "a package skill runs the function its API publishes" $?
 say "$packed"
 
-inproc=$(python -c "
+inproc=$("$root/scripts/uv-python.sh" -c "
 import sys
 sys.path.insert(0, r'$(cygpath -m "$home")/skills/file')
 import gongga_skill
@@ -253,7 +253,7 @@ ok "the contract is importable: no process, no command line" $?
 
 # The Python client: one function per command the server publishes, no process and
 # no command line. It is installed beside the home like the skill contract.
-client=$(GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" python -c "
+client=$(GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" -c "
 import sys; sys.path.insert(0, r'$(cygpath -m "$home")/skills/file')
 import gongga
 s = gongga.connect()

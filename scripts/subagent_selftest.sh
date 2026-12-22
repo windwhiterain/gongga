@@ -52,11 +52,11 @@ hard() {
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -70,7 +70,7 @@ serving_home() {
     "Get-CimInstance Win32_Process -Filter \"Name='gongga-server.exe'\" | Where-Object { \$_.CommandLine -like '*--home *$posix*' -or \$_.CommandLine -like '*--home *$win*' } | ForEach-Object { \$_.ProcessId }" \
     2>/dev/null | tr -d '\r' | tr '\n' ' '
 }
-query() { python - "$home" "$1" <<'INNER'
+query() { "$root/scripts/uv-python.sh" - "$home" "$1" <<'INNER'
 import sqlite3, sys
 db = sqlite3.connect("file:%s/gongga.db?mode=ro" % sys.argv[1], uri=True)
 for row in db.execute(sys.argv[2]):
@@ -131,7 +131,7 @@ export PATH="$home/bin:$bin:$PATH"
 export FAKE_LLM_TOOL=bash
 export FAKE_LLM_TOOL_ARGS='{"command":"echo hi","name":"default"}'
 export FAKE_LLM_DUMP="$work/subagent-dump.jsonl"
-python - "$root" "$work" "$fake_port" <<'INNER' &
+"$root/scripts/uv-python.sh" - "$root" "$work" "$fake_port" <<'INNER' &
 import os, runpy, sys
 root, work, port = sys.argv[1], sys.argv[2], sys.argv[3]
 open(os.path.join(work, "fake.pid"), "w").write(str(os.getpid()))
@@ -146,7 +146,7 @@ start_wait_fake() {
   alive "${wait_fake_pid:-}" && taskkill //PID "$wait_fake_pid" //F >/dev/null 2>&1
   rm -f "$work/wait-fake.pid"
   env FAKE_LLM_TOOL=wait FAKE_LLM_TOOL_ARGS='{"time": 2500}' \
-    python - "$root" "$work" "$wait_port" <<'INNER' &
+    "$root/scripts/uv-python.sh" - "$root" "$work" "$wait_port" <<'INNER' &
 import os, runpy, sys
 root, work, port = sys.argv[1], sys.argv[2], sys.argv[3]
 open(os.path.join(work, "wait-fake.pid"), "w").write(str(os.getpid()))
@@ -215,7 +215,7 @@ turns_of() { grep -cE "turn end session=$1( |$)" "$log"; }
 # its entry wrote inside the `cmd_result` row, and the name it printed is that
 # message's first line.
 answer() {
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 text = ""
 for line in sys.stdin:
     if "cmd_result" not in line:
@@ -245,7 +245,7 @@ ok "0 the parent's head is stamped with its first message's references: $rooted"
 subagent() ( export GONGGA_SESSION="$1"; "${cli[@]}" "{\"skill\":\"subagent\",${2#\{}"; )
 base=$(subagent probe '{"name":"self_config"}' 2>"$work/self-config.err" | answer)
 [[ -n "$base" ]] || hard "self_config read nothing: $(head -1 "$work/self-config.err")"
-config=$(python - "$base" "$(native "$project")" <<'INNER'
+config=$("$root/scripts/uv-python.sh" - "$base" "$(native "$project")" <<'INNER'
 import json, sys
 config = json.loads(sys.argv[1])
 config["workspace"] = {"cwd": sys.argv[2]}
@@ -325,7 +325,7 @@ await probe $(( before + 1 )) || hard "the parent's second turn never ended"
 later=$(query "select json_extract(display,'\$.text') from messages where session_id=(select id from sessions where name='probe') and kind='text' and display like '%late.md%'")
 [[ "$later" == *"@file(late.md)"* && "$later" == *"@skill(late) ("*"late"*"SKILL.md)"* ]]
 ok "H a later message keeps @file(...) and expands @skill(...) to its path" $?
-python - "$home" "$work/subagent-dump.jsonl" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" "$work/subagent-dump.jsonl" <<'INNER'
 import json, sqlite3, sys
 db = sqlite3.connect("file:%s/gongga.db?mode=ro" % sys.argv[1], uri=True)
 row = db.execute(

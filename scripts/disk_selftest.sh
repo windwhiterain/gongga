@@ -54,19 +54,19 @@ parent_of() {
     "(Get-CimInstance Win32_Process -Filter 'ProcessId=$1').ParentProcessId" 2>/dev/null | tr -d '\r\n'
 }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
 wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; done; return 1; }
 wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
 rows() {
-  python - "$home" <<'PY'
+  "$root/scripts/uv-python.sh" - "$home" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 print(c.execute("select name,status,model from sessions").fetchall())
@@ -106,7 +106,7 @@ git clone --quiet --no-hardlinks "$ship" "$home/ship"
 # start on it.
 ship_config="$HOME/.gongga/ship/config/config.toml"
 cp "$ship_config" "$home/config.toml"
-python - "$home/config.toml" 100000000 <<'PY'
+"$root/scripts/uv-python.sh" - "$home/config.toml" 100000000 <<'PY'
 import sys
 path, value = sys.argv[1], sys.argv[2]
 lines = open(path, encoding="utf-8").read().splitlines()
@@ -169,7 +169,7 @@ export FAKE_LLM_DUMP="$dump"
 
 # The fake writes its own Windows pid: `$!` is an MSYS pid, and taskkill on one
 # kills whatever process that number happens to name.
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
@@ -205,7 +205,7 @@ for _ in $(seq 1 100); do grep -q "below the threshold this machine declared" "$
 grep -q "below the threshold this machine declared" "$log"
 ok "and the server still reported the disk" $?
 
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 rows = c.execute("select id, payload from events where kind = 'disk_space'").fetchall()
@@ -221,7 +221,7 @@ ok "the event carries the session, the tool, the threshold and the volumes" $?
 # The same low disk on the next call is not news: one call is not an episode.
 "${cli[@]}" '{"name":"exec","args":{"session":"spill","bin":"bash","id":"spill/twice","args":["-lc","echo again"],"wait":8000}}' >/dev/null 2>&1
 "${cli[@]}" '{"name":"exec","args":{"session":"spill","bin":"bash","id":"spill/thrice","args":["-lc","echo and again"],"wait":8000}}' >/dev/null 2>&1
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 rows = c.execute("select id from events where kind = 'disk_space'").fetchall()
@@ -236,7 +236,7 @@ ok "the disk event is handed to @monitor/disk" $?
 rows | grep -q "'@monitor/disk'"
 ok "@monitor/disk exists as an ordinary session" $?
 
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 row = c.execute("""select m.display from messages m join sessions s on s.id = m.session_id
@@ -251,7 +251,7 @@ assert "DryRun" in body or "clean-disk" in body, "the skill body is not in the i
 INNER
 ok "the cleaning skill reaches the prompt index" $?
 
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 first = c.execute("""select m.display from messages m join sessions s on s.id = m.session_id
@@ -272,7 +272,7 @@ for _ in $(seq 1 120); do grep -q 'turn end session=@monitor/disk' "$log" && bre
 grep -q 'turn end session=@monitor/disk outcome=Done' "$log"
 ok "the cleaning turn finished" $?
 
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 model, = c.execute("select model from sessions where name = '@monitor/disk'").fetchone()

@@ -96,7 +96,7 @@ have_account "$account" || {
 }
 
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
 }
 # The server speaks UDP: a TCP dial would never answer, so readiness is the line it
@@ -134,7 +134,7 @@ relay_pids() {
 program_pids() {
   for status in "$home"/channels/*/status; do
     [[ -f "$status" ]] || continue
-    python -c 'import json,sys
+    "$root/scripts/uv-python.sh" -c 'import json,sys
 try: print(json.load(open(sys.argv[1]))["pid"])
 except Exception: pass' "$status" 2>/dev/null
   done
@@ -177,12 +177,12 @@ fake_pid=""
 # needs a model that answers, or the retries end the server and the run means
 # nothing.
 export FAKE_LLM_DUMP="$work/fake-dump.log"
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
 for _ in $(seq 1 100); do
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket();s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$fake_port" && break
   sleep 0.2
@@ -258,7 +258,7 @@ cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 # `print` with `\r\n`, and `$( )` strips only the `\n` -- which leaves a `\r` that makes
 # every comparison fail against the text it looks like.
 field() {
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 text, key = sys.argv[1], sys.argv[2]
 value = ""
 for line in text.splitlines():
@@ -275,7 +275,7 @@ sys.stdout.write(str(value))' "$1" "$2"
 
 # One row of a `ls_channel` answer: the field of the row whose id matches.
 row() { # $1 = the answer, $2 = id, $3 = field
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 value = ""
 for line in sys.argv[1].splitlines():
     if "cmd_result" not in line:
@@ -333,7 +333,7 @@ ok "and its own exit is the answer's" "$([[ "$(field "$who" exit)" == 0 ]] && ec
 #    in stride. `powershell -Command` is the shape that fell off it first, and
 #    a native program is one whose real command line the process table will
 #    still say -- MSYS bash blanks its own.
-long_call=$(python -c 'import json,sys
+long_call=$("$root/scripts/uv-python.sh" -c 'import json,sys
 script = "Write-Output long-line-ok; Start-Sleep -Seconds 8; #" + "A" * 1950
 sys.stdout.write(json.dumps({"name": "exec", "args": {"session": "main", "bin": "powershell", "id": "long-line", "args": ["-NoProfile", "-Command", script], "wait": 6000}}))')
 long=$("${cli[@]}" "$long_call" 2>&1)
@@ -349,7 +349,7 @@ long_pid=$(row "$listed" long-line pid)
 long_len=$(line_len "$long_pid")
 say "the real command line of pid $long_pid is $long_len characters"
 ok "the real line is longer than 1023" \
-  "$(python -c 'import sys; print(0 if int(sys.argv[1] or 0) > 1023 else 1)' "$long_len")"
+  "$("$root/scripts/uv-python.sh" -c 'import sys; print(0 if int(sys.argv[1] or 0) > 1023 else 1)' "$long_len")"
 ended=$("${cli[@]}" '{"name":"del_channel","args":{"session":"main","id":"long-line"}}' 2>&1)
 ok "the long-line channel ends on ask" "$(has "$ended" 'ended channel' && echo 0 || echo 1)"
 
@@ -393,7 +393,7 @@ listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}'
 armed_pid=$(row "$listed" armed pid)
 armed_dir=$(row "$listed" armed dir)
 ok "the account's bash is running" "$([[ -n "$armed_pid" ]] && echo 0 || echo 1)"
-inplace=$(python -c 'import json,sys
+inplace=$("$root/scripts/uv-python.sh" -c 'import json,sys
 try: print(json.load(open(sys.argv[1] + "/status"))["pid"])
 except Exception: pass' "$armed_dir" 2>/dev/null)
 ok "the server's pid came from a status written in place" \

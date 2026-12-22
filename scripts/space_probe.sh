@@ -34,7 +34,7 @@ export GONGGA_AGENTS_HOME="$work/agents"
 mkdir -p "$work/agents"
 cp /c/Users/17124/.agents/remotes.toml "$work/agents/remotes.toml"
 # The stand-in model's port, before the roster that names it.
-fake_port=$(python -c 'import socket
+fake_port=$("$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 cat > "$work/roster.toml" <<TOML
 [[provider]]
@@ -60,14 +60,14 @@ export FAKE_LLM_DUMP="$dump"
 
 # The pid is the one the program wrote down: `$!` here is a shell number, not the
 # Windows pid, and a test that kills the wrong one leaves a stand-in running for ever.
-env python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+env "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
-for _ in $(seq 1 50); do python -c "import socket,sys
+for _ in $(seq 1 50); do "$root/scripts/uv-python.sh" -c "import socket,sys
 s=socket.socket();sys.exit(0 if s.connect_ex(('127.0.0.1',$fake_port))==0 else 1)" && break; sleep 0.2; done
 
-port=$(python -c 'import socket
+port=$("$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
   "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
@@ -85,7 +85,7 @@ for _ in $(seq 1 240); do grep -q 'turn end session=p' "$log" 2>/dev/null && bre
 
 raw=$("${cli[@]}" '{"name":"exec","args":{"session":"p","bin":"bash","id":"bash/one","args":["-lc","mkdir -p \"$HOME/'"$tag"'\" && printf \"peer-alpha\\n\" > \"$HOME/'"$tag"'/a.md\" && printf \"peer-beta\\n\" > \"$HOME/'"$tag"'/b.md\" && cygpath -w \"$HOME/'"$tag"'\""],"wait":30000}}' 2>&1)
 printf '%s\n' "$raw" > "$work/exec-answer.json"
-scratch=$(python -c 'import json,sys
+scratch=$("$root/scripts/uv-python.sh" -c 'import json,sys
 for line in open(sys.argv[1], encoding="utf-8"):
     line=line.strip()
     if not line: continue
@@ -98,7 +98,7 @@ for line in open(sys.argv[1], encoding="utf-8"):
         if out: print(out.splitlines()[0]); break' "$work/exec-answer.json" | tr -d '\r')
 ok "exec made a peer directory and named it ($scratch)" $([[ -n "$scratch" ]] && echo 0 || echo 1)
 
-move_json=$(python -c 'import json,sys
+move_json=$("$root/scripts/uv-python.sh" -c 'import json,sys
 print(json.dumps({"name":"set_session","args":{"id":"p","cwd":sys.argv[1]}}))' "$scratch")
 moved=$("${cli[@]}" "$move_json" 2>&1)
 [[ "$moved" == *'"ok":true'* ]] || echo "  set_session said: ${moved:0:300}"
@@ -111,7 +111,7 @@ for _ in $(seq 1 240); do
 done
 
 # The request the model was sent: both peer files, read on the peer.
-python - "$dump" > "$work/check.txt" 2>&1 <<'INNER'
+"$root/scripts/uv-python.sh" - "$dump" > "$work/check.txt" 2>&1 <<'INNER'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
 blob = json.dumps(rows)

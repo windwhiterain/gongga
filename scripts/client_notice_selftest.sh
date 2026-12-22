@@ -25,7 +25,7 @@ server_bin="$bin/gongga-server"; [[ -x "$server_bin" ]] || server_bin="$bin/gong
 client_bin="$bin/gongga-client"; [[ -x "$client_bin" ]] || client_bin="$bin/gongga-client.exe"
 
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
@@ -38,7 +38,7 @@ child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 serving_tree() {
   local home_win; home_win=$(cygpath -m "$home")
   [[ -n "$home_win" ]] || return 0
-  python - "$home_win" <<'PY'
+  "$root/scripts/uv-python.sh" - "$home_win" <<'PY'
 import subprocess, sys
 h = sys.argv[1]
 if not h.strip():
@@ -92,7 +92,7 @@ fi
 : > "$log"
 : > "$work/notice-dump.jsonl"
 
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/notice-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/notice-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/notice-fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/notice-fake.pid" 2>/dev/null)
@@ -327,7 +327,7 @@ finally:
 sys.exit(1 if any(not passed for _, passed in checks) else 0)
 PY
 
-python "$work/notice-drive.py" "$root" "$work" "$home" "$client_home" "127.0.0.1:$port" \
+"$root/scripts/uv-python.sh" "$work/notice-drive.py" "$root" "$work" "$home" "$client_home" "127.0.0.1:$port" \
   "notice-selftest" "$client_bin"
 result=$?
 say "server pid=$server_pid fake pid=$fake_port"

@@ -32,12 +32,12 @@ alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 # A port nobody holds, asked for over TCP: a UDP answer names a different port space.
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -87,7 +87,7 @@ rm -rf "$work/meta-notes"; mkdir -p "$work/meta-notes"
 printf 'a note about spacing\n' > "$spacey"
 printf 'a note about parentheses\n' > "$nested"
 
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/fake-meta.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake-meta.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/fake-meta.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake-meta.pid" 2>/dev/null)
@@ -145,7 +145,7 @@ say "message: $message"
 # The message holds Windows paths and Chinese prose, so it is built as JSON by the one
 # thing that knows how: pasted in raw, a `` in a path is an escape and the line is
 # refused as "not a JSON object".
-payload=$(python - "$message" <<'INNER'
+payload=$("$root/scripts/uv-python.sh" - "$message" <<'INNER'
 import json, sys
 print(json.dumps({"name": "send_message", "args": {"session": "reader", "message": sys.argv[1]}}))
 INNER
@@ -158,7 +158,7 @@ for _ in $(seq 1 120); do grep -q 'turn end session=reader' "$log" && break; sle
 grep -q 'turn end session=reader outcome=Done' "$log"
 ok "the turn finishes" $?
 
-python - "$home" "$spaced" "$nested" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" "$spaced" "$nested" <<'INNER'
 import json, sqlite3, sys
 home, spaced, nested = sys.argv[1], sys.argv[2], sys.argv[3]
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)

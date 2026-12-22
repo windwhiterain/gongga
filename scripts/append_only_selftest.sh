@@ -26,12 +26,12 @@ ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -60,7 +60,7 @@ cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
 : > "$log"; : > "$dump"
 
 export FAKE_LLM_DUMP="$dump"
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/append-only.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/append-only-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/append-only.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/append-only.pid" 2>/dev/null)
@@ -109,7 +109,7 @@ git -C "$root" checkout -- AGENTS.md
 
 ok "two turns ran" $(( first > 0 && $(grep -c 'turn end session=reader' "$log") > first ? 0 : 1 ))
 
-python - "$home" "$dump" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" "$dump" <<'INNER'
 import json, sqlite3, sys
 home, dump = sys.argv[1], sys.argv[2]
 # The dump keeps each request as the JSON the fake decoded; re-serializing in order

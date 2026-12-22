@@ -34,7 +34,7 @@ server_bin="$bin/gongga-server"; [[ -x "$server_bin" ]] || server_bin="$bin/gong
 client_bin="$bin/gongga-client"; [[ -x "$client_bin" ]] || client_bin="$bin/gongga-client.exe"
 
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
@@ -94,7 +94,7 @@ TOML
 export GONGGA_HOME="$home" GONGGA_CLIENT_HOME="$client_home"
 export GONGGA_PROVIDERS_CATALOG="$roster" GONGGA_KEY="$key" HEAD_REFILL_SELFTEST_KEY=sk-fake
 
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/head-refill-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >>"$work/head-refill-fake.log" 2>&1 &
 for _ in $(seq 1 100); do [[ -s "$work/head-refill-fake.pid" ]] && break; sleep 0.1; done
 fake_pid=$(tr -d '\r\n' < "$work/head-refill-fake.pid" 2>/dev/null)
@@ -237,7 +237,7 @@ finally:
 sys.exit(0 if checks and all(checks) else 1)
 PY
 
-python "$work/head-refill-drive.py" "$root" "$work" "$home" "$client_home" "127.0.0.1:$port" "$key" "$client_bin" "$fake_port"
+"$root/scripts/uv-python.sh" "$work/head-refill-drive.py" "$root" "$work" "$home" "$client_home" "127.0.0.1:$port" "$key" "$client_bin" "$fake_port"
 result=$?
 [[ "$verbose" == "-v" ]] && tail -20 "$work/head-refill-client.err" 2>/dev/null
 

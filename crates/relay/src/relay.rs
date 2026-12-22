@@ -67,13 +67,12 @@ const POLL: Duration = Duration::from_millis(50);
 /// # Invariant
 ///
 /// Resolved in this process's environment, because this process *is* the machine the
-/// program runs on -- the same binary is the relay on a peer. `bash` and `python` are
-/// asked the way the rest of this server asks (`detect_git_bash`, `detect_python`): a
-/// bare `PATH` name is not enough on Windows, where `python3` is often a Store stub.
+/// program runs on -- the same binary is the relay on a peer. A bare `PATH` name is not
+/// enough on Windows, where `bash` is Git's. Python names are handled by `start`, which
+/// runs them through `uv`.
 fn program_of(name: &str) -> std::path::PathBuf {
     match name {
         "bash" => crate::detect::git_bash(),
-        "python" => crate::detect::python(),
         _ => None,
     }
     .unwrap_or_else(|| std::path::PathBuf::from(name))
@@ -156,7 +155,16 @@ impl Program {
 /// line is `CreateProcessW`'s 32767 characters, never the 1023 a logon call's
 /// own line is cut at. See `docs/notes/server-exec.md`.
 fn start(words: &Words) -> anyhow::Result<Program> {
-    let mut command = Command::new(program_of(&words.program));
+    let python = matches!(words.program.as_str(), "python" | "python3");
+    let program = if python {
+        crate::detect::uv().ok_or_else(|| anyhow::anyhow!("a Python channel needs uv on PATH"))?
+    } else {
+        program_of(&words.program)
+    };
+    let mut command = Command::new(program);
+    if python {
+        command.args(["run", "--no-project", "python"]);
+    }
     command
         .args(&words.args)
         .current_dir(&words.cwd)

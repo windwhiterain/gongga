@@ -23,12 +23,12 @@ ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -59,7 +59,7 @@ cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
 export FAKE_LLM_DUMP="$dump"
 export FAKE_LLM_TOOL=bash
 export FAKE_LLM_TOOL_ARGS='{"command":"sleep 60","name":"default","timeout_ms":120000}'
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/validity.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/validity-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/validity.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/validity.pid" 2>/dev/null)
@@ -104,7 +104,7 @@ pid=$(cat "$home/server.lock")
 taskkill //PID "$pid" //T //F >/dev/null 2>&1
 sleep 2
 
-left=$(python - "$home" <<'INNER'
+left=$("$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 calls = {json.loads(d)["call_id"] for (d,) in c.execute(
@@ -123,7 +123,7 @@ start "$log"
 grep -q "transcript repaired before serving" "$log"
 ok "the next start repairs it before serving" $?
 
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 calls = {json.loads(d)["call_id"] for (d,) in c.execute(

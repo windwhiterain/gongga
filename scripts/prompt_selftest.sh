@@ -28,12 +28,12 @@ alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 # A port nobody holds, asked for over TCP: a UDP answer names a different port space.
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -78,7 +78,7 @@ export FAKE_LLM_DUMP="${FAKE_LLM_DUMP:-$work/requests.jsonl}"
 export FAKE_LLM_TOOL=bash
 export FAKE_LLM_TOOL_ARGS='{"command":"cd /tmp && pwd","name":"default","task":"move the shell"}'
 
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/fake-prompt.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake-prompt.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/fake-prompt.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake-prompt.pid" 2>/dev/null)
@@ -151,7 +151,7 @@ for _ in $(seq 1 120); do grep -q 'turn end session=reader' "$log" && break; sle
 grep -q 'turn end session=reader outcome=Done' "$log"
 ok "a turn that cd's its shell finishes" $?
 
-python - "$home" "$(native "$root")" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" "$(native "$root")" <<'INNER'
 import json, re, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='reader'").fetchone()[0]
@@ -179,7 +179,7 @@ if [[ -n "${CACHE_SELFTEST_KEEPALIVE_WAIT:-}" ]]; then
   sleep "$CACHE_SELFTEST_KEEPALIVE_WAIT"
 fi
 
-python - "$FAKE_LLM_DUMP" "${CACHE_SELFTEST_TIER:-5m}" "${CACHE_SELFTEST_KEEPALIVE:-false}" <<'INNER'
+"$root/scripts/uv-python.sh" - "$FAKE_LLM_DUMP" "${CACHE_SELFTEST_TIER:-5m}" "${CACHE_SELFTEST_KEEPALIVE:-false}" <<'INNER'
 import json, sys
 rows = [json.loads(line) for line in open(sys.argv[1], encoding='utf-8') if line.strip()]
 want, keepalive = sys.argv[2], sys.argv[3] == "true"

@@ -53,7 +53,7 @@ mkdir -p "$work" "$home"
 rm -rf "$chome" "$out"; mkdir -p "$chome"
 
 # The one client, handed five lines in order: what a caller with only JSON sends.
-python - "$spool" <<'PY'
+"$root/scripts/uv-python.sh" - "$spool" <<'PY'
 import json, sys
 lines = [
     # Nothing is sticky yet: the same command with no arguments is refused.
@@ -70,7 +70,7 @@ open(sys.argv[1], "w").write(json.dumps([{"intent": "submit", "line": l} for l i
 PY
 
 : > "$out"
-python -c 'import json,os,sys,time
+"$root/scripts/uv-python.sh" -c 'import json,os,sys,time
 open(sys.argv[2],"w").write(str(os.getpid()))
 for item in json.load(open(sys.argv[1])):
     sys.stdout.write(json.dumps(item) + "\n"); sys.stdout.flush()

@@ -49,20 +49,20 @@ parent_of() {
 # kernel hands back for UDP can already belong to a service -- measured: one run
 # picked a port `svchost` was listening on, and the fake endpoint died on bind.
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 # Ready means it answers, not that a process exists.
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
 wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; done; return 1; }
 # One row per session, as the monitor and the window both read them.
 rows() {
-  python - "$home" <<'PY'
+  "$root/scripts/uv-python.sh" - "$home" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 print(c.execute("select name,status,model,monitor_index from sessions").fetchall())
@@ -119,7 +119,7 @@ cp "$ship/config/config.toml" "$home/config.toml"
 mkdir -p "$home/ship/skills"
 rm -rf "$home/ship/skills/providers"
 cp -r "$root/ship/skills/providers" "$home/ship/skills/providers"
-python - "$home/config.toml" <<'PY'
+"$root/scripts/uv-python.sh" - "$home/config.toml" <<'PY'
 import sys
 path = sys.argv[1]
 lines = open(path, encoding="utf-8").read().splitlines()
@@ -188,7 +188,7 @@ export FAKE_LLM_FAIL_MODEL=deepseek-flash
 
 # The fake writes its own Windows pid: `$!` is an MSYS pid, and taskkill on one
 # kills whatever process that number happens to name.
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
@@ -221,7 +221,7 @@ ok "the failure is handed to @monitor/providers" $?
 rows | grep -q "'@monitor/providers'"
 ok "@monitor/providers exists as an ordinary session" $?
 
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 model, = c.execute("select model from sessions where name = '@monitor/providers'").fetchone()
@@ -249,7 +249,7 @@ for _ in $(seq 1 100); do grep -q 'turn end session=@monitor/providers outcome=D
 grep -q 'turn end session=@monitor/providers outcome=Done' "$log"
 ok "and that turn runs on it" $?
 
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 model, = c.execute("select model from sessions where name = '@monitor/providers'").fetchone()
@@ -258,7 +258,7 @@ INNER
 ok "the handover did not put its own model back" $?
 
 echo "--- the standing knowledge is an index entry, not a message"
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, os, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 row = c.execute("""select m.display from messages m join sessions s on s.id = m.session_id
@@ -276,7 +276,7 @@ INNER
 ok "the skill body reaches the prompt index, not the transcript" $?
 
 echo "--- the report is the reference plus this failure's facts"
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 first = c.execute("""select m.display from messages m join sessions s on s.id = m.session_id

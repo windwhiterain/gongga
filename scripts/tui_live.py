@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 r"""Watch the real gongga TUI render, from a pseudo-terminal, as text frames.
 
 An agent cannot look at a window, so this harness gives it the bytes instead:
@@ -8,11 +8,11 @@ byte the client writes into a terminal grid; and it emits one text frame per
 repaint with timing -- so streaming smoothness, screen jumps, flicker and
 repaint cost can all be judged from a file.
 
-    python scripts/tui_live.py --scenario single-stream
-    python scripts/tui_live.py --scenario two-sessions --attrs
-    python scripts/tui_live.py --scenario event-ui-toggles --cols 120 --rows 34
-    python scripts/tui_live.py --script my.script
-    python scripts/tui_live.py --list-scenarios
+    uv run --no-project python scripts/tui_live.py --scenario single-stream
+    uv run --no-project python scripts/tui_live.py --scenario two-sessions --attrs
+    uv run --no-project python scripts/tui_live.py --scenario event-ui-toggles --cols 120 --rows 34
+    uv run --no-project python scripts/tui_live.py --script my.script
+    uv run --no-project python scripts/tui_live.py --list-scenarios
 
 Everything it starts it kills, on every exit path including errors and Ctrl+C,
 and everything it writes lands under `.dev/` (gitignored) apart from this file.

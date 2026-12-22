@@ -1195,8 +1195,8 @@ pub fn settle_scripts() -> Arc<Catalog> {
 
 /// Runs one discovery script and parses the `FileModel` array it prints.
 fn run_models_script(script: &Path) -> Result<Vec<Model>, String> {
-    let program = crate::config::detect_python()
-        .ok_or_else(|| "no Python to run the model script".to_string())?;
+    let program =
+        crate::config::detect_uv().ok_or_else(|| "no uv to run the model script".to_string())?;
     let output = run_bounded(&program, script)?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -1222,6 +1222,7 @@ fn run_models_script(script: &Path) -> Result<Vec<Model>, String> {
 fn run_bounded(program: &Path, script: &Path) -> Result<std::process::Output, String> {
     let mut command = std::process::Command::new(program);
     command
+        .args(crate::config::uv_python_args())
         .arg(script)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

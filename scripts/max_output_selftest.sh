@@ -35,12 +35,12 @@ relay_bin="$bin/gongga-relay"
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -136,7 +136,7 @@ fake_up() {
     fi
     rm -f "$home/fake.pid"
     env FAKE_LLM_TOOL="$1" FAKE_LLM_TOOL_ARGS="$2" \
-        python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+        "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
         "$home/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$home/fake.log" 2>&1 &
     for _ in $(seq 1 50); do [[ -s "$home/fake.pid" ]] && break; sleep 0.2; done
     fake_pid=$(cat "$home/fake.pid" 2>/dev/null)
@@ -146,7 +146,7 @@ fake_up() {
 # The call the stand-in asks for. `exec` needs an `id` and an `input`; the character
 # run is written by a program so the answer is exactly as long as the scenario says.
 call_exec() { # id program max_output -> FAKE_LLM_TOOL_ARGS JSON
-    python - "$@" <<'PY'
+    "$root/scripts/uv-python.sh" - "$@" <<'PY'
 import json, sys
 cid, text, max_output = sys.argv[1:4]
 # No `session`: inside a turn the call belongs to that session already, and the
@@ -183,7 +183,7 @@ wait_turn() {
     turns=$((turns + 1))
     for _ in $(seq 1 240); do
         local got
-        got=$(python - "$home" "$1" <<'PY'
+        got=$("$root/scripts/uv-python.sh" - "$home" "$1" <<'PY'
 import sqlite3, sys
 try:
     c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
@@ -204,7 +204,7 @@ PY
 # What the newest tool answer says: the output inside the `exec` envelope, the length
 # of that output in characters, and the file an over-cap answer names.
 answer() {
-    python - "$home" "$1" <<'PY'
+    "$root/scripts/uv-python.sh" - "$home" "$1" <<'PY'
 import json, re, sqlite3, sys
 home, session = sys.argv[1], sys.argv[2]
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
@@ -252,12 +252,12 @@ created=$("${cli[@]}" '{"name":"set_session","args":{"id":"cap","model":"fake/fl
 started=$("${cli[@]}" '{"name":"exec","args":{"session":"cap","bin":"bash","id":"cap/shell","wait":15000}}' 2>&1)
 [[ "$started" == *'"ok":true'* ]]; ok "a shell channel" $?
 
-chars_of() { python -c 'import json,sys;print(json.loads(sys.argv[1])["chars"])' "$1" 2>/dev/null || echo 0; }
+chars_of() { "$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1])["chars"])' "$1" 2>/dev/null || echo 0; }
 
 # --- 1. A call's number RAISES the answer above the home's default -----------
 # 12000 characters: over the home's 8000, under the call's 20000. Before the change the
 # tool's own 8000 won, and the answer came back at about 8000 characters.
-run_turn exec cap "$(call_exec cap/shell "python -c \"print(chr(67)*12000)\"" 20000)"
+run_turn exec cap "$(call_exec cap/shell ""$root/scripts/uv-python.sh" -c \"print(chr(67)*12000)\"" 20000)"
 saw=$(answer cap)
 say "$saw"
 chars=$(chars_of "$saw")
@@ -266,7 +266,7 @@ ok "max_output above the default raises the answer ($chars of 12000 characters)"
 # --- 2. The cap counts characters, not bytes --------------------------------
 # 4000 CJK characters are 12045 bytes but only 4000 characters: under 8000, so nothing
 # may be cut. Counting bytes cut this to about 2651 characters.
-run_turn exec cap "$(call_exec cap/shell "python -c \"import sys; sys.stdout.write(chr(0x4e2d)*4000)\"" -)"
+run_turn exec cap "$(call_exec cap/shell ""$root/scripts/uv-python.sh" -c \"import sys; sys.stdout.write(chr(0x4e2d)*4000)\"" -)"
 saw=$(answer cap)
 say "$saw"
 chars=$(chars_of "$saw")
@@ -274,14 +274,14 @@ ok "the cap counts characters, not bytes ($chars of 4000 CJK characters kept)" "
 
 # --- 3. Over the cap, the answer names a file that holds the WHOLE output ----
 # The call is capped at 1000, and the file it names must still carry all 12000.
-run_turn exec cap "$(call_exec cap/shell "python -c \"print(chr(68)*12000)\"" 1000)"
+run_turn exec cap "$(call_exec cap/shell ""$root/scripts/uv-python.sh" -c \"print(chr(68)*12000)\"" 1000)"
 saw=$(answer cap)
 say "$saw"
 chars=$(chars_of "$saw")
-path=$(python -c 'import json,sys;print(json.loads(sys.argv[1]).get("path") or "")' "$saw" 2>/dev/null || echo "")
+path=$("$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1]).get("path") or "")' "$saw" 2>/dev/null || echo "")
 ok "an over-cap answer is cut to its stated length ($chars characters)" "$([[ $chars -gt 0 && $chars -le 1600 ]] && echo 0 || echo 1)"
-omitted=$(python -c 'import json,sys;print(json.loads(sys.argv[1]).get("omitted") or 0)' "$saw" 2>/dev/null || echo 0)
-claimed=$(python -c 'import json,sys;print(json.loads(sys.argv[1]).get("claimed_total") or 0)' "$saw" 2>/dev/null || echo 0)
+omitted=$("$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1]).get("omitted") or 0)' "$saw" 2>/dev/null || echo 0)
+claimed=$("$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1]).get("claimed_total") or 0)' "$saw" 2>/dev/null || echo 0)
 # The defect this pins: the notice used to describe a file that was itself cut, so its
 # own numbers were of the truncated text. `claimed - omitted` is how much of the real
 # answer survived, and with a cap of 1000 that has to BE 1000. The rest of `chars` is
@@ -290,7 +290,7 @@ kept=$((claimed - omitted))
 ok "the cap governs what survives, and the notice says so (${claimed} - ${omitted} = ${kept}, cap 1000)" \
     "$([[ $kept -eq 1000 ]] && echo 0 || echo 1)"
 if [[ -n "$path" ]]; then
-    held=$(python - "$path" <<'PY'
+    held=$("$root/scripts/uv-python.sh" - "$path" <<'PY'
 import sys
 try:
     text = open(sys.argv[1], encoding="utf-8", errors="replace").read()

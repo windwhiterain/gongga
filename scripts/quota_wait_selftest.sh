@@ -57,12 +57,12 @@ serving_home() {
     2>/dev/null | tr -d '\r' | tr '\n' ' '
 }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -70,7 +70,7 @@ wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; d
 
 # Read-only rows out of the home's database: the evidence is what was stored.
 q() {
-  python - "$home" "$1" <<'PY'
+  "$root/scripts/uv-python.sh" - "$home" "$1" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 for row in c.execute(sys.argv[2]):
@@ -83,7 +83,7 @@ count_file() { grep -cE "$1" "$2" 2>/dev/null || true; }
 # The milliseconds between the last line matching one pattern and the first later
 # line matching another: the log's own clock, so a client's startup is not counted.
 gap_ms() {
-  python - "$log" "$1" "$2" <<'PY'
+  "$root/scripts/uv-python.sh" - "$log" "$1" "$2" <<'PY'
 import datetime, re, sys
 log, first, second = sys.argv[1:4]
 lines = open(log, encoding="utf-8", errors="replace").read().splitlines()
@@ -134,7 +134,7 @@ rm -rf "$home"; mkdir -p "$home"
 export GONGGA_SHIP_URL="$(native "$root/ship")"
 git clone --quiet --no-hardlinks "$root/ship" "$home/ship"
 # This home's own content config, not the checkout's.
-python - "$home/ship/config/config.toml" "$base_ms" <<'PY'
+"$root/scripts/uv-python.sh" - "$home/ship/config/config.toml" "$base_ms" <<'PY'
 import re, sys
 path, base = sys.argv[1], sys.argv[2]
 text = open(path, encoding="utf-8").read()
@@ -277,7 +277,7 @@ export NOREADER_API_KEY=sk-noreader
 # end to reach.
 fake() { # port, env assignments...
   local p=$1; shift
-  env "$@" python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+  env "$@" "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
     "$work/quota-$p.pid" "$root/scripts/fake_llm.py" "$p" >"$work/quota-$p.log" 2>&1 &
 }
 fake "$live_port"

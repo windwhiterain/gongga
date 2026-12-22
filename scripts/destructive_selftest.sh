@@ -41,7 +41,7 @@ server_bin="$bin/gongga-server"
 [[ -x "$server_bin" ]] || { echo "build first: mbx build -p gongga-server" >&2; exit 1; }
 
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
 }
 # The server speaks UDP: a TCP dial never answers, so readiness is the line it logs.
@@ -56,7 +56,7 @@ alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep
 channel_pids() {
   for status in "$home"/channels/*/status; do
     [[ -f "$status" ]] || continue
-    python -c 'import json,sys
+    "$root/scripts/uv-python.sh" -c 'import json,sys
 try: print(json.load(open(sys.argv[1]))["pid"])
 except Exception: pass' "$status"
   done
@@ -85,12 +85,12 @@ printf 'marker\n' > "$home/marker"
 : > "$log"
 port=$(free_port)
 fake_port=$(free_port)
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
 for _ in $(seq 1 100); do
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket();s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$fake_port" && break
   sleep 0.2
@@ -129,7 +129,7 @@ for _ in $(seq 1 600); do [[ -f "$home/ship/skills/harness-python/gongga_cli.py"
 client="$home/ship/skills/harness-python/gongga_cli.py"
 [[ -f "$client" ]] || { echo "the home has no client at $client; its log is in $log" >&2; exit 1; }
 key=$(tr -d '\r\n' < "$home/server.key")
-cli() { python "$client" --home "$(native "$home")" --server "127.0.0.1:$port" --key "$key" "$1" 2>&1; }
+cli() { "$root/scripts/uv-python.sh" "$client" --home "$(native "$home")" --server "127.0.0.1:$port" --key "$key" "$1" 2>&1; }
 
 setup=$(cli '{"name":"set_session","args":{"id":"main","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}')
 say "$setup"
@@ -219,7 +219,7 @@ ok "a file is still a file" "$([[ ! -e "$work/probe" ]] && echo 0 || echo 1)"
 
 # The door a running program is spoken to through: the line is a command too.
 opened=$(cli '{"name":"exec","args":{"session":"main","bin":"bash"}}')
-held=$(python -c 'import json,sys
+held=$("$root/scripts/uv-python.sh" -c 'import json,sys
 for line in sys.argv[1].splitlines():
     if "cmd_result" not in line: continue
     print(json.loads(json.loads(line)["v"]["event"]["message"]).get("id","")); break' "$opened")

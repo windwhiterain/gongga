@@ -28,7 +28,7 @@ hard() { printf '  FAIL %s\n' "$1" >&2; [[ -f "$log" ]] && tail -20 "$log" >&2; 
 
 [[ -x "$bin/gongga-server.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
-free_port() { python -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
+free_port() { "$root/scripts/uv-python.sh" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
 serving_home() {
   local win posix
   win=$(cygpath -w "$home" 2>/dev/null || echo "$home"); posix=$(cygpath -m "$home" 2>/dev/null || echo "$home")
@@ -73,7 +73,7 @@ grep -q "listening (UDP) local=127.0.0.1:$port" "$log" || hard "the server never
 server_pid=$(tr -d '\r\n' < "$home/server.lock")
 
 # A connected client pumps until reviewer_config reaches its catalog (or 30s pass).
-result=$(env GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" python - "$home" "$root" <<'PY'
+result=$(env GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" - "$home" "$root" <<'PY'
 import os, sys, time
 sys.path.insert(0, os.path.join(sys.argv[2], "ship", "skills", "harness-python"))
 import gongga
@@ -110,7 +110,7 @@ grep -q "catalog republished" "$log"
 ok "C the harness re-published the catalog after it settled the content" $?
 
 # D: the explicit cmd path -- a client calls update_skills and receives the republish.
-d_result=$(env GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" python - "$root" <<'PY'
+d_result=$(env GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" - "$root" <<'PY'
 import os, sys, time
 sys.path.insert(0, os.path.join(sys.argv[1], "ship", "skills", "harness-python"))
 import gongga

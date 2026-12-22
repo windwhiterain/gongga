@@ -1,7 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """Explain where a gongga turn spent time, from its structured event ledger.
 
-    python scripts/timing_report.py <gongga-home> [--json report.json] [--all]
+    uv run --no-project python scripts/timing_report.py <gongga-home> [--json report.json] [--all]
 
 No provider request is made. `--all` prints every attempt and tool; the default
 prints the twelve slowest of each. `--json` includes every row, not only those.

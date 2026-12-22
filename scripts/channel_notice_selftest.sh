@@ -33,7 +33,7 @@ relay_bin="$bin/gongga-relay"
 [[ -x "$relay_bin" ]] || unset relay_bin
 
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
 }
 # The server speaks UDP: a TCP dial would never answer, so readiness is the line it logs
@@ -53,7 +53,7 @@ alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep
 channel_pids() {
   for status in "$home"/channels/*/status; do
     [[ -f "$status" ]] || continue
-    python -c 'import json,sys
+    "$root/scripts/uv-python.sh" -c 'import json,sys
 try: print(json.load(open(sys.argv[1]))["pid"])
 except Exception: pass' "$status"
   done
@@ -86,12 +86,12 @@ fake_pid=""
 # have sent the request, which is half of what this measures.
 export FAKE_LLM_DUMP="$work/channel-notice-dump.log"
 : > "$FAKE_LLM_DUMP"
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/channel-notice-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/channel-notice-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/channel-notice-fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/channel-notice-fake.pid" 2>/dev/null)
 for _ in $(seq 1 100); do
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket();s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$fake_port" && break
   sleep 0.2
@@ -140,7 +140,7 @@ cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 # One field of the answer, written with no trailing newline: Python on Windows ends a
 # `print` with `\r\n`, and `$( )` strips only the `\n`.
 field() {
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 text, key = sys.argv[1], sys.argv[2]
 value = ""
 for line in text.splitlines():
@@ -156,7 +156,7 @@ sys.stdout.write(str(value))' "$1" "$2"
 }
 # One field of the command's structured answer, `data`, with no trailing newline.
 data_field() {
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 text, key = sys.argv[1], sys.argv[2]
 value = ""
 for line in text.splitlines():

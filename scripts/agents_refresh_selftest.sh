@@ -29,11 +29,11 @@ hard() { printf '  FAIL %s\n' "$1" >&2; [[ -f "$log" ]] && tail -30 "$log" >&2; 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -124,7 +124,7 @@ grep -q 'community content' "$log" || hard "startup never finished the community
 export GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$(native "$home")" GONGGA_KEY="$key"
 client="$root/ship/skills/harness-python"
 a_result=$(env GONGGA_SERVER="$GONGGA_SERVER" GONGGA_HOME="$GONGGA_HOME" GONGGA_KEY="$GONGGA_KEY" \
-  python - "$client" <<'PY'
+  "$root/scripts/uv-python.sh" - "$client" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import gongga
@@ -162,7 +162,7 @@ git -C "$seed" -c user.name=selftest -c user.email=selftest@example.invalid comm
 git -C "$seed" push -q "$remote" main
 
 c_result=$(env GONGGA_SERVER="$GONGGA_SERVER" GONGGA_HOME="$GONGGA_HOME" GONGGA_KEY="$GONGGA_KEY" \
-  python - "$client" <<'PY'
+  "$root/scripts/uv-python.sh" - "$client" <<'PY'
 import sys, time
 sys.path.insert(0, sys.argv[1])
 import gongga
@@ -183,7 +183,7 @@ echo "  client: $c_result"
 ok "C an upstream commit alone changed neither the checkout nor the running catalog" $?
 
 b_result=$(env GONGGA_SERVER="$GONGGA_SERVER" GONGGA_HOME="$GONGGA_HOME" GONGGA_KEY="$GONGGA_KEY" \
-  python - "$client" <<'PY'
+  "$root/scripts/uv-python.sh" - "$client" <<'PY'
 import sys, time
 sys.path.insert(0, sys.argv[1])
 import gongga

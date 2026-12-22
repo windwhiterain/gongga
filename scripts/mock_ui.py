@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """Drive a window from a scripted stream of frames, with no server behind it.
 
 The window is the real `gongga-tui.exe`, in a pseudo-console, as in
@@ -8,7 +8,7 @@ the window under the name the window looks for. So there is no endpoint, no
 server home, no content clone, no model and no sleeping on a turn: a frame is on
 the grid a few milliseconds after the script hands it over.
 
-    python scripts/mock_ui.py <script> [cols] [rows]
+    uv run --no-project python scripts/mock_ui.py <script> [cols] [rows]
 
 The script is `gongga-mock-client`'s: one frame per line, in the wire's own
 words, with `#wait <ms>` between them where a pause is wanted.

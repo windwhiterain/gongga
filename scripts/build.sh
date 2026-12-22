@@ -128,7 +128,7 @@ if [[ "$build_remote" == 1 && ${#target_list[@]} -gt 0 ]]; then
     arm64 | aarch64) zig_arch="aarch64" ;;
   esac
   zig_platform="$zig_arch-$host_platform"
-  read -r zig_archive zig_sum <<<"$(python - "$index" "$zig_version" "$zig_platform" <<'PY'
+  read -r zig_archive zig_sum <<<"$("$root/scripts/uv-python.sh" - "$index" "$zig_version" "$zig_platform" <<'PY'
 import json, sys
 index, version, platform = sys.argv[1], sys.argv[2], sys.argv[3]
 entry = json.load(open(index)).get(version, {})
@@ -160,7 +160,7 @@ PY
     mkdir -p "$tools/unpack"
     case "$zig_archive" in
       *.zip)
-        python -c "import zipfile,sys;zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+        "$root/scripts/uv-python.sh" -c "import zipfile,sys;zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
           "$archive" "$tools/unpack" ;;
       *.tar.xz)
         tar -xJf "$archive" -C "$tools/unpack" ;;

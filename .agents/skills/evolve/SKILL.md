@@ -201,7 +201,7 @@ resume 之后要做的是**重新测量外部状态**，因为那部分 transcri
 ```bash
 cat ~/.gongga/server.lock                    # 现在是哪个 pid
 netstat -ano | grep :9700                    # 端口绑着吗
-python -c "import sqlite3,os;c=sqlite3.connect(f'file:{os.path.expanduser(\"~/.gongga/gongga.db\")}?mode=ro',uri=True);print(c.execute('select id,kind from pending_tasks').fetchall())"
+uv run --no-project python -c "import sqlite3,os;c=sqlite3.connect(f'file:{os.path.expanduser(\"~/.gongga/gongga.db\")}?mode=ro',uri=True);print(c.execute('select id,kind from pending_tasks').fetchall())"
 ```
 
 ## 实测踩到的坑

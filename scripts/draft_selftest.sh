@@ -22,12 +22,12 @@ ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -60,7 +60,7 @@ export FAKE_LLM_SLOW_PIECES='the first half of an answer|the second half|the end
 # A thought streams first, so the kill can land inside one.
 export FAKE_LLM_SLOW_REASONING='I should think about|the first half of this'
 export FAKE_LLM_SLOW_PAUSE=1.2
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/draft.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/draft-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/draft.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/draft.pid" 2>/dev/null)
@@ -103,7 +103,7 @@ cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 # interrupted in its own phase, with its own kill and its own restart -- waiting for both
 # in `drafts` at the same moment is a state no stream produces.
 draft_parts() {
-  python - "$home" <<'INNER'
+  "$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 print(",".join(sorted(p for (p,) in c.execute(
@@ -142,7 +142,7 @@ ok "the next start keeps it" $?
 
 # Half a *thought* is a reasoning row, and the row is already the item a request sends:
 # the text in `content` with `reasoning_text`, never a summary the provider would ignore.
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 rows = list(c.execute("select [index], kind, display, content from messages order by [index]"))
@@ -160,7 +160,7 @@ ok "the half thought is a reasoning row a request can send" $?
 
 # The invariant this exists for: what the kill left on disk is already sendable, so the
 # resumed turn's own request carries the thought back as reasoning text.
-python - "$dump" <<'INNER'
+"$root/scripts/uv-python.sh" - "$dump" <<'INNER'
 import json, sys
 seen = 0
 for line in open(sys.argv[1], encoding="utf-8"):
@@ -190,7 +190,7 @@ start "$log"
 grep -q "half-answers kept before serving" "$log"
 ok "the next start keeps that half too" $?
 
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 rows = [r[0] for r in c.execute(
@@ -218,7 +218,7 @@ ok "it is a row marked interrupted, and the draft is gone" $?
 before=$(turn_ends "$log")
 "${cli[@]}" '{"name":"send_message","args":{"session":"writer","message":"and now a whole one"}}' >/dev/null 2>&1
 for _ in $(seq 1 200); do [[ "$(turn_ends "$log")" -gt "$before" ]] && break; sleep 0.3; done
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 left = c.execute("select count(*) from drafts").fetchone()[0]

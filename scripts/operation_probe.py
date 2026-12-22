@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """Send one protocol operation to a server and print what it answers.
 
 The window's gestures are operations, not command lines, so the wire carries
@@ -6,7 +6,7 @@ them beside the commands. This speaks the channel protocol directly -- SYN, then
 the operation, then the answer -- so the new message kind is exercised by a real
 process rather than by a unit of the client.
 
-    python scripts/operation_probe.py --port 9700 --key <key> delete_session --session main
+    uv run --no-project python scripts/operation_probe.py --port 9700 --key <key> delete_session --session main
 
 Exits 0 when the server answered ok, 1 when it refused, 2 when it did not
 answer at all.

@@ -26,7 +26,7 @@ protocol=$(sed -n 's/.*PROTOCOL_VERSION: *u32 *= *\([0-9]\+\).*/\1/p' "$root/cra
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }

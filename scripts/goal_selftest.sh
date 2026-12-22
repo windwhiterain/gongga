@@ -32,12 +32,12 @@ parent_of() {
     "(Get-CimInstance Win32_Process -Filter 'ProcessId=$1').ParentProcessId" 2>/dev/null | tr -d '\r\n'
 }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -46,7 +46,7 @@ wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; d
 # One answer out of the home's database. Windows text mode ends a line with CRLF and a
 # `$(...)` strips only the LF, so the CR is taken off here.
 q() {
-  python - "$home" "$1" 2>/dev/null <<'PY' | tr -d '\r'
+  "$root/scripts/uv-python.sh" - "$home" "$1" 2>/dev/null <<'PY' | tr -d '\r'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 for row in c.execute(sys.argv[2]):
@@ -124,7 +124,7 @@ export FAKE_API_KEY=sk-fake
 start_fake() { # pidfile, port, extra env...
   local pidfile=$1 port=$2; shift 2
   env "$@" FAKE_LLM_DUMP="$work/goal-dump-$port.jsonl" \
-    python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+    "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
     "$pidfile" "$root/scripts/fake_llm.py" "$port" >"$work/goal-fake-$port.log" 2>&1 &
   local i; for i in $(seq 1 50); do [[ -s "$pidfile" ]] && break; sleep 0.2; done
   fake_pids="$fake_pids $(cat "$pidfile" 2>/dev/null)"

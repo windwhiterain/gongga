@@ -28,7 +28,7 @@ server_bin="$bin/gongga-server"
 [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server.exe"
 
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
 }
 # The server speaks UDP: a TCP dial would never answer, so readiness is the line it
@@ -47,7 +47,7 @@ alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep
 channel_pids() {
   for status in "$home"/channels/*/status; do
     [[ -f "$status" ]] || continue
-    python -c 'import json,sys
+    "$root/scripts/uv-python.sh" -c 'import json,sys
 try: print(json.load(open(sys.argv[1]))["pid"])
 except Exception: pass' "$status"
   done
@@ -82,12 +82,12 @@ export GONGGA_HOME="$home"
 # A channel that ends is news to its session, and news starts a turn: the turn needs a
 # model that answers, or the retries end the server and the run means nothing.
 export FAKE_LLM_DUMP="$work/channel-dump.log"
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/channel-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/channel-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/channel-fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/channel-fake.pid" 2>/dev/null)
 for _ in $(seq 1 100); do
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket();s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$fake_port" && break
   sleep 0.2
@@ -131,7 +131,7 @@ cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 # `print` with `\r\n`, and `$( )` strips only the `\n` -- which leaves a `\r` that makes
 # every comparison fail against the text it looks like.
 field() {
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 text, key = sys.argv[1], sys.argv[2]
 value = ""
 for line in text.splitlines():
@@ -184,7 +184,7 @@ ok "a command slower than a second still answers" \
 #     was opened. The channel has been alive for a while by now.
 aged=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$shell_id"'","input":"echo aged","wait":5000}}' 2>&1)
 say "aged: time=$(field "$aged" time)"
-ok "time is measured from this call's input"   "$(python -c 'import sys
+ok "time is measured from this call's input"   "$("$root/scripts/uv-python.sh" -c 'import sys
 raw = sys.argv[1].rstrip("s")
 print(0 if 0 < float(raw) < 3 else 1)' "$(field "$aged" time)" 2>/dev/null || echo 1)"
 

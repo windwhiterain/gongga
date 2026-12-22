@@ -30,7 +30,7 @@ cli_bin="$home/bin/gongga-cli"
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
@@ -117,7 +117,7 @@ w_client=$(cygpath -m "$client_bin")
 w_cli=$(cygpath -m "$cli_bin")
 w_home=$(cygpath -m "$home")
 w_work=$(cygpath -m "$work")
-out=$(python - "$w_client" "$w_cli" "$w_home" "$w_work" \
+out=$("$root/scripts/uv-python.sh" - "$w_client" "$w_cli" "$w_home" "$w_work" \
   "127.0.0.1:$port" "$key" "$server_pid" <<'PY'
 import json, os, queue, re, subprocess, sys, threading, time, traceback
 

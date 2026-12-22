@@ -8,7 +8,7 @@ set -uo pipefail
 
 # A path this machine opens: bash hands out `/c/...`, and the server reads `C:/...`.
 native() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
-compact() { python -c 'import sys; print(sys.argv[1].replace(chr(92), "").replace("/", "").lower())' "$1"; }
+compact() { "$root/scripts/uv-python.sh" -c 'import sys; print(sys.argv[1].replace(chr(92), "").replace("/", "").lower())' "$1"; }
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # The content under test is this repo's own: a fresh home installs nothing without a
@@ -35,12 +35,12 @@ alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep
 # The pid the server wrote for THIS home, never `$!`: bash's is an MSYS number.
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }

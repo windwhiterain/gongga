@@ -2127,7 +2127,7 @@ fn setup_runner(cfg: &crate::config::Config) -> Option<(PathBuf, Vec<String>)> {
     cfg.scripts
         .interpreter()
         .map(|program| (program, cfg.scripts.args.clone()))
-        .or_else(|| crate::config::detect_python().map(|python| (python, Vec::new())))
+        .or_else(|| crate::config::detect_uv().map(|uv| (uv, crate::config::uv_python_args())))
 }
 
 /// Whether a password file holds something a logon can use.

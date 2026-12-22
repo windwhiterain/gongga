@@ -23,7 +23,7 @@ server_bin="$bin/gongga-server"; [[ -x "$server_bin" ]] || server_bin="$bin/gong
 client_bin="$bin/gongga-client"; [[ -x "$client_bin" ]] || client_bin="$bin/gongga-client.exe"
 
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
@@ -31,7 +31,7 @@ alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 wait_tcp() {
   for _ in $(seq 1 100); do
-    python -c 'import socket,sys
+    "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1" && return 0
     sleep 0.2
@@ -47,7 +47,7 @@ own_pids() {
   home_win=$(cygpath -m "$home" 2>/dev/null)
   home_msys=$(cygpath -u "$home" 2>/dev/null)
   [[ -n "$home_win" || -n "$home_msys" ]] || return 0
-  python - "$home_win" "$home_msys" <<'PY'
+  "$root/scripts/uv-python.sh" - "$home_win" "$home_msys" <<'PY'
 import subprocess, sys
 # Two spellings, because a program started by bash keeps the MSYS one in its command
 # line while one started by Windows keeps the drive-letter one. The pattern is never
@@ -144,7 +144,7 @@ export GOALNOTICE_KEY=sk-fake
 
 start_fake() { # pidfile, port, extra env...
   local pidfile=$1 port=$2; shift 2
-  env "$@" python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+  env "$@" "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
     "$pidfile" "$root/scripts/fake_llm.py" "$port" >"$work/goalnotice-fake-$port.log" 2>&1 &
   local i; for i in $(seq 1 50); do [[ -s "$pidfile" ]] && break; sleep 0.2; done
   fake_pids="$fake_pids $(cat "$pidfile" 2>/dev/null)"
@@ -181,7 +181,7 @@ for _ in $(seq 1 100); do cli '{"name":"ls_session","args":{}}' >/dev/null 2>&1 
 
 echo "  server=$(child_pid) fakes=$fake_pids ports=$good_port/$bad_port"
 
-python "$here/goal_notice_drive.py" "$root" "$work" "$home" "$client_home" \
+"$root/scripts/uv-python.sh" "$here/goal_notice_drive.py" "$root" "$work" "$home" "$client_home" \
   "127.0.0.1:$port" "$key" "$client_bin"
 result=$?
 

@@ -5,8 +5,8 @@
 set -uo pipefail
 
 native() { cygpath -m "$1" 2>/dev/null || echo "$1"; }
-strip_cr() { python -c 'import sys;sys.stdout.write(sys.stdin.read().replace(chr(13),""))'; }
-read_pid() { python -c 'import sys;print(open(sys.argv[1]).read().strip())' "$1" 2>/dev/null; }
+strip_cr() { "$root/scripts/uv-python.sh" -c 'import sys;sys.stdout.write(sys.stdin.read().replace(chr(13),""))'; }
+read_pid() { "$root/scripts/uv-python.sh" -c 'import sys;print(open(sys.argv[1]).read().strip())' "$1" 2>/dev/null; }
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 bin="${CACHE_SELFTEST_BIN:-$root/target/debug}"
@@ -21,12 +21,12 @@ ok() { if [[ "$2" == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$
 [[ -x "$bin/gongga-server.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -71,7 +71,7 @@ cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
 export FAKE_LLM_DUMP="$dump"
 : > "$dump"
 
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/params-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/params-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/params-fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(read_pid "$work/params-fake.pid")
@@ -116,7 +116,7 @@ created=$("${cli[@]}" '{"name":"set_session","args":{"id":"fresh","model":"fake/
 for _ in $(seq 1 240); do grep -q 'turn end session=fresh' "$log" && break; sleep 0.3; done
 grep -q 'turn end session=fresh outcome=Done' "$log"; ok "its turn finishes" $?
 
-python - "$home" "$dump" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" "$dump" <<'INNER'
 import json, sqlite3, sys
 home, dump = sys.argv[1], sys.argv[2]
 c = sqlite3.connect("file:" + home + "/gongga.db?mode=ro", uri=True)
@@ -143,7 +143,7 @@ INNER
 ok "a new head sends the section first, once, right after the tool block" $?
 
 "${cli[@]}" '{"name":"set_session","args":{"id":"legacy","model":"fake/flash-fake","cwd":"."}}' >/dev/null 2>&1
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(sys.argv[1] + "/gongga.db")
 fresh = c.execute("select id from sessions where name='fresh'").fetchone()[0]
@@ -172,7 +172,7 @@ ok "a head stamped before the move is planted with the section in its info row" 
 for _ in $(seq 1 240); do grep -q 'turn end session=legacy' "$log" && break; sleep 0.3; done
 grep -q 'turn end session=legacy outcome=Done' "$log"; ok "its turn finishes" $?
 
-python - "$dump" <<'INNER'
+"$root/scripts/uv-python.sh" - "$dump" <<'INNER'
 import json, sys
 bodies = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
 assert bodies, "the older head's request never reached the endpoint"

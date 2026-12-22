@@ -18,12 +18,12 @@ bin=$(selftest_bin "$root") || exit 1
 
 native() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 wait_tcp() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -32,7 +32,7 @@ child_pid() { [[ -f "$home/server.lock" ]] && tr -d '\r\n' < "$home/server.lock"
 dial_ready() {
   # The harness speaks UDP: readiness is a hello and one harmless command, not a
   # TCP port probe. The first hello also builds the greeting's catalog once.
-  python -c 'import sys
+  "$root/scripts/uv-python.sh" -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import gongga
 c = gongga.connect(home=sys.argv[2], port=int(sys.argv[3]), timeout=1.0)
@@ -157,7 +157,7 @@ async def slow(text: str = "", seconds: float = 0):
 def quick(text: str = ""):
     return f"SYNC_ANSWER:{text}"
 PY
-python "$content/python/schemas.py" "$checkout/.agents/skills" || {
+"$root/scripts/uv-python.sh" "$content/python/schemas.py" "$checkout/.agents/skills" || {
   echo "could not write the test skill's schema" >&2
   exit 2
 }
@@ -192,7 +192,7 @@ fake_up() {
   if [[ -n "$fake_pid" ]]; then
     alive "$fake_pid" && taskkill //PID "$fake_pid" //F >/dev/null 2>&1
     for _ in $(seq 1 50); do
-      python -c 'import socket,sys
+      "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(1 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 0)' "$fake_port" && break
       sleep 0.2
@@ -200,7 +200,7 @@ sys.exit(1 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 0)' "$fake_po
   fi
   rm -f "$work/fake.pid"
   env FAKE_LLM_TOOL="$1" FAKE_LLM_TOOL_ARGS="$2" FAKE_LLM_DUMP="$dump" \
-    python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+    "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
     "$work/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake.log" 2>&1 &
   for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
   fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
@@ -218,7 +218,7 @@ wait_turn() {
 }
 
 channel_result() {
-  python - "$home" <<'INNER'
+  "$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json
 import sqlite3
 import sys
@@ -268,7 +268,7 @@ ok "a session stands in the checkout holding the async skill" $?
 
 # The command layer answers now, and its refusal is the door a caller must take.
 out=$(GONGGA_SESSION=reader GONGGA_HOME="$home" GONGGA_SERVER="127.0.0.1:$port" \
-  python -c 'import sys
+  "$root/scripts/uv-python.sh" -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import gongga
 c = gongga.connect()

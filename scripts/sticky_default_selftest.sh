@@ -16,11 +16,11 @@ server_bin="$bin/gongga-server.exe"; client_bin="$bin/gongga-client.exe"; cli_py
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
-free_port() { python -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
+free_port() { "$root/scripts/uv-python.sh" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
 wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
 
 port=$(free_port)
-key=$(python -c 'import uuid;print(uuid.uuid4().hex)')
+key=$("$root/scripts/uv-python.sh" -c 'import uuid;print(uuid.uuid4().hex)')
 # The watchdog restarts a killed child in 200ms: kill the supervisor first, named
 # by this run's own log, then the child whose pid is in this home's lock.
 stop_servers() {
@@ -70,7 +70,7 @@ server_pid=$(child_pid)
 
 w_client=$(cygpath -m "$client_bin"); w_cli=$(cygpath -m "$cli_py")
 w_home=$(cygpath -m "$home"); w_work=$(cygpath -m "$work")
-python - "$w_client" "$w_cli" "$w_home" "$w_work" "127.0.0.1:$port" "$key" "$server_pid" <<'PY'
+"$root/scripts/uv-python.sh" - "$w_client" "$w_cli" "$w_home" "$w_work" "127.0.0.1:$port" "$key" "$server_pid" <<'PY'
 import json, os, queue, sqlite3, subprocess, sys, threading, time, tomllib
 
 client_bin, cli_py, home, work, addr, key, server_pid = sys.argv[1:8]

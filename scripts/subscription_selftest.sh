@@ -36,7 +36,7 @@ alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 # The kernel picks the port: two agents on one machine must not fight over one.
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
@@ -103,7 +103,7 @@ ok "a session to hear the news" $created
 skill_dir=$(cygpath -m "$root/ship/skills/subagent" 2>/dev/null || echo "$root/ship/skills/subagent")
 # The skill is a package now (`subagent/__init__.py`), so it is imported by the
 # directory's own name, from the directory above it.
-relay=$(python -c "import os, sys; sys.path.insert(0, os.path.dirname(sys.argv[1]));
+relay=$("$root/scripts/uv-python.sh" -c "import os, sys; sys.path.insert(0, os.path.dirname(sys.argv[1]));
 import subagent; print(subagent._relay())" "$skill_dir")
 say "relay: $relay"
 as parent subscribe news '^boom$' --persistant true --bash notice --cmd "$relay" >/dev/null 2>&1

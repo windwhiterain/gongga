@@ -3,13 +3,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-if [[ -n ${PYTHON:-} ]]; then
-  python=$PYTHON
-elif python3 -c 'import sys' >/dev/null 2>&1; then
-  python=python3
-else
-  python=python
-fi
+python=${PYTHON:-"$root/scripts/uv-python.sh"}
 tmp="$root/target/handoff-selftest"
 mkdir -p "$tmp"
 

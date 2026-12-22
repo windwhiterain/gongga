@@ -43,12 +43,12 @@ serving_home() {
 }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -56,7 +56,7 @@ wait_tcp() { for _ in $(seq 1 150); do dial_ready "$1" && return 0; sleep 0.2; d
 
 # A number out of the transcript, which is where the defect shows.
 sql() {
-  python - "$home" "$1" <<'PY'
+  "$root/scripts/uv-python.sh" - "$home" "$1" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 print(c.execute(sys.argv[2]).fetchone()[0])
@@ -98,7 +98,7 @@ ship="$root/ship"
 export GONGGA_SHIP_URL="$(native "$ship")"
 git clone --quiet --no-hardlinks "$ship" "$home/ship"
 cp "$ship/config/config.toml" "$home/config.toml"
-python - "$home/config.toml" <<'PY'
+"$root/scripts/uv-python.sh" - "$home/config.toml" <<'PY'
 import sys
 path = sys.argv[1]
 lines = open(path, encoding="utf-8").read().splitlines()
@@ -133,7 +133,7 @@ key_env = "FAKE_API_KEY"
 TOML
 export FAKE_API_KEY=sk-fake
 
-FAKE_LLM_DUMP="$dump" python "$root/scripts/fake_llm.py" "$fake_port" > "$work/head-once-fake.log" 2>&1 &
+FAKE_LLM_DUMP="$dump" "$root/scripts/uv-python.sh" "$root/scripts/fake_llm.py" "$fake_port" > "$work/head-once-fake.log" 2>&1 &
 fake_pid=$!
 wait_tcp "$fake_port" || { echo "FAIL · the fake endpoint never answered"; exit 1; }
 
@@ -158,7 +158,7 @@ say "session probe created"
 # with the list fields of the index row copied out as an explicit `null`. A build
 # that reads that row as no head writes another one on every request it serves.
 plant_null_head() {
-  python - "$home" <<'PY'
+  "$root/scripts/uv-python.sh" - "$home" <<'PY'
 import json, sqlite3, sys
 c = sqlite3.connect(f"{sys.argv[1]}/gongga.db")
 sid = c.execute("select id from sessions where name = 'probe'").fetchone()[0]

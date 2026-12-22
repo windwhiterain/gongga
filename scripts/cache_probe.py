@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """Measure what one provider's cache tiers actually do on the wire.
 
 The roster and `docs/reference/prefix-cache.md` state what a vendor *says*; this
@@ -9,9 +9,9 @@ This sends real requests against a paid endpoint. For policy work, prefer the
 local simulator in `scripts/fake_llm.py` with its `FAKE_LLM_CACHE_*` knobs, or
 pass `--dry-run` here to see the request shapes without sending anything.
 
-    python scripts/cache_probe.py --dry-run
-    python scripts/cache_probe.py --only ttl --ttl-wait 1200
-    python scripts/cache_probe.py --base-url https://api.kimi.com/coding/v1 \
+    uv run --no-project python scripts/cache_probe.py --dry-run
+    uv run --no-project python scripts/cache_probe.py --only ttl --ttl-wait 1200
+    uv run --no-project python scripts/cache_probe.py --base-url https://api.kimi.com/coding/v1 \
         --model kimi-for-coding --key-env KIMI_CODING_API_KEY
 
 Environment:

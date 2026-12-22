@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """A stand-in for an OpenAI-compatible Responses endpoint.
 
 Used for smoke tests so a full run never has to reach a real provider:
 
-    python scripts/fake_llm.py 8787
+    uv run --no-project python scripts/fake_llm.py 8787
     GONGGA_BASE_URL=http://127.0.0.1:8787/v1 gongga-server --home .dev/fake-home --bash ...
 
 Knobs, all environment variables:

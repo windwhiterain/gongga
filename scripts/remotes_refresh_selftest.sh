@@ -82,7 +82,7 @@ key_env = "FAKE_API_KEY"
 TOML
 : > "$remotes"
 
-port=$(python -c 'import socket;s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+port=$("$root/scripts/uv-python.sh" -c 'import socket;s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 export GONGGA_HOME="$home"
 export GONGGA_SERVER="127.0.0.1:$port"
 export GONGGA_KEY="update-remotes-selftest-key"
@@ -93,7 +93,7 @@ export GONGGA_REMOTES_CATALOG="$(native "$remotes")"
 export FAKE_API_KEY=sk-fake
 export PATH="$home/bin:$bin:$PATH"
 env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD -u GONGGA_SUPERVISED -u GONGGA_SUPERVISOR -u GONGGA_LAST_EXIT \
-  python - "$bin/gongga-server.exe" "$home" "$port" "$wrapper_pid_file" >>"$log" 2>&1 <<'PY' &
+  "$root/scripts/uv-python.sh" - "$bin/gongga-server.exe" "$home" "$port" "$wrapper_pid_file" >>"$log" 2>&1 <<'PY' &
 import os
 import subprocess
 import sys
@@ -111,7 +111,7 @@ child = subprocess.Popen(
 sys.exit(child.wait())
 PY
 
-python - "$root" "$remotes" "$pid_file" <<'PY'
+"$root/scripts/uv-python.sh" - "$root" "$remotes" "$pid_file" <<'PY'
 import os
 import sys
 import time

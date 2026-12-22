@@ -37,12 +37,12 @@ cli_bin=$(exe "$home/bin/gongga-cli")
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -66,7 +66,7 @@ serving_home() {
 machine_remotes="${GONGGA_AGENTS_HOME:-$HOME/.agents}/remotes.toml"
 peer_source=$machine_remotes
 [[ -f "$peer_source" ]] || peer_source="$HOME/.gongga/config.toml"
-peer=$(python - "$peer_source" <<'PY'
+peer=$("$root/scripts/uv-python.sh" - "$peer_source" <<'PY'
 import re, sys
 try:
     text = open(sys.argv[1], encoding="utf-8").read()
@@ -186,7 +186,7 @@ fake_up() {
   fi
   rm -f "$work/remote-fake.pid"
   env FAKE_LLM_TOOL="$1" FAKE_LLM_TOOL_ARGS="$2" \
-    python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+    "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
     "$work/remote-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake-remote.log" 2>&1 &
   for _ in $(seq 1 50); do [[ -s "$work/remote-fake.pid" ]] && break; sleep 0.2; done
   fake_pid=$(cat "$work/remote-fake.pid" 2>/dev/null)
@@ -209,7 +209,7 @@ say_turn() { say "  -- turn $turns: $(grep "turn end session=$1" "$log" | tail -
 
 # The output of the newest tool result, for a check that reads what a tool answered.
 last_tool() {
-  python - "$home" <<'INNER'
+  "$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='probe'").fetchone()[0]
@@ -257,7 +257,7 @@ ok "and startup says so, with the migrator that moves them" $?
 wait_turn probe; say_turn probe
 
 # The peer's own path, in the spelling its own shell gave, and the file it wrote.
-printed_paths=$(python - "$home" <<'INNER'
+printed_paths=$("$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='probe'").fetchone()[0]
@@ -292,7 +292,7 @@ created2=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe2","model":"fak
 ok "a second session is placed on the peer" $?
 "${cli[@]}" '{"name":"send_message","args":{"message":"hello","session":"probe2"}}' >/dev/null 2>&1
 wait_turn probe2
-python - "$home" "$marker" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" "$marker" <<'INNER'
 import json, sqlite3, sys
 home, marker = sys.argv[1], sys.argv[2]
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
@@ -309,7 +309,7 @@ ok "a placed session's first prompt carries the peer's own AGENTS.md" $?
 # holds it -- is `channel_remote_selftest.sh`'s, where `exec` carries `remote` and
 # `cwd`. `bash` and `remote_bash` are not SPEC's names; they went at `3bfe91c`.
 
-python - "$dump" <<'INNER'
+"$root/scripts/uv-python.sh" - "$dump" <<'INNER'
 import json, sys
 seen = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
 names = {t["name"] for t in seen[0].get("tools") or []}
@@ -326,7 +326,7 @@ ok "the session moves out of its scratch" $?
 fake_up exec "{\"bin\":\"bash\",\"args\":[\"-lc\",\"rm -rf \\\"\$HOME/$tag\\\" && echo peer-clean\"]}"
 "${cli[@]}" '{"name":"send_message","args":{"message":"clean up the peer","session":"probe"}}' >/dev/null 2>&1
 wait_turn probe; say_turn probe
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='probe'").fetchone()[0]
@@ -340,7 +340,7 @@ ok "the peer's scratch is removed" $?
 back=$("${cli[@]}" '{"name":"set_session","args":{"id":"probe","cwd":"'"remote://local//$(native "$root")"'"}}' 2>&1)
 [[ "$back" == *'"ok":true'* ]]
 ok "a session comes home by naming this machine in its cwd" $?
-python - "$home" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 assert c.execute("select remote from sessions where name='probe'").fetchone()[0] is None

@@ -60,8 +60,8 @@ export FAKE_LLM_SLOW_REASONING='|hello'
 export FAKE_LLM_SLOW_PIECES='stream-one|stream-two|stream-three'
 export FAKE_LLM_SLOW_PAUSE='1'
 
-started=$(python -c 'import time; print(time.monotonic())')
-python "$root/scripts/tui_live.py" \
+started=$("$root/scripts/uv-python.sh" -c 'import time; print(time.monotonic())')
+"$root/scripts/uv-python.sh" "$root/scripts/tui_live.py" \
   --fake plain \
   --tool '' \
   --script "$scenario" \
@@ -76,7 +76,7 @@ run_dir=$(sed -n 's/^run directory: //p' "$output" | tail -1)
   exit 1
 }
 
-python - "$run_dir/server.log" "$output" "$started" "$(git -C "$root" describe --always --dirty)" <<'PY'
+"$root/scripts/uv-python.sh" - "$run_dir/server.log" "$output" "$started" "$(git -C "$root" describe --always --dirty)" <<'PY'
 import re
 import sys
 import time

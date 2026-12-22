@@ -483,6 +483,15 @@ pub fn uv_project_args(home: &Path) -> Vec<String> {
     ]
 }
 
+/// The default command prefix for Python files that have no project of their own.
+pub fn uv_python_args() -> Vec<String> {
+    vec![
+        "run".to_string(),
+        "--no-project".to_string(),
+        "python".to_string(),
+    ]
+}
+
 /// Explicit runners keep their own argv; an omitted runner uses the shipped uv project.
 fn runner_args(home: &Path, explicit: bool, args: Option<Vec<String>>) -> Vec<String> {
     args.unwrap_or_else(|| {
@@ -492,39 +501,6 @@ fn runner_args(home: &Path, explicit: bool, args: Option<Vec<String>>) -> Vec<St
             uv_project_args(home)
         }
     })
-}
-
-/// The first Python that answers `-V`, probed once for optional provider/quota scripts.
-///
-/// # Invariant
-///
-/// Windows tries `python` first: `python3` is often a Store execution alias that exits
-/// 9009. A name on `PATH` is not enough, so each candidate still has to answer.
-pub fn detect_python() -> Option<PathBuf> {
-    static PYTHON: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    PYTHON
-        .get_or_init(|| {
-            let names = if cfg!(windows) {
-                ["python", "python3"]
-            } else {
-                ["python3", "python"]
-            };
-            for name in names {
-                let Ok(candidate) = which::which(name) else {
-                    continue;
-                };
-                let Ok(out) = std::process::Command::new(&candidate).arg("-V").output() else {
-                    continue;
-                };
-                let said = String::from_utf8_lossy(&out.stdout).to_string()
-                    + &String::from_utf8_lossy(&out.stderr);
-                if out.status.success() && said.starts_with("Python") {
-                    return Some(candidate);
-                }
-            }
-            None
-        })
-        .clone()
 }
 
 #[derive(Debug, Clone)]

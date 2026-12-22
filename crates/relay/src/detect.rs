@@ -5,6 +5,8 @@
 //! Resolved in this process's environment, because this process *is* the machine the
 //! program runs on: a relay on a peer answers for that peer. A bare `PATH` name is not
 //! enough on Windows, where `python3` is often a Store stub and `bash` is Git's.
+//! Python channels run through `uv`, so no channel depends on a Python executable on
+//! `PATH`.
 
 use std::path::PathBuf;
 
@@ -43,19 +45,6 @@ pub fn shell_program(program: PathBuf) -> PathBuf {
     if real.is_file() { real } else { program }
 }
 
-pub fn python() -> Option<PathBuf> {
-    for name in ["python3", "python"] {
-        let Ok(candidate) = which::which(name) else {
-            continue;
-        };
-        let Ok(out) = std::process::Command::new(&candidate).arg("-V").output() else {
-            continue;
-        };
-        let said = String::from_utf8_lossy(&out.stdout).to_string()
-            + &String::from_utf8_lossy(&out.stderr);
-        if out.status.success() && said.starts_with("Python") {
-            return Some(candidate);
-        }
-    }
-    None
+pub fn uv() -> Option<PathBuf> {
+    which::which("uv").ok()
 }

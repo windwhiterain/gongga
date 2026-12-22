@@ -65,7 +65,7 @@
 ```
 测试服务端     该测试 home 的 server.lock
 它的 watchdog  Get-CimInstance Win32_Process -Filter 'ProcessId=<上面的 pid>' 的 ParentProcessId
-测试用 python  让它自己写 pid 文件
+测试用 `uv run --no-project python` 让它自己写 pid 文件
 ```
 
 - 判"是不是我的"用 home / 端口：确认 `CommandLine` 里是**你的**临时 home。

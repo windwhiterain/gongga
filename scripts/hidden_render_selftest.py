@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """Verify hidden sessions stay in the client copy without crossing the render pipe."""
 
 import importlib.util

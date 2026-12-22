@@ -52,7 +52,7 @@ own_pids() {
   done
 }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
@@ -75,7 +75,7 @@ serving_home() {
 # scenario runs, held by a process that writes its own pid down.
 holder() {
   rm -f "$holder_pid_file"
-  python -c 'import os,sys,time
+  "$root/scripts/uv-python.sh" -c 'import os,sys,time
 open(sys.argv[1],"w").write(str(os.getpid()))
 time.sleep(120)' "$holder_pid_file"
 }
@@ -114,7 +114,7 @@ run_client() {
 copy() { compgen -G "$chome/*/state.db" | head -1; }
 stamp() { [[ -s "$chome/protocol" ]] && tr -d '\r\n' < "$chome/protocol"; }
 columns() {
-  python -c 'import sqlite3,sys
+  "$root/scripts/uv-python.sh" -c 'import sqlite3,sys
 c=sqlite3.connect(sys.argv[1])
 print(",".join(r[1] for r in c.execute("pragma table_info(messages)")))' "$1"
 }
@@ -122,7 +122,7 @@ print(",".join(r[1] for r in c.execute("pragma table_info(messages)")))' "$1"
 # copy that is kept does not.
 canary() {
   local db; db=$(copy); [[ -n "$db" ]] || return 1
-  python -c 'import sqlite3,sys
+  "$root/scripts/uv-python.sh" -c 'import sqlite3,sys
 c=sqlite3.connect(sys.argv[1])
 c.execute("create table if not exists canary(mark text)")
 c.execute("insert into canary values (\"kept\")")
@@ -130,7 +130,7 @@ c.commit()' "$db"
 }
 kept() {
   local db; db=$(copy); [[ -n "$db" ]] || return 1
-  python -c 'import sqlite3,sys
+  "$root/scripts/uv-python.sh" -c 'import sqlite3,sys
 c=sqlite3.connect(sys.argv[1])
 print(c.execute("select count(*) from sqlite_master where name=\"canary\"").fetchone()[0])' "$db" \
     | grep -qx 1

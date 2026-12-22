@@ -18,7 +18,7 @@ server_bin="$bin/gongga-server.exe"; client_bin="$bin/gongga-client.exe"
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { [[ -r "$home/server.lock" ]] && tr -d '\r\n' < "$home/server.lock"; }
-free_port() { python -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
+free_port() { "$root/scripts/uv-python.sh" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
 wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
 
 # The watchdog restarts a killed child in 200ms: kill the supervisor first, named
@@ -71,7 +71,7 @@ export GONGGA_PROVIDERS_CATALOG="$roster"
 export STICKY_COMPLETE_KEY=sk-fake
 
 port=$(free_port)
-key=$(python -c 'import uuid;print(uuid.uuid4().hex)')
+key=$("$root/scripts/uv-python.sh" -c 'import uuid;print(uuid.uuid4().hex)')
 # The server's own directory is empty: a path listed from it lists nothing of its own.
 (
   cd "$work/empty" && exec env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
@@ -82,7 +82,7 @@ for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
 
 w_client=$(cygpath -m "$client_bin"); w_home=$(cygpath -m "$home"); w_work=$(cygpath -m "$work")
-python - "$w_client" "$w_home" "$w_work" "127.0.0.1:$port" "$key" <<'PY'
+"$root/scripts/uv-python.sh" - "$w_client" "$w_home" "$w_work" "127.0.0.1:$port" "$key" <<'PY'
 import json, os, queue, sqlite3, subprocess, sys, threading, time, tomllib
 
 client_bin, home, work, addr, key = sys.argv[1:6]

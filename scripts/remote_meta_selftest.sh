@@ -56,7 +56,7 @@ cp -r /c/Users/17124/.gongga/ship "$home/ship"
 cp /c/resource/gongga/ship/skills/image/__init__.py "$home/ship/skills/image/__init__.py"
 cp /c/resource/gongga/ship/skills/image/SKILL.md "$home/ship/skills/image/SKILL.md"
 
-fake_port=$(python -c 'import socket
+fake_port=$("$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 cat > "$work/roster.toml" <<TOML
 [[provider]]
@@ -83,14 +83,14 @@ export FAKE_LLM_DUMP="$dump"
 # The pid is the one the program wrote down: `$!` here is a shell number, not the
 # Windows pid, and a test that kills the wrong one leaves a stand-in running for ever.
 # See `AGENTS.md`, "绝不按镜像名杀进程".
-env python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+env "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
-for _ in $(seq 1 50); do python -c "import socket,sys
+for _ in $(seq 1 50); do "$root/scripts/uv-python.sh" -c "import socket,sys
 s=socket.socket();sys.exit(0 if s.connect_ex(('127.0.0.1',$fake_port))==0 else 1)" && break; sleep 0.2; done
 
-port=$(python -c 'import socket
+port=$("$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV \
   -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION \
@@ -110,7 +110,7 @@ fi
 for _ in $(seq 1 60); do [[ -x "$home/bin/gongga-cli" ]] && break; sleep 0.2; done
 # The CLI is the env-less one: `gongga_cli.py --home --server` beats an inherited
 # GONGGA_HOME, and this shell's may name somebody else's home.
-cli=(python "$home/ship/skills/harness-python/gongga_cli.py" --home "$home" --server "127.0.0.1:$port")
+cli=("$root/scripts/uv-python.sh" "$home/ship/skills/harness-python/gongga_cli.py" --home "$home" --server "127.0.0.1:$port")
 
 created=$("${cli[@]}" '{"name":"set_session","args":{"id":"p","model":"fake/flash-fake","cwd":"remote://'"$peer_name"'//"}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]]; ok "a session is created on $peer_name" $?
@@ -121,11 +121,11 @@ for _ in $(seq 1 240); do grep -q 'turn end session=p' "$log" 2>/dev/null && bre
 # One scratch on the peer: a picture, a text file, and a project skill of its own. The
 # picture is a real PNG: the server reads its header chunks, so a made-up signature is
 # refused and would prove nothing about a reference.
-png=$(python -c 'import base64
+png=$("$root/scripts/uv-python.sh" -c 'import base64
 print(base64.b64encode(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082")).decode())')
 # What the peer side makes: a picture, a text file, and a project skill of its own. Built
 # here so the request below is one `json.dumps`, not a quoted nest.
-mk=$(python - "$tag" "$png" <<'INNER'
+mk=$("$root/scripts/uv-python.sh" - "$tag" "$png" <<'INNER'
 import sys
 tag, png = sys.argv[1], sys.argv[2]
 home = "$HOME/" + tag
@@ -139,13 +139,13 @@ print(
 INNER
 )
 scratch_request() {
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 print(json.dumps({"name":"exec","args":{"session":"p","bin":"bash","id":"bash/one","args":["-lc",sys.argv[1]],"wait":30000}}))' "$mk"
 }
 raw=$("${cli[@]}" "$(scratch_request)" 2>&1)
 printf '%s\n' "$raw" > "$work/exec.json"
 read_scratch() {
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 for line in open(sys.argv[1], encoding="utf-8"):
     line=line.strip()
     if not line: continue
@@ -168,7 +168,7 @@ if [[ -z "$scratch" ]]; then
 fi
 ok "the peer's scratch is made ($scratch)" $([[ -n "$scratch" ]] && echo 0 || echo 1)
 
-move=$(python -c 'import json,sys
+move=$("$root/scripts/uv-python.sh" -c 'import json,sys
 print(json.dumps({"name":"set_session","args":{"id":"p","cwd":sys.argv[1]}}))' "$scratch")
 moved=$("${cli[@]}" "$move" 2>&1)
 [[ "$moved" == *'"ok":true'* ]]; ok "the session stands on the peer's scratch" $?
@@ -180,7 +180,7 @@ for _ in $(seq 1 240); do
 done
 
 # 1: a peer file, named by a message whose session already stands there.
-python - "$dump" > "$work/a.txt" 2>&1 <<'INNER'
+"$root/scripts/uv-python.sh" - "$dump" > "$work/a.txt" 2>&1 <<'INNER'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
 blob = json.dumps(rows[-1] if rows else {})
@@ -192,7 +192,7 @@ verdict=$?
 ok "the peer's @file reached the request ($(tr '\n' ' ' < "$work/a.txt"))" "$verdict"
 
 # 2: a skill in the peer's own checkout is a skill here.
-python - "$home" > "$work/b.txt" 2>&1 <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" > "$work/b.txt" 2>&1 <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 row = c.execute("select display from messages where kind='tool_result' order by [index] desc limit 1").fetchone()
@@ -206,7 +206,7 @@ outts=$("${cli[@]}" '{"name":"send_message","args":{"message":"read @file(remote
 for _ in $(seq 1 240); do
   [[ "$(grep -c 'turn end session=p' "$log" 2>/dev/null)" -ge 3 ]] && break; sleep 0.5
 done
-python - "$dump" > "$work/c.txt" 2>&1 <<'INNER'
+"$root/scripts/uv-python.sh" - "$dump" > "$work/c.txt" 2>&1 <<'INNER'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
 blob = json.dumps(rows[-1] if rows else {})
@@ -224,7 +224,7 @@ printf '%s\n' "$img" > "$work/img.json"
 # 4b: a path this machine holds is named as this machine's, whatever session it is asked
 # in. Naming the peer for a clipboard's own file is a reference nothing can read there.
 printf %s "$png" | base64 -d > "$work/skill-local.png"
-localmsg=$(python - "$work/skill-local.png" <<'INNER'
+localmsg=$("$root/scripts/uv-python.sh" - "$work/skill-local.png" <<'INNER'
 import json, os, sys
 print(json.dumps({"name": "show", "skill": "image",
     "args": {"paths": [os.path.abspath(sys.argv[1])]}}))
@@ -236,14 +236,14 @@ printf '%s\n' "$localref" > "$work/skill-local.json"
 
 # 5: that reference, written into a message, is a picture the request carries: the
 # bytes came off the peer, and no local file of that name is involved.
-imgmsg=$(python -c 'import json,sys
+imgmsg=$("$root/scripts/uv-python.sh" -c 'import json,sys
 print(json.dumps({"name":"send_message","args":{"session":"p","message":"look at @image(remote://"+sys.argv[1]+"/"+sys.argv[2]+"/shot.png)"}}))' "$peer_name" "$scratch")
 imgsend=$("${cli[@]}" "$imgmsg" 2>&1)
 printf '%s\n' "$imgsend" > "$work/imgsend.txt"
 for _ in $(seq 1 240); do
   [[ "$(grep -c 'turn end session=p' "$log" 2>/dev/null)" -ge 4 ]] && break; sleep 0.5
 done
-python - "$dump" "$home" > "$work/d.txt" 2>&1 <<'INNER'
+"$root/scripts/uv-python.sh" - "$dump" "$home" > "$work/d.txt" 2>&1 <<'INNER'
 import json, sqlite3, sys
 dump, home = sys.argv[1], sys.argv[2]
 rows = [json.loads(l) for l in open(dump, encoding="utf-8") if l.strip()]
@@ -268,7 +268,7 @@ ok "a peer picture is attached to the request ($(tr '\n' ' ' < "$work/d.txt"))" 
 # `@image(remote://local/<path>)` -- the machine stated -- and the server must read it
 # here: a bare path would be read on the peer, where a clipboard file does not exist.
 printf %s "$png" | base64 -d > "$work/local-paste.png"
-pastemsg=$(python - "$work/local-paste.png" <<'INNER'
+pastemsg=$("$root/scripts/uv-python.sh" - "$work/local-paste.png" <<'INNER'
 import json, os, sys
 path = os.path.abspath(sys.argv[1])
 print(json.dumps({"name": "send_message", "args": {
@@ -280,7 +280,7 @@ printf '%s\n' "$pastemsg" > "$work/paste-cmd.txt"
 for _ in $(seq 1 240); do
   [[ "$(grep -c 'turn end session=p' "$log" 2>/dev/null)" -ge 5 ]] && break; sleep 0.5
 done
-python - "$dump" "$home" > "$work/e.txt" 2>&1 <<'INNER'
+"$root/scripts/uv-python.sh" - "$dump" "$home" > "$work/e.txt" 2>&1 <<'INNER'
 import json, sqlite3, sys
 dump, home = sys.argv[1], sys.argv[2]
 rows = [json.loads(l) for l in open(dump, encoding="utf-8") if l.strip()]

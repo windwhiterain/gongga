@@ -227,7 +227,7 @@ impl Scripts {
                 p.display(),
                 self.args.join(" ")
             ),
-            None => format!("{} (no Python found)", self.dir.display()),
+            None => format!("{} (no uv found)", self.dir.display()),
         }
     }
 

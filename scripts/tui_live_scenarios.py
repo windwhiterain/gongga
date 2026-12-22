@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """Default scenarios for `scripts/tui_live.py`.
 
 Each entry is a name, a description, the script lines, and the harness options

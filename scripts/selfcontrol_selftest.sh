@@ -47,11 +47,11 @@ hard() {
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -77,7 +77,7 @@ home_pythons() {
     "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { \$_.CommandLine -like '*$posix*' -or \$_.CommandLine -like '*$win*' } | ForEach-Object { \$_.ProcessId }" \
     2>/dev/null | tr -d '\r' | tr '\n' ' '
 }
-query() { python - "$home" "$1" <<'INNER'
+query() { "$root/scripts/uv-python.sh" - "$home" "$1" <<'INNER'
 import sqlite3, sys
 db = sqlite3.connect("file:%s/gongga.db?mode=ro" % sys.argv[1], uri=True)
 for row in db.execute(sys.argv[2]):
@@ -133,7 +133,7 @@ export PATH="$home/bin:$PATH"
 export GONGGA_CLI="$home/bin/gongga-cli.cmd"
 
 export FAKE_LLM_DUMP="$work/selfcontrol-dump.jsonl"
-python - "$root" "$work" "$fake_port" <<'INNER' &
+"$root/scripts/uv-python.sh" - "$root" "$work" "$fake_port" <<'INNER' &
 import os, runpy, sys
 root, work, port = sys.argv[1], sys.argv[2], sys.argv[3]
 open(os.path.join(work, "fake.pid"), "w").write(str(os.getpid()))
@@ -238,7 +238,7 @@ ok "$f_label" $?
 # reads the contract in place, and the runner points that variable at it. A bare
 # process has to be told, or the skill's client has nowhere to look for `gongga.py`.
 answer=$(printf '{"skill": "%s", "function": "ask", "args": {"session": "mentor", "question": "What did I ask?"}}\n' "$(native "$home/ship/skills/self-control")" \
-  | GONGGA_SKILL_LIB="$(native "$home/ship/skills/harness-python")" timeout -k 5 120 python "$home/ship/skills/harness-python/gongga_skill.py" 2>"$work/ask-h.err")
+  | GONGGA_SKILL_LIB="$(native "$home/ship/skills/harness-python")" timeout -k 5 120 "$root/scripts/uv-python.sh" "$home/ship/skills/harness-python/gongga_skill.py" 2>"$work/ask-h.err")
 h=$?
 printf '%s' "$answer" > "$work/ask-h.out"
 h_label="the contract as a process runs ask: exit $h, '$answer' $(first_line "$work/ask-h.out" "$work/ask-h.err")"

@@ -18,7 +18,7 @@ work="$root/.dev/selftest/update-config-$(basename "$root")-$$"
 home="$work/home"
 log="$work/server.log"
 remote="$work/ship-remote.git"
-key=$(python -c 'import uuid; print(uuid.uuid4().hex)')
+key=$("$root/scripts/uv-python.sh" -c 'import uuid; print(uuid.uuid4().hex)')
 fails=0
 server_pid=""
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
@@ -51,7 +51,7 @@ mkdir -p "$home" || hard "cannot create $home"
 git clone -q --bare --single-branch --branch main "$root/ship" "$remote" || hard "cannot create the local ship remote"
 git clone -q "$remote" "$home/ship" || hard "cannot populate the temporary ship checkout"
 
-port=$(python -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+port=$("$root/scripts/uv-python.sh" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 export GONGGA_HOME="$home"
 export PATH="$home/bin:$bin:$PATH"
 env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY \
@@ -61,7 +61,7 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY \
   --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 
 # Readiness is the real client handshake, not a slept port probe.
-python - "$port" "$key" "$home" "$root" <<'PY'
+"$root/scripts/uv-python.sh" - "$port" "$key" "$home" "$root" <<'PY'
 import sys, time
 sys.path.insert(0, sys.argv[4] + "/ship/skills/harness-python")
 import gongga
@@ -90,7 +90,7 @@ for _ in $(seq 1 300); do
 done
 grep -q "config refreshed" "$log" || hard "the startup config refresh did not finish"
 
-python - "$port" "$key" "$home" "$root" "$log" <<'PY'
+"$root/scripts/uv-python.sh" - "$port" "$key" "$home" "$root" "$log" <<'PY'
 import os, re, sys, time
 sys.path.insert(0, sys.argv[4] + "/ship/skills/harness-python")
 import gongga

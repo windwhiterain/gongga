@@ -243,10 +243,10 @@ pub async fn read_in(
     run(&access, program, interval).await
 }
 
-/// The interpreter, found once: every candidate probe is a child process.
+/// The uv runner, found once.
 fn interpreter() -> Option<PathBuf> {
     static PROGRAM: OnceLock<Option<PathBuf>> = OnceLock::new();
-    PROGRAM.get_or_init(crate::config::detect_python).clone()
+    PROGRAM.get_or_init(crate::config::detect_uv).clone()
 }
 
 /// Tries each query in the roster's order and returns the first that reads.
@@ -363,7 +363,10 @@ async fn ask(
     key: Option<&str>,
 ) -> Result<String, String> {
     let mut command = tokio::process::Command::new(program);
-    command.arg(script).kill_on_drop(true);
+    command
+        .args(crate::config::uv_python_args())
+        .arg(script)
+        .kill_on_drop(true);
     // The key goes in the environment, which is where the script looks: argv is
     // readable by every process on the machine.
     if let (Some(name), Some(key)) = (&query.script_env, key) {

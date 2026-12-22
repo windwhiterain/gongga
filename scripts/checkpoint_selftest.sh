@@ -25,10 +25,10 @@ work="$root/.dev/checkpoint-work-$base-$$"
 log="$home/server.log"
 dump="$work/requests.jsonl"
 
-free_port() { python -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
+free_port() { "$root/scripts/uv-python.sh" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
 wait_tcp() {
   for _ in $(seq 1 50); do
-    python -c 'import socket,sys
+    "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket();s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1" && return 0
     sleep 0.2
@@ -100,7 +100,7 @@ fake_up() {
   if [[ -n "$fake_pid" ]]; then
     alive "$fake_pid" && taskkill //PID "$fake_pid" //F >/dev/null 2>&1
     for _ in $(seq 1 50); do
-      python -c 'import socket,sys
+      "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket();s.settimeout(0.3)
 sys.exit(1 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 0)' "$fake_port" && break
       sleep 0.2
@@ -108,7 +108,7 @@ sys.exit(1 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 0)' "$fake_po
   fi
   rm -f "$work/fake.pid"
   env FAKE_LLM_TOOL="$1" FAKE_LLM_TOOL_ARGS="$2" \
-    python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+    "$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
     "$work/fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/fake.log" 2>&1 &
   for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
   fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
@@ -141,7 +141,7 @@ wait_turn() {
 wait_turn main
 
 # 1. The model is offered gongga_cli, and NOT the checkpoint commands.
-offered=$(python - "$dump" <<'INNER'
+offered=$("$root/scripts/uv-python.sh" - "$dump" <<'INNER'
 import json, sys
 seen = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
 names = {tool["name"] for tool in seen[0].get("tools") or []}
@@ -165,7 +165,7 @@ fake_up "gongga_cli" '{"cmd":{"name":"live_compact","args":{"settled":"settled m
 "${cli[@]}" '{"name":"send_message","args":{"message":"checkpoint now","session":"main"}}' >/dev/null 2>&1
 wait_turn main
 
-counts=$(python - "$home" <<'INNER'
+counts=$("$root/scripts/uv-python.sh" - "$home" <<'INNER'
 import json, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='main'").fetchone()[0]

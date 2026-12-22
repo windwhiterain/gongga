@@ -44,9 +44,9 @@ server_pids() {
   fi
   printf '%s\n' "$locked"
 }
-free_port() { python -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
+free_port() { "$root/scripts/uv-python.sh" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket();s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -54,7 +54,7 @@ wait_tcp() { for _ in $(seq 1 300); do dial_ready "$1" && return 0; sleep 0.2; d
 wait_server() {
   for _ in $(seq 1 300); do
     env GONGGA_SERVER="127.0.0.1:$1" GONGGA_HOME="$home" GONGGA_KEY="$key" \
-      python - "$root" >/dev/null 2>&1 <<'PY'
+      "$root/scripts/uv-python.sh" - "$root" >/dev/null 2>&1 <<'PY'
 import os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "ship", "skills", "harness-python"))
 import gongga
@@ -103,7 +103,7 @@ export FAKE_LLM_DUMP="$work/requests.jsonl"
 export FAKE_LLM_HEADERS_DUMP="$headers"
 : > "$FAKE_LLM_DUMP"
 : > "$headers"
-python -c 'import os,runpy,sys;open(sys.argv[1],"w").write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name="__main__")' \
+"$root/scripts/uv-python.sh" -c 'import os,runpy,sys;open(sys.argv[1],"w").write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name="__main__")' \
   "$fake_pid_file" "$root/scripts/fake_llm.py" "$fake_port" >"$fake_log" 2>&1 &
 wait_tcp "$fake_port" || hard "the fake endpoint never listened"
 
@@ -143,7 +143,7 @@ wait_server "$port" || hard "the server never answered its UDP greeting"
 
 status=0
 env GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" GONGGA_KEY="$key" \
-  python - "$root" "$(native "$root")" "$work/roster.toml" "$GONGGA_AGENTS_HOME/keys.toml" <<'PY' || status=$?
+  "$root/scripts/uv-python.sh" - "$root" "$(native "$root")" "$work/roster.toml" "$GONGGA_AGENTS_HOME/keys.toml" <<'PY' || status=$?
 import json
 import os
 import sys
@@ -247,7 +247,7 @@ print("D_UNCHANGED=True EVENTS=0")
 PY
 echo "  client exit=$status"
 ok "A/B/C/D explicit provider refresh scenarios" $status
-python - "$headers" <<'PY'
+"$root/scripts/uv-python.sh" - "$headers" <<'PY'
 import json, sys
 rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
 auth = [next((value for key, value in row.items() if key.lower() == "authorization"), None) for row in rows]

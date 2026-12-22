@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """A server script: it registers commands with gongga-server, no Rust needed.
 
 Copy this file into the server's scripts directory (`$GONGGA_HOME/scripts/`),

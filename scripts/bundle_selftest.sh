@@ -78,7 +78,7 @@ rm -rf "$home"; mkdir -p "$home"
 
 # The kernel picks the port: two agents on one machine must not fight over one.
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }

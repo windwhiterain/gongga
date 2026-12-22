@@ -36,7 +36,7 @@ server_bin="$bin/gongga-server"
 # The peer this machine configures, in either of the two spellings the file has had.
 peer_source="${GONGGA_AGENTS_HOME:-$HOME/.agents}/remotes.toml"
 [[ -f "$peer_source" ]] || peer_source="$HOME/.gongga/config.toml"
-peer=$(python - "$peer_source" <<'PY'
+peer=$("$root/scripts/uv-python.sh" - "$peer_source" <<'PY'
 import re, sys
 try:
     text = open(sys.argv[1], encoding="utf-8").read()
@@ -84,7 +84,7 @@ if ! timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyCheckin
 fi
 
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
 }
 # A count, not a grep: this run starts its server twice, and the first line is not
@@ -154,7 +154,7 @@ say "peer scratch: $peer_scratch"
 # connection and says nothing (an ssh that never greets), and one that refuses it.
 mute_port=$(free_port)
 refuse_port=$(free_port)
-python -c 'import os, socket, sys
+"$root/scripts/uv-python.sh" -c 'import os, socket, sys
 open(sys.argv[2], "w").write(str(os.getpid()))
 server = socket.socket()
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -213,12 +213,12 @@ key_env = "CHANNEL_REMOTE_SELFTEST_KEY"
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/channel-remote-roster.toml"
 export CHANNEL_REMOTE_SELFTEST_KEY=sk-fake
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/channel-remote-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/channel-remote-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/channel-remote-fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/channel-remote-fake.pid" 2>/dev/null)
 for _ in $(seq 1 100); do
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket();s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$fake_port" && break
   sleep 0.2
@@ -238,7 +238,7 @@ cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 # One field of the answer, written with no trailing newline: Python on Windows ends a
 # `print` with `\r\n`, and `$( )` strips only the `\n`.
 field() {
-  python -c 'import json,sys
+  "$root/scripts/uv-python.sh" -c 'import json,sys
 text, key = sys.argv[1], sys.argv[2]
 value = ""
 for line in text.splitlines():
@@ -288,7 +288,7 @@ ok "the same channel answers a second command" \
 listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)
 say "$listed"
 # The answer's message is JSON inside JSON, so it is parsed, not grepped.
-row=$(python - "$listed" "$shell_id" <<'INNER'
+row=$("$root/scripts/uv-python.sh" - "$listed" "$shell_id" <<'INNER'
 import json, sys
 for line in sys.argv[1].splitlines():
     if "cmd_result" not in line:
@@ -304,10 +304,10 @@ for line in sys.argv[1].splitlines():
     break
 INNER
 )
-peer_dir=$(python -c 'import json,sys
+peer_dir=$("$root/scripts/uv-python.sh" -c 'import json,sys
 row = json.loads(sys.argv[1]) if sys.argv[1].strip() else {}
 print(row.get("dir", ""))' "$row")
-peer_remote=$(python -c 'import json,sys
+peer_remote=$("$root/scripts/uv-python.sh" -c 'import json,sys
 row = json.loads(sys.argv[1]) if sys.argv[1].strip() else {}
 print(row.get("remote") or "")' "$row")
 ok "ls_channel says the channel is on $peer_name" "$([[ "$peer_remote" == "$peer_name" ]] && echo 0 || echo 1)"

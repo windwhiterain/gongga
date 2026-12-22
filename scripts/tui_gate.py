@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --no-project python
 """The TUI's own gate: every bug the operator reported, checked on a real window.
 
 A window is driven by `scripts/mock_ui.py` from a script of wire frames, so a
@@ -6,8 +6,8 @@ case costs about twenty seconds and no server, no model and no home. Each case
 states one invariant the operator asked for; the gate prints one line per case
 and exits non-zero if any of them fails.
 
-    python scripts/tui_gate.py            # every case
-    python scripts/tui_gate.py reasoning  # the cases whose name contains this
+    uv run --no-project python scripts/tui_gate.py            # every case
+    uv run --no-project python scripts/tui_gate.py reasoning  # the cases whose name contains this
 
 The cases are the reports themselves:
 

@@ -26,12 +26,12 @@ ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -58,7 +58,7 @@ mkdir -p "$work"; rm -rf "$home"; mkdir -p "$home"
 cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
 : > "$log"; : > "$dump"; : > "$files"
 
-python - "$png" <<'PY'
+"$root/scripts/uv-python.sh" - "$png" <<'PY'
 import base64, sys
 open(sys.argv[1], "wb").write(base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
@@ -70,7 +70,7 @@ export FAKE_LLM_FILES_LOG="$files"
 # The provider drops every file it was holding after the second request: exactly what an
 # expiring file looks like to a transcript that recorded the id instead of the copy.
 export FAKE_LLM_FORGET_FILES_AFTER=2
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/upload.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/upload-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/upload.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/upload.pid" 2>/dev/null)
@@ -130,7 +130,7 @@ ok "three turns with the same picture ran" \
 ok "a repeated picture was not uploaded twice" \
   $(( after_first >= 1 && after_second == after_first ? 0 : 1 ))
 
-python - "$home" "$dump" "$files" "$log" "$after_first" "$after_third" <<'INNER'
+"$root/scripts/uv-python.sh" - "$home" "$dump" "$files" "$log" "$after_first" "$after_third" <<'INNER'
 import json, sqlite3, sys
 home, dump, files, log = sys.argv[1:5]
 before_recovery = int(sys.argv[5])

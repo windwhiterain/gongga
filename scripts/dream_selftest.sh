@@ -48,12 +48,12 @@ serving_home() {
 }
 # A TCP port nobody holds: the kernel picks, two agents must not fight over one.
 free_port() {
-  python -c 'import socket
+  "$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.bind(("127.0.0.1",0))
 print(s.getsockname()[1]);s.close()'
 }
 dial_ready() {
-  python -c 'import socket,sys
+  "$root/scripts/uv-python.sh" -c 'import socket,sys
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
@@ -61,7 +61,7 @@ wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; d
 
 # Read-only rows out of the home's database: the evidence is what was stored.
 q() {
-  python - "$home" "$1" <<'PY'
+  "$root/scripts/uv-python.sh" - "$home" "$1" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 for row in c.execute(sys.argv[2]):
@@ -170,7 +170,7 @@ export FAKE_LLM_SLOW_PIECES="alpha|beta|gamma"
 export FAKE_LLM_SLOW_PAUSE="0.8"
 
 # The fake writes its own Windows pid: `$!` is an MSYS pid.
-python -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
+"$root/scripts/uv-python.sh" -c "import os,runpy,sys;open(sys.argv[1],'w').write(str(os.getpid()));sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')" \
   "$work/dream-fake.pid" "$root/scripts/fake_llm.py" "$fake_port" >"$work/dream-fake.log" 2>&1 &
 for _ in $(seq 1 50); do [[ -s "$work/dream-fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/dream-fake.pid" 2>/dev/null)
@@ -245,7 +245,7 @@ ok "(b) the next turn end arms a fresh timer" $?
 
 # --- (e) the startup sweep discards an orphan whose discard was lost to exit ---
 stop_server || exit 1
-python - "$home" "$(native "$root")" <<'PY'
+"$root/scripts/uv-python.sh" - "$home" "$(native "$root")" <<'PY'
 import sqlite3, sys, time
 home, cwd = sys.argv[1], sys.argv[2]
 c = sqlite3.connect(f"{home}/gongga.db")
