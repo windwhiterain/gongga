@@ -273,6 +273,27 @@ pub async fn serve(
     Ok(())
 }
 
+pub(crate) fn server_info(cfg: &Config, d: &Dispatch) -> ServerInfo {
+    ServerInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        build: protocol::BUILD.to_string(),
+        pid: std::process::id(),
+        started_at: crate::store::now_millis(),
+        home: cfg.home.display().to_string(),
+        cwd: std::env::current_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        model: cfg.model.model(),
+        // Decided already: `--parent` at startup, or this handshake.
+        owner: crate::signal::owner(),
+        supervisor: crate::supervise::supervisor(),
+        // From the first instant, not from when the socket is allowed to
+        // close: the notice window is part of the drain.
+        draining: d.shutting_down.load(Ordering::SeqCst) || d.shutdown.is_cancelled(),
+        remotes: d.sessions.remote_names(),
+    }
+}
+
 /// True for `WSAECONNRESET` (10054); see `docs/notes/server-net.md`.
 fn is_connreset(e: &std::io::Error) -> bool {
     cfg!(windows) && e.raw_os_error() == Some(10054)
@@ -305,24 +326,7 @@ async fn handle_connection(
         &ServerMessage::Hello {
             protocol: protocol::PROTOCOL_VERSION,
             ship: crate::ship::link().protocol,
-            server: ServerInfo {
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                build: protocol::BUILD.to_string(),
-                pid: std::process::id(),
-                started_at: crate::store::now_millis(),
-                home: cfg.home.display().to_string(),
-                cwd: std::env::current_dir()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_default(),
-                model: cfg.model.model(),
-                // Decided already: `--parent` at startup, or this handshake.
-                owner: crate::signal::owner(),
-                supervisor: crate::supervise::supervisor(),
-                // From the first instant, not from when the socket is allowed to
-                // close: the notice window is part of the drain.
-                draining: d.shutting_down.load(Ordering::SeqCst) || d.shutdown.is_cancelled(),
-                remotes: d.sessions.remote_names(),
-            },
+            server: server_info(&cfg, &d),
             // The one list: built-ins, client commands, and a script's.
             commands: d.catalog().await,
             // One picture of a row, shared with the list and the per-step update.
@@ -528,7 +532,7 @@ async fn run_commands(
 /// Reads never enter the trajectory. A write is audit data for the reader, not a
 /// provider item, so neither stored kind has a wire item. The command and result
 /// share a call id, and each row is announced with the structured head it keeps.
-fn persist_command(
+pub(crate) fn persist_command(
     d: &Dispatch,
     command_id: u64,
     cmd: &protocol::Cmd,
@@ -659,7 +663,7 @@ async fn authenticate(
 }
 
 /// Length-independent comparison over every byte, so timing leaks no prefix.
-fn key_matches(given: &str, expected: &str) -> bool {
+pub(crate) fn key_matches(given: &str, expected: &str) -> bool {
     let a = given.as_bytes();
     let b = expected.as_bytes();
     let mut acc = a.len() ^ b.len();

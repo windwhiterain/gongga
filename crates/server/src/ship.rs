@@ -65,6 +65,8 @@ pub struct Declared {
     pub config: String,
     /// The repository path whose files are the Python surface.
     pub python: String,
+    /// The repository path of the interactive Python project.
+    pub ptc: String,
     #[serde(default)]
     skills: SkillRoots,
     /// The commands this content adds to a home's catalog, in the order it declares them.
@@ -273,6 +275,11 @@ pub fn skills(home: &Path) -> PathBuf {
 /// What `GONGGA_SKILL_LIB` names: the content's Python surface, in place.
 pub fn python(home: &Path) -> PathBuf {
     mapped(home, |declared| &declared.python, "python")
+}
+
+/// The interactive Python project, relative to the home it starts in.
+pub fn ptc(home: &Path) -> PathBuf {
+    mapped(home, |declared| &declared.ptc, "skills/ptc")
 }
 
 /// The file this home's config is.
@@ -490,10 +497,12 @@ fn paths_of(fork: &Fork, content: &Content) -> anyhow::Result<Paths> {
     let config = inside(fork, &declared.config, "config")?;
     let skills = inside(fork, &declared.skills.harness, "skills")?;
     let python = inside(fork, &declared.python, "python")?;
+    let ptc = inside(fork, &declared.ptc, "ptc")?;
     for (what, at) in [
         ("config", &config),
         ("skills", &skills),
         ("python", &python),
+        ("ptc", &ptc),
     ] {
         if std::fs::symlink_metadata(at).is_err() {
             anyhow::bail!(

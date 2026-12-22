@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::transport::TransportConfig;
 
 pub const DEFAULT_BIND: &str = "127.0.0.1:9700";
+pub const DEFAULT_HTTP_BIND: &str = "127.0.0.1:0";
 pub const DEFAULT_DB: &str = "gongga.db";
 
 /// Default provider: MiniMax's China endpoint, OpenAI-compatible Responses API.
@@ -114,6 +115,8 @@ pub struct Config {
     pub home: PathBuf,
     pub db_path: PathBuf,
     pub bind: SocketAddr,
+    /// Loopback HTTP/1.1 command door. Port `0` asks the kernel for a free port.
+    pub http_bind: SocketAddr,
     /// Shared secret a client must present before it may drive the harness.
     pub key: String,
     /// The model the server runs on when a session names none.
@@ -507,6 +510,7 @@ struct FileSession {
 struct FileServer {
     home: Option<PathBuf>,
     bind: Option<String>,
+    http_bind: Option<String>,
     /// Room left below which the disk counts as out of room, in MiB; `0` turns the
     /// reading off.
     disk_low_mb: Option<u64>,
@@ -676,6 +680,13 @@ impl Config {
             .or_else(|| file.server.as_ref().and_then(|s| s.bind.clone()))
             .unwrap_or_else(|| DEFAULT_BIND.to_string())
             .parse()?;
+        let http_bind: SocketAddr = env_or("GONGGA_HTTP_BIND")
+            .or_else(|| file.server.as_ref().and_then(|s| s.http_bind.clone()))
+            .unwrap_or_else(|| DEFAULT_HTTP_BIND.to_string())
+            .parse()?;
+        if !http_bind.ip().is_loopback() {
+            anyhow::bail!("server.http_bind must be loopback in this build: {http_bind}");
+        }
 
         // No key means anyone on the network drives this shell: mint one into
         // `server.key`, not into the merged config.toml.
@@ -988,6 +999,7 @@ impl Config {
             home,
             db_path,
             bind,
+            http_bind,
             key,
             model,
             tools,

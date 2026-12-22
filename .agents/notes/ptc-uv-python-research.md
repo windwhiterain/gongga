@@ -428,3 +428,104 @@ read-only for diagnosis; SPEC untouched (amendments need the user's permission).
 
 Reference checkout: `.dev/prime-agent` (shallow, `b386e18e8d4f`) stays while this feature
 is open and is removed when the feature ends, per the `.dev/` cleanup rule.
+
+## Transport split proposal (user, 2026-12-22): cmds are RPC everywhere, UDP is only state sync
+
+The user's refinement of direction C: the reliable-UDP protocol was built to sync the
+client's state replica (deltas, positions, gap recovery); a skill/cmd call is just
+request/response IPC and does not need that machinery. Proposal: give cmds a simple RPC
+channel (local AND remote), and keep the reliable UDP channel only for the two-sided
+DB/state sync.
+
+Grounding facts verified this turn:
+
+- SPEC already separates the two: "a command's own answer has no position: it belongs to
+  its connection" vs "every event on the stream carries its position." Replies are
+  connection-scoped RPC; events are the positioned sync stream. The proposal makes that
+  conceptual seam physical.
+- The runner link (`crates/server/src/remote/protocol.rs`, PROTOCOL 5) already speaks the
+  target dialect: one JSON line per frame, `{id, op}` request, `Reply{id, ok|err}` with the
+  id repeated, a version handshake, streaming via Write/Append, cross-machine over SSH
+  stdio. A cmd-RPC door is this dialect pointed at `commands::dispatch`, not a third
+  invention.
+- The Rust UI client today sends `ClientMessage::Command` and reads `cmd_result` on the SAME
+  UDP connection (`crates/client/src/lib.rs:2795`). So the split is a client refactor too,
+  not only a server addition.
+- Skill calls run under a local uv runner (`crates/server/src/tools/skill.rs`); remote is
+  for channels/shells via the runner. So skills/CLI/PTC are local cmd callers; remote UI
+  clients are the ones that need both doors.
+
+Resulting shape:
+
+- Cmd RPC door (local + remote): a TCP stream endpoint speaking JSON-lines, id-matched
+  request/reply, key+session handshake, streaming output on the same connection. One
+  mechanism for both: local callers hit loopback, remote callers reach the same port over
+  the network (as they already reach UDP). No ack/retransmit/keepalive; silence is harmless;
+  a blocking single-threaded client is correct by construction. Retires the Python
+  hand-copied transport (`gongga.py` -> JSON client) for local and remote alike.
+- State-sync channel (UDP, unchanged): only replica-holding clients (UI). Greeting once,
+  positioned deltas after; the reliability stays because this is the one thing that must
+  not miss events.
+- Shared seam: both doors call `commands::dispatch` with an `Origin`; storage happens in
+  dispatch, not in the transport, so "everything must store and send" is untouched. Events
+  publish to the bus -> sync subscribers; the cmd's own reply returns on the RPC connection
+  that asked.
+
+Hard parts / open items:
+
+- The UI client must speak two channels and correlate its own cmd echoes with the event
+  stream.
+- Streaming cmd output (exec's ToolStream) stays on the issuing RPC connection (the runner
+  Write/Append shape); stored events go to the sync stream; correlation is by cmd id, which
+  already exists.
+- Remote cmd RPC is a direct TCP connection to the RPC port for a remote UI client; the
+  runner relay stays for channels/shells. Pin down the exact route a peer's skill call
+  takes today (direct TCP vs relay) before retiring the UDP cmd door.
+- Protocol step + clean cutover (no compatibility fallback): the UDP cmd door retires rather
+  than lingering as a fallback.
+
+Status: proposal recorded, awaiting the user's verdict. It subsumes option C (its "server
+loopback endpoint" landing point, generalized). Bigger than local-IPC-only C, but it is the
+destination where the Python transport duplication dies for good and every cmd caller gets
+the same trivial dialect.
+
+## HTTP as the cmd-RPC wire (user, 2026-12-22)
+
+The user's refinement: use HTTP for cmd calls instead of a custom JSON-lines dialect.
+
+Verified wheels:
+
+- `reqwest` (HTTP client) is already a direct dep of `server` + `bridge` for the LLM API; it
+  pulls `hyper` 1.12, `hyper-util`, `http`, `http-body`, `tokio` into `Cargo.lock`. An HTTP
+  server (hyper + hyper-util over tokio) therefore adds NO new wheel to the tree — only a
+  direct dependency. No HTTP server exists in the workspace today.
+- The LLM client already speaks HTTP streaming (reqwest "stream" feature), so chunked/SSE is
+  familiar territory, not foreign.
+- Python stdlib `http.client` / `urllib` means `gongga.py` needs ZERO third-party deps as an
+  HTTP client.
+
+Mapping:
+
+- Server binds an HTTP endpoint (hyper over tokio): loopback for local, network for remote —
+  one mechanism. Each cmd call = one HTTP request: `POST /cmd`, JSON body `{name, args,
+  skill}`; key in an Authorization header, caller session in a header read from the caller's
+  env (the same `ClientInfo` invariant). Response = the `Reply` as JSON; keep-alive reuses one
+  TCP connection across calls.
+- Streaming cmd output (exec's ToolStream) = chunked transfer / SSE, one JSON event per chunk,
+  final chunk the Reply. Events/deltas stay on the UDP sync stream (HTTP is pull-only, which
+  is exactly right for a cmd door).
+- Dispatch seam unchanged: both doors call `commands::dispatch` with an `Origin`; storage in
+  dispatch, so "everything must store and send" is untouched.
+
+HTTP vs the runner JSON-lines dialect:
+
+- HTTP: standard request/response = cmd semantics; stdlib client in every language (Python
+  zero-dep); curl-debuggable; server stack already present; streaming a solved standard.
+  Cost: heavier per call than a bare line (headers/parsing); streaming needs chunked/SSE.
+- JSON-lines (runner dialect): minimal, already exists, but custom — Python still hand-rolls
+  a line client. It stays for the runner's SSH-stdio channel IO (a pipe, not a socket
+  server), a different seam.
+- "Simpler" here means standard + already-built, not fewer bytes.
+
+Status: refinement recorded, awaiting verdict. Open: HTTP/1.1 only (no h2); whether streaming
+cmd output rides chunked/SSE on the RPC connection or moves to the sync stream.
