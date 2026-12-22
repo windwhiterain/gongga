@@ -103,6 +103,10 @@ rows byte-for-byte intact, and makes the projection part of the write-time reque
 shape rather than a request-time rewrite. A cap that replaces the answer also
 removes its old projection, so projected text can never bypass `max_output`.
 
+Native tools declare the same optional path through `Cmd::unescape`. `exec` uses
+`/output` relative to its own result object, and the registry applies that projection
+after the shared cap has run.
+
 ## ToolContext::wait_limit
 
 The active model tier's cache window, when the roster states one. `ToolContext::wait`

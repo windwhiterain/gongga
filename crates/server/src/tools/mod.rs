@@ -391,6 +391,11 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// One result path to append below its JSON in context.
+    fn unescape(&self) -> Option<&str> {
+        None
+    }
+
     fn run<'a>(
         &'a self,
         args: Value,
@@ -425,6 +430,11 @@ pub trait Cmd: Send + Sync {
 
     /// The command this one hands its call to, when that is all it does.
     fn forwards_to(&self) -> Option<&str> {
+        None
+    }
+
+    /// One result path to append below its JSON in context.
+    fn unescape(&self) -> Option<&str> {
         None
     }
 }
@@ -715,6 +725,10 @@ impl Tool for Specd {
 
     fn forwards_to(&self) -> Option<&str> {
         self.work.forwards_to()
+    }
+
+    fn unescape(&self) -> Option<&str> {
+        self.work.unescape()
     }
 
     fn run<'a>(
@@ -1014,8 +1028,15 @@ impl ToolRegistry {
             Ok(args) => args,
             Err(why) => return ToolOutcome::err(format!("`{name}` did not run: {why}")),
         };
+        let unescape = tool.unescape().map(str::to_string);
         let outcome = invoke(name, tool, args, ctx).await;
-        let outcome = capped(ctx, name, &shared, cap, outcome);
+        let mut outcome = capped(ctx, name, &shared, cap, outcome);
+        if outcome.wire_output.is_none()
+            && let Some(path) = unescape
+            && let Some(projected) = unescaped_result(&outcome.output, &path)
+        {
+            outcome = outcome.with_wire_output(projected);
+        }
         // The call ended; the look is a task of its own, so nothing waits on it.
         crate::explore::after_job(ctx, name);
         outcome

@@ -29,6 +29,10 @@ pub struct ExecTool {
 }
 
 impl Cmd for ExecTool {
+    fn unescape(&self) -> Option<&str> {
+        Some("/output")
+    }
+
     fn run<'a>(
         &'a self,
         args: Value,
