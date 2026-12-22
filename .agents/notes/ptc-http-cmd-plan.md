@@ -171,3 +171,16 @@ conflicting skills reported unavailable.
 - Harness WIP is committed on `feature/ptc`; content remains unpublished in the nested
   `ship` source repo. Publish only when the user asks. The `ls_session` shape /
   subagent config-loss remains a separate follow-up.
+- REVIEWER CONFIRMATION (parent): re-ran `scripts/ptc_selftest.py` independently ->
+  `PASS · 36.88s · build 99e208b4`. Verified the commits (harness `99e208b4`, ship `ac3f0ff` +
+  `2d17bd3`), clean worktrees, the debug instrumentation removed (only the intentional
+  `PTC_READY` readiness frame on the private protocol fd remains), and the cleanup is
+  pid-only / exact-home / no `/T` (checked in code and in the re-run: it killed only the lock
+  pid 55252 and its watchdog 63252, then removed the home). No stray temp servers. The
+  feature (cmd RPC + PTC) is built and verified on `feature/ptc`.
+- INTEGRATION (remaining, deferred, coordinated): protocol bump 36->37 in both `ship.toml`,
+  publish the content, merge `feature/ptc` to main, and deploy the new build to the live home.
+  Blockers: (1) the main checkout holds another session's uncommitted WIP, so a merge would
+  disturb it; (2) publishing protocol-37 content before the live home runs the new build would
+  break the live home (build 36 refuses it). Order: merge when main is clean -> deploy the build
+  -> bump + publish. Publish only when the user asks.
