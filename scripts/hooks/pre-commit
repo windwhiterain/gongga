@@ -34,17 +34,22 @@ case "$origin_url" in
   exit 1
   ;;
 esac
-# Content and community sources have their own repositories. A parent commit
-# must not pass while either working tree carries edits that its tests can see
-# but its recorded submodule commit does not.
+# Installed content and community sources have their own repositories. Their
+# working trees must be clean; source submodule work in progress is independent and
+# is not this gate's input.
 if ! out=$(bash scripts/submodule_clean_check.sh 2>&1); then
   printf '%s\n' "$out" | sed 's/^/  /' >&2
-  printf '\npre-commit: ship or gongga-agents has uncommitted changes.\n' >&2
+  printf '\npre-commit: an installed ship or gongga-agents checkout has uncommitted changes.\n' >&2
   exit 1
 fi
 # A clone without its submodules has no content to disagree with yet.
 [[ -d ship/.git || -f ship/.git ]] || exit 0
 [[ -f scripts/ship.sh ]] || exit 0
+if ! out=$(bash scripts/git_check.sh 2>&1); then
+  printf '%s\n' "$out" | sed 's/^/  /' >&2
+  printf '\npre-commit: a source checkout is on a branch the publish flow forbids.\n' >&2
+  exit 1
+fi
 
 # A skill's body is read by whatever harness installed it, so a line that runs its own
 # script has to be spelled in the one way every harness resolves -- from the directory the

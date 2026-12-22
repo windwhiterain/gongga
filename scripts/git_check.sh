@@ -18,11 +18,8 @@
 #   source   `main`, or a named branch `<prefix>/<name>`; `scripts/hooks` installed.
 #            `main` is this machine's own line: ahead of origin/main is expected, and
 #            it is never published.
-#   content  `main` (a commit that belongs to everyone) or `local` (this machine's,
-#            rebased onto it). A checkout with no `local` yet, nothing uncommitted and
-#            no branch under it is `pristine` -- what `git submodule update --init`
-#            leaves -- and holds nothing to publish.
-#   agents   the same two branches, for the same reason.
+#   content  `main` only. `local` belongs to a user's home checkout, never the source.
+#   agents   `main` only, for the same reason.
 #
 # What fails: a branch the flow does not allow, a conflict left in the tree, hooks not
 # installed where the flow needs them, and an upstream that names another of the three
@@ -86,18 +83,14 @@ for repo in $repos; do
   why=""
   verdict=ok
   if [[ $branch == detached ]]; then
-    if [[ $dirty != 0 || $conflicts != 0 || $personal_ref != 0 ]]; then
-      why="detached, and it holds work no branch can publish"
-    else
-      verdict="ok (pristine)"
-    fi
+    why="detached; switch the source checkout to $official"
   elif [[ $repo == source ]]; then
     case "$branch" in
       "$official" | */*) ;;
       *) why="'$branch' is neither $official nor a named branch" ;;
     esac
-  elif [[ $branch != "$official" && $branch != "$personal" ]]; then
-    why="'$branch' is neither $official nor $personal"
+  elif [[ $branch != "$official" ]]; then
+    why="'$branch' is not $official; source checkouts publish only from $official"
   fi
 
   if [[ -z $why && $conflicts != 0 ]]; then

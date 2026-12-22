@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Publish a checkout kept the `fork` way: official commits on one branch, this
-# machine's own commits on the other, a rebase before the push.
+# Publish a source checkout: official commits on `main`, a rebase before the push.
+# The personal `local` branch belongs only to a user's home checkout, never here.
 #
 #   scripts/publish.sh <repo> -m "..."         # commit, rebase onto origin/<official>, push
 #   scripts/publish.sh <repo> --check          # agreement, and publication
@@ -66,7 +66,7 @@ repo_config() {
       remote=${GONGGA_SHIP_REMOTE:-origin}
       publishes=1
       check_protocol=1
-      has_personal=1
+      has_personal=0
       # A home's `[ship] url` may name this path, and then it reads this checkout's own
       # `refs/heads/<official>` -- so that branch is content a reader gets, not a
       # personal convenience. The community roster is read through the *server's* clone,
@@ -74,13 +74,13 @@ repo_config() {
       check_serving=1
       ;;
     agents)
-      repo_path=${GONGGA_AGENTS_PATH:-$HOME/.agents/gongga-agents}
+      repo_path=${GONGGA_AGENTS_PATH:-$root/gongga-agents}
       remote=${GONGGA_AGENTS_REMOTE:-origin}
       publishes=1
       # A roster is prose a server reads, not a shape it parses: there is nothing
       # here for a protocol to disagree about.
       check_protocol=0
-      has_personal=1
+      has_personal=0
       check_serving=0
       ;;
     source)
@@ -289,7 +289,7 @@ verify() { # 0 agreed and published, 1 disagreement, 3 remote silent
         disagree "STALE refs/heads/$official is $(g rev-parse --short "$served"); $named is $(g rev-parse --short "$wanted")"
         disagree "      a home that fetches this checkout reads that branch, so it installs what the branch says,"
         disagree "      not what is published; fetch it into place:"
-        disagree "      git -C <checkout> fetch $remote +refs/heads/$official:refs/heads/$official"
+        disagree "      git -C \"$repo_path\" pull --ff-only $remote $official"
         drifted=1
       fi
     fi
@@ -340,14 +340,15 @@ if [[ $mode == dry ]]; then
   exit 0
 fi
 
-# A submodule is cloned detached at whatever commit it was left on, so the personal
-# branch may not be checked out here yet.
+# Source checkouts publish only from the official branch. A submodule may start
+# detached, but creating a personal branch here is what made `local` leak into
+# the repository in the first place.
 if [[ -z $current ]]; then
-  say "$repo is detached; working on a new $personal_here"
-  g checkout -B "$personal_here" >/dev/null
-elif [[ $current != "$personal_here" && $current != "$official" ]]; then
-  disagree "$repo is on '$current': publish from '$official' (a commit that belongs to everyone),"
-  disagree "or from '$personal_here' (this machine's own, rebased onto '$official' first); switch first"
+  disagree "$repo is detached: switch the source checkout to '$official' before publishing"
+  disagree "  git -C \"$repo_path\" switch $official"
+  exit 1
+elif [[ $current != "$official" ]]; then
+  disagree "$repo is on '$current': source checkouts publish only from '$official'; switch first"
   exit 1
 fi
 

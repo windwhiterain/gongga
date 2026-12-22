@@ -9,8 +9,9 @@
 
 - Powerful prefix cache planning argirithm.
 - Carefully designed live compact machanism to save your token and keep agent focus.
-- Everything is skill, even compact context, spawn subagent, read_image.
-  - Skills give scripts, so agents can nest, chain them arbiarily.
+- Plugin is standard python project + skill, even compact context, spawn subagent, read_image are.
+- Per-session dynamic agentic plugin import/delete.
+- Python PTC.
 - Tool call is mapped generally to any command to avoid shell escape hell.
 - Agents can do whatever user can do to the harness even where themself live.
 - Fully async tool call with with any shell installed, persistant or one-time.

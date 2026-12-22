@@ -328,8 +328,23 @@ git clone -q --bare "$toolcontent" "$toolremote" 2>/dev/null
 git -C "$toolcontent" remote add origin "$toolremote"
 git -C "$toolcontent" push -q origin main
 git clone -q "$toolremote" "$tool/ship" 2>/dev/null
-git -C "$tool/ship" checkout -q -b local
 ship() { bash "$tool/scripts/ship.sh" "$@"; }
+
+where=$(bash "$tool/scripts/publish.sh" agents --where)
+[[ "$where" == *"path=$tool/gongga-agents"* && "$where" == *"personal="* ]]
+ok "agents publishes from the source submodule without a personal branch" $?
+
+git -C "$tool/ship" checkout -q --detach
+ship -m "detached: must be refused" >"$work/publish-detached.txt" 2>&1; rc=$?
+refused=$rc
+[[ $rc == 1 ]]; rc=$?
+ok "publishing from a detached source checkout is refused (exit $refused)" $rc
+grep -q "source checkout to 'main'" "$work/publish-detached.txt"; rc=$?
+ok "and the refusal says to switch the source checkout to main" $rc
+git -C "$tool/ship" branch --list local | grep -q .; rc=$?
+[[ $rc != 0 ]]; rc=$?
+ok "and no local branch was created" $rc
+git -C "$tool/ship" switch -q main
 
 ship --check >"$work/check-agree.txt" 2>&1; rc=$?
 ok "--check agrees on content this build can read (exit $rc)" $rc
@@ -354,7 +369,7 @@ grep -q "STALE refs/heads/main" "$work/check-serving.txt"; rc=$?
 ok "and names the branch a home would read" $rc
 
 # The repair is the fetch a publish does for itself, not a rewrite of the branch.
-git -C "$tool/ship" fetch -q origin "+refs/heads/main:refs/heads/main"
+git -C "$tool/ship" pull -q --ff-only origin main
 ship --check >"$work/check-serving-fixed.txt" 2>&1; rc=$?
 ok "fetching that branch into place settles it (exit $rc)" $rc
 
@@ -382,16 +397,16 @@ here=$(git -C "$tool/ship" rev-parse HEAD); there=$(git -C "$toolremote" rev-par
 ok "the published commit is the official tip" $rc
 
 # Publishing is a rebase first: a commit pushed elsewhere has to be walked over, not
-# fought with, and the personal commit ends up on top of it.
+# fought with, and the source commit ends up on top of it.
 other=$work/tool-other
 git clone -q "$toolremote" "$other" 2>/dev/null
 printf 'marker upstream\n' > "$other/skills/marker/SKILL.md"
 git -C "$other" commit -q -am "upstream moved the marker"
 git -C "$other" push -q origin main
 upstream=$(git -C "$toolremote" rev-parse main)
-printf 'only this machine\n' > "$tool/ship/personal.md"
-ship -m "personal: a file only this machine has" >"$work/publish-2.txt" 2>&1; rc=$?
-ok "a personal commit publishes on top of a newer official one (exit $rc)" $rc
+printf 'only this source checkout\n' > "$tool/ship/source.md"
+ship -m "source: a file from this checkout" >"$work/publish-2.txt" 2>&1; rc=$?
+ok "a source commit publishes on top of a newer official one (exit $rc)" $rc
 git -C "$tool/ship" merge-base --is-ancestor "$upstream" HEAD; rc=$?
 ok "and the official commit it walked over is an ancestor of it" $rc
 ship --check >"$work/check-after.txt" 2>&1; rc=$?

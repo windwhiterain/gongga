@@ -2,6 +2,7 @@
 **WRITING RUST TEST IS NOT ALLOWED**
 **CODE THAT WILL PANIC IS NOT ALLOWED**
 **Compatibility Fallback IS NOT ALLOWED**
+**ALL Invariants Must Be Written In Comments**
 
 - @file(SPEC.md) is the only source of truth (agents should not edit without user's permission).
 - @skill(whiting-dev) must be followed.
@@ -32,7 +33,8 @@
   mbx fmt --check
   comments-check --config comments-check.toml        # 对着基线比
   test-layout-check --config test-layout.toml
-   bash scripts/submodule_clean_check.sh              # ship / gongga-agents 无未提交改动
+   bash scripts/submodule_clean_check.sh              # 已安装 ship / gongga-agents 无未提交改动；未安装则跳过
+   bash scripts/git_check.sh                           # 源码仓只在 main，禁止 local
   bash scripts/skill_contract.sh
   bash scripts/handoff_selftest.sh                   # 动了 schema 或 handoff 时必跑
   bash scripts/ship.sh --check                       # 动了内容时必跑
@@ -87,6 +89,8 @@
 **内容没有 pin。** 到达一台机器的是那台 home 的 `[ship] url`（本机是 `C:/resource/gongga/ship`）；home 启动时和每小时 fetch 一次，把 `local` rebase 到那个 `main`。提交落到那个 `main` 就算发布。
 
 **不许在 `<home>/ship` 里修内容。** 那是运行副本，不是开发位置；直接修改会留下未提交改动、挡住自动 rebase，并造成源仓与运行内容不一致。发现 home 安装副本有异常时，只记录并回源仓修复，除非用户明确要求恢复该 home。
+
+**源码仓不许有 `local` 分支。** `local` 只允许存在于用户 home 的私有 checkout；源码仓只使用 `main` 或 feature 分支。
 
 1. 在源仓 `ship/` 里改并**在源仓 `ship/` 里提交**（`scripts/ship.sh -m`）；
 2. 让提交落到内容仓的 `main`；
