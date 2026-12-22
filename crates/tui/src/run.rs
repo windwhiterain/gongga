@@ -43,6 +43,17 @@ impl Sink for TuiSink<'_> {
     fn rewrite(&mut self, window: &str, key: &str, text: &str) {
         self.0.rewrite(window, key, text);
     }
+    fn replace_stream(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        prefix: &str,
+        text: &str,
+    ) {
+        self.0.rewrite(window, key, text);
+        self.0.stream(window, key, kind, prefix, "", true);
+    }
     fn tool_call(
         &mut self,
         window: &str,

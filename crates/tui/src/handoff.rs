@@ -26,7 +26,13 @@ pub fn restore_input(tui: &mut Tui) {
 }
 
 /// Starts the staged window and keeps this process as its console supervisor.
-pub async fn run(args: &Args, request: &UiEvolve, draft: (String, usize)) -> anyhow::Result<()> {
+pub async fn run(
+    args: &Args,
+    request: &UiEvolve,
+    draft: (String, usize),
+    show_cover: bool,
+    tui: &mut Tui,
+) -> anyhow::Result<()> {
     ensure!(
         request.tui.is_file(),
         "staged TUI {} is gone",
@@ -37,9 +43,15 @@ pub async fn run(args: &Args, request: &UiEvolve, draft: (String, usize)) -> any
         "staged client {} is gone",
         request.client.display()
     );
+    let mut arguments = client::child::window_arguments(args);
+    // A dismissed cover stays dismissed; only a cover still visible at handoff is
+    // shown again by the successor.
+    if !show_cover && !args.no_cover {
+        arguments.push("--no_cover".to_string());
+    }
     let mut command = tokio::process::Command::new(&request.tui);
     command
-        .args(client::child::window_arguments(args))
+        .args(arguments)
         .env(DRAFT, draft.0)
         .env(CURSOR, draft.1.to_string())
         .stdin(Stdio::inherit())
@@ -49,6 +61,8 @@ pub async fn run(args: &Args, request: &UiEvolve, draft: (String, usize)) -> any
     if let Some(server) = &request.server_bin {
         command.env("GONGGA_SERVER_BIN", server);
     }
+    // Invariant: the reader owns a private stdin duplicate and stops before spawn.
+    tui.stop_input();
     let mut child = command
         .spawn()
         .with_context(|| format!("starting staged TUI {}", request.tui.display()))?;

@@ -356,6 +356,7 @@ impl LineKind {
             LineKind::ToolOutput => "\u{2713}",
             LineKind::ToolError => "\u{2715}",
             LineKind::Result => "\u{2192}",
+            LineKind::Warning => "\u{26a0}",
             LineKind::Error => "!",
         }
     }
@@ -421,6 +422,8 @@ pub enum LineKind {
     ToolOutput,
     ToolError,
     Result,
+    /// A recoverable problem the harness reports without failing the turn.
+    Warning,
     Error,
 }
 
@@ -512,6 +515,27 @@ pub const CALL_KEY: &str = "c:";
 /// The key a call's output block is opened under: its result's.
 pub const RESULT_KEY: &str = "t:";
 
+/// The render-key namespace for one stored command row.
+pub const COMMAND_ROW_PREFIX: &str = "cmd-row:";
+
+/// One stored command row's render key, unique by transcript index.
+///
+/// # Invariant
+///
+/// One transcript index renders one object; command calls open no placeholder.
+pub fn command_call_key(index: i64) -> String {
+    format!("{CALL_KEY}{COMMAND_ROW_PREFIX}{index}")
+}
+
+/// One stored command result row's render key, unique by transcript index.
+///
+/// # Invariant
+///
+/// One transcript index renders one object; command calls open no placeholder.
+pub fn command_result_key(index: i64) -> String {
+    format!("{RESULT_KEY}{COMMAND_ROW_PREFIX}{index}")
+}
+
 /// The one command/result pair the non-session command area holds.
 const NON_SESSION_CALL_ID: &str = "cmd:non-session";
 
@@ -537,6 +561,23 @@ pub trait Sink {
     fn layout(&mut self, _layout: &Layout) {}
     /// Replaces the whole text of a block: a call's structure, once known.
     fn rewrite(&mut self, _window: &str, _key: &str, _text: &str) {}
+    /// Replaces a streamed block with its whole final body and seals it.
+    ///
+    /// # Invariant
+    ///
+    /// The final body is a projection, not a delta: appending it would show both the
+    /// streamed chunks and the agent's view. A sink that cannot rewrite uses the full
+    /// body as one terminal stream instead.
+    fn replace_stream(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        prefix: &str,
+        text: &str,
+    ) {
+        self.stream(window, key, kind, prefix, text, true);
+    }
     /// Describes a call with structured fields, and when it began:
     /// `started_at`, epoch ms, `0` when no row kept one.
     fn tool_call(
@@ -891,6 +932,13 @@ pub struct Client {
     client_sessions: Vec<String>,
     /// Calls that streamed their arguments, by id: their structure fills that block.
     calls: HashSet<String>,
+    /// Results that streamed output, by session and result key.
+    ///
+    /// # Invariant
+    ///
+    /// A terminal non-empty body for one of these replaces the streamed text: it is
+    /// the stored provider projection, not another delta.
+    streamed_results: HashSet<(String, String)>,
     /// Commands whose answers are still on their way.
     outstanding: HashSet<u64>,
     /// The structured command currently shown in the non-session area.
@@ -1496,6 +1544,7 @@ impl Client {
             unconfirmed: Vec::new(),
             last_command: None,
             calls: HashSet::new(),
+            streamed_results: HashSet::new(),
             sessions: Vec::new(),
             seeded: Vec::new(),
             model: "-".to_string(),
@@ -1531,6 +1580,7 @@ impl Client {
         self.open_copy(root, endpoint);
         // Another endpoint is another server: no window of that one is a window of this.
         self.windows.clear();
+        self.streamed_results.clear();
     }
 
     /// Opens the copy at `root`/`endpoint`, or says in the status line why not.
@@ -2166,7 +2216,8 @@ impl Client {
             } => {
                 let kind = match level {
                     LogLevel::Debug | LogLevel::Info => LineKind::System,
-                    LogLevel::Warn | LogLevel::Error => LineKind::Error,
+                    LogLevel::Warn => LineKind::Warning,
+                    LogLevel::Error => LineKind::Error,
                 };
                 match (session, index) {
                     // An indexed session log is the stored row, not a status note.
@@ -2240,7 +2291,17 @@ impl Client {
         sink: &mut dyn Sink,
         source: EventSource,
     ) {
-        let key = format!("{CALL_KEY}{}", e.call_id);
+        let command = e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX);
+        let key = if command {
+            command_call_key(e.index)
+        } else {
+            format!("{CALL_KEY}{}", e.call_id)
+        };
+        if command {
+            // Invariant: one transcript index renders one object; no result placeholder.
+            sink.tool_call(&e.session, &key, &e.head, false, e.started_at);
+            return;
+        }
         let first = self.calls.insert(e.call_id.clone());
         let streamed = !first;
         if source == EventSource::Live
@@ -2277,9 +2338,14 @@ impl Client {
         sink: &mut dyn Sink,
         _source: EventSource,
     ) {
-        let key = format!("{RESULT_KEY}{}", e.call_id);
+        let command = e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX);
+        let key = if command {
+            command_result_key(e.index)
+        } else {
+            format!("{RESULT_KEY}{}", e.call_id)
+        };
         let (kind, done) = match &e.head {
-            Some(head) if e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX) => {
+            Some(head) if command => {
                 let kind = match head.kind {
                     protocol::HeadKind::Ok => LineKind::Result,
                     protocol::HeadKind::Failed => LineKind::Error,
@@ -2291,17 +2357,33 @@ impl Client {
             // Output chunks keep the running result's label and kind.
             None => (LineKind::System, false),
         };
-        if done && let Some(window) = self.windows.get_mut(&e.session) {
+        let stream_key = (e.session.clone(), key.clone());
+        if !command && !done {
+            self.streamed_results.insert(stream_key.clone());
+        }
+        let replace =
+            done && !command && !e.text.is_empty() && self.streamed_results.remove(&stream_key);
+        if done {
+            self.streamed_results.remove(&stream_key);
+        }
+        if done
+            && !command
+            && let Some(window) = self.windows.get_mut(&e.session)
+        {
             window.running.remove(&e.call_id);
         }
         let outcome = match &e.head {
             Some(head) => head_label(head),
             // Keep the placeholder's label while output arrives.
-            None if self.calls.contains(&e.call_id) => String::new(),
+            None if !command && self.calls.contains(&e.call_id) => String::new(),
             None => "⠋".to_string(),
         };
         // A verdict changes the existing result's label, never its identity.
-        sink.stream(&e.session, &key, kind, &outcome, &e.text, done);
+        if replace {
+            sink.replace_stream(&e.session, &key, kind, &outcome, &e.text);
+        } else {
+            sink.stream(&e.session, &key, kind, &outcome, &e.text, done);
+        }
         if done {
             sink.relabel(&e.session, &key, &outcome, kind);
         }
@@ -2373,6 +2455,7 @@ impl Client {
     /// different transcript: the window goes rather than being stood on.
     fn forget_session(&mut self, name: &str) {
         self.windows.remove(name);
+        self.streamed_results.retain(|(session, _)| session != name);
         self.forget_copy(name);
     }
 

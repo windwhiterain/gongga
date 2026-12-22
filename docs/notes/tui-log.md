@@ -60,7 +60,9 @@ so streaming no longer pulls the operator back to the bottom on the next token.
 
 History and streaming are independent widgets. Their rectangles are disjoint and
 include the separator in the streaming rectangle; hit-testing, copy and drawing use
-the same split. A wheel over streaming changes only the shown `OpenView`'s
+the same split. Session and command panes use the same split. A command pane keeps
+its `cmd | result` history rows above the reservation, so opening a command never
+hides the pair it belongs to. A wheel over streaming changes only the shown `OpenView`'s
 `inner` row, including on its separator, margins and rules, and reaching either
 scroll bound never passes that gesture to history. History keeps its pane offset.
 
@@ -80,11 +82,13 @@ row and column geometry used for item hit-testing finds it in history and in the
 streaming reservation. A click copies the whole source and never toggles the
 block.
 
-A call and its result are separate objects, paired by call id. An opened call
-reads its structured body without repeating the folded summary. An opened result
-renders its verdict label once above the canonical output. A result that has not
-received a verdict is discarded if its stream is sealed, so raw tool output can
-never become a history row on its own. When the last stream seals and no history
+A provider tool call and its result are separate objects, paired by call id. A
+stored command row instead uses its transcript index in the render key, and its
+command call opens no result placeholder. An opened call reads its structured body
+without repeating the folded summary. An opened result renders its verdict label
+once above the canonical output. A provider result that has not received a verdict
+is discarded if its stream is sealed, so raw tool output can never become a history
+row on its own. When the last stream seals and no history
 item is open, the empty streaming reservation collapses so it cannot hide the
 finished block or the history below it.
 The box has rules above and below and no side columns. Its edge margin and rules

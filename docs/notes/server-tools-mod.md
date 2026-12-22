@@ -89,6 +89,29 @@ The trade is a reference the model must resolve across the tool list. It can, be
 every tool is visible in the same request; what it cannot do is follow a pointer into
 a note, so no description defers to prose that is not itself a tool.
 
+## Command result unescape
+
+A command declaration may name one optional JSON Pointer in its tool-facing
+`Result`. `tools::unescaped_result` keeps the result's JSON, replaces that string
+with `<unescape>`, and appends the original string below it. A path that is absent
+or names a non-string leaves the ordinary JSON projection alone. There is no
+recursive field walk: one command configures one path.
+
+The original answer stays in `display`; `wire_item` stores the projected text in
+`content`. A live answer's final body and trajectory replay both read that stored
+projection, so the front-end shows the same body the agent receives. If output
+streamed, the client replaces those chunks with the final projected body. Old
+transcript rows stay byte-for-byte intact, and the projection remains part of the
+write-time request shape rather than a request-time rewrite. A cap that replaces the
+answer also removes its old projection, so projected text can never bypass
+`max_output`.
+
+Native tools declare the same optional path through `Cmd::unescape`. `exec` uses
+`/output` relative to its own result object, and the registry applies that projection
+after the shared cap has run. A channel end notice is a late `exec` result: the notifier
+applies the same projection before queueing the injection, and replay projects a stored
+raw channel envelope when it flattens the row for a reader.
+
 ## ToolContext::wait_limit
 
 The active model tier's cache window, when the roster states one. `ToolContext::wait`

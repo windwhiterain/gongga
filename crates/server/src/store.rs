@@ -10,6 +10,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+/// Provider-only tool result text; `wire_item` consumes it, never `display`.
+pub(crate) const WIRE_OUTPUT: &str = "wire_output";
+
 /// The prose one stretch of requests was built from, stored when it was rendered.
 ///
 /// # Invariant
@@ -689,6 +692,73 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every session still retrying a provider request.
+    ///
+    /// # Invariant
+    ///
+    /// A retry is not a terminal failure: the session stays running. The event's
+    /// `turn` and `step` name the request episode, so the monitor can report it once
+    /// without treating the session as failed. See `docs/notes/server-monitor.md`.
+    pub fn retrying(&self) -> anyhow::Result<Vec<Retry>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT s.id, s.name, COALESCE(s.model, s.model_name),
+                    s.monitor_index,
+                    COALESCE((SELECT MAX(m.[index]) FROM messages m WHERE m.session_id = s.id), 0),
+                    e.id,
+                    COALESCE(json_extract(e.payload, '$.turn'), 0),
+                    COALESCE(json_extract(e.payload, '$.step'), 0)
+             FROM sessions s
+             JOIN events e ON e.id = (
+                    SELECT id FROM events
+                     WHERE session_id = s.id AND kind = 'llm_attempt'
+                     ORDER BY id DESC LIMIT 1
+             )
+             WHERE s.status IN ('running', 'wait')
+               AND json_extract(e.payload, '$.outcome') = 'send_failed'
+             ORDER BY s.id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(Retry {
+                    failure: Failure {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        model: r.get(2)?,
+                        monitor_index: r.get(3)?,
+                        last_index: r.get(4)?,
+                    },
+                    event_id: r.get(5)?,
+                    turn: r.get(6)?,
+                    step: r.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// One event row by id, when the log still holds it.
+    pub fn event(&self, id: i64) -> anyhow::Result<Option<EventRow>> {
+        let conn = self.lock();
+        Ok(conn
+            .query_row(
+                "SELECT id, [index], session_id, kind, payload, created_at \
+                 FROM events WHERE id = ?1",
+                params![id],
+                |r| {
+                    Ok(EventRow {
+                        id: r.get(0)?,
+                        index: r.get(1)?,
+                        session_id: r.get(2)?,
+                        kind: r.get(3)?,
+                        payload: r.get(4)?,
+                        created_at: r.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     /// Records that a monitor turn has had this session's transcript, up to `index`.
     ///
     /// # Invariant
@@ -1068,7 +1138,7 @@ impl Store {
                 session_id,
                 kind.as_str(),
                 wire_item(kind, content).map(|item| item.to_string()),
-                serde_json::to_string(content)?,
+                serde_json::to_string(&display_content(content))?,
                 content.get("call_id").and_then(|v| v.as_str()),
                 content
                     .get("turn")
@@ -1128,7 +1198,7 @@ impl Store {
                 index,
                 kind.as_str(),
                 wire_item(kind, content).map(|item| item.to_string()),
-                serde_json::to_string(content)?,
+                serde_json::to_string(&display_content(content))?,
                 content.get("call_id").and_then(|v| v.as_str()),
                 content
                     .get("turn")
@@ -1303,7 +1373,7 @@ impl Store {
             |r| Ok((r.get(0)?, parse_status(&r.get::<_, String>(1)?))),
         )?;
         let mut stmt = conn.prepare(
-            "SELECT [index], kind, display FROM messages
+            "SELECT [index], kind, display, content FROM messages
              WHERE session_id = ?1 AND [index] >= ?2 AND [index] <= ?3
              ORDER BY [index] ASC",
         )?;
@@ -1313,12 +1383,15 @@ impl Store {
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let messages = rows
             .into_iter()
-            .map(|(index, kind, content)| MessageRow::parse(index, &kind, &content))
+            .map(|(index, kind, display, wire)| {
+                MessageRow::parse_stored(index, &kind, &display, wire.as_deref())
+            })
             .collect();
         Ok(Transcript {
             last_index,
@@ -1494,7 +1567,7 @@ impl Store {
                 index,
                 kind.as_str(),
                 wire_item(kind, content).map(|item| item.to_string()),
-                serde_json::to_string(content)?,
+                serde_json::to_string(&display_content(content))?,
                 now_millis()
             ],
         )?;
@@ -2539,21 +2612,27 @@ impl Store {
     }
 
     /// The output and status of a result row a command stored itself, by index.
+    ///
+    /// # Invariant
+    ///
+    /// The output is read from the row's wire item, so a command that stored its own
+    /// result is announced with the same provider projection the agent receives.
     pub fn stored_tool_result(
         &self,
         session_id: i64,
         index: i64,
     ) -> anyhow::Result<(String, bool)> {
-        let display: String = self.lock().query_row(
-            "SELECT display FROM messages
+        let (content, display): (String, String) = self.lock().query_row(
+            "SELECT content, display FROM messages
              WHERE session_id = ?1 AND [index] = ?2 AND kind = 'tool_result'",
             params![session_id, index],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        let value: serde_json::Value = serde_json::from_str(&display)?;
+        let value: serde_json::Value = serde_json::from_str(&content)?;
         let output =
             crate::tools::answer_text(value.get("output").unwrap_or(&serde_json::Value::Null));
-        let ok = value
+        let display: serde_json::Value = serde_json::from_str(&display)?;
+        let ok = display
             .get("ok")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
@@ -4289,6 +4368,15 @@ pub struct Failure {
     pub last_index: i64,
 }
 
+/// One running request whose latest provider attempt failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retry {
+    pub failure: Failure,
+    pub event_id: i64,
+    pub turn: i64,
+    pub step: i64,
+}
+
 /// One row of the event log, as stored: `payload` JSON, parsed by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventRow {
@@ -4549,6 +4637,52 @@ impl MessageRow {
         }
         row
     }
+
+    /// Flattens one stored row for a reader, using provider projections for tool results.
+    ///
+    /// # Invariant
+    ///
+    /// A tool result's body is the exact output stored in its wire item, because that
+    /// is the projection the agent saw. A channel notice is a late exec result, so its
+    /// injection body uses that same `/output` projection. `display` keeps the original
+    /// answer and never substitutes for a missing wire item.
+    pub(crate) fn parse_stored(index: i64, kind: &str, display: &str, wire: Option<&str>) -> Self {
+        let mut row = Self::parse(index, kind, display);
+        if row.kind == Kind::ToolResult.as_str() {
+            row.text = wire
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                .and_then(|value| {
+                    value
+                        .get("output")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+        } else if row.kind == Kind::Inject.as_str()
+            && let Some(projected) = projected_injection(&row.text)
+        {
+            row.text = projected;
+        }
+        row
+    }
+}
+
+/// Projects a channel notice's stored exec envelope for a reader.
+///
+/// # Invariant
+///
+/// A channel notice is a late `exec` result. Its raw envelope is recognized by the
+/// fields every channel result carries, and its body is rendered exactly like the
+/// ordinary tool result's `/output` projection.
+fn projected_injection(text: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if !["id", "time", "waited", "matched", "exit"]
+        .iter()
+        .all(|key| value.get(*key).is_some())
+    {
+        return None;
+    }
+    crate::tools::unescaped_result(&value, "/output")
 }
 
 /// The plan line: which references the head carries, never their bodies.
@@ -4775,6 +4909,17 @@ fn check_tool_result(
     Ok(())
 }
 
+fn display_content(value: &serde_json::Value) -> std::borrow::Cow<'_, serde_json::Value> {
+    if value.get(WIRE_OUTPUT).is_none() {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    let mut display = value.clone();
+    if let Some(fields) = display.as_object_mut() {
+        fields.remove(WIRE_OUTPUT);
+    }
+    std::borrow::Cow::Owned(display)
+}
+
 fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value> {
     let text_of = |key: &str| {
         value
@@ -4838,12 +4983,16 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
         Kind::ToolResult => Some(json!({
             "type": "function_call_output",
             "call_id": text_of("call_id"),
-            // A document answer travels as its JSON text: this field is text.
-            "output": match value.get("output") {
-                Some(serde_json::Value::String(text)) => text.clone(),
-                Some(other) if !other.is_null() => other.to_string(),
-                _ => String::new(),
-            },
+            // Projection is provider-only; `display` keeps the original answer.
+            "output": value
+                .get(WIRE_OUTPUT)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| match value.get("output") {
+                    Some(serde_json::Value::String(text)) => text.clone(),
+                    Some(other) if !other.is_null() => other.to_string(),
+                    _ => String::new(),
+                }),
         })),
         Kind::BuiltinCall => {
             let item = value.get("item")?;

@@ -161,8 +161,10 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
         Err(error) if error.is_cancelled() => {}
         Err(error) => return Err(error.into()),
     }
+    let draft = tui.input_line();
+    let show_cover = tui.cover_visible();
     match handover {
-        Some(request) => crate::handoff::run(args, &request, tui.input_line()).await,
+        Some(request) => crate::handoff::run(args, &request, draft, show_cover, &mut tui).await,
         None => Ok(()),
     }
 }

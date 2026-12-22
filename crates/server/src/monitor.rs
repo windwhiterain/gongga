@@ -17,7 +17,7 @@ use protocol::LogLevel;
 use serde_json::json;
 
 use crate::commands::Dispatch;
-use crate::store::Failure;
+use crate::store::{Failure, Retry};
 
 /// One kind of monitor: the session a report of it is given, and the skill that
 /// session's standing knowledge comes from.
@@ -70,6 +70,8 @@ const QUOTA_EVENT_CURSOR: &str = "quota.event";
 
 /// What a report is about, in one line: the monitor reads the same skill either way.
 const SESSION_WHAT: &str = "A gongga session stopped because a provider would not serve it";
+const RETRY_WHAT: &str = "A gongga session is retrying because a provider would not serve it";
+const RETRY_NOTE: &str = "The session is still running. Do not interrupt it, cancel the server, or change its model; diagnose the provider transport and fix only its cause.";
 const QUOTA_WHAT: &str = "This machine could not read a provider's allowance";
 
 /// Hands every unwatched trigger to the monitor of its kind.
@@ -84,6 +86,7 @@ pub async fn sweep(d: &Arc<Dispatch>, home: &Path) {
         return;
     }
     sweep_errors(d, home).await;
+    sweep_retries(d, home).await;
     sweep_quota(d, home).await;
     sweep_disk(d, home).await;
 }
@@ -109,13 +112,50 @@ async fn sweep_errors(d: &Arc<Dispatch>, home: &Path) {
 
 /// One failure: give it to `PROVIDERS`'s session.
 async fn report_failure(d: &Arc<Dispatch>, home: &Path, failure: &Failure) {
-    let handed = hand_over(d, PROVIDERS, |mine| report(d, home, failure, mine)).await;
+    report_session(
+        d,
+        failure,
+        "handed a failure to the monitor",
+        |mine| report(d, home, failure, mine),
+        || {
+            let _ = d.store.mark_monitored(failure.id, failure.last_index);
+        },
+    )
+    .await;
+}
+
+/// One retry: give it to `PROVIDERS`'s session without ending the session's turn.
+async fn report_retry(d: &Arc<Dispatch>, home: &Path, retry: &Retry) {
+    let key = retry_key(retry.failure.id);
+    report_session(
+        d,
+        &retry.failure,
+        "handed a retrying request to the monitor",
+        |mine| retry_report(d, home, &retry.failure, mine),
+        || {
+            let _ = d.store.set_monitor_value(&key, retry.event_id);
+        },
+    )
+    .await;
+}
+
+async fn report_session<F, R>(
+    d: &Arc<Dispatch>,
+    failure: &Failure,
+    action: &str,
+    write: F,
+    mut record: R,
+) where
+    F: FnOnce(&str) -> anyhow::Result<String>,
+    R: FnMut(),
+{
+    let handed = hand_over(d, PROVIDERS, write).await;
     match handed {
         Handed::Accepted => {
-            tracing::info!(session = %failure.name, "handed a failure to the monitor");
+            tracing::info!(session = %failure.name, "{action}");
             // After, not before: a crash between the two repeats a report, which is
             // recoverable, where the other order loses one.
-            let _ = d.store.mark_monitored(failure.id, failure.last_index);
+            record();
         }
         Handed::Failed(why) => {
             // Waiting changes nothing here, so it is said once and recorded as
@@ -126,12 +166,56 @@ async fn report_failure(d: &Arc<Dispatch>, home: &Path, failure: &Failure) {
                 message: why,
                 session: None,
             });
-            let _ = d.store.mark_monitored(failure.id, failure.last_index);
+            record();
         }
         Handed::Refused(why) => {
             tracing::warn!(session = %failure.name, why, "the monitor did not take the report");
         }
     }
+}
+
+/// Every running session whose latest provider attempt is still failing.
+async fn sweep_retries(d: &Arc<Dispatch>, home: &Path) {
+    let Ok(retries) = d.store.retrying() else {
+        return;
+    };
+    for retry in retries {
+        if retry.failure.name == PROVIDERS.session {
+            continue;
+        }
+        if retry_reported(d, &retry) {
+            continue;
+        }
+        report_retry(d, home, &retry).await;
+    }
+}
+
+fn retry_key(session_id: i64) -> String {
+    format!("provider_retry.{session_id}")
+}
+
+/// Whether this request episode already woke the monitor.
+///
+/// # Invariant
+///
+/// The stored event id names the report's episode. Comparing its `turn` and `step`
+/// means every retry in one request is one report, while a later request in the same
+/// session is still news. A missing event is reported again rather than hidden.
+fn retry_reported(d: &Dispatch, retry: &Retry) -> bool {
+    let Ok(reported) = d.store.monitor_value(&retry_key(retry.failure.id)) else {
+        return false;
+    };
+    if reported == 0 {
+        return false;
+    }
+    let Ok(Some(event)) = d.store.event(reported) else {
+        return false;
+    };
+    let Ok(payload) = serde_json::from_str::<serde_json::Value>(&event.payload) else {
+        return false;
+    };
+    payload.get("turn").and_then(serde_json::Value::as_i64) == Some(retry.turn)
+        && payload.get("step").and_then(serde_json::Value::as_i64) == Some(retry.step)
 }
 
 /// Every allowance this machine could not read and no monitor has been told about.
@@ -475,6 +559,29 @@ fn bare_name(line: &str) -> bool {
 
 /// What the error report says: enough to start work without reading anything first.
 fn report(d: &Dispatch, home: &Path, failure: &Failure, mine: &str) -> anyhow::Result<String> {
+    report_as(d, home, failure, mine, SESSION_WHAT)
+}
+
+/// What the retry report says: the same map, with the session's live state explicit.
+fn retry_report(
+    d: &Dispatch,
+    home: &Path,
+    failure: &Failure,
+    mine: &str,
+) -> anyhow::Result<String> {
+    let mut text = report_as(d, home, failure, mine, RETRY_WHAT)?;
+    text.push_str("\n\n");
+    text.push_str(RETRY_NOTE);
+    Ok(text)
+}
+
+fn report_as(
+    d: &Dispatch,
+    home: &Path,
+    failure: &Failure,
+    mine: &str,
+    what: &str,
+) -> anyhow::Result<String> {
     let written = last_notice(d, failure.id)?;
     // Only this failure varies; the map and the rules are the template's.
     let noted = if written.is_empty() {
@@ -485,7 +592,7 @@ fn report(d: &Dispatch, home: &Path, failure: &Failure, mine: &str) -> anyhow::R
     Ok(crate::prompts::shared().render(
         crate::prompts::MONITOR_PROVIDERS,
         &[
-            ("what", SESSION_WHAT),
+            ("what", what),
             ("session", &failure.name),
             ("model", &failure.model),
             (

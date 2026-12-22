@@ -228,13 +228,40 @@ impl Screen {
     }
 
     /// The panes as a terminal this size lays them out, in its row numbers.
-    fn slots(&mut self, width: u16, height: u16) -> Vec<render::Slot> {
+    fn layout_slots(
+        &mut self,
+        width: u16,
+        height: u16,
+    ) -> (Vec<render::Slot>, Rect, Option<render::Slot>) {
         let area = Rect::new(0, 0, width, height);
         let input = render::input_rows(self.input.text(), width, height);
         let chrome = self.panes.chrome(width.saturating_sub(1).max(1) as usize);
         let chunks = render::areas(area, input, chrome);
-        let (_, panes) = render::body(chunks[1], &self.panes);
-        render::pane_slots(panes, &self.panes, self.sticky_session.as_deref()).0
+        let (list, panes) = render::body(chunks[1], &self.panes);
+        let slots = render::pane_slots(panes, &self.panes, self.sticky_session.as_deref()).0;
+        let command = self.panes.command().map(|pane| render::Slot {
+            name: pane.name.clone(),
+            frame: None,
+            header: None,
+            rule: None,
+            body: chunks[3],
+            note: None,
+        });
+        (slots, list, command)
+    }
+
+    /// The shown panes, without the command area's separate row.
+    fn slots(&mut self, width: u16, height: u16) -> Vec<render::Slot> {
+        self.layout_slots(width, height).0
+    }
+
+    /// Every pane a pointer can address, including the command area.
+    fn hit_slots(&mut self, width: u16, height: u16) -> Vec<render::Slot> {
+        let (mut slots, _, command) = self.layout_slots(width, height);
+        if let Some(command) = command {
+            slots.push(command);
+        }
+        slots
     }
 
     /// Where a pane's rows come from and how far it is scrolled.
@@ -251,7 +278,7 @@ impl Screen {
         column: u16,
         row: u16,
     ) -> Option<String> {
-        render::pane_at(&self.slots(width, height), column, row).map(str::to_string)
+        render::pane_at(&self.hit_slots(width, height), column, row).map(str::to_string)
     }
 
     /// The session a click on `row` names, from the list, a pane, or a group.
@@ -262,12 +289,10 @@ impl Screen {
         column: u16,
         row: u16,
     ) -> Option<Hit> {
-        let area = Rect::new(0, 0, width, height);
-        let input = render::input_rows(self.input.text(), width, height);
-        let chrome = self.panes.chrome(width.saturating_sub(1).max(1) as usize);
-        let chunks = render::areas(area, input, chrome);
-        let (list, _) = render::body(chunks[1], &self.panes);
-        let slots = self.slots(width, height);
+        let (mut slots, list, command) = self.layout_slots(width, height);
+        if let Some(command) = command {
+            slots.push(command);
+        }
         // The hint answers before the row it covers, the list's included.
         if let Some(target) = render::bottom_at(&slots, list, &mut self.panes, column, row) {
             let (name, part) = match target {
@@ -403,7 +428,7 @@ impl Screen {
     /// counted from the window's first: the same numbers the frame was drawn with,
     /// so a hit cannot land on a row the frame drew something else on.
     fn cell_at(&mut self, width: u16, height: u16, column: u16, row: u16) -> Option<PaneCell> {
-        let slots = self.slots(width, height);
+        let slots = self.hit_slots(width, height);
         let slot = slots
             .iter()
             .find(|slot| render::covers(&slot.body, column, row))?;
@@ -484,15 +509,15 @@ impl Screen {
     /// This is the layout `draw` uses, so a copy takes exactly what was on the
     /// screen and nothing that was not.
     pub fn visible_rows(&mut self, width: u16, height: u16) -> Vec<String> {
-        let slots = self.slots(width, height);
+        let (slots, _, command) = self.layout_slots(width, height);
         // Each pane's own columns: the window's width would copy a wrap the
         // frame never drew.
         let mut shapes: Vec<(String, u16, u16)> = slots
-            .iter()
-            .map(|slot| (slot.name.clone(), slot.body.width, slot.body.height))
+            .into_iter()
+            .map(|slot| (slot.name, slot.body.width, slot.body.height))
             .collect();
-        if let Some(pane) = self.panes.command() {
-            shapes.push((pane.name.clone(), width, render::COMMAND_ROWS));
+        if let Some(slot) = command {
+            shapes.push((slot.name, slot.body.width, slot.body.height));
         }
         let mut rows = Vec::new();
         for (name, pane_width, pane_height) in shapes {
@@ -920,7 +945,7 @@ impl Tui {
             columns: Vec::new(),
             viewed: Vec::new(),
             running: HashMap::new(),
-            input: vt_input::Input::open(),
+            input: vt_input::Input::open()?,
             restored: false,
             // The first frame has to happen even though nothing has changed.
             dirty: true,
@@ -1006,6 +1031,26 @@ impl Tui {
             self.screen.input.text().to_string(),
             self.screen.input.cursor(),
         )
+    }
+
+    /// Whether the startup cover is still visible.
+    ///
+    /// # Invariant
+    ///
+    /// A UI successor inherits this state: a cover the operator dismissed must not
+    /// return after evolution. See `docs/notes/client-ui-evolve.md`.
+    pub(crate) fn cover_visible(&self) -> bool {
+        self.screen.cover.is_some()
+    }
+
+    /// Releases this window's console reader before its successor starts.
+    ///
+    /// # Invariant
+    ///
+    /// The predecessor stays alive only as a supervisor; it must not keep a
+    /// blocking stdin read that can steal the successor's events.
+    pub(crate) fn stop_input(&mut self) {
+        self.input.close();
     }
 
     /// Drops the rows on screen when the client moved to another endpoint.
@@ -1265,6 +1310,14 @@ impl Tui {
         started_at: i64,
     ) {
         self.screen.panes.describe(name, key, head);
+        self.dirty = true;
+        // Invariant: a stored command row opens no result clock or placeholder.
+        if key
+            .strip_prefix(client::CALL_KEY)
+            .is_some_and(|row| row.starts_with(client::COMMAND_ROW_PREFIX))
+        {
+            return;
+        }
         let started_ms = match started_at > 0 {
             true => started_at,
             false => wall_millis(),
@@ -1281,7 +1334,6 @@ impl Tui {
                 drawn: String::new(),
             },
         );
-        self.dirty = true;
     }
 
     /// Whether a tool is running here: the one reason this window draws a frame no

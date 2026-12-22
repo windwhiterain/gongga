@@ -40,6 +40,10 @@ pub fn rows(known: &[CommandSpec]) -> Vec<CommandSpec> {
             }
             out.push(CommandSpec {
                 skill: Some(skill.name.clone()),
+                unescape: schema
+                    .get("unescape")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 target: CommandTarget::Server,
                 name: function.clone(),
                 description: format!("Run `{function}` of the `{}` skill.", skill.name),

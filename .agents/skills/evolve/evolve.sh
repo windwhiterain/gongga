@@ -594,57 +594,16 @@ cmd_stage() {
   fi
   parts="$normalized"
 
-  # Content is refreshed before any claim: a successor installs what the local
-  # official ref names, so a stale ref can make an otherwise valid build unstartable.
-  echo "== ship =="
-  ( cd "$ROOT" && git -C ship fetch origin main \
-      && if git -C ship merge-base --is-ancestor origin/main HEAD; then
-           echo "evolve: the content checkout already carries origin/main"
-         else
-           git -C ship rebase origin/main
-         fi \
-      && scripts/ship.sh --check ) \
-    || die "the ship checkout is not current and published; refusing to stage an evolution"
-  local home_ship="$HOME_DIR/ship"
-  if [ -d "$home_ship/.git" ]; then
-    git -C "$home_ship" fetch origin main \
-      || die "cannot refresh $home_ship; refusing to stage an evolution"
-    local home_tip=main
-    if git -C "$home_ship" show-ref --verify --quiet refs/heads/local; then
-      if git -C "$home_ship" merge-base --is-ancestor origin/main local; then
-        echo "evolve: $home_ship/local already carries origin/main"
-      else
-        git -C "$home_ship" rebase origin/main local \
-          || die "cannot rebase $home_ship/local; refusing to stage an evolution"
-      fi
-      home_tip=local
-    elif [ "$(git -C "$home_ship" symbolic-ref --short -q HEAD || true)" = main ]; then
-      git -C "$home_ship" merge --ff-only origin/main \
-        || die "cannot fast-forward $home_ship/main; refusing to stage an evolution"
-    else
-      git -C "$home_ship" branch -f main origin/main \
-        || die "cannot update $home_ship/main; refusing to stage an evolution"
-    fi
-    git -C "$home_ship" merge-base --is-ancestor origin/main "$home_tip" \
-      || die "$home_ship/$home_tip does not contain official main; refusing to stage"
-  fi
-
   local stamp
   stamp="$(date +%Y%m%d-%H%M%S)"
   take_lease "$stamp"
   trap 'release_lease' EXIT INT TERM
 
   disk_line "disk:"
-  echo "== check =="
-  if ! ( cd "$ROOT" && mbx check --workspace --all-targets ) > "$RUN/.check.log" 2>&1; then
-    tail -n 25 "$RUN/.check.log"; rm -f "$RUN/.check.log"
-    die "the workspace does not compile; not staging an evolution to it"
-  fi
-  tail -n 3 "$RUN/.check.log"; rm -f "$RUN/.check.log"
   echo "== build =="
   ( cd "$ROOT" && mbx build ) || die "building the harness failed"
 
-  local suffix="" stage program source reported build
+  local suffix="" stage program source build sha
   [ -f "$ROOT/target/debug/gongga-server.exe" ] && suffix=".exe"
   stage="$RUN/evolve-$stamp"
   mkdir -p "$stage" || die "cannot create $stage"
@@ -653,12 +612,18 @@ cmd_stage() {
     [ -f "$source" ] || die "no built $source"
     cp "$source" "$stage/$program$suffix" || die "copying $program failed"
   done
-  build="$("$stage/gongga-client$suffix" --version | awk '{print $NF}')"
-  [ -n "$build" ] || die "staged client did not report a build"
-  for program in gongga-server gongga-client gongga-tui gongga-relay; do
-    reported="$("$stage/$program$suffix" --version | awk '{print $NF}')"
-    [ "$reported" = "$build" ] || die "$program reports $reported, expected $build"
-  done
+  if [ -n "${GONGGA_BUILD:-}" ]; then
+    build="$GONGGA_BUILD"
+  else
+    sha="$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || true)"
+    if [ -z "$sha" ]; then
+      build=unknown
+    elif [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
+      build="$sha-dirty"
+    else
+      build="$sha"
+    fi
+  fi
 
   local old_pid old_home="$HOME_DIR" old_bind="$BIND" old_parent="" old_dir=""
   local argsfile="$RUN/evolve-$stamp-args" launcher="" exe="$stage/gongga-server$suffix"

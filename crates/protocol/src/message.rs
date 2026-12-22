@@ -1256,6 +1256,9 @@ pub struct CommandSpec {
     pub target: CommandTarget,
     /// The skill whose function this row is: a front-end fills `Cmd.skill` from it.
     pub skill: Option<String>,
+    /// One JSON Pointer in this command's `Result` to append below its JSON.
+    #[serde(skip)]
+    pub unescape: Option<String>,
 }
 
 /// The lines `set_render --block_size` offers, in the order it lists them.
@@ -1517,6 +1520,7 @@ pub fn client_commands() -> Vec<CommandSpec> {
     .into_iter()
     .map(|(name, description, args)| CommandSpec {
         skill: None,
+        unescape: None,
         name: name.into(),
         description: description.into(),
         args,

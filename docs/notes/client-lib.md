@@ -60,8 +60,10 @@ The stream and the transcript do not always carry a row's number together:
   interval, so the streaming object can seal without drawing the row twice;
 * a structured `ToolCall` ends argument streaming and immediately opens a running
   result placeholder under the call. Output chunks grow that result; its final
-  verdict replaces the running label. That placeholder has no row, so a refill
-  page drops it: a page holds finished objects, and a running clock left in
+  verdict replaces the running label. When that verdict carries a provider projection,
+  its non-empty final body replaces the streamed chunks rather than appending a second
+  copy; `Sink::replace_stream` is that whole-body contract. That placeholder has no row,
+  so a refill page drops it: a page holds finished objects, and a running clock left in
   history would both freeze there and retire the key its verdict arrives on.
   `Window::running` records each live call's head and server start time; after a
   replacement, the client re-states the call and reopens its placeholder, so the
@@ -130,8 +132,12 @@ Prose that expands to a command still uses the command mark here; its session
 message keeps the user mark. A new command clears the previous pair. A session
 window holds its transcript only. Native commands that write harness state are
 stored as `command` and `command_result` summary rows in the session they act on
-and render both live and after refill; read-only commands and workspace tool
-writes do not enter that history. Status is in the session header; an unindexed
-log line is a note, while an indexed session log is the transcript row it names.
+and render both live and after refill. Each stored command row's render key contains
+its transcript index, so a reused local command id cannot collapse two rows into one
+render object. A stored command call opens no call-id-keyed result placeholder; its
+result is the next transcript row. Provider tool calls keep their call-id pairing and
+running placeholders. Read-only commands and workspace tool writes do not enter that
+history. Status is in the session header; an unindexed log line is a note, while an
+indexed session log is the transcript row it names.
 
 See `client-refill.md`, `client-render-wire.md` and `client-store.md`.

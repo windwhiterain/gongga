@@ -951,33 +951,33 @@ impl LlmClient {
     }
 
     /// The stored tool in the current face's spelling.
+    ///
+    /// # Invariant
+    ///
+    /// A stored tool keeps the face that first wrote it, so every request normalizes
+    /// both the Chat Completions `function` wrapper and Anthropic's `input_schema`
+    /// before projecting the serving face. A model switch never sends another face's
+    /// schema unchanged.
     fn offered_tool(&self, stored: &Value) -> Value {
+        let function = stored.get("function").unwrap_or(stored);
+        let parameters = function
+            .get("parameters")
+            .or_else(|| function.get("input_schema"))
+            .cloned()
+            .unwrap_or(Value::Null);
         match self.face {
             Face::ChatCompletions => crate::chat::tool_from_stored(stored),
-            Face::Anthropic => {
-                let function = stored.get("function").unwrap_or(stored);
-                let parameters = function
-                    .get("parameters")
-                    .or_else(|| function.get("input_schema"))
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                crate::anthropic::tool(
-                    function["name"].as_str().unwrap_or_default(),
-                    function["description"].as_str().unwrap_or_default(),
-                    &parameters,
-                )
-            }
-            Face::Responses => {
-                let Some(function) = stored.get("function") else {
-                    return stored.clone();
-                };
-                json!({
-                    "type": "function",
-                    "name": function["name"].as_str().unwrap_or_default(),
-                    "description": function["description"].as_str().unwrap_or_default(),
-                    "parameters": function.get("parameters").cloned().unwrap_or(Value::Null),
-                })
-            }
+            Face::Anthropic => crate::anthropic::tool(
+                function["name"].as_str().unwrap_or_default(),
+                function["description"].as_str().unwrap_or_default(),
+                &parameters,
+            ),
+            Face::Responses => json!({
+                "type": "function",
+                "name": function["name"].as_str().unwrap_or_default(),
+                "description": function["description"].as_str().unwrap_or_default(),
+                "parameters": parameters,
+            }),
         }
     }
 

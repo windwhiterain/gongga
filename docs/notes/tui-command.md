@@ -28,7 +28,9 @@ because they are what an operator's fingers know:
 - session and non-session commands are summary blocks: their folded rows carry
   the command name and summary arguments, and their results are separate rows
   with the result mark; `send_message.message` is expanded detail, never a
-  summary argument;
+  summary argument. The command pane uses the same history/reservation split as a
+  session pane: clicking the summary opens the structured body in the reservation,
+  never in the rows above it;
 - command rows are front-end state only, so a read-only command never enters a
   session's trajectory;
 - `set_render` with no argument is a read, not a reset;

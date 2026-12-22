@@ -190,15 +190,26 @@ impl Entry {
         self.starts.len()
     }
 
+    /// Whether this block has a folded representation.
+    ///
+    /// # Invariant
+    ///
+    /// A structured head folds by its call metadata even when its line kind is not
+    /// otherwise folding. Every fold decision reads this one predicate, so a command
+    /// head cannot fall out of the path a tool call takes. See `docs/notes/tui-log.md`.
+    fn foldable(&self) -> bool {
+        self.kind.folds() || self.call.is_some()
+    }
+
     /// Whether this block is drawn as SPEC's `summary`, in the rows `summary_rows` made.
     ///
     /// # Invariant
     ///
-    /// Only a sealed item of a folding kind. Whether the operator opened it is not
-    /// this question: the list always draws the folded row, and the reservation draws
+    /// Only a sealed foldable item. Whether the operator opened it is not this
+    /// question: the list always draws the folded row, and the reservation draws
     /// the body of the same block. See `docs/notes/tui-log.md`.
     fn folded(&self) -> bool {
-        self.sealed && self.kind.folds()
+        self.sealed && self.foldable()
     }
 
     /// The first and last lines the model wrote that have anything in them.
@@ -300,10 +311,10 @@ impl Entry {
     ///
     /// # Invariant
     ///
-    /// Only a folding kind has a summary to make, and only a width says how many rows
+    /// Only a foldable block has a summary to make, and only a width says how many rows
     /// it becomes: an unmeasured block keeps none and owes the frame one placeholder.
     fn refold(&mut self) {
-        self.fold = match (self.kind.folds() || self.call.is_some()) && self.width > 0 {
+        self.fold = match self.foldable() && self.width > 0 {
             true => self.summary_rows(),
             false => Vec::new(),
         };
@@ -523,8 +534,8 @@ impl Entry {
             };
             return Cow::Owned(format!("{label}{summary}"));
         }
-        // A full structured-call body already carries its fields, so it has no tag.
-        let tag = match full && self.call.is_some() {
+        // A structured-call body already carries its fields, so it never repeats the tag.
+        let tag = match self.call.is_some() {
             true => "",
             false => self.tag.as_str(),
         };
@@ -1455,7 +1466,7 @@ impl Log {
         }
         let window = self.entries[&at].window.clone();
         let streaming = self.is_streaming(at);
-        if !self.entries[&at].kind.folds() && self.entries[&at].call.is_none() && !streaming {
+        if !self.entries[&at].foldable() && !streaming {
             return false;
         }
         if streaming {
@@ -2050,10 +2061,11 @@ impl Log {
     /// Seals a block's rows without touching a journal.
     fn seal_quiet(&mut self, at: BlockId) -> bool {
         if self.entries.get(&at).is_some_and(|entry| {
+            // Invariant: an index-keyed command result is one finished transcript object.
             let command_result = entry
                 .key
                 .strip_prefix(RESULT_KEY)
-                .is_some_and(|call_id| call_id.starts_with(protocol::COMMAND_CALL_PREFIX));
+                .is_some_and(|row| row.starts_with(client::COMMAND_ROW_PREFIX));
             entry.key.starts_with(RESULT_KEY)
                 && !matches!(entry.kind, LineKind::ToolOutput | LineKind::ToolError)
                 && !command_result
@@ -2116,7 +2128,7 @@ impl Log {
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.append(text, width);
             // A summary is one line while it is written, not only once it is sealed.
-            if entry.kind.folds() {
+            if entry.foldable() {
                 entry.refold();
             }
         }
@@ -2245,6 +2257,26 @@ impl Log {
         true
     }
 
+    /// Whether this window has a stream or an opened item to reserve.
+    pub fn streaming_visible(&self, window: &str) -> bool {
+        self.views
+            .get(window)
+            .is_some_and(|ledger| ledger.streaming.is_some() || ledger.viewed.is_some())
+    }
+
+    /// Rows the streaming widget needs before the window's layout clamp.
+    pub fn streaming_rows_natural(&mut self, window: &str, width: usize, history: usize) -> usize {
+        self.lay_out(window, width);
+        if !self.streaming_visible(window) {
+            return 0;
+        }
+        let tail = match self.block_size {
+            0 => history,
+            rows => rows,
+        };
+        tail + 1
+    }
+
     /// Rows reserved for the streaming widget, including its separator.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
         self.lay_out(window, width);
@@ -2254,9 +2286,29 @@ impl Log {
 
     /// One pane as two independent frames, each clipped to its own rectangle.
     pub fn split(&mut self, window: &str, width: usize, height: usize, offset: i64) -> Split<'_> {
+        self.split_with_min_history(window, width, height, offset, 0)
+    }
+
+    /// The same split with history rows the reservation may not cover.
+    ///
+    /// # Invariant
+    ///
+    /// A command pane keeps its `cmd | result` pair visible while an item is open;
+    /// only a session pane may give its whole rectangle to the stream.
+    pub fn split_with_min_history(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        offset: i64,
+        min_history: usize,
+    ) -> Split<'_> {
         self.lay_out(window, width);
-        let tail_height = self.streaming_height(window, height);
-        let separator = tail_height > 0 && tail_height < height;
+        let mut tail_height = self.streaming_height(window, height);
+        let mut separator = tail_height > 0 && tail_height < height;
+        let available = height.saturating_sub(min_history + usize::from(separator));
+        tail_height = tail_height.min(available);
+        separator = tail_height > 0 && tail_height < height;
         let tail_rows = tail_height + usize::from(separator);
         let history_height = height.saturating_sub(tail_rows);
         let history = self.history_window(window, history_height, offset);

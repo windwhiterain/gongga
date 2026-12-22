@@ -96,6 +96,9 @@ pub struct Command {
     pub skill: String,
     /// The function of that package to run.
     pub function: String,
+    /// One JSON Pointer in the command's `Result` to append below its JSON in context.
+    #[serde(default)]
+    pub unescape: Option<String>,
 }
 
 /// One commit of the content, with what it declares.

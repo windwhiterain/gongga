@@ -250,7 +250,11 @@ impl Panes {
     pub fn chrome(&mut self, width: usize) -> crate::render::Chrome {
         let command = self.command().map(|pane| pane.name.clone());
         let command_rows = match &command {
-            Some(name) => self.rows(name, width).max(1) as u16,
+            Some(name) => {
+                let history = self.rows(name, width).max(1);
+                let tail = self.log.streaming_rows_natural(name, width, history);
+                (history + tail).max(1) as u16
+            }
             None => 0,
         };
         crate::render::Chrome {
@@ -846,16 +850,25 @@ impl Panes {
         self.log.window(window, width, height, scroll)
     }
 
-    /// Fixed rows reserved for streaming in a shown session pane.
+    /// Fixed rows reserved for streaming in a shown or command pane.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
         self.resize(window, width);
-        if self
-            .get(window)
-            .is_some_and(|pane| pane.kind == Kind::Shown)
-        {
-            self.log.streaming_rows(window, width, height)
-        } else {
-            0
+        let Some((kind, scroll)) = self.get(window).map(|pane| (pane.kind, pane.offset)) else {
+            return 0;
+        };
+        match kind {
+            Kind::Shown => self.log.streaming_rows(window, width, height),
+            Kind::Command => {
+                if !self.log.streaming_visible(window) {
+                    return 0;
+                }
+                let history = self.rows(window, width).max(1);
+                let split = self
+                    .log
+                    .split_with_min_history(window, width, height, scroll, history);
+                height - split.history_height
+            }
+            Kind::List => 0,
         }
     }
 
@@ -863,20 +876,35 @@ impl Panes {
     pub fn split(&mut self, window: &str, width: usize, height: usize, scroll: i64) -> Split<'_> {
         self.resize(window, width);
         let scroll = self.get(window).map_or(scroll, |pane| pane.offset);
-        if self
-            .get(window)
-            .is_some_and(|pane| pane.kind == Kind::Shown)
-        {
-            self.log.split(window, width, height, scroll)
-        } else {
-            let history = self.log.window(window, width, height, scroll);
-            Split {
-                history,
-                tail: Viewport {
-                    rows: Vec::new(),
-                    max_scroll: 0,
-                },
-                history_height: height,
+        let kind = self.get(window).map(|pane| pane.kind);
+        match kind {
+            Some(Kind::Shown) => self.log.split(window, width, height, scroll),
+            Some(Kind::Command) => {
+                if !self.log.streaming_visible(window) {
+                    let history = self.log.window(window, width, height, scroll);
+                    return Split {
+                        history,
+                        tail: Viewport {
+                            rows: Vec::new(),
+                            max_scroll: 0,
+                        },
+                        history_height: height,
+                    };
+                }
+                let history = self.rows(window, width).max(1);
+                self.log
+                    .split_with_min_history(window, width, height, scroll, history)
+            }
+            _ => {
+                let history = self.log.window(window, width, height, scroll);
+                Split {
+                    history,
+                    tail: Viewport {
+                        rows: Vec::new(),
+                        max_scroll: 0,
+                    },
+                    history_height: height,
+                }
             }
         }
     }
@@ -892,7 +920,7 @@ impl Panes {
         self.resize(window, width);
         if self
             .get(window)
-            .is_some_and(|pane| pane.kind == Kind::Shown)
+            .is_some_and(|pane| matches!(pane.kind, Kind::Shown | Kind::Command))
         {
             self.log.scroll_streaming(window, width, rows, height)
         } else {

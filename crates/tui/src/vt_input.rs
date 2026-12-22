@@ -2,10 +2,10 @@
 //!
 //! # Invariant
 //!
-//! One reader owns the input queue while this runs. On Windows, virtual terminal
-//! input makes the console hand out the escape sequences a terminal would -- the
-//! only way `ESC[200~` reaches this window at all. Elsewhere crossterm's reader
-//! already reports a paste as one string. See `docs/notes/tui-paste.md`.
+//! One reader owns the input queue. On Windows, VT input supplies terminal escape
+//! sequences; elsewhere crossterm reports paste as one string. A handoff stops the
+//! predecessor's reader only after the successor inherits the console. See
+//! `docs/notes/tui-paste.md`.
 
 use crossterm::event::Event;
 
@@ -13,34 +13,63 @@ use crossterm::event::Event;
 pub struct Input {
     #[cfg(windows)]
     reader: tokio::sync::mpsc::UnboundedReceiver<Event>,
+    #[cfg(windows)]
+    shutdown: Option<platform::Shutdown>,
     #[cfg(not(windows))]
-    reader: crossterm::event::EventStream,
+    reader: Option<crossterm::event::EventStream>,
 }
 
-#[cfg(windows)]
 impl Input {
-    pub fn open() -> Self {
-        Self {
-            reader: platform::spawn(),
-        }
+    pub fn open() -> std::io::Result<Self> {
+        #[cfg(windows)]
+        let (reader, shutdown) = platform::spawn()?;
+        #[cfg(windows)]
+        let shutdown = Some(shutdown);
+        #[cfg(not(windows))]
+        let reader = Some(crossterm::event::EventStream::new());
+        Ok(Self {
+            #[cfg(windows)]
+            reader,
+            #[cfg(windows)]
+            shutdown,
+            #[cfg(not(windows))]
+            reader,
+        })
     }
 
     pub async fn next(&mut self) -> Option<std::io::Result<Event>> {
-        self.reader.recv().await.map(Ok)
-    }
-}
-
-#[cfg(not(windows))]
-impl Input {
-    pub fn open() -> Self {
-        Self {
-            reader: crossterm::event::EventStream::new(),
+        #[cfg(windows)]
+        {
+            self.reader.recv().await.map(Ok)
+        }
+        #[cfg(not(windows))]
+        {
+            use futures_util::StreamExt;
+            self.reader.as_mut()?.next().await
         }
     }
 
-    pub async fn next(&mut self) -> Option<std::io::Result<Event>> {
-        use futures_util::StreamExt;
-        self.reader.next().await
+    /// Stops the console reader and releases its private stdin handle.
+    ///
+    /// # Invariant
+    ///
+    /// The reader owns a non-inherited duplicate of stdin. Stopping it before
+    /// successor spawn cannot close the successor's original input handle.
+    pub fn close(&mut self) {
+        #[cfg(windows)]
+        if let Some(shutdown) = self.shutdown.take() {
+            shutdown.close();
+        }
+        #[cfg(not(windows))]
+        {
+            self.reader = None;
+        }
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -64,9 +93,16 @@ mod platform {
         KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     };
     use std::io::{Read, Write};
-    use windows_sys::Win32::System::Console::{
-        GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
+    use std::mem::ManuallyDrop;
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE,
     };
+    use windows_sys::Win32::System::Console::{
+        GetConsoleMode, GetStdHandle, INPUT_RECORD, KEY_EVENT, MOUSE_EVENT, PeekConsoleInputW,
+        ReadConsoleInputW, STD_INPUT_HANDLE, SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     /// `ENABLE_VIRTUAL_TERMINAL_INPUT`: read the console as a byte stream.
     const VT_INPUT: u32 = 0x0200;
@@ -96,28 +132,128 @@ mod platform {
     /// than a hand waits. See `docs/notes/tui-paste.md`.
     const ESCAPE_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
-    pub fn spawn() -> tokio::sync::mpsc::UnboundedReceiver<Event> {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        std::thread::spawn(move || {
-            if !enable() {
-                return;
+    pub(super) struct Shutdown {
+        reader: Option<std::thread::JoinHandle<()>>,
+        input: usize,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Shutdown {
+        /// Stops the waitable console reader and closes its private stdin handle.
+        ///
+        /// # Invariant
+        ///
+        /// The reader owns a non-inherited duplicate of stdin. It waits on that
+        /// handle with a bounded poll, so stopping before successor spawn cannot
+        /// close or consume the successor's original input handle.
+        pub(super) fn close(self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(reader) = self.reader {
+                let _ = reader.join();
             }
-            // Reading blocks, so it has its own thread: the parser must be free
-            // to decide the rest is not coming.
-            let (arrived, bytes) = std::sync::mpsc::channel::<Vec<u8>>();
-            std::thread::spawn(move || {
-                let mut reader = std::io::stdin();
-                let mut chunk = [0u8; 4096];
-                loop {
-                    let read = match reader.read(&mut chunk) {
-                        Ok(0) | Err(_) => return,
-                        Ok(read) => read,
-                    };
-                    if arrived.send(chunk[..read].to_vec()).is_err() {
-                        return;
-                    }
+            if self.input != 0 {
+                unsafe {
+                    CloseHandle(self.input as HANDLE);
                 }
+            }
+        }
+    }
+
+    pub(super) fn spawn() -> std::io::Result<(tokio::sync::mpsc::UnboundedReceiver<Event>, Shutdown)>
+    {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let process = unsafe { GetCurrentProcess() };
+        let source = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+        let mut input = std::ptr::null_mut();
+        let duplicated = unsafe {
+            DuplicateHandle(
+                process,
+                source,
+                process,
+                &mut input,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if duplicated == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if !enable() {
+            unsafe {
+                CloseHandle(input);
+            }
+            return Ok((
+                rx,
+                Shutdown {
+                    reader: None,
+                    input: 0,
+                    stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                },
+            ));
+        }
+        // Reading waits on a console handle, so it has its own thread: the parser
+        // must be free to decide the rest is not coming.
+        let (arrived, bytes) = std::sync::mpsc::channel::<Vec<u8>>();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader_stop = stop.clone();
+        let event_tx = tx.clone();
+        let reader_input = input as usize;
+        let reader = std::thread::spawn(move || {
+            let mut reader = ManuallyDrop::new(unsafe {
+                std::fs::File::from_raw_handle(reader_input as HANDLE)
             });
+            let mut chunk = [0u8; 4096];
+            while !reader_stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let mut record = INPUT_RECORD::default();
+                let mut records = 0u32;
+                if unsafe {
+                    PeekConsoleInputW(reader_input as HANDLE, &mut record, 1, &mut records)
+                } == 0
+                {
+                    return;
+                }
+                if records == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                let readable = match record.EventType as u32 {
+                    KEY_EVENT => unsafe { record.Event.KeyEvent.bKeyDown != 0 },
+                    MOUSE_EVENT => true,
+                    WINDOW_BUFFER_SIZE_EVENT => {
+                        let size = unsafe { record.Event.WindowBufferSizeEvent.dwSize };
+                        if event_tx
+                            .send(Event::Resize(size.X as u16, size.Y as u16))
+                            .is_err()
+                        {
+                            return;
+                        }
+                        false
+                    }
+                    _ => false,
+                };
+                if !readable {
+                    let mut discarded = 0u32;
+                    unsafe {
+                        let _ = ReadConsoleInputW(
+                            reader_input as HANDLE,
+                            &mut record,
+                            1,
+                            &mut discarded,
+                        );
+                    }
+                    continue;
+                }
+                let read = match reader.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(read) => read,
+                };
+                if arrived.send(chunk[..read].to_vec()).is_err() {
+                    return;
+                }
+            }
+        });
+        std::thread::spawn(move || {
             let mut log = log_file();
             let mut buffer: Vec<u8> = Vec::new();
             // The other half of a character outside the BMP, if one is held.
@@ -157,7 +293,14 @@ mod platform {
                 }
             }
         });
-        rx
+        Ok((
+            rx,
+            Shutdown {
+                reader: Some(reader),
+                input: input as usize,
+                stop,
+            },
+        ))
     }
 
     /// Ends a sequence the console never finished: a lone escape is the key.

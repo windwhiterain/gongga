@@ -40,6 +40,14 @@ GREETING = [
 ]
 
 
+GREETING_COMMAND = [
+    '{"type":"server","label":"own #1","ours":true}',
+    '{"type":"status","text":"gate"}',
+    '{"type":"layout","layout":{"listed":[{"name":"main","status":"running","title":"main · ctx 0"}],'
+    '"shown":["main"],"command":"cmd","quota":[],"sticky":"main"}}',
+]
+
+
 def line(window, kind, text):
     return '{"type":"line","window":"%s","kind":"%s","text":%s}' % (
         window,
@@ -52,17 +60,24 @@ def stream(key, kind, text, done):
     return tagged_stream(key, kind, "", text, done)
 
 
-def tagged_stream(key, kind, prefix, text, done):
+def tagged_stream(key, kind, prefix, text, done, window="main"):
     return (
-        '{"type":"stream","window":"main","key":"%s","kind":"%s","prefix":%s,'
+        '{"type":"stream","window":"%s","key":"%s","kind":"%s","prefix":%s,'
         '"text":%s,"done":%s}'
-        % (key, kind, json.dumps(prefix), json.dumps(text), "true" if done else "false")
+        % (
+            window,
+            key,
+            kind,
+            json.dumps(prefix),
+            json.dumps(text),
+            "true" if done else "false",
+        )
     )
 
 
-def tool_call(key, name, description, fields):
+def tool_call(key, name, description, fields, window="main", kind="call"):
     head = {
-        "kind": "call",
+        "kind": kind,
         "name": name,
         "description": description,
         "fields": [
@@ -71,8 +86,8 @@ def tool_call(key, name, description, fields):
         ],
     }
     return (
-        '{"type":"tool_call","window":"main","key":"%s","head":%s,'
-        '"streamed":false,"started_at":0}' % (key, json.dumps(head))
+        '{"type":"tool_call","window":"%s","key":"%s","head":%s,'
+        '"streamed":false,"started_at":0}' % (window, key, json.dumps(head))
     )
 
 
@@ -445,6 +460,49 @@ def case_tool_call_expands_once():
     return script, check, "Read the payload", "clickat:Read the payload"
 
 
+def case_command_expands_in_reservation():
+    """A command summary stays in history and opens its body in the reservation."""
+    script = GREETING_COMMAND + [
+        tool_call(
+            "c:cmd:non-session",
+            "send_message",
+            "",
+            [("message", "hello", False), ("session", "providers", True)],
+            window="cmd",
+            kind="cmd",
+        ),
+        tagged_stream(
+            "t:cmd:non-session", "system", "queued ", "", True, window="cmd"
+        ),
+        "#wait 400",
+    ]
+
+    def check(fs):
+        summaries = [f for f in fs if has(f, "$ send_message·providers")]
+        if not summaries:
+            return False, "no folded command summary"
+        if not any(not has(f, "name: send_message") for f in summaries):
+            return False, "command body was drawn in history"
+        opened = [f for f in fs if has(f, "name: send_message")]
+        if not opened:
+            return False, "no opened frame shows the command body"
+        frame = opened[-1]
+        repeated = [
+            row
+            for row in frame
+            if "send_message·providers" in row and "name: send_message" in row
+        ]
+        return (
+            not repeated
+            and has(frame, "message: hello")
+            and has(frame, "session: providers"),
+            "command body is in the reservation, summary is not repeated (%d repeated row(s))"
+            % len(repeated),
+        )
+
+    return script, check, "send_message·providers", "clickat:send_message·providers"
+
+
 BUILT = {
     "user_mark": case_user_mark,
     "answer_no_mark": case_answer_no_mark,
@@ -459,6 +517,7 @@ BUILT = {
     "widget_survives_scroll": case_widget_survives_scroll,
     "tool_result_expands_once": case_tool_result_expands_once,
     "tool_call_expands_once": case_tool_call_expands_once,
+    "command_expands_in_reservation": case_command_expands_in_reservation,
 }
 
 

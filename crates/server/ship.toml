@@ -96,8 +96,11 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # refuse the mode word, so it must keep content 34.
 # 36: `chat_notice` is required. A protocol-35 server accepts chat mode but would
 # inject an empty explanation, so it must keep content 35.
-# 37: the Python client sends cmds over the server's HTTP door (`gongga.py` reads
+# 37: a command may name one `unescape` JSON Pointer in its `Result`; the server
+# replaces that string with `<unescape>` in the provider projection and appends the
+# original below the JSON. A protocol-36 server leaves the text escaped.
+# 38: the Python client sends cmds over the server's HTTP door (`gongga.py` reads
 # `GONGGA_HTTP`), and PTC runs through the `gongga-ptc` launcher and the manifest `ptc`
-# project. A protocol-36 build has neither the HTTP door nor the PTC launcher, so
-# `gongga.connect()` and the `ptc` channel would fail; it must keep content 36.
-protocol = 37
+# project. A protocol-37 build has neither the HTTP door nor the PTC launcher, so
+# `gongga.connect()` and the `ptc` channel would fail; it must keep content 37.
+protocol = 38

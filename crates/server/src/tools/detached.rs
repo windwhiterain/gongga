@@ -800,12 +800,12 @@ impl DetachedRegistry {
     }
 }
 
-/// Posts one session the news that a detached bash is over.
+/// Delivers one session's finished detached bash through the ordinary message path.
 ///
 /// # Invariant
 ///
-/// A deleted session owes nothing: its row would be stranded, and its name may be
-/// reused by a different session later. See `docs/notes/server-tools-detached.md`.
+/// A deleted session owes nothing. Delivery never writes a private pending-task row.
+/// See `docs/notes/server-tools-detached.md`.
 async fn notice_one_end(
     store: &Store,
     session: &str,
@@ -838,16 +838,12 @@ async fn notice_one_end(
             ("log", log.as_str()),
         ],
     ));
-    if let Err(e) = store.add_pending_task(
-        session,
-        "inject",
-        &json!({"session": session, "message": message, "notice": "detached"}),
-    ) {
+    if let Err(e) = crate::commands::deliver_injected(session, message, true).await {
         tracing::warn!(session, name, error = %e, "could not notice a detached bash's end");
     }
 }
 
-/// Tells a session that the detached bash it was waiting for is gone.
+/// Tells a session its detached bash is gone through the ordinary message path.
 async fn notice_gone(store: &Store, row: &DetachedRow, why: &str) {
     if matches!(store.get_session(&row.session), Ok(None)) {
         return;
@@ -872,11 +868,7 @@ async fn notice_gone(store: &Store, row: &DetachedRow, why: &str) {
             ("log", log.as_str()),
         ],
     ));
-    if let Err(e) = store.add_pending_task(
-        &row.session,
-        "inject",
-        &json!({"session": row.session, "message": message, "notice": "detached"}),
-    ) {
+    if let Err(e) = crate::commands::deliver_injected(&row.session, message, true).await {
         tracing::warn!(session = %row.session, pid = row.pid, error = %e,
             "could not notice a detached bash that did not survive the restart");
     }

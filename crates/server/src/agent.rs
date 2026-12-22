@@ -12,7 +12,7 @@ use protocol::{
     Event, LogLevel, ResponseEvent, ResponsePart, SessionInfo, SessionStatus, ToolAnswerEvent,
     ToolStream, TurnOutcome,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::bus::EventBus;
@@ -2196,10 +2196,12 @@ impl Agent {
         // The call layer capped this answer: nothing is done to it again, since a second
         // cap is a second answer.
         let capped = outcome.output.clone();
-        // A tool that streamed nothing owes its output to the final chunk.
-        let mut tail = match sent.load(Ordering::Relaxed) {
-            0 => said,
-            _ => String::new(),
+        let wire_output = outcome.wire_output.clone();
+        // A final projected answer is the whole body, replacing any streamed chunks.
+        let mut tail = if sent.load(Ordering::Relaxed) == 0 || wire_output.is_some() {
+            wire_output.as_deref().unwrap_or(&said).to_string()
+        } else {
+            String::new()
         };
         // What the tool said: the duration rides the head, not the text. `server-agent.md`.
         let mut output = capped;
@@ -2214,8 +2216,11 @@ impl Agent {
             .iter()
             .map(crate::image::ImageRef::to_json)
             .collect();
-        let content = json!({"call_id": call_id, "output": output, "images": images,
+        let mut content = json!({"call_id": call_id, "output": output, "images": images,
                     "turn": turn, "step": step, "ok": outcome.ok, "elapsed_ms": run_ms});
+        if let Some(projected) = outcome.wire_output {
+            content[crate::store::WIRE_OUTPUT] = Value::String(projected);
+        }
         // A command may end the turn or store its own result row; a stored row is
         // read back, never appended twice.
         let ends_turn = outcome.end_turn;
