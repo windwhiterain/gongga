@@ -9,6 +9,7 @@
 mod clipboard;
 mod closing;
 mod cover;
+mod handoff;
 mod input;
 mod log;
 mod panes;
@@ -1179,6 +1180,15 @@ impl Tui {
         self.screen.input.clear();
         self.screen.input.insert_str(text);
         self.screen.input.to_document_end();
+        self.dirty = true;
+    }
+
+    /// Restores a draft and its byte cursor after a window handoff.
+    pub fn restore_input_at(&mut self, text: &str, cursor: usize) {
+        self.screen.completion = None;
+        self.screen.input.clear();
+        self.screen.input.insert_str(text);
+        self.screen.input.set_cursor(cursor);
         self.dirty = true;
     }
 

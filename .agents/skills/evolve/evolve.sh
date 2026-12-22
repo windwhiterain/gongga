@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-evolution: replace the server that is running you.
+# Self-evolution: replace the selected server, client, or TUI process.
 #
 # The pieces already exist, they were just never wired together:
 #
@@ -15,9 +15,9 @@
 # the new binary, start the successor *before* stopping the old server (so a
 # bad build costs nothing), and only then cancel.
 #
-#   $PWD/.agents/skills/evolve/evolve.sh stage            # test, build, stage, write launcher
-#   $PWD/.agents/skills/evolve/evolve.sh launch <stamp>   # start it outside this turn's job
-#   $PWD/.agents/skills/evolve/evolve.sh swap <stamp>     # verify the successor, then cancel
+#   $PWD/.agents/skills/evolve/evolve.sh stage --parts server,client,ui
+#   $PWD/.agents/skills/evolve/evolve.sh launch <stamp>   # server successor, outside this turn's job
+#   $PWD/.agents/skills/evolve/evolve.sh swap <stamp>     # apply only the selected parts
 #   $PWD/.agents/skills/evolve/evolve.sh status           # what is staged, who is waiting
 #   $PWD/.agents/skills/evolve/evolve.sh clean            # kill successors nobody is going to swap
 #
@@ -29,9 +29,10 @@
 # if nobody was going to swap it -- and when the port finally frees, the *older*
 # binary can be the one that wins the race.
 #
-# After `swap` this turn is cancelled and preserved; the successor binds the
-# port, picks the pending turn up and asks the model to continue. That is the
-# whole loop: the harness replaces the process that is running it.
+# Server evolution cancels and preserves the turn; the successor binds the
+# port and resumes it. Client-only evolution keeps the window and server. UI
+# evolution replaces the window and restarts only the server binary it already
+# owned, unless server evolution was also selected.
 #
 # See DESIGN.md §10 for why the order matters and what is still missing.
 set -euo pipefail
@@ -44,7 +45,7 @@ while [ "$ROOT" != "/" ] && [ ! -f "$ROOT/Cargo.toml" ]; do
   ROOT="$(dirname "$ROOT")"
 done
 [ -f "$ROOT/Cargo.toml" ] || { echo "evolve: no Cargo.toml above $0" >&2; exit 1; }
-# The handover's own scratch: staged bundles, launchers, the pointer at who may take
+# The handover's own scratch: staged binaries, launchers, the pointer at who may take
 # the home. `GONGGA_EVOLVE_RUN` exists for the self-test, which has to drive `clean`
 # against a directory of its own -- and for two worktrees on one machine, which must
 # not share a pointer (`AGENTS.md`: each worktree keeps its own home).
@@ -165,7 +166,7 @@ fill() {
 
 write_launcher() {
   local stamp="$1" exe="$2" old_pid="$3" clean="${4:-0}"
-  local argsfile="${5:-}" bundle="${6:-0}" old_dir="${7:-}"
+  local argsfile="${5:-}" old_dir="${6:-}"
   local path="$RUN/evolve-$stamp-launch.sh"
   local pidfile="$RUN/evolve-$stamp-launch.pid"
   local beatfile="$RUN/evolve-$stamp-launch.beat"
@@ -183,7 +184,6 @@ write_launcher() {
     -e "s|@@CURRENT@@|$(fill "$CURRENT")|g" \
     -e "s|@@CLEAN@@|$(fill "$clean")|g" \
     -e "s|@@LEASE@@|$(fill "$LEASE")|g" \
-    -e "s|@@BUNDLE@@|$(fill "$bundle")|g" \
     -e "s|@@SERVEDFILE@@|$(fill "$RUN/evolve-$stamp-launch.served")|g" \
     > "$path" <<'LAUNCH'
 #!/usr/bin/env bash
@@ -293,11 +293,9 @@ while :; do
       cd "$NEW_HOME" || { echo "evolve: no home at $NEW_HOME; not taking it" >&2; exit 1; }
     fi
     echo "evolve: taking the home as $NEW_HOME on $NEW_BIND${NEW_PARENT:+ for window $NEW_PARENT} (${#ARGS[@]} argument(s) carried over, from $PWD)"
-    # The staged file is the bundle: one head that installs every program it
-    # carries into this home and then runs the one its own word names. That is
-    # what makes a handover replace the whole distribution -- payload for all
-    # three programs, and the `bin` pair the next shell will type (the server
-    # refreshes it from its own build at startup).
+    # The staged file is the server itself. Startup installs its command pair
+    # and relay into the home; client and TUI evolution use their own staged
+    # binaries in the same directory.
     # The home is this process's now: a claim left behind would block the next
     # handover until somebody noticed it was stale.
     rm -rf '@@LEASE@@'
@@ -307,9 +305,6 @@ while :; do
     # is the one thing `swap` reads as "somebody is ready to take the home".
     rm -f '@@PIDFILE@@' '@@BEATFILE@@'
     printf '%s\n' "$(date +%s)" > '@@SERVEDFILE@@'
-    if [ '@@BUNDLE@@' = "1" ]; then
-      GONGGA_HOME="$NEW_HOME" exec "$NEW" server "${ARGS[@]}"
-    fi
     exec "$NEW" "${ARGS[@]}"
   fi
   date +%s > '@@BEATFILE@@'
@@ -460,6 +455,13 @@ flag_of() { # pid, flag
   running_flags "$1" | awk -F '\t' -v want="$2" '$1 == want { print $2; exit }'
 }
 
+# One field of a stage manifest. Values may contain `=`, so only the first one is
+# the separator.
+field_of_stamp() { # stamp, field
+  awk -v want="$2" 'index($0, want "=") == 1 { sub(/^[^=]*=/, ""); print; exit }' \
+    "$RUN/evolve-$1.txt" 2>/dev/null
+}
+
 running_pid() {
   local pid
   pid="$(cat "$HOME_DIR/server.lock" 2>/dev/null || true)"
@@ -550,132 +552,168 @@ release_lease() {
 }
 
 cmd_stage() {
-  local clean=0
-  for flag in "$@"; do
-    case "$flag" in
-      --all) echo "note: --all is the only mode now; every program is staged" ;;
+  local clean=0 parts=server owner=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --all) parts=server,client,ui ;;
       --clean) clean=1 ;;
+      --parts)
+        [ "$#" -ge 2 ] || die "--parts needs server,client,ui"
+        parts="$2"; shift 1 ;;
+      --parts=*) parts="${1#--parts=}" ;;
+      --owner)
+        [ "$#" -ge 2 ] || die "--owner needs a TUI pid"
+        owner="$2"; shift 1 ;;
+      --owner=*) owner="${1#--owner=}" ;;
+      *) die "unknown stage option $1" ;;
     esac
+    shift
   done
 
+  local server=0 client=0 ui=0 part normalized=""
+  local -a wanted=()
+  IFS=',' read -r -a wanted <<< "$parts"
+  for part in "${wanted[@]}"; do
+    case "$part" in
+      server) server=1 ;;
+      client) client=1 ;;
+      ui) ui=1; client=1 ;;
+      "") ;;
+      *) die "unknown evolve part $part; choose server,client,ui" ;;
+    esac
+  done
+  [ "$server" = 1 ] || [ "$client" = 1 ] || die "--parts must select at least one part"
+  [ "$server" = 1 ] && normalized=server
+  if [ "$client" = 1 ]; then
+    [ -n "$normalized" ] && normalized="$normalized,client"
+    [ -z "$normalized" ] && normalized=client
+  fi
+  if [ "$ui" = 1 ]; then
+    [ -n "$normalized" ] && normalized="$normalized,ui"
+    [ -z "$normalized" ] && normalized=ui
+  fi
+  parts="$normalized"
+
   # Content is refreshed before any claim: a successor installs what the local
-  # official ref names, so a stale ref can make an otherwise valid bundle unstartable.
+  # official ref names, so a stale ref can make an otherwise valid build unstartable.
   echo "== ship =="
   ( cd "$ROOT" && git -C ship fetch origin main \
       && if git -C ship merge-base --is-ancestor origin/main HEAD; then
-           # Nothing to bring in. A rebase here refuses a working tree another agent is
-           # using, and it would refuse for no gain: `ship.sh --check` is the real gate.
            echo "evolve: the content checkout already carries origin/main"
          else
            git -C ship rebase origin/main
          fi \
       && scripts/ship.sh --check ) \
-    || die "the ship checkout is not current and published; refusing to stage a handover"
-  # The successor reads the home's fork, not the source checkout checked above.
+    || die "the ship checkout is not current and published; refusing to stage an evolution"
   local home_ship="$HOME_DIR/ship"
   if [ -d "$home_ship/.git" ]; then
     git -C "$home_ship" fetch origin main \
-      || die "cannot refresh $home_ship; refusing to stage a handover"
+      || die "cannot refresh $home_ship; refusing to stage an evolution"
     local home_tip=main
     if git -C "$home_ship" show-ref --verify --quiet refs/heads/local; then
-      # The same guard as above: rebase only what is behind, never for its own sake.
       if git -C "$home_ship" merge-base --is-ancestor origin/main local; then
         echo "evolve: $home_ship/local already carries origin/main"
       else
         git -C "$home_ship" rebase origin/main local \
-          || die "cannot rebase $home_ship/local; refusing to stage a handover"
+          || die "cannot rebase $home_ship/local; refusing to stage an evolution"
       fi
       home_tip=local
     elif [ "$(git -C "$home_ship" symbolic-ref --short -q HEAD || true)" = main ]; then
       git -C "$home_ship" merge --ff-only origin/main \
-        || die "cannot fast-forward $home_ship/main; refusing to stage a handover"
+        || die "cannot fast-forward $home_ship/main; refusing to stage an evolution"
     else
       git -C "$home_ship" branch -f main origin/main \
-        || die "cannot update $home_ship/main; refusing to stage a handover"
+        || die "cannot update $home_ship/main; refusing to stage an evolution"
     fi
     git -C "$home_ship" merge-base --is-ancestor origin/main "$home_tip" \
       || die "$home_ship/$home_tip does not contain official main; refusing to stage"
   fi
 
-  # Taken before the build: two agents waiting for a compile that only one of them
-  # may finish is the cost this avoids, and the claim is what tells the second one
-  # to stop rather than to supersede.
   local stamp
   stamp="$(date +%Y%m%d-%H%M%S)"
   take_lease "$stamp"
-  # A stage that dies must not leave the claim behind. It survives this line only by
-  # reaching the end, where the successor takes it over.
   trap 'release_lease' EXIT INT TERM
 
   disk_line "disk:"
-
-  # Every target, test cfg included: a workspace that does not compile is the one
-  # thing a handover must not install, and `--all-targets` answers exactly that
-  # without linking a test binary per crate -- measured here at 7 s against 14 s, for
-  # no tests to run. `set -e` is on, so the failure path has to be an `if`.
   echo "== check =="
-  if ! mbx check --workspace --all-targets > "$RUN/.check.log" 2>&1; then
+  if ! ( cd "$ROOT" && mbx check --workspace --all-targets ) > "$RUN/.check.log" 2>&1; then
     tail -n 25 "$RUN/.check.log"; rm -f "$RUN/.check.log"
-    die "the workspace does not compile; not staging a handover to it"
+    die "the workspace does not compile; not staging an evolution to it"
   fi
   tail -n 3 "$RUN/.check.log"; rm -f "$RUN/.check.log"
   echo "== build =="
-  # The whole distribution, as one file: the bundle carries server, cli and tui,
-  # so a handover replaces all three rather than only the process this machine
-  # happens to be running. Its payload goes to `target/bundle-payload` -- the
-  # crate asks cargo for those three programs by name, and cargo resolves that
-  # against the tree it is told to use. The successor gets a copy of the head,
-  # which is what keeps a running .exe from blocking the build (see SKILL.md).
-  ( cd "$ROOT" && mbx build -p gongga-bundle ) || die "building the bundle failed"
-  # The head is `gongga` (see crates/bundle/Cargo.toml), not the package name.
-  local head="${CARGO_TARGET_DIR:-$ROOT/target}/debug/gongga"
-  [ -f "$head" ] || head="$head.exe"
-  [ -f "$head" ] || die "no bundle head at $head"
+  ( cd "$ROOT" && mbx build ) || die "building the harness failed"
 
-  local exe old_pid launcher
-  exe="$RUN/evolve-$stamp-gongga.exe"
-  cp "$head" "$exe" || die "copying the bundle failed"
+  local suffix="" stage program source reported build
+  [ -f "$ROOT/target/debug/gongga-server.exe" ] && suffix=".exe"
+  stage="$RUN/evolve-$stamp"
+  mkdir -p "$stage" || die "cannot create $stage"
+  for program in gongga-server gongga-client gongga-tui gongga-relay; do
+    source="$ROOT/target/debug/$program$suffix"
+    [ -f "$source" ] || die "no built $source"
+    cp "$source" "$stage/$program$suffix" || die "copying $program failed"
+  done
+  build="$("$stage/gongga-client$suffix" --version | awk '{print $NF}')"
+  [ -n "$build" ] || die "staged client did not report a build"
+  for program in gongga-server gongga-client gongga-tui gongga-relay; do
+    reported="$("$stage/$program$suffix" --version | awk '{print $NF}')"
+    [ "$reported" = "$build" ] || die "$program reports $reported, expected $build"
+  done
+
+  local old_pid old_home="$HOME_DIR" old_bind="$BIND" old_parent="" old_dir=""
+  local argsfile="$RUN/evolve-$stamp-args" launcher="" exe="$stage/gongga-server$suffix"
   old_pid="$(running_pid || true)"
   [ -n "$old_pid" ] || echo "note: no live server holds $HOME_DIR/server.lock"
-  # The successor has to be the old server over again: its argv is recorded now,
-  # while it can still be read, and handed to the new binary verbatim.
-  local argsfile="$RUN/evolve-$stamp-args"
   : > "$argsfile"
-  local old_home="$HOME_DIR" old_bind="$BIND" old_parent="" old_dir=""
   if [ -n "$old_pid" ]; then
-    # Read now, while it can still answer: after the cancel there is nothing left
-    # to ask. Unreadable is a refusal rather than a guess, because the guess is
-    # what produced an unowned server in the first place.
-    if [ -z "$(server_cmdline "$old_pid" 2>/dev/null)" ]; then
-      die "cannot read pid $old_pid's command line, so what the successor should be is \
-unknown; refusing to stage a handover that would produce a server nobody owns"
+    if [ "$server" = 1 ] || [ -z "$owner" ]; then
+      [ -n "$(server_cmdline "$old_pid" 2>/dev/null)" ] || die "cannot read pid $old_pid's command line; refusing to guess the successor or owner"
     fi
-    server_tokens "$old_pid" | tail -n +2 > "$argsfile"
-    old_home="$(flag_of "$old_pid" --home)"; [ -n "$old_home" ] || old_home="$HOME_DIR"
-    old_bind="$(flag_of "$old_pid" --bind)"; [ -n "$old_bind" ] || old_bind="$BIND"
-    old_parent="$(flag_of "$old_pid" --parent)"
-    echo "old server: home $old_home, bind $old_bind, owner ${old_parent:-none}"
+    if [ -n "$(server_cmdline "$old_pid" 2>/dev/null)" ]; then
+      server_tokens "$old_pid" | tail -n +2 > "$argsfile"
+      old_home="$(flag_of "$old_pid" --home)"; [ -n "$old_home" ] || old_home="$HOME_DIR"
+      old_bind="$(flag_of "$old_pid" --bind)"; [ -n "$old_bind" ] || old_bind="$BIND"
+      old_parent="$(flag_of "$old_pid" --parent)"
+      echo "old server: home $old_home, bind $old_bind, owner ${old_parent:-none}"
+    fi
   fi
-  # The directory the old server runs in -- which is what a session created with
-  # no `--cwd` opens in -- or the one the last server claimed this home from when
-  # none is running. A server records it beside its claim (`server.cwd`), because
-  # nothing can read another process's directory on Windows; one older than that
-  # record leaves the successor in this repo, where a handover is staged from.
-  old_dir="$(head -n 1 "$HOME_DIR/server.cwd" 2>/dev/null | tr -d '\r' || true)"
-  if [ -z "$old_dir" ]; then
-    old_dir="$ROOT"
-    echo "note: no $HOME_DIR/server.cwd (a server older than the record); the successor runs in $old_dir"
-  else
-    echo "old_dir=$old_dir"
+  [ -n "$owner" ] || owner="$old_parent"
+  if [ "$client" = 1 ]; then
+    [ -n "$owner" ] || die "client/UI evolution needs --owner <tui-pid>; this server names no --parent"
+    alive "$owner" || die "TUI owner pid $owner is not alive"
+    local owner_name
+    owner_name="$(powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=$owner').Name" 2>/dev/null | tr -d '\r' | head -n 1)"
+    case "$(printf '%s' "$owner_name" | tr '[:upper:]' '[:lower:]')" in
+      gongga-tui|gongga-tui.exe) ;;
+      *) die "owner pid $owner is ${owner_name:-unknown}, not gongga-tui" ;;
+    esac
+    if [ -n "$old_parent" ] && [ "$old_parent" != "$owner" ]; then
+      die "server belongs to window $old_parent, not requested window $owner"
+    fi
   fi
-  launcher="$(write_launcher "$stamp" "$exe" "$old_pid" "$clean" "$argsfile" 1 "$old_dir")"
-  # The previous attempt is abandoned from here on: its launcher sees itself
-  # superseded and leaves the waiting loop by itself (see the loop below).
-  echo "$stamp" > "$CURRENT"
+  if [ "$server" = 1 ]; then
+    [ -n "$old_pid" ] || die "server evolution needs a live server on $HOME_DIR"
+    old_dir="$(head -n 1 "$HOME_DIR/server.cwd" 2>/dev/null | tr -d '\r' || true)"
+    if [ -z "$old_dir" ]; then
+      old_dir="$ROOT"
+      echo "note: no $HOME_DIR/server.cwd; the successor runs in $old_dir"
+    else
+      echo "old_dir=$old_dir"
+    fi
+    launcher="$(write_launcher "$stamp" "$exe" "$old_pid" "$clean" "$argsfile" "$old_dir")"
+  fi
 
+  echo "$stamp" > "$CURRENT"
   {
     echo "stamp=$stamp"
-    echo "bundle=$exe"
+    echo "stage=$stage"
+    echo "parts=$parts"
+    echo "build=$build"
+    echo "owner=${owner:-none}"
+    echo "server=$stage/gongga-server$suffix"
+    echo "client=$stage/gongga-client$suffix"
+    echo "tui=$stage/gongga-tui$suffix"
+    echo "relay=$stage/gongga-relay$suffix"
     echo "old_pid=${old_pid:-none}"
     echo "old_home=$old_home"
     echo "old_bind=$old_bind"
@@ -686,15 +724,15 @@ unknown; refusing to stage a handover that would produce a server nobody owns"
   } > "$RUN/evolve-$stamp.txt"
   cat "$RUN/evolve-$stamp.txt"
   echo
-  echo "next: launch it outside this job, then swap"
-  echo "  $PWD/.agents/skills/evolve/evolve.sh launch $stamp"
-  echo "  $PWD/.agents/skills/evolve/evolve.sh swap $stamp"
-  echo
-  if [ "$clean" = 1 ]; then
-    echo "armed: the successor runs 'cargo clean' after the old server is gone, before it binds"
+  if [ "$server" = 1 ]; then
+    echo "next: launch the server successor outside this job, then swap"
+    echo "  $0 launch $stamp"
   fi
-  # From here the lease belongs to the successor: this shell is about to exit, and
-  # the wait for the home may last minutes.
+  echo "  $0 swap $stamp"
+  echo
+  if [ "$clean" = 1 ] && [ "$server" = 1 ]; then
+    echo "armed: the successor runs 'mbx clean' after the old server is gone, before it binds"
+  fi
   LEASE_HELD=0
   echo "an earlier attempt still waiting will leave on its own; 'clean' says who is left"
 }
@@ -710,6 +748,10 @@ unknown; refusing to stage a handover that would produce a server nobody owns"
 # handed to a live channel instead of being started from this shell.
 cmd_launch() {
   local stamp="${1:?usage: evolve.sh launch <stamp>}"
+  case ",$(field_of_stamp "$stamp" parts)," in
+    *,server,*) ;;
+    *) die "stage $stamp does not select server; run swap $stamp" ;;
+  esac
   local launcher="$RUN/evolve-$stamp-launch.sh"
   [ -f "$launcher" ] || die "no launcher for $stamp; run stage first"
   local ch
@@ -744,110 +786,92 @@ open a window (its shell keeps one) and retry"
 
 cmd_swap() {
   local stamp="${1:?usage: evolve.sh swap <stamp>}"
-  local exe="$RUN/evolve-$stamp-gongga.exe"
-  [ -f "$exe" ] || die "no staged bundle for $stamp; run stage first"
+  local stage parts build owner exe client tui
+  stage="$(field_of_stamp "$stamp" stage)"
+  [ -n "$stage" ] || die "stage $stamp predates independent binary staging; run stage again"
+  parts="$(field_of_stamp "$stamp" parts)"
+  build="$(field_of_stamp "$stamp" build)"
+  owner="$(field_of_stamp "$stamp" owner)"
+  exe="$(field_of_stamp "$stamp" server)"
+  client="$(field_of_stamp "$stamp" client)"
+  tui="$(field_of_stamp "$stamp" tui)"
+  [ -f "$exe" ] || die "no staged server for $stamp"
+  [ -f "$client" ] || die "no staged client for $stamp"
+  [ -f "$tui" ] || die "no staged TUI for $stamp"
 
-  # Only the newest stage may take the home. An older stamp still has its
-  # files, but its launcher has left the queue (it saw the pointer move), and
-  # cancelling for it would hand the home to nothing.
   local current
   current="$(cat "$CURRENT" 2>/dev/null || true)"
   if [ -z "$current" ]; then
     echo "note: no $CURRENT; not checking whether $stamp is the newest stage"
   elif [ "$stamp" != "$current" ]; then
-    die "stage $stamp is not the current handover target (current: $current); \
-its launcher has already left the queue -- run stage again if you meant the newest build"
+    die "stage $stamp is not the current evolution target (current: $current); run stage again if you meant the newest build"
   fi
-
-  # Two agents racing is what the lease is for: `$CURRENT` has already moved to the
-  # later stage by then, so this is the check that names the real holder.
   local holder
   holder="$(lease_stamp)"
   if [ -n "$holder" ] && [ "$holder" != "$stamp" ]; then
-    die "stage $holder holds the handover lease, not $stamp; run '$0 status' \
-(two agents evolving at once is what AGENTS forbids, and what this refuses)"
+    die "stage $holder holds the evolution lease, not $stamp; run '$0 status'"
+  fi
+  if [ -z "$CLI" ] || [ ! -x "$CLI" ]; then
+    die "no gongga CLI answered${CLI_TRIED:+ (tried:$CLI_TRIED)}; nothing was changed"
   fi
 
-  # A successor that is not actually waiting must stop the handover: cancelling
-  # without one would leave the home with no server and nothing to resume this
-  # turn with. The launcher records its pid before it waits, so this is a real
-  # check rather than a guess.
+  # Client/UI requests go first. A UI handoff of an owned server cancels that
+  # server itself; an unowned server stays up until the explicit server branch
+  # below, when server was selected.
+  case ",$parts," in
+    *,client,*|*,ui,*)
+      case "$owner" in
+        ''|none) die "stage $stamp has no TUI owner" ;;
+        *[!0-9]*) die "stage $stamp has invalid owner $owner" ;;
+      esac
+      alive "$owner" || die "TUI owner pid $owner is gone; nothing was requested"
+      local request
+      request="$(uv run --no-project python - "$owner" "$parts" "$build" "$client" "$tui" <<'PY'
+import json
+import sys
+print(json.dumps({
+    "name": "request_evolve",
+    "args": {
+        "owner": str(int(sys.argv[1])),
+        "parts": sys.argv[2],
+        "build": sys.argv[3],
+        "client": sys.argv[4],
+        "tui": sys.argv[5],
+    },
+}))
+PY
+)"
+      "$CLI" "$request" || die "the client/UI evolution request was refused; no server cancel was sent"
+      ;;
+  esac
+
+  case ",$parts," in
+    *,server,*) ;;
+    *) release_lease; return 0 ;;
+  esac
+
   local launch_pid
   launch_pid="$(cat "$RUN/evolve-$stamp-launch.pid" 2>/dev/null || true)"
   [ -n "$launch_pid" ] || die "successor was never launched; not cancelling"
   tasklist //FI "PID eq $launch_pid" //NH 2>/dev/null | grep -q "$launch_pid" \
-    || die "successor pid $launch_pid is gone; not cancelling \
-(if the pid looks like a small MSYS number, the launcher was written before \
-/proc/\$\$/winpid was recorded: re-run stage and launch the new one)"
-  # A live pid is not necessarily *our* launcher: pids get reused, and a pid
-  # file left by an earlier attempt would then look like a successor waiting.
-  # Only the waiting loop writes the heartbeat, so a fresh one means something
-  # really is sitting there ready to take the home. One beat per 0.2s, so 10s
-  # of slack is room for a loaded machine, not a budget: too tight only means
-  # "refused, retried", too loose means cancelling after the waiter died.
+    || die "successor pid $launch_pid is gone; not cancelling"
   local beat now
   beat="$(cat "$RUN/evolve-$stamp-launch.beat" 2>/dev/null || echo 0)"
   now="$(date +%s)"
-  [ $((now - beat)) -le 10 ] \
-    || die "successor pid $launch_pid has no fresh heartbeat; not cancelling"
+  [ $((now - beat)) -le 10 ] || die "successor pid $launch_pid has no fresh heartbeat; not cancelling"
+  [ -f "$RUN/evolve-$stamp-launch.outside" ] || die "successor pid $launch_pid was not started by '$0 launch'; run '$0 launch $stamp' and swap again"
 
   local pid
   pid="$(running_pid || true)"
   [ -n "$pid" ] || die "no live server on $HOME_DIR; refusing to cancel"
-  if [ -z "$CLI" ] || [ ! -x "$CLI" ]; then
-    die "no gongga CLI answered${CLI_TRIED:+ (tried:$CLI_TRIED)}; nothing was cancelled"
-  fi
-  # A successor that hangs from the server is one the cancel ends with it: it
-  # beats until the old process exits and then goes with the job, leaving the
-  # home unserved and this turn with nothing to resume it. A process started
-  # from a shell of this turn is exactly that, and nothing visible from here
-  # tells the two kinds apart -- so the handover that knows writes it down, and
-  # one started by hand has to be restarted through `launch`.
-  [ -f "$RUN/evolve-$stamp-launch.outside" ] || die "successor pid $launch_pid was not \
-started by '$0 launch'; a shell of this turn is in the server's job, and a cancel takes \
-a successor started from one with it -- run '$0 launch $stamp' and swap again"
-
-  # Every guard above answers "is somebody still waiting to take the home". None
-  # of them answers "can it". A build that cannot read this home's config -- a
-  # field the old build wrote and the new one dropped -- passes all of them and
-  # then dies the moment the cancel lands, because the config is parsed after the
-  # `exec`, exactly when there is no old server left to keep the home. The check
-  # asks the successor itself, against the *live* config, which is the only
-  # version that matters: the running server rewrites config.toml while it lives,
-  # so what `stage` saw minutes ago is not it.
-  #
-  # A refusal costs nothing: the old server still holds the home and this turn is
-  # still running. A cancel that lands on a successor which cannot start costs
-  # the home and the turn.
-  #
-  # Written to a file, never captured with `$( ... )`: the check reads a roster,
-  # and reading a roster spawns the discovery scripts, which inherit this
-  # process's stdout. A command substitution waits for everyone holding that
-  # handle, so it would hang on a script rather than on the answer.
-  #
-  # The check names its own home. `$exe` is the bundle head, and a head places its
-  # payload and retires the build it replaces *before* it runs the program it was
-  # asked for (`bundle-main.md`, "There is no read-only run"). Pointed at the live
-  # home -- which is what this guard was added to read -- that retire cancels the
-  # server the guard exists to protect, and the cancel takes every background tree
-  # with it, the detached successor included: a handover that lost the home and
-  # left nobody to take it (2026-11-15, see `.agents/notes/`). `--home` still names
-  # the real home, because that is the config being read; only the head's own
-  # install goes to a scratch, whose single payload is what the next build retires.
-  # A Windows path, because the environment is read by a native program.
   local check_log check_home code
   check_log="$RUN/.config-check.log"
   check_home="$(cygpath -w "$RUN/check-home" 2>/dev/null || printf '%s' "$RUN/check-home")"
-  GONGGA_HOME="$check_home" "$exe" server --home "$HOME_DIR" --check-config >"$check_log" 2>&1
+  GONGGA_HOME="$check_home" "$exe" --home "$HOME_DIR" --check-config >"$check_log" 2>&1
   code=$?
   if [ "$code" -ne 0 ]; then
     cat "$check_log" >&2
-    if grep -q "unexpected argument '--check-config'" "$check_log"; then
-      die "the staged bundle $stamp predates --check-config, so it cannot be asked \
-whether it can read this home; stage again from a tree that has it"
-    fi
-    die "the successor cannot read $HOME_DIR/config.toml (exit $code, above); not \
-cancelling -- the old server keeps the home and this turn keeps running"
+    die "the successor cannot read $HOME_DIR/config.toml (exit $code, above); not cancelling -- the old server keeps the home and this turn keeps running"
   fi
   grep -m1 '^config ok' "$check_log" || true
   rm -f "$check_log"
@@ -855,17 +879,6 @@ cancelling -- the old server keeps the home and this turn keeps running"
   disk_line "disk before:"
   echo "old server pid $pid; successor $exe (pid $launch_pid) is waiting"
   echo "cancelling: this turn is cancelled and preserved, the successor resumes it"
-  # `keep_alive` because the successor was handed to a channel. The turn needs no
-  # flag of its own: SPEC's `cancel` flags every running session that is not
-  # waiting, and the successor's start is what continues it.
-  #
-  # # Invariant
-  #
-  # A refused *argument* means nothing was cancelled -- the arg table is read
-  # before the command runs -- so dropping one and asking again is safe. Any
-  # other failure is not: the cancel may have been carried out and only the
-  # answer lost, and a second one can reach the successor that has just bound.
-  # So only that refusal is retried, and it is recognised by its own words.
   local out
   if ! out="$("$CLI" '{"name":"cancel","args":{"keep_alive":true}}' 2>&1)"; then
     case "$out" in
@@ -880,7 +893,15 @@ cancelling -- the old server keeps the home and this turn keeps running"
 
 cmd_status() {
   disk_line "disk:"
-  echo "current: $(cat "$CURRENT" 2>/dev/null || echo none)"
+  local current_stamp
+  current_stamp="$(cat "$CURRENT" 2>/dev/null || echo none)"
+  echo "current: $current_stamp"
+  if [ -f "$RUN/evolve-$current_stamp.txt" ]; then
+    echo "parts: $(field_of_stamp "$current_stamp" parts)"
+    echo "build: $(field_of_stamp "$current_stamp" build)"
+    echo "owner: $(field_of_stamp "$current_stamp" owner)"
+    echo "stage: $(field_of_stamp "$current_stamp" stage)"
+  fi
   local armed_launcher
   armed_launcher="$RUN/evolve-$(cat "$CURRENT" 2>/dev/null)-launch.sh"
   if grep -q "^CLEAN='1'$" "$armed_launcher" 2>/dev/null; then
@@ -894,8 +915,10 @@ cmd_status() {
       echo "lease: stage ${holder:-unknown} (holder gone; the next stage takes it over)"
     elif [ -f "$RUN/evolve-$holder-launch.pid" ]; then
       echo "lease: stage ${holder:-unknown} (pid ${holder_pid:-?}) is waiting to take the home"
+    elif case ",$(field_of_stamp "$holder" parts)," in *,server,*) true ;; *) false ;; esac; then
+      echo "lease: stage ${holder:-unknown} is staged; launch its server successor, then swap"
     else
-      echo "lease: stage ${holder:-unknown} is staged; launch it, then swap"
+      echo "lease: stage ${holder:-unknown} is staged; swap applies its client/UI request"
     fi
   fi
   local server_pid bound
@@ -1011,7 +1034,7 @@ cmd_clean() {
     return 0
   fi
 
-  # The staged bundle is ~40MB, nothing ever rewrites it, and a stamp
+  # The staged binaries are never rewritten in place, and a stamp
   # that is not current can no longer be swapped -- so the copy buys nothing.
   # The current stamp keeps everything: it is the one that may still be
   # launched. So does the stamp the running server came from, whose exe is the
@@ -1038,7 +1061,21 @@ cmd_clean() {
        -o -name 'evolve-*-gongga.exe' -o -name 'evolve-*-server.exe' \
        -o -name 'evolve-*.txt' \) \
     ! \( "${keep[@]}" \) -print -delete 2>/dev/null | wc -l)
-  echo "artifacts: $removed file(s) removed"
+  local dir dir_stamp removed_dirs=0
+  for dir in "$RUN"/evolve-*; do
+    [ -d "$dir" ] || continue
+    [ "$dir" = "$LEASE" ] && continue
+    dir_stamp="${dir##*/evolve-}"
+    case "$dir_stamp" in *[!0-9-]*) continue ;; esac
+    [ "$dir_stamp" = "$current" ] && continue
+    [ -n "$live_stamp" ] && [ "$dir_stamp" = "$live_stamp" ] && continue
+    if rm -rf "$dir" 2>/dev/null; then
+      removed_dirs=$((removed_dirs + 1))
+    else
+      echo "  left    stage $dir_stamp (a staged binary is still held)"
+    fi
+  done
+  echo "artifacts: $removed file(s) removed; $removed_dirs stage directory/directories removed"
 }
 
 case "${1:-help}" in

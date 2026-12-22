@@ -37,6 +37,8 @@ const CLOCK: std::time::Duration = std::time::Duration::from_millis(100);
 pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     // A terminal that cannot open must not leave a child or a reader behind.
     let mut tui = Tui::for_pipe(!args.no_cover)?;
+    crate::handoff::restore_input(&mut tui);
+    tui.draw()?;
     let client::child::Child {
         mut process,
         mut input,
@@ -78,6 +80,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
 
     // The loop owns the deadline. Fresh sleeps yield to other waits, letting frequent frames hold the row.
     let mut next_tick = tokio::time::Instant::now() + CLOCK;
+    let mut handover = None;
     let result = 'events: loop {
         tokio::select! {
             biased;
@@ -115,6 +118,21 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                         Ok(frame) => frame,
                         Err(error) => break 'events Err(error),
                     };
+                    if let RenderMessage::Evolve {
+                        build,
+                        client,
+                        tui,
+                        server_bin,
+                    } = frame
+                    {
+                        handover = Some(client::evolve::UiEvolve {
+                            build,
+                            client,
+                            tui,
+                            server_bin,
+                        });
+                        break 'events Ok(());
+                    }
                     if let Some(intent) = run::apply_frame(&mut tui, frame)
                         && out.send(intent).is_err()
                     {
@@ -139,8 +157,12 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     restored?;
     waited?;
     match read {
-        Ok(result) => result,
-        Err(error) if error.is_cancelled() => Ok(()),
-        Err(error) => Err(error.into()),
+        Ok(result) => result?,
+        Err(error) if error.is_cancelled() => {}
+        Err(error) => return Err(error.into()),
+    }
+    match handover {
+        Some(request) => crate::handoff::run(args, &request, tui.input_line()).await,
+        None => Ok(()),
     }
 }

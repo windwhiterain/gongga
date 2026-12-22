@@ -475,6 +475,14 @@ impl Frontend for PipeFrontend {
             ours: server.is_some_and(Server::is_ours),
         });
     }
+    fn evolve(&mut self, request: &gongga_client::evolve::UiEvolve) {
+        self.send(RenderMessage::Evolve {
+            build: request.build.clone(),
+            client: request.client.clone(),
+            tui: request.tui.clone(),
+            server_bin: request.server_bin.clone(),
+        });
+    }
     fn repoint(&mut self, client_home: &Path, endpoint: &str) {
         self.roster.repoint(client_home, endpoint);
         self.layout = None;

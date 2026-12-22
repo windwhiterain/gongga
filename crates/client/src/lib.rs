@@ -7,6 +7,7 @@ pub mod child;
 pub mod commands;
 pub mod complete;
 pub mod document;
+pub mod evolve;
 pub mod frame;
 pub mod json_command;
 pub mod json_place;
@@ -124,6 +125,9 @@ pub struct Args {
     /// writes it. See `docs/notes/client-pipe.md`.
     #[arg(long, hide = true, global = true)]
     pub parent: Option<u32>,
+    /// The client process that spawned this successor during a client-only handoff.
+    #[arg(long, hide = true, global = true)]
+    pub evolve_from: Option<u32>,
     #[command(subcommand)]
     pub command: Option<Sub>,
 }
@@ -157,6 +161,7 @@ impl Args {
                 "--client_only",
                 "--client-only",
                 "--parent",
+                "--evolve-from",
                 "--force",
             ];
             if let Some(flag) = ordered
@@ -934,6 +939,8 @@ pub struct Client {
     holed: bool,
     /// The server said it is finishing a `cancel`. See `docs/notes/client-lib.md`.
     draining: bool,
+    /// One validated-by-the-runtime evolution request from the server's event log.
+    evolve: Option<crate::evolve::EvolveRequest>,
     /// Another build or home: part of the facts, which no note can wipe.
     build_note: Option<String>,
     home_note: Option<String>,
@@ -1498,6 +1505,7 @@ impl Client {
             connected: false,
             attempts: 0,
             draining: false,
+            evolve: None,
             server_changed: false,
             build_note: None,
             home_note: None,
@@ -2156,6 +2164,11 @@ impl Client {
                     self.refresh(sink);
                 }
             }
+            Event::Record { kind, payload, .. } if kind == "evolve" => {
+                if let Ok(request) = serde_json::from_value(payload) {
+                    self.evolve = Some(request);
+                }
+            }
             // The row `cancel` writes first: the notice, and who asked.
             Event::Record { kind, .. } if kind == SERVER_STOP => {
                 if !self.draining {
@@ -2184,6 +2197,11 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// Takes the evolution request the server published, if one arrived.
+    pub(crate) fn take_evolve(&mut self) -> Option<crate::evolve::EvolveRequest> {
+        self.evolve.take()
     }
 
     fn handle_response(&mut self, e: ResponseEvent, sink: &mut dyn Sink) {

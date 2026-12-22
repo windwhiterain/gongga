@@ -1851,10 +1851,11 @@ assistant text」没有歧义 —— 这也正是 `get_trajectory` 存在的理�
   用户消息也包含进去 —— `final_reply` 只取最后一条 assistant text，所以不会串话，但那条
   新消息的回答会留到下一个 Idle 才发。要不要用 `after_index = 发消息前的 last_index` 锁死窗口？
 
-## 10. 自我进化（agent 换掉正在跑它的那个服务端）
+## 10. 自我进化（选择性替换 server / client / UI）
 
-目标：agent 改了 `crates/server` 之后，能让**正在跑自己的那个进程**退场，由新构建接上，
-并且这个回合不丢。三件事拼起来就是通道，它们都是既有的：
+目标：agent 改完代码后，可以选择替换正在运行的 server、client 或 TUI，而不必每次都
+重开窗口。`evolve.sh --parts server,client,ui` 默认只换 server；`ui` 隐含 `client`。
+server 交接保持当前回合，client 交接保持窗口和 server，UI 交接保持终端生命周期。
 
 | 部件 | 位置 | 在进化里扮演什么 |
 |---|---|---|
@@ -1863,9 +1864,12 @@ assistant text」没有歧义 —— 这也正是 `get_trajectory` 存在的理�
 | `bash --detached` | `tools/detached.rs` | 继任者必须活在旧进程之外，否则一起死 |
 | `server.lock` | `instance.rs` | home 是**交接**不是抢占；旧 pid 还在就拒绝启动 |
 | `server.cwd` | `instance.rs::record_dir` | 继任者要落在旧服务端跑的那个目录里 |
-| `gongga-cli`（在 `PATH` 首位） | `cli::server::place` | agent 从 bash 里给自己发 `cancel` |
+| `gongga-cli`（在 `PATH` 首位） | `cli::server::place` | agent 从 bash 里给自己发 `cancel` / `request_evolve` |
+| `request_evolve` | `server/commands.rs` | 把目标 owner、parts、build 和 staged 路径写成 free-form event-log record |
+| `client.lock` 移交 | `lock/src/lib.rs` | client-only 继任者认领同一个 home，旧 client 只做 supervisor |
+| `RenderMessage::Evolve` | `client/render_wire.rs` | client 通知 TUI 替换自己和窗口 |
 
-顺序是有原因的，`.agents/skills/evolve/evolve.sh` 把它固化成两条命令：
+server 的顺序是有原因的，`.agents/skills/evolve/evolve.sh` 把它固化成三条命令：
 
 ```
 .agents/skills/evolve/evolve.sh stage          # 测试 → 构建 → 复制 → 写 launcher（不重启任何东西）
@@ -1877,10 +1881,10 @@ bash --detached: <launcher>      # 继任者在旧进程之外等端口
 home 就空着，没有进程去 resume 这个回合 —— 一次失败的进化会吃掉用户的活。现在失败模式是
 「继任者起不来 → swap 检查到 launcher 不在 → 拒绝 cancel → 旧服务端照常活着」。
 
-**为什么 `stage` 用 `.dev/target` 而不是 `target/`**：Windows 锁住正在运行的 `.exe`，
-而要被替换的那个服务端常常就是 `target\debug\gongga-server.exe` —— 在 `target/` 里构建会
-以 `拒绝访问 (os error 5)` 失败，恰好卡在「想自我进化」这个动作上。私有 target 目录让
-构建与 `target/` 的占用状态无关，也让 `dev.sh` 那套「用副本跑」的纪律继续成立。
+**为什么 stage 独立二进制而不是 bundle**：evolve 需要的是“把新程序放上磁盘但不启动”，
+bundle 的普通入口会先 retire 旧 build 再运行程序，不适合选择性交接。`mbx build` 后把
+server / client / TUI / relay 复制到 `.dev/evolve-<stamp>/`，既避开 Windows 的运行中 exe
+锁，也让未选中的部分完全不动。
 
 **launcher 的两个条件缺一不可**：旧 pid 消失 **且** 端口空出来。少了后者，新进程会抢在
 旧 socket 释放前 bind 失败；少了前者，`server.lock` 会认出旧 pid 还活着而拒绝启动（这是
@@ -1902,19 +1906,32 @@ home 就空着，没有进程去 resume 这个回合 —— 一次失败的进�
 杀不掉的作业；更糟的是端口空出来那一刻，它可能比真正的继任者先到，把更旧的二进制顶上去。
 
 **`clean` 是这条规则的兜底**：早于这条规则的 launcher 没有自退出口，只能靠
-`evolve.sh clean` 杀掉。`--artifacts` 顺手清掉旧 stamp 的暂存件 —— 每个 `-server.exe` 约
-18MB，而每个 stamp 留下的三件套没有任何代码会删（一个 stamp 三件，`stage` 只增不减）。
+`evolve.sh clean` 杀掉。`--artifacts` 清理旧 stamp 的 launcher 文件和暂存目录；current
+与 live stage 保留，仍被进程持有的目录会报告并留下。
 
 **launcher 生成必须用带引号的模板**：原来的 unquoted heredoc 会让模板里的反引号在**生成时**
 当命令替换执行。真实事故：注释里提到 `tasklist`，`stage` 就把整张进程表注进了 launcher，
 继任者随即死在第一行。现在模板是 `<<'LAUNCH'`，值由 `sed` 从占位符换成实参，并在写完后再
 `bash -n` 一次。
 
-验证过的部分：`stage` 在本机跑通（含 162 个测试）；launcher 的两个分支分别用「活 pid」
-「死 pid」+ 独立端口验过（该等的时候等，该死的时候 exec）；新二进制在独立 home/端口上
-真的接得住客户端（`set_session` / `get_trajectory` 回执正常）。身份检查另在沙箱里验过四条：
-被取代的 launcher 退出而不 exec、当前的 launcher 照常接管、`swap` 拒绝旧 stamp、`clean`
-杀掉陈旧等待者并保留当前 stamp 的文件。
+验证过的部分：server launcher 的活/死 pid 与独立端口路径；新 server 在独立 home 上
+接得住客户端。client/UI 的真实进程验证见 `scripts/client_ui_evolve_selftest.sh`：同一个
+临时 home 先 client-only，再 UI-only，检查 TUI/client/server pid、`client.lock`、server
+`--parent` 和未选 server 时的二进制路径。
+
+### client 与 UI 的交接契约
+
+**client-only** 继任者继承原 stdin/stdout/stderr，旧 client 把 `client.lock` 写成继任者
+pid 后等待它退出。继任者保留原 `--parent`，并跳过 server 启动/停止初始化；否则它会先
+cancel 当前 server，违背“只换 client”。旧 client 不再读写管道，只维持 UI 正在等待的
+进程生命周期。
+
+**UI** 交接由 client 的本地控制帧触发。TUI 先恢复终端，旧 client 正常退出并按 ownership
+取消它拥有的 server；随后 TUI 启动同目录的 staged TUI，自己作为 supervisor 等继任者
+退出，避免 shell/console 提前返回。草稿与光标随环境变量交给继任者。
+
+未选 `server` 时，旧 server 路径通过 `GONGGA_SERVER_BIN` 逐层保留；新 TUI 重启的是旧
+server 二进制，不是 staged 副本。远程或无主 server 不被 UI 交接停止。
 
 ### 顺带修掉的两处
 

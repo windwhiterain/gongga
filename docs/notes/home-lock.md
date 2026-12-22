@@ -80,6 +80,18 @@ own client home (`--client-home` / `GONGGA_CLIENT_HOME` / `~/.gongga-client`).
 A second window therefore needs its own client home -- `gongga-desktop
 --instance <name>` maps to `<client-home>/<name>` for exactly this reason.
 
+## Client handoff
+
+A client-only evolution moves the live claim to an already-spawned successor with
+`HomeLock::handoff`. The predecessor verifies that the file still names it, writes the
+successor pid through the existing file, and leaves its own `Drop` to remove nothing.
+The successor uses `acquire_inherited`: it waits only for its named predecessor to
+write its pid or die, refuses any different live holder, and takes over a dead claim
+through the same atomic stale-lock path as a crash.
+
+The predecessor stays alive until the successor exits. That keeps the UI's process
+wait and console lifetime intact without allowing two clients to write the home.
+
 ## What a lock does not cover
 
 Nothing in the client's home is written by two processes any more: `client.toml` --

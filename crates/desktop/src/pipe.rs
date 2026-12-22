@@ -46,6 +46,7 @@ fn owned_args(args: &Args) -> Args {
         no_cover: args.no_cover,
         force: args.force,
         parent: None,
+        evolve_from: None,
         command: None,
     }
 }

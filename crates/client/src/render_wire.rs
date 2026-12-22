@@ -2,6 +2,8 @@
 //!
 //! See `docs/notes/client-render-wire.md`.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Item, Layout, LineKind, Sink, protocol};
@@ -194,6 +196,14 @@ pub enum RenderMessage {
     /// The command vocabulary changed: ask again for the current line's words.
     Vocabulary {
         version: u64,
+    },
+    /// Replace this window and its client from a validated staged build.
+    Evolve {
+        build: String,
+        client: PathBuf,
+        tui: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        server_bin: Option<PathBuf>,
     },
     /// The candidates for one `Complete` intent, and the token they replace.
     ///

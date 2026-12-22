@@ -108,6 +108,7 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
         }
         // The words changed: ask again for the line the operator is on.
         RenderMessage::Vocabulary { .. } => Some(complete_intent(tui)),
+        RenderMessage::Evolve { .. } => None,
         RenderMessage::Completion {
             line,
             cursor,
@@ -215,6 +216,7 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
         | RenderMessage::Newer { .. }
         | RenderMessage::Replace { .. }
         | RenderMessage::Drop { .. }
-        | RenderMessage::StickySession { .. } => {}
+        | RenderMessage::StickySession { .. }
+        | RenderMessage::Evolve { .. } => {}
     }
 }

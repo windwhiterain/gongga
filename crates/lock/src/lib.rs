@@ -96,6 +96,92 @@ impl HomeLock {
     pub fn pid(&self) -> u32 {
         self.pid
     }
+
+    /// Moves this live claim to a successor that has already been spawned.
+    ///
+    /// # Invariant
+    ///
+    /// The file still has to name this process. A successor is never handed a claim
+    /// this process no longer owns, and this value's `Drop` leaves the successor's
+    /// pid alone.
+    pub fn handoff(&self, successor: u32) -> anyhow::Result<()> {
+        if successor == 0 || successor == self.pid {
+            anyhow::bail!(
+                "invalid successor pid {successor} for {}",
+                self.path.display()
+            );
+        }
+        if read_holder(&self.path) != Holder::Pid(self.pid) {
+            anyhow::bail!("this process no longer owns {}", self.path.display());
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&self.path)
+            .with_context(|| format!("opening {} for handoff", self.path.display()))?;
+        file.write_all(successor.to_string().as_bytes())
+            .and_then(|()| file.sync_all())
+            .with_context(|| format!("writing successor to {}", self.path.display()))?;
+        Ok(())
+    }
+
+    /// Adopts the claim a live predecessor has just handed to this process.
+    ///
+    /// # Invariant
+    ///
+    /// Waiting is only for the named predecessor to write our pid or die. A different
+    /// live holder is always refused; a dead holder is stale and may be taken over by
+    /// the same atomic claim path as a crash.
+    pub fn acquire_inherited(
+        home: &Path,
+        file: &str,
+        owner: &str,
+        predecessor: u32,
+    ) -> anyhow::Result<Self> {
+        std::fs::create_dir_all(home).with_context(|| format!("creating {}", home.display()))?;
+        let path = home.join(file);
+        let pid = std::process::id();
+        loop {
+            let holder = match read_holder(&path) {
+                Holder::Reading => wait_out_claim(&path),
+                other => other,
+            };
+            match holder {
+                Holder::Pid(held) if held == pid => return Ok(Self { path, pid }),
+                Holder::Pid(held) if held == predecessor && alive(held) => {
+                    std::thread::sleep(CLAIM_POLL);
+                }
+                Holder::Pid(held) if alive(held) => {
+                    anyhow::bail!(
+                        "another {owner} is already using this home \
+                         (pid {held}, home {}); stop it first, pass another directory, \
+                         or delete {} if you are sure that process is gone",
+                        home.display(),
+                        path.display()
+                    );
+                }
+                Holder::Pid(_) => {
+                    take_over(&path)?;
+                    if claim(&path, pid)? {
+                        return Ok(Self { path, pid });
+                    }
+                }
+                Holder::Missing => {
+                    if claim(&path, pid)? {
+                        return Ok(Self { path, pid });
+                    }
+                }
+                Holder::Reading => {
+                    anyhow::bail!(
+                        "another {owner} is starting on this home (home {}); {} exists \
+                         but has no pid in it yet. If nothing is running, delete it",
+                        home.display(),
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
 }
 
 impl Drop for HomeLock {
