@@ -306,6 +306,7 @@ impl ToolOutcome {
 pub fn answer_text(output: &Value) -> String {
     match output {
         Value::String(text) => text.clone(),
+        Value::Null => String::new(),
         other => other.to_string(),
     }
 }

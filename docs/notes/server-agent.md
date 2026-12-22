@@ -532,9 +532,15 @@ throwing away a measurement that still describes the session's context.
 
 ## a_tool_result_is_what_the_tool_said
 
-A tool's result is exactly the string the tool returned. It used to end with
+A tool's result is exactly the text the tool returned. It used to end with
 `[elapsed 820ms]`, appended there because the model is shown no head and no label --
 those are how a front-end draws SPEC's `tool_result{ok, time (spent)}`.
+
+The stored output may be a structured value. `tools::answer_text` is the one
+conversion used by both the live stream and `MessageRow::parse`: a string stays
+itself, any other non-null value keeps its JSON spelling, and a missing or null
+output is empty. A replayed result therefore opens with the same body the operator
+saw while it ran.
 
 The verdict and the duration have carriers of their own now: the head the front-end
 draws, and the row's `elapsed_ms`, which `tool_timing` reports against `attach_ms`. A

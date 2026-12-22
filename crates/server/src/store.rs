@@ -2551,11 +2551,8 @@ impl Store {
             |row| row.get(0),
         )?;
         let value: serde_json::Value = serde_json::from_str(&display)?;
-        let output = match value.get("output") {
-            Some(serde_json::Value::String(text)) => text.clone(),
-            Some(other) if !other.is_null() => other.to_string(),
-            _ => String::new(),
-        };
+        let output =
+            crate::tools::answer_text(value.get("output").unwrap_or(&serde_json::Value::Null));
         let ok = value
             .get("ok")
             .and_then(serde_json::Value::as_bool)
@@ -4471,7 +4468,9 @@ impl MessageRow {
             }
             Some(Kind::ToolResult) => {
                 row.call_id = str_of("call_id");
-                row.text = str_of("output").unwrap_or_default();
+                row.text = crate::tools::answer_text(
+                    value.get("output").unwrap_or(&serde_json::Value::Null),
+                );
                 // Absent on a row written before the outcome was kept: a read
                 // of an old transcript then says nothing, not a guess.
                 row.ok = value.get("ok").and_then(|v| v.as_bool());

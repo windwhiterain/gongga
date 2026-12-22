@@ -111,6 +111,7 @@ key_env = "TOOL_SELFTEST_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/tool-roster.toml"
 export TOOL_SELFTEST_KEY=sk-fake
@@ -170,11 +171,33 @@ if row is None:
 for (display,) in c.execute(
         "select display from messages where session_id=? and kind='tool_result' order by [index] desc limit 1",
         (row[0],)):
-    print(json.loads(display).get("output", ""))
+    output = json.loads(display).get("output", "")
+    print(output if isinstance(output, str) else json.dumps(output, separators=(",", ":")))
 INNER
 }
 
-"${cli[@]}" '{"name":"set_session","args":{"id":"main","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"}}' >/dev/null 2>&1
+# The same result as a replayed row: this is the body a window opens after a
+# refill, so it must carry the structured output rather than an empty string.
+last_replayed_tool() {
+  "${cli[@]}" "{\"name\":\"get_trajectory\",\"args\":{\"session\":\"$1\"}}" 2>/dev/null |
+    "$root/scripts/uv-python.sh" -c '
+import json, sys
+answer = None
+for line in sys.stdin:
+    try:
+        row = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if row.get("t") != "row":
+        continue
+    event = row.get("v", {}).get("event", {})
+    if event.get("t") == "tool_answer":
+        answer = event
+print(json.dumps(answer or {}))
+'
+}
+
+"${cli[@]}" '{"name":"set_session","args":{"id":"main","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}' >/dev/null 2>&1
 "${cli[@]}" '{"name":"send_message","args":{"message":"hello","session":"main"}}' >/dev/null 2>&1
 wait_turn main
 fake_up "" "{}"
@@ -204,6 +227,17 @@ wait_turn main
 started=$(last_tool main)
 say "exec answered: $(printf '%s' "$started" | head -c 200)"
 ok "exec answered the model with the channel it opened" "$(has "$started" '"id":"' && echo 0 || echo 1)"
+replayed=$(last_replayed_tool main)
+"$root/scripts/uv-python.sh" -c '
+import json, sys
+event = json.loads(sys.argv[1])
+try:
+    value = json.loads(event.get("text", ""))
+except json.JSONDecodeError:
+    sys.exit(1)
+sys.exit(0 if isinstance(value, dict) and value.get("id") else 1)
+' "$replayed"
+ok "a structured exec result replays its body" "$?"
 
 # 3. `exec` again, by `id` alone: SPEC's `bin` defaults to `channel[id].bin`, so the
 #    second call speaks to the channel the first one opened.
@@ -214,7 +248,8 @@ row = c.execute("select id from sessions where name='main'").fetchone()
 for (display,) in c.execute(
         "select display from messages where session_id=? and kind='tool_result' order by [index]",
         (row[0],)):
-    text = json.loads(display).get("output", "")
+    output = json.loads(display).get("output", "")
+    text = output if isinstance(output, str) else json.dumps(output, separators=(",", ":"))
     start = text.find("{")
     if start < 0:
         continue
@@ -236,7 +271,26 @@ second=$(last_tool main)
 say "exec answered: $(printf '%s' "$second" | head -c 200)"
 ok "the second exec spoke to the channel the first opened" "$(has "$second" 'second' && echo 0 || echo 1)"
 
-# 4. The round trip the whole row exists for: arm a subscription, then `wait` -- the
+# 4. `read` returns a structured document. Its replay must keep that document as
+#    the result body, exactly as the live stream presented it.
+fake_up read '{"path":"Cargo.toml","view":"text","limit":5}' || exit 1
+"${cli[@]}" '{"name":"send_message","args":{"message":"read the manifest","session":"main"}}' >/dev/null 2>&1
+wait_turn main
+replayed=$(last_replayed_tool main)
+say "read replay: $replayed"
+"$root/scripts/uv-python.sh" -c '
+import json, sys
+event = json.loads(sys.argv[1])
+try:
+    value = json.loads(event.get("text", ""))
+except json.JSONDecodeError:
+    sys.exit(1)
+result = value.get("output", value) if isinstance(value, dict) else value
+sys.exit(0 if isinstance(result, dict) and result.get("view") == "text" and "text" in result else 1)
+' "$replayed"
+ok "a structured read result replays its body" "$?"
+
+# 5. The round trip the whole row exists for: arm a subscription, then `wait` -- the
 #    news it sends cuts the wait, and arrives as the next turn's message.
 armed=$("${cli[@]}" '{"name":"subscribe","args":{"pattern":"^'"$marker"'$","cmds":[{"name":"send_message","args":{"message":"news-from-sub","session":"main"}}],"session":"main","id":"'"$marker"'","persistant":true}}' 2>&1)
 say "$armed"
@@ -255,7 +309,7 @@ ok "wait ended on the news a subscription sent"   "$([[ -n "$waited_s" && $waite
 "${cli[@]}" '{"name":"get_trajectory","args":{"session":"main"}}' 2>/dev/null | grep -q 'news-from-sub'
 ok "the news reached the session as a message" "$?"
 
-# 5. A call's own clock. `wait` is the one tool whose wait is its work, so the
+# 6. A call's own clock. `wait` is the one tool whose wait is its work, so the
 #    `time` a call names is the ceiling it gets -- the row's default is what a
 #    call that names none gets. Measured before this test: 5 s asked, 120 s waited.
 fake_up wait '{"time":2500}' || exit 1
