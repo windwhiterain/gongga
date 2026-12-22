@@ -945,6 +945,10 @@ impl ToolRegistry {
     /// noticed -- what it notices is not the tool's own words but the room left where the
     /// harness writes: see `docs/notes/server-disk.md`.
     pub async fn run(self: &Arc<Self>, name: &str, args: Value, ctx: &ToolContext) -> ToolOutcome {
+        // Chat refuses before lookup: an unregistered name would otherwise reach the command layer.
+        if ctx.mode == crate::explore::Mode::Chat {
+            return ToolOutcome::err(crate::explore::chat_refusal(crate::prompts::shared(), name));
+        }
         // Shared names come off before anything reads the arguments, so no handler
         // answers for what it never declared.
         let mut args = args;

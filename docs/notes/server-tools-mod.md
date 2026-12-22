@@ -104,10 +104,10 @@ session and the server.
 
 ## ToolContext::explore
 
-`Some` is explore mode and carries the session's workspace snapshot; `None` is work
-mode. One field rather than two because there is no state in which they disagree: a
-session that explores has a chain to compare against, and a session that does not has
-nothing to compare.
+`Some` is read mode and carries the session's workspace snapshot; `None` is `all`
+or `chat`. One field rather than two because there is no state in which they disagree: a
+session that reads has a chain to compare against, and a session that does not has nothing
+to compare.
 
 It is read per call, not captured when the turn started, so `set_session --mode` reaches
 the very next call. See `docs/notes/server-explore.md`.

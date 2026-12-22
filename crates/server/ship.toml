@@ -92,4 +92,6 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 34: `keepalive_notice`, `reference_revision`, `general_parameters`, `resume_mark`
 # and `skill_arguments` are required. A protocol-33 server still accepts content
 # without them, so it must keep content 33.
-protocol = 34
+# 35: `chat_refusal` is required. A protocol-34 server has no chat mode and would
+# refuse the mode word, so it must keep content 34.
+protocol = 35

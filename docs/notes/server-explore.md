@@ -1,14 +1,21 @@
 # `crates/server/src/explore.rs`
 
-## A mode is what a session's programs may do
+## A mode is what a session may call
 
-`--mode` on `set_session` picks, per session, what its programs may do. Two words,
+`--mode` on `set_session` picks, per session, which tools may run. Three words,
 tightest last:
 
-| mode | program permission | ordinary files |
+| mode | tool permission | ordinary files |
 | --- | --- | --- |
 | `all` (default) | this server, this user | every right, deletion included; the one shape refused is `tools::destructive`'s match |
 | `read` | Windows write-restricted Low-integrity token | no write, delete or rename; the relay alone writes channel state |
+| `chat` | none; every call is refused before lookup or execution | unchanged; no program starts |
+
+`chat` does not change the request. The stored tool head, shared parameter text and
+provider-builtin projection stay as they were, because rewriting them would invalidate the
+prefix cache. The refusal is the second belt at `ToolRegistry::run`, so it also covers an
+unregistered name that would otherwise route to the command layer. Native server commands
+are not tools and remain available.
 
 `read` is a permission, not a sentence. The relay stays trusted and starts the program
 with the restricted token described in `docs/notes/server-exec.md`; the program and its
@@ -33,8 +40,8 @@ AppContainer package ACLs retain the boundaries documented in `server-exec.md`.
 
 ## The ladder, and who may move a session
 
-`read` is the top of the ladder, `all` the floor. A session may tighten its own mode
-(`all` -> `read`) and may not widen it; it may not change another session's mode at all;
+`chat` is the top of the ladder, `all` the floor. A session may tighten its own mode
+(`all` -> `read` -> `chat`) and may not widen it; it may not change another session's mode at all;
 and it may not create a session in a looser mode than its own, including by omitting the
 mode and taking the default. The operator — the caller that names no session — is free
 in all three. `Mode::looser_than` is the one comparison, so a ladder added later is
@@ -42,8 +49,9 @@ added there.
 
 ## Mode
 
-Two words, `all` and `read`, and `all` is what an absent word means. `Mode::parse`
-accepts only those words. `15-to-16.py` rewrites retired rows during migration. Any unknown
+Three words, `all`, `read` and `chat`, and `all` is what an absent word means.
+`Mode::parse` accepts only those words. `15-to-16.py` rewrites retired rows during
+migration. Any unknown
 word still found in a row reads as `read`: the one thing this build must not do with a word
 it cannot read is hand it every right.
 
@@ -137,15 +145,16 @@ real message that owes a turn, because a job the stopped server never reported i
 an `explore` row that a restart replays is a reminder about a workspace the restart did
 not touch, and it keeps its own kind so the pass leaves it alone.
 
-## the four sentences are templates
+## the sentences are templates
 
-None of what this module says is written here any more. The mode change is
+None of what this module says is written here any more. The non-chat mode change is
 `explore_notice` or `work_notice` -- two templates rather than one with a conditional,
 because a session keeps the bytes it already sent and a prompt with two shapes is two
-templates; the writing modes share `work_notice`, which takes `{{mode}}` so the session
-is told which of them took force -- the late report is `explore_changed` (`{{tool}}` and
-`{{changed}}`), and the refusal is `explore_refusal` (`{{tool}}`). They live in the
-home's `config.toml` over the pinned content, they are all in `prompts::REQUIRED`, and
+templates. A transition to or from `chat` injects no notice: the request stays unchanged and
+the first refused call explains the mode through `chat_refusal` (`{{tool}}`). The late report
+is `explore_changed` (`{{tool}}` and `{{changed}}`), and the read-mode refusal is
+`explore_refusal` (`{{tool}}`). They live in the home's `config.toml` over the pinned
+content, they are all in `prompts::REQUIRED`, and
 each function takes the `&Prompts` its caller holds, so a missing template is a refusal
 to start rather than an empty sentence. What the code still builds is the indentation of
 the changed paths: two spaces and a line break, which is layout, not prose.

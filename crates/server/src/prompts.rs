@@ -74,6 +74,9 @@ pub const EXPLORE_CHANGED: &str = "explore_changed";
 /// Why a write-shaped call was refused while the session reads. `{{tool}}`.
 pub const EXPLORE_REFUSAL: &str = "explore_refusal";
 
+/// Why any call was refused while the session chats. `{{tool}}`.
+pub const CHAT_REFUSAL: &str = "chat_refusal";
+
 /// Why a call was refused for the command it was about to run. `{{command}}`.
 pub const HOME_DELETE_REFUSAL: &str = "home_delete_refusal";
 
@@ -188,6 +191,7 @@ pub const REQUIRED: &[&str] = &[
     WORK_NOTICE,
     EXPLORE_CHANGED,
     EXPLORE_REFUSAL,
+    CHAT_REFUSAL,
     HOME_DELETE_REFUSAL,
     JOB_REPORT_FINISHED,
     JOB_REPORT_FAILED,

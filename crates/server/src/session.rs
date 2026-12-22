@@ -625,7 +625,7 @@ impl SessionHandle {
             crate::explore::Mode::Read => {
                 held.watch.take().or_else(|| crate::explore::watch_of(mode))
             }
-            crate::explore::Mode::All => None,
+            crate::explore::Mode::All | crate::explore::Mode::Chat => None,
         };
         held.mode = mode;
     }

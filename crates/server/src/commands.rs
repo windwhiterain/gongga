@@ -2028,11 +2028,11 @@ fn session_config_args(remotes: &[String], update: bool) -> Vec<protocol::ArgSpe
         config_arg(remotes, update),
         kind_arg(
             "mode",
-            "What this session's programs may do. all (the default) runs them as this server, with every right this user has; the one shape the harness refuses is a command that looks like a recursive delete of the home it runs in. read runs them with a Windows write-restricted Low-integrity token: the relay alone writes channel state, the write-shaped tools are refused outright, and a program that writes anyway is still reported. Reads remain this user's reads, including SSH private keys and the home key; network and process visibility are not confined. A session may only tighten its own mode (all -> read): widening it, or changing another session's, is the operator's.",
+            "What this session may call. all (the default) runs tools as this server, with every right this user has; the one shape the harness refuses is a command that looks like a recursive delete of the home it runs in. read runs programs with a Windows write-restricted Low-integrity token: the relay alone writes channel state, the write-shaped tools are refused outright, and a program that writes anyway is still reported. Reads remain this user's reads, including SSH private keys and the home key; network and process visibility are not confined. chat refuses every tool call before it runs and keeps the request's tool head unchanged. A session may only tighten its own mode (all -> read -> chat): widening it, or changing another session's, is the operator's.",
             false,
             "mode",
-            Some("all|read"),
-            CompletionSource::Static(vec!["all".into(), "read".into()]),
+            Some("all|read|chat"),
+            CompletionSource::Static(vec!["all".into(), "read".into(), "chat".into()]),
         ),
         arg(
             "must_create",
@@ -2622,7 +2622,7 @@ pub(crate) async fn deliver(
     }
     // SPEC: a writing session opens its checkpoint before its first message; a
     // dream opens none.
-    if session.mode() != crate::explore::Mode::Read
+    if session.mode() == crate::explore::Mode::All
         && session.dream_of().is_none()
         && let Err(e) = d.store.start_live_compact(session.id())
     {
@@ -2792,7 +2792,7 @@ fn guard_mode(
             false => Ok(()),
             true => Err(format!(
                 "session {caller} is in mode {} and may not widen itself to {}: a session \
-                 only tightens its own mode, all -> read. The operator widens",
+                 only tightens its own mode, all -> read -> chat. The operator widens",
                 row.mode.as_str(),
                 asked.as_str()
             )),
@@ -3294,11 +3294,12 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             return Outcome::err(format!("could not save the session's settings: {e}"));
         }
     }
-    // A mode that changed says so: the agent hears it at the next step boundary.
+    // A non-chat mode change says so; chat's first refused call carries the reason.
     if let Some(mode) = mode.filter(|mode| *mode != session.mode()) {
-        // Plan finish (read -> a writing mode) opens the starting checkpoint.
-        if mode != crate::explore::Mode::Read
-            && session.mode() == crate::explore::Mode::Read
+        let previous = session.mode();
+        // Plan finish (read -> all) opens the starting checkpoint.
+        if mode == crate::explore::Mode::All
+            && previous == crate::explore::Mode::Read
             && let Err(e) = d.store.start_live_compact(session.id())
         {
             return Outcome::err(format!("could not open the live compact checkpoint: {e:#}"));
@@ -3308,15 +3309,18 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         }
         session.set_mode(mode);
         crate::explore::prime(session.explore(), session.cwd());
-        if let Err(e) = d.store.add_pending_task(
-            &name,
-            "inject",
-            &json!({
-                "session": name,
-                "message": crate::explore::mode_notice(crate::prompts::shared(), mode),
-                "notice": "explore",
-            }),
-        ) {
+        if previous != crate::explore::Mode::Chat
+            && mode != crate::explore::Mode::Chat
+            && let Err(e) = d.store.add_pending_task(
+                &name,
+                "inject",
+                &json!({
+                    "session": name,
+                    "message": crate::explore::mode_notice(crate::prompts::shared(), mode),
+                    "notice": "explore",
+                }),
+            )
+        {
             tracing::warn!(session = %name, error = %e, "could not say the session's mode");
         }
     }

@@ -106,8 +106,10 @@ fn gongga_cli(
   was given, or less when the marker matched or the program ended.
 
 ## Exec Permission
-A session's mode decides what its programs may do. `all` runs them as this server. `read`
-keeps the relay as this server's trusted process and starts the program on Windows with a
+A session's mode decides which tools may run. `chat` refuses every tool call before lookup
+or execution, states the refusal reason, and leaves the request's stored tool head unchanged;
+native server commands are not tools. `all` runs programs as this server. `read` keeps the
+relay as this server's trusted process and starts the program on Windows with a
 write-restricted, Low-integrity token; it needs no local account, password or ACL setup.
 - the restricted token carries the current logon SID and Everyone as its restricting SIDs,
   disables maximum privileges, and merges Everyone into its default DACL so process startup
@@ -298,7 +300,7 @@ a cache tree is simulated for each model or (model, some config) that shares pre
 for the first user message to a empty session, find all meta references recursively with the prompt as the root, plan the price optimal meta content order in the cache tree, append the meta's content with its raw form (without replacement) as plan to the system prompt, then per session dynamic content. `prefix_cache_plan = false` skips this injection entirely: the head carries only instructions, card and parameters, and references travel in the messages that name them.
 
 ## Live Compact
-- every session that starts in `all` mode opens the starting checkpoint before its first user message; a session created in read opens it when the agent switches from read to `all`. The checkpoint does not depend on the opt-in: the `live_compact` tool is always available.
+- every session that starts in `all` mode opens the starting checkpoint before its first user message; a session created in read opens it when the agent switches from read to `all`. `chat` opens none. The checkpoint does not depend on the opt-in: the `live_compact` tool is always available.
 - the opt-in is the session's own `live_compact`; a session that states none follows the home's `[agent]` setting. It governs one thing only: whether the server asks.
 - after the starting checkpoint, at a step boundary whose tape has grown by the current interval since the last checkpoint, the server asks the agent to call `live_compact` in cut mode or `memorize` in mask mode, and creates a new checkpoint. An ask the agent ignores doubles the interval; a committed checkpoint resets it to the configured interval.
 - `live_compact` summary can reference meta that directly embed in the summary, creating a new checkpoint.

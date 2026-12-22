@@ -154,17 +154,18 @@ checkout to make the branch in, and resolving that here -- rather than at the ne
 ## set_session — must_create
 ## set_session — mode
 
-`--mode` is stored in the session's row and applied before the answer, and the session is
-told in one queued message that it changed -- a mode that moved silently would be a rule
+`--mode` is stored in the session's row and applied before the answer. A change between
+`all` and `read` is told in one queued message -- a mode that moved silently would be a rule
 the agent never read. The message is a notice (`notice: "explore"`), so it owes no turn: a
 person who sets the mode on an idle session gets the setting, not a turn they did not ask
-for. A mode is also a permission: the row is read at every channel launch, so a mode
-changed mid-turn lands on the next program. A local `read` channel asks the relay for
-the Windows restricted-token launcher; a failure is a failed channel, never an
+for. A transition to or from `chat` injects no notice and changes no request bytes; the first
+refused tool call carries the reason. A mode is also a permission: the row is read at every
+call, so a mode changed mid-turn lands on the next one. A local `read` channel asks the relay
+for the Windows restricted-token launcher; a failure is a failed channel, never an
 unrestricted retry. See `docs/notes/server-explore.md` and `docs/notes/server-exec.md`.
 
 `set_session` is where a session's hands meet its mode. A session may tighten its own mode
-(`all` -> `read`) and may not widen it; it may not change another
+(`all` -> `read` -> `chat`) and may not widen it; it may not change another
 session's mode at all; and it may not create a session in a looser mode than its own,
 including by leaving the mode out and taking the default. The operator -- the caller that
 names no session -- is free in all three. `guard_mode` is the one comparison, and it runs

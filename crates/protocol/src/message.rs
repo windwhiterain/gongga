@@ -1077,7 +1077,7 @@ pub struct SessionInfo {
     pub dream: bool,
     /// The cache tier every request sends; `None` is the shortest the model declares.
     pub cache_tier: Option<String>,
-    /// SPEC's `Mode`: `work` may change the workspace, `explore` only reads it.
+    /// SPEC's `Mode`: `all` may change the workspace, `read` only reads it, and `chat` refuses every tool.
     pub mode: Option<String>,
     /// SPEC's `LiveCompact` as this session states it; every `None` follows `[agent]`.
     pub live_compact: Option<LiveCompactState>,

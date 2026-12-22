@@ -1,12 +1,12 @@
-//! SPEC's `set_session --mode`: what a session's programs may do.
+//! SPEC's `set_session --mode`: which tools a session may call.
 //!
 //! # Invariant
 //!
-//! `read` names an account the home states, and its rights are a program's rights.
-//! `all` is this server, and what keeps a program from deleting the home is
-//! `tools::destructive` -- a match, not a wall. The write-shaped tools are refused
-//! and a program's change is reported, because a workspace may sit outside `~`.
-//! See `docs/notes/server-explore.md` and `docs/notes/server-exec.md`.
+//! `chat` refuses every tool without changing the stored request head. `read` runs
+//! programs with the home's restricted token; `all` runs them as this server.
+//! `tools::destructive` is the one command-shape refusal, and read-mode workspace
+//! changes are reported. See `docs/notes/server-explore.md` and
+//! `docs/notes/server-exec.md`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,6 +27,8 @@ pub enum Mode {
     /// Windows read mode: write-restricted Low-IL token. Refuse write tools and report
     /// changes.
     Read,
+    /// No tool may run. The request keeps its stored tool head unchanged.
+    Chat,
 }
 
 impl Mode {
@@ -34,10 +36,13 @@ impl Mode {
     pub const ALL: &'static str = "all";
     /// The word that puts the jail in force.
     pub const READ: &'static str = "read";
+    /// The word that refuses every tool call.
+    pub const CHAT: &'static str = "chat";
     pub fn as_str(self) -> &'static str {
         match self {
             Mode::All => Self::ALL,
             Mode::Read => Self::READ,
+            Mode::Chat => Self::CHAT,
         }
     }
 
@@ -45,7 +50,7 @@ impl Mode {
     ///
     /// # Invariant
     ///
-    /// Only the two current words are accepted; a retired word is an unknown mode.
+    /// Only the current words are accepted; a retired word is an unknown mode.
     pub fn parse(word: &str) -> Result<Mode, String> {
         let word = word.trim();
         if word.is_empty() || word.eq_ignore_ascii_case(Self::ALL) {
@@ -54,10 +59,14 @@ impl Mode {
         if word.eq_ignore_ascii_case(Self::READ) {
             return Ok(Mode::Read);
         }
+        if word.eq_ignore_ascii_case(Self::CHAT) {
+            return Ok(Mode::Chat);
+        }
         Err(format!(
-            "unknown mode {word:?}: say `{}` or `{}`",
+            "unknown mode {word:?}: say `{}`, `{}` or `{}`",
             Self::ALL,
-            Self::READ
+            Self::READ,
+            Self::CHAT
         ))
     }
 
@@ -80,7 +89,10 @@ impl Mode {
 
     /// Whether `self` holds rights `other` lacks. A session cannot move its mode in that direction.
     pub fn looser_than(self, other: Mode) -> bool {
-        matches!((self, other), (Mode::All, Mode::Read))
+        matches!(
+            (self, other),
+            (Mode::All, Mode::Read | Mode::Chat) | (Mode::Read, Mode::Chat)
+        )
     }
 }
 
@@ -309,13 +321,15 @@ pub fn changed_notice(prompts: &crate::prompts::Prompts, tool: &str, changed: &[
 /// # Invariant
 ///
 /// One template per shape the notice has: `read` is a jail, and a writing mode
-/// says only that nothing is reported any more.
+/// says only that nothing is reported any more. `chat` says nothing: its first
+/// refused call carries the reason, and a notice would change the request.
 pub fn mode_notice(prompts: &crate::prompts::Prompts, mode: Mode) -> String {
     match mode {
         Mode::Read => {
             crate::prompts::harness_wrap(prompts.render(crate::prompts::EXPLORE_NOTICE, &[]))
         }
         Mode::All => crate::prompts::harness_wrap(prompts.render(crate::prompts::WORK_NOTICE, &[])),
+        Mode::Chat => String::new(),
     }
 }
 
@@ -323,6 +337,11 @@ pub fn mode_notice(prompts: &crate::prompts::Prompts, mode: Mode) -> String {
 /// that is allowed.
 pub fn refusal(prompts: &crate::prompts::Prompts, tool: &str) -> String {
     crate::prompts::harness_wrap(prompts.render(crate::prompts::EXPLORE_REFUSAL, &[("tool", tool)]))
+}
+
+/// Why a call was refused in chat mode. `{{tool}}`.
+pub fn chat_refusal(prompts: &crate::prompts::Prompts, tool: &str) -> String {
+    crate::prompts::harness_wrap(prompts.render(crate::prompts::CHAT_REFUSAL, &[("tool", tool)]))
 }
 
 /// Looks at the workspace after a piece of work ended, and tells the session what changed.
@@ -381,7 +400,7 @@ fn tell(store: &Store, session: &str, message: &str) -> anyhow::Result<i64> {
 /// The watch a session reads with, when every write is someone else's.
 pub fn watch_of(mode: Mode) -> Option<std::sync::Arc<Watch>> {
     match mode {
-        Mode::All => None,
+        Mode::All | Mode::Chat => None,
         Mode::Read => Some(std::sync::Arc::new(Watch::default())),
     }
 }

@@ -499,7 +499,7 @@ impl FileConfig {
 /// `[session]`, as a home states it.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct FileSession {
-    /// `all` or `read`. Absent is the compiled default, `all`.
+    /// `all`, `read`, or `chat`. Absent is the compiled default, `all`.
     mode: Option<String>,
 }
 

@@ -56,6 +56,16 @@ at one explore -> work boundary, more than every summary of a run put together.
 Settings are not context: `set_session` may change the model, the peer or the mode
 freely, and none of them re-renders these bytes.
 
+## Chat refuses without changing the row
+
+`chat` is deliberately not a smaller stored tool set. The request sends the same tool head,
+shared parameter text and provider-builtin projection in every mode, because changing them
+would invalidate the prefix cache. `ToolRegistry::run` reads the session's mode before tool
+lookup and refuses every call in `chat`, including an unregistered name that would otherwise
+reach the command layer. The refusal names the tool and comes from `chat_refusal`. A mode
+transition into or out of `chat` queues no notice, so the only new request content is the
+refusal result of a call the model actually made.
+
 ## Cost
 
 The schema sits in every request (a few hundred cached tokens) and the head never moves. The measured effect is in
