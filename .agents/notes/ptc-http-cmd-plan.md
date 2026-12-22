@@ -153,6 +153,21 @@ conflicting skills reported unavailable.
   row shape is NOT part of cmd RPC — the transport carries any cmd and its answer regardless of
   what `ls_session` returns. Do NOT change `ls_session` here. The config-loss is a separate
   content-level follow-up, not a cmd-RPC blocker.
-- Next: Piece 3 (PTC content) — the thing the cmd RPC is for. The `ls_session` shape /
-  subagent config-loss is tracked as a separate follow-up. A permanent L3 verification script
-  (scripts/) is still to be written.
+- Piece 3 (PTC) DONE on `feature/ptc`, unpublished. Content HEAD `ac3f0ff` in the
+  nested `ship` source repo; harness changes are in this worktree. Added the `ptc` uv
+  project/driver, per-home generation environment, `gongga-ptc` shims, manifest `ptc`
+  path, `[channel.ptc]` (aliases include the exact `.cmd` stem), `run_code`, and the
+  model-facing `ptc` row. No protocol bump and no transport/greeting/session-info edits.
+  Permanent probe: `UV_OFFLINE=1 uv run --no-project python scripts/ptc_selftest.py`.
+  Real probe exit 0, 63.05s: direct sentinel channel (`matched=true, exit=0`), persistent
+  namespace, top-level await, editable fixture project, bare fixture package,
+  `gongga.connect().set_state/get_state` as `session probe`, `ZeroDivisionError` with
+  `<ptc-cell-5>` traceback followed by a healthy cell, wait-cut (`matched=false`) collected
+  as `'finished'`, and a second environment generation while the first remained on disk.
+  Cleanup used exact-home dry passes for the lock pid and its watchdog, then removed the
+  home. Gates: build/fmt/comments/test-layout/submodule/skill-contract/diff all exit 0;
+  `ship.sh --check` exit 1 as expected because publication and real-main reconciliation are
+  deliberately deferred.
+- Harness WIP is committed on `feature/ptc`; content remains unpublished in the nested
+  `ship` source repo. Publish only when the user asks. The `ls_session` shape /
+  subagent config-loss remains a separate follow-up.
