@@ -2438,17 +2438,7 @@ async fn send_message(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         .get(&name)
         .map(|session| first_prompt_for(&d.store, session.id()))
         .unwrap_or(false);
-    let said = deliver(d, &name, message, first_prompt, continue_turn).await;
-    // Any message to the session is a new prompt: the dreamer's mute is spent.
-    // See `server-dream.md`.
-    if said.ok {
-        if let Ok(Some(row)) = d.store.get_session(&name)
-            && let Err(e) = d.store.clear_keepalive_handoff(row.id)
-        {
-            tracing::warn!(session = %name, error = %e, "could not unmute the heartbeat");
-        }
-    }
-    said
+    deliver(d, &name, message, first_prompt, continue_turn).await
 }
 
 /// Resolves a message's `@image(...)`, `@skill(...)` and `@file(...)` references before it

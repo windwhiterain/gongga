@@ -2755,7 +2755,8 @@ impl Store {
     /// The reset keys on "rows but no `text` row": an emptied session whose inbox
     /// row landed before its note is not the lineage the note opens. A fresh session
     /// has no rows, so its checkpoint stands. The reset lives here, not on
-    /// `begin_turn`.
+    /// `begin_turn`. A delivered message spends the dream mute transactionally;
+    /// queue acceptance cannot clear a mute written after it. See `server-dream.md`.
     fn append_user_conn(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -2775,13 +2776,12 @@ impl Store {
             // No text row survives: whatever stood before is not this lineage's history.
             Self::reset_live_compact_lineage(tx, session_id)?;
         }
-        // No origin opens here: plan finish is the only door (server-live-compact.md).
-        Ok(Self::append_message_conn(
-            tx,
-            session_id,
-            kind,
-            &user_row(expanded),
-        )?)
+        let index = Self::append_message_conn(tx, session_id, kind, &user_row(expanded))?;
+        tx.execute(
+            "UPDATE sessions SET keepalive_handoff_at = NULL WHERE id = ?1",
+            params![session_id],
+        )?;
+        Ok(index)
     }
 
     /// Accepts an idle session's first message and its turn obligation together.
