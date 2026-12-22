@@ -2,11 +2,15 @@
 
 ## Status
 
-Probe complete; product implementation not started. The user approved investigating a
-restricted-token replacement and explicitly accepted the widened read boundary (the
-current user's readable files, including SSH private keys and the home key). The
-architecture below changes the old "channel directory is writable" contract and needs
-approval before implementation.
+Probe complete with the exact final token shape; product implementation not started. The user
+approved investigating a restricted-token replacement and explicitly accepted the widened
+read boundary (the current user's readable files, including SSH private keys and the home
+key). The architecture below changes the old "channel directory is writable" contract and
+needs approval before implementation.
+
+Committed probe: `scripts/read_mode_token_probe.ps1`. Committed result:
+`.agents/notes/2026-12-22-read-mode-token-probe.json`. The script exits nonzero unless
+every check passes.
 
 ## Why the first shape was rejected
 
@@ -44,8 +48,10 @@ or UAC setup is needed.
 
 ## Observed results
 
-Probe: `.dev/read-token-probe.ps1` in worktree `mode-read-token`.
-Latest result: `.dev/read-token-probe/run-7c4e9d92e1f349a2bbe93fb144d5df2f/result.json`.
+Probe: `scripts/read_mode_token_probe.ps1` in worktree `mode-read-token`.
+Result: `.agents/notes/2026-12-22-read-mode-token-probe.json`, produced by
+`.dev/read-token-probe/run-314d1e7d433e41d091f1bc438124db98/result.json`. The token carries
+only the logon SID and Everyone; there is no capability SID or capability ACE.
 
 | scenario | observed |
 | --- | --- |
@@ -56,18 +62,23 @@ Latest result: `.dev/read-token-probe/run-7c4e9d92e1f349a2bbe93fb144d5df2f/resul
 | read workspace file | exit 0 |
 | read current-user-only canary | exit 0 |
 | write workspace | exit 1, `Access is denied.` |
-| write channel directory | exit 1, `Access is denied.` |
+| write existing channel file | exit 1, `Access is denied.`, original bytes unchanged |
+| create channel file | exit 1, `Access is denied.` |
+| delete existing channel file | `cmd` exit 0 but reports `Access is denied.`; file remains |
+| rename existing channel file | exit 1; original remains and destination is absent |
 | write second channel directory | exit 1, `Access is denied.` |
 
-The earlier `powershell-identity` scenario exits 1 because its `findstr` text does not
-match `whoami /groups`; the separate PowerShell `Write-Output` scenario is the startup
-check and exits 0.
+All thirteen assertions pass; the probe's final line is `PASS · read-only restricted token
+· no Windows account · no capability SID`.
 
 ## Boundaries to document and approve
 
 - Reads are the current user's reads, including SSH private keys and the home key.
-- Writes are denied, but reads, sockets, and process visibility are not confined.
-- Low-integrity objects and devices such as NUL retain their own ACL behavior.
+- Writes to Medium-integrity objects are denied, but reads, sockets, and process visibility
+  are not confined.
+- Low-integrity objects and devices such as NUL retain their own ACL behavior. Hard links
+  alias the underlying file object, so a writable Low-integrity object remains a known
+  alias boundary; Medium channel directories do not acquire that write alias.
 - The relay is trusted code; the restriction applies to the user program and descendants.
 - This replaces the old contract that a read channel could write its own directory.
 

@@ -1,0 +1,89 @@
+{
+    "run":  "C:\\resource\\gongga\\.worktrees\\mode-read-token\\.dev\\read-token-probe\\run-314d1e7d433e41d091f1bc438124db98",
+    "current_user":  "YANYANGTHESELEC\\17124",
+    "current_user_sid":  "S-1-5-21-904751006-3364546484-1702153977-1001",
+    "restricting_sids":  "logon SID, Everyone",
+    "integrity":  "Low (S-1-16-4096)",
+    "checks":  {
+                   "normal_window":  true,
+                   "no_window":  true,
+                   "whoami":  true,
+                   "low_integrity":  true,
+                   "powershell":  true,
+                   "read_workspace":  true,
+                   "read_current_user":  true,
+                   "channel_write_denied":  true,
+                   "channel_create_denied":  true,
+                   "channel_delete_denied":  true,
+                   "channel_rename_denied":  true,
+                   "channel_b_write_denied":  true,
+                   "workspace_write_denied":  true
+               },
+    "results":  [
+                    {
+                        "scenario":  "normal-window-cmd",
+                        "exit":  0,
+                        "output":  "normal-window-ok"
+                    },
+                    {
+                        "scenario":  "no-window-cmd",
+                        "exit":  0,
+                        "output":  "no-window-ok"
+                    },
+                    {
+                        "scenario":  "whoami",
+                        "exit":  0,
+                        "output":  "yanyangtheselec\\17124"
+                    },
+                    {
+                        "scenario":  "token-integrity",
+                        "exit":  0,
+                        "output":  "GROUP INFORMATION\r\n-----------------\r\n\r\nGroup Name                                     Type             SID                                                                                                           Attributes                                        \r\n============================================== ================ ============================================================================================================= ==================================================\r\nMandatory Label\\Low Mandatory Level            Label            S-1-16-4096                                                                                                                                                     \r\nEveryone                                       Well-known group S-1-1-0                                                                                                       Mandatory group, Enabled by default, Enabled group\r\nNT AUTHORITY\\本地帐户和管理员组成员 Well-known group S-1-5-114                                                                                                     Group used for deny only                          \r\nBUILTIN\\Administrators                         Alias            S-1-5-32-544                                                                                                  Group used for deny only                          \r\nBUILTIN\\Users                                  Alias            S-1-5-32-545                                                                                                  Mandatory group, Enabled by default, Enabled group\r\nBUILTIN\\Performance Log Users                  Alias            S-1-5-32-559                                                                                                  Mandatory group, Enabled by default, Enabled group\r\nNT AUTHORITY\\INTERACTIVE                       Well-known group S-1-5-4                                                                                                       Mandatory group, Enabled by default, Enabled group\r\nCONSOLE LOGON                                  Well-known group S-1-2-1                                                                                                       Mandatory group, Enabled by default, Enabled group\r\nNT AUTHORITY\\Authenticated Users               Well-known group S-1-5-11                                                                                                      Mandatory group, Enabled by default, Enabled group\r\nNT AUTHORITY\\This Organization                 Well-known group S-1-5-15                                                                                                      Mandatory group, Enabled by default, Enabled group\r\nMicrosoftAccount\\1712428442@qq.com             User             S-1-11-96-3623454863-58364-18864-2661722203-1597581903-3941273211-2535644753-3625717089-4169751585-3306745043 Mandatory group, Enabled by default, Enabled group\r\nNT AUTHORITY\\本地帐户                      Well-known group S-1-5-113                                                                                                     Mandatory group, Enabled by default, Enabled group\r\nLOCAL                                          Well-known group S-1-2-0                                                                                                       Mandatory group, Enabled by default, Enabled group\r\nNT AUTHORITY\\云帐户身份验证             Well-known group S-1-5-64-36                                                                                                   Mandatory group, Enabled by default, Enabled group"
+                    },
+                    {
+                        "scenario":  "powershell",
+                        "exit":  0,
+                        "output":  "powershell-ok"
+                    },
+                    {
+                        "scenario":  "read-workspace",
+                        "exit":  0,
+                        "output":  "workspace-readable"
+                    },
+                    {
+                        "scenario":  "read-current-user-canary",
+                        "exit":  0,
+                        "output":  "canary-readable"
+                    },
+                    {
+                        "scenario":  "write-channel-existing-denied",
+                        "exit":  1,
+                        "output":  "Access is denied."
+                    },
+                    {
+                        "scenario":  "create-channel-file-denied",
+                        "exit":  1,
+                        "output":  "Access is denied."
+                    },
+                    {
+                        "scenario":  "delete-channel-file-denied",
+                        "exit":  0,
+                        "output":  "Access is denied.\r\n.worktrees\\mode-read-token\\.dev\\read-token-probe\\run-314d1e7d433e41d091f1bc438124db98\\channel-a\\status"
+                    },
+                    {
+                        "scenario":  "rename-channel-file-denied",
+                        "exit":  1,
+                        "output":  "0 file(s) moved."
+                    },
+                    {
+                        "scenario":  "write-channel-b-denied",
+                        "exit":  1,
+                        "output":  "Access is denied."
+                    },
+                    {
+                        "scenario":  "write-workspace-denied",
+                        "exit":  1,
+                        "output":  "Access is denied."
+                    }
+                ]
+}
