@@ -1,0 +1,103 @@
+# HTTP cmd door — landing plan (PTC transport)
+
+Status: design, awaiting approval to implement Phase 1. Direction approved by the user
+("好", 2026-12-22): cmds are RPC over HTTP; the reliable UDP channel stays only for state
+sync. Research and the A/B/C analysis: `ptc-uv-python-research.md`.
+
+## Decisive facts (verified this session)
+
+- A skill's uv process ALWAYS runs on the server's machine: `let at = ctx.dir(Machine::Local)`
+  with the comment "The contract and the package are this machine's files, whatever machine
+  the session works on" (`crates/server/src/tools/skill.rs:73-75`). So every skill call —
+  `gongga.py`'s designed consumer — is local; the CLI runs beside the server. Hence all
+  `gongga.py` callers are local and Phase 1 can retire the Python UDP transport for them.
+  The only remote cmd caller is the Rust UI client (Phase 2).
+- Shared dispatch seam: `dispatch(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) ->
+  Outcome` (`commands.rs:2096`); `Outcome { ok, message, data, events }` (`commands.rs:503`).
+  Storage happens in dispatch, so "everything must store and send" is transport-independent.
+- UDP serve: `net::serve(cfg, socket, dispatch, bus)` (`net.rs:152`), awaited at `lib.rs:738`;
+  bind at `lib.rs:708`. An HTTP serve task spawns beside it, sharing `dispatch` + `bus`.
+- `Origin::Client { label, peer, session, parent }` (`commands.rs:83`); the session is read
+  from the caller's env (the `ClientInfo` invariant). Key: `cfg.home/server.key`,
+  `key_matches` (`net.rs:662`). Catalog: `Dispatch::catalog()` (`commands.rs:2266`) /
+  `catalog_value` (`commands.rs:4869`); an unauthenticated peer must not see it (`net.rs:291`).
+- `Config.bind` (`config.rs:116`; `GONGGA_BIND` / `file.server.bind`). `base_env`
+  `GONGGA_SERVER = cfg.bind` (`lib.rs:344`).
+- HTTP server wheels already in `Cargo.lock` via `reqwest`: `hyper` 1.12, `hyper-util`,
+  `http`, `http-body`, `tokio`. No new wheel — add `hyper`/`hyper-util` as direct server deps.
+  No HTTP server exists in the workspace today.
+- Protocol is 36 in both `ship/ship.toml:126` and `crates/server/ship.toml:99`.
+
+## Wire (HTTP/1.1)
+
+- `POST /cmd`: headers `Authorization: Bearer <key>`, `X-Gongga-Session: <caller>`,
+  `X-Gongga-Label: <name/pid>`; body `{name, args, skill}`. Response `200` +
+  `Reply {ok, message, data}`. A refusal is `ok:false` with the server's own words (a result,
+  not a transport error). Wrong key = `401`; malformed request = `400`.
+- `GET /hello`: key-gated; returns the catalog + server info (the greeting's catalog half).
+  No session list / deltas — that is the sync stream's job.
+- Streaming cmd output (exec's ToolStream): chunked transfer, one JSON event per chunk, the
+  final chunk the Reply. [open: chunked vs SSE]
+- Events/deltas stay on UDP. `Outcome.events` still publish to the bus -> UDP sync
+  subscribers. HTTP is pull-only; the cmd door pushes nothing unsolicited.
+- Keep-alive reuses one TCP connection across calls; no liveness contract; silence is
+  harmless, so a blocking single-threaded client is correct by construction.
+
+## Phase 1 — local HTTP cmd door + gongga.py HTTP + PTC
+
+1. `crates/server/src/net_http.rs`: `serve_http(cfg, dispatch, bus)` on hyper + hyper-util
+   over tokio, bound to loopback. Routes `POST /cmd`, `GET /hello`. Build `Cmd` +
+   `Origin::Client` from headers/body, call `dispatch`, serialize `Outcome` to
+   `{ok, message, data}`; publish `Outcome.events` to the bus via the existing path. Every
+   failure is a response/refusal — no unwrap/panic. No new timeout/cap: reuse dispatch's
+   `COMMAND_TIMEOUT`.
+2. `config.rs`: `Config.http_bind` + `FileConfig.server.http_bind` + `GONGGA_HTTP_BIND`.
+   Default loopback. [open: fixed vs kernel-assigned port; publish in server.lock + env]
+3. `lib.rs`: bind the HTTP listener beside `net::bind_address` (:708), spawn `serve_http`
+   beside `net::serve` (:738); add `GONGGA_HTTP` to `base_env` (:343); publish the endpoint
+   in `server.lock` / `instance`.
+4. `gongga.py`: a stdlib `http.client` client reading `GONGGA_HTTP` + key + `GONGGA_SESSION`.
+   `connect()` -> HTTPConnection; `call()` -> `POST /cmd`; catalog from `/hello`. The
+   `server.<cmd>` / `server.call` API is unchanged; zero third-party deps. The UDP hand-copy
+   retires (all callers local).
+5. PTC content: `ship/skills/ptc` uv project REPL driver + `[channel.ptc]` preset +
+   `gongga-ptc` shim (per the research note's framing/launcher design). `import gongga` is
+   now HTTP. Skill projects editable-installed into the PTC venv.
+6. Protocol 36 -> 37 in both `ship.toml` (a new required endpoint/env an old build cannot
+   read). Content + build step together; `scripts/ship.sh -m` + `--check`.
+
+## Phase 2 — remote + UI client split (the full destination)
+
+- HTTP endpoint network-reachable (bind like UDP); a remote UI client's cmds = HTTP POST;
+  deltas still UDP.
+- Rust UI client refactor (`client/src/lib.rs:2795`, `ClientMessage::Command`): cmds via
+  HTTP, sync via UDP; correlate its cmd echoes with the event stream by cmd id.
+- A peer-side channel program importing `gongga` reaches the server via remote HTTP. The
+  UDP cmd door retires (clean cutover, no compatibility fallback).
+
+## Verification (L3, shape of handoff_selftest.sh)
+
+Temp home + session doorplate, kernel-assigned port, explicit key, scrubbed env; one server
+lifetime, scenarios:
+- `/hello` returns the catalog only with the right key; wrong key refused.
+- `POST /cmd` native `add` answers a Reply; a skill call (`skill=...`) answers as the session.
+- `gongga.connect()` over HTTP as the session; `ls_skill` rows.
+- PTC: a cell, namespace persistence, import a fixture skill, an error cell keeps serving.
+- exec streaming over chunked; a wait-cut leaves the cell running and answers via notice.
+- a replica UDP client still sees the cmd's events (sync unchanged).
+Evidence: exit codes, real frames, real sqlite rows. Content via `scripts/ship.sh -m` +
+`--check`; protocol bump only because an old build cannot read the new endpoint/env.
+
+## Open decisions (need the user)
+
+1. Scope: Phase 1 only first (recommended), Phase 2 later?
+2. Streaming: chunked vs SSE.
+3. HTTP port: fixed vs kernel-assigned; publication (server.lock / env).
+4. PTC venv scope + dependency-conflict policy (research note's open questions).
+
+## Execution
+
+Per `subagent/config`: dispatch worker subagents for the atomic pieces (net_http.rs;
+config + lib wiring; gongga.py; PTC content), an explorer for any remaining read-only fact;
+review each against this plan and the gates. No Rust tests; no panicking code; no
+compatibility fallback; no new limits/budgets.
