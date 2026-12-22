@@ -357,6 +357,12 @@ limit, so a response that streamed its handoff tool cannot restore the old conte
 or revive its notices. Ordinary injected messages have no such validity condition
 and are always delivered.
 
+An archive's notice carries `continue=false`. `deliver_pending` treats that
+context notice as a terminal inject: it writes the measurement at the next step
+boundary and ends the turn without another model request. If no turn remains,
+the inbox sweep writes it without waking the archive. The next real question is
+the next request, and it carries the measurement with it.
+
 ## notice_budget
 
 `configured` is the server's own number, used only when the roster does not say

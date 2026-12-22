@@ -668,8 +668,8 @@ impl Agent {
     ///
     /// # Invariant
     ///
-    /// A true result ends the turn: a context-only first prompt was written, or its
-    /// durable marker was consumed after a restart. No model request may follow.
+    /// A true result ends the turn: a terminal inject was written, or its durable
+    /// marker was consumed after a restart. No model request may follow.
     pub(crate) fn deliver_inbox(&self, id: i64, name: &str) -> (usize, bool) {
         let agent = &self.config.now().agent;
         let live_compact = agent.live_compact_enabled;
@@ -740,14 +740,14 @@ impl Agent {
         });
     }
 
-    /// Tells the session its context reached the threshold, and stops there.
+    /// Tells the session its context reached the threshold.
     ///
     /// # Invariant
     ///
-    /// The loop never folds the transcript itself. Folding is a judgement about
-    /// work only the agent has seen, so the server measures and asks: the agent
-    /// decides what the next stretch of context should contain. See the
-    /// `handoff` skill and `docs/notes/server-agent.md`.
+    /// The loop never folds the transcript itself: only the agent knows which work
+    /// and failures matter. A mentor's measurement is terminal context, written
+    /// without another request: an archive never starts work merely because it grew.
+    /// See the `handoff` skill and `docs/notes/server-agent.md`.
     fn maybe_notify_context(
         &self,
         session: &SessionHandle,
@@ -772,9 +772,11 @@ impl Agent {
             return;
         }
         // SPEC's Mentor: an archive hears its size and is asked for nothing.
-        let message = match session.mentor_of() {
-            Some(_) => context_measure(crate::prompts::shared(), name, tokens, budget, window),
-            None => context_notice(crate::prompts::shared(), name, tokens, budget, window),
+        let mentor = session.mentor_of().is_some();
+        let message = if mentor {
+            context_measure(crate::prompts::shared(), name, tokens, budget, window)
+        } else {
+            context_notice(crate::prompts::shared(), name, tokens, budget, window)
         };
         if let Err(e) = self.store.add_pending_task(
             name,
@@ -782,6 +784,7 @@ impl Agent {
             &json!({
                 "session": name,
                 "message": message,
+                "continue": !mentor,
                 "context_notice": {"tokens": tokens, "limit": budget, "generation": generation},
             }),
         ) {
@@ -796,13 +799,10 @@ impl Agent {
         self.bus.publish(Event::Log {
             index: None,
             level: LogLevel::Info,
-            message: match session.mentor_of() {
-                Some(_) => format!(
-                    "{name}: context at {tokens} of {budget} tokens; told the archive its size"
-                ),
-                None => format!(
-                    "{name}: context at {tokens} of {budget} tokens; asked the agent to fold"
-                ),
+            message: if mentor {
+                format!("{name}: context at {tokens} of {budget} tokens; told the archive its size")
+            } else {
+                format!("{name}: context at {tokens} of {budget} tokens; asked the agent to fold")
             },
             session: None,
         });

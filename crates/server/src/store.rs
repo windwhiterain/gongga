@@ -3009,8 +3009,9 @@ impl Store {
     ///
     /// Answers the operator's lines the same way `begin_turn` does, so the caller
     /// publishes them instead of announcing a position over rows nobody drew. A
-    /// context-only first prompt is delivered first and ends the running turn after
-    /// its write; other operator rows stay pending and stale server asks are dropped.
+    /// terminal inject -- a context-only first prompt or a context notice with
+    /// `continue=false` -- is delivered first and ends the running turn after its
+    /// write; other operator rows stay pending and stale server asks are dropped.
     pub fn deliver_pending(
         &self,
         session_id: i64,
@@ -3025,8 +3026,9 @@ impl Store {
                 "SELECT id, payload, created_at FROM pending_tasks
                  WHERE session = ?1 AND kind = 'inject'
                  ORDER BY CASE
-                     WHEN json_extract(payload, '$.first_prompt') = 1
-                      AND json_extract(payload, '$.continue') = 0 THEN 0
+                     WHEN json_extract(payload, '$.continue') = 0
+                      AND (json_extract(payload, '$.first_prompt') = 1
+                           OR json_extract(payload, '$.context_notice') IS NOT NULL) THEN 0
                      ELSE 1
                  END, id",
             )?;
@@ -3176,6 +3178,8 @@ impl Store {
                 Kind::Inject
             };
             let context_only_first = first_prompt && !continue_turn;
+            let terminal_notice = !continue_turn && payload.get("context_notice").is_some();
+            let ends_turn = context_only_first || terminal_notice;
             written.index =
                 self.append_user_conn(&tx, session_id, &expanded, kind, context_only_first)?;
             written.lines.push(OperatorLine {
@@ -3194,7 +3198,7 @@ impl Store {
                     &serde_json::json!({}),
                 )?;
             }
-            if context_only_first {
+            if ends_turn {
                 // The marker survives a crash: the resumed turn ends without requesting.
                 let mut marker = payload.clone();
                 marker["context_written"] = serde_json::json!(true);
@@ -3220,6 +3224,8 @@ impl Store {
                             OR json_extract(payload, '$.live_compact') IS NOT NULL)",
                     params![session],
                 )?;
+            }
+            if ends_turn {
                 end_turn = true;
                 break;
             }
