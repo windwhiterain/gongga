@@ -3,6 +3,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$OutputRoot = [System.IO.Path]::GetFullPath($OutputRoot)
 New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
 $run = Join-Path $OutputRoot ('run-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $run | Out-Null
@@ -155,11 +156,12 @@ function Run-Token($token, $name, $command, $noWindow = $false) {
 }
 
 $token = [ReadOnlyTokenProbe]::Create()
+$whoami = Join-Path $env:SystemRoot 'System32\whoami.exe'
 $results = @()
 $results += Run-Token $token 'normal-window-cmd' "echo normal-window-ok"
 $results += Run-Token $token 'no-window-cmd' "echo no-window-ok" $true
-$results += Run-Token $token 'whoami' "whoami.exe"
-$results += Run-Token $token 'token-integrity' "whoami.exe /groups"
+$results += Run-Token $token 'whoami' "$(Quote $whoami)"
+$results += Run-Token $token 'token-integrity' "$(Quote $whoami) /groups"
 $results += Run-Token $token 'powershell' "powershell.exe -NoProfile -Command `"Write-Output powershell-ok`""
 $results += Run-Token $token 'read-workspace' "type $(Quote $readable)"
 $results += Run-Token $token 'read-current-user-canary' "type $(Quote $secret)"

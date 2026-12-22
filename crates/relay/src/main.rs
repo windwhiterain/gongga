@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: gongga-relay --relay <dir> [--protocol <n>] [--build <id>]");
+    eprintln!("usage: gongga-relay --relay <dir> [--protocol <n>] [--read-only] [--build <id>]");
     ExitCode::from(2)
 }
 
@@ -20,6 +20,7 @@ fn main() -> ExitCode {
     let mut dir = None;
     let mut build = None;
     let mut protocol_asked: Option<u32> = None;
+    let mut read_only = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--version") | Some("-V") => {
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
                     None => return usage(),
                 }
             }
+            Some("--read-only") => read_only = true,
             Some("--build") => match args.next() {
                 Some(value) => build = Some(value.to_string_lossy().into_owned()),
                 None => return usage(),
@@ -62,7 +64,7 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(REFUSED);
     }
-    match gongga_relay::run(Path::new(&dir)) {
+    match gongga_relay::run(Path::new(&dir), read_only) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("gongga-relay: {e:#}");

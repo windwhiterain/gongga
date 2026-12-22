@@ -137,91 +137,8 @@ pub struct Config {
     pub quota_interval: Duration,
     /// `[ship] url`: this home's content repository. See `docs/notes/server-ship.md`.
     pub ship_url: Option<String>,
-    /// The accounts a home's modes log their relays on as. See
-    /// `docs/notes/server-exec.md`.
-    pub exec: Exec,
 }
 
-/// The accounts a home's modes log their relays on as, one table per mode.
-///
-/// # Invariant
-///
-/// `[exec.read]` names the `read` account. `all` is the default and runs as this server. A mode with no named account follows its own rule: `all` runs as this server, while `read` refuses channels rather than elevating them. See `SPEC.md`'s "Exec Account" and `docs/notes/server-exec.md`.
-#[derive(Debug, Clone, Default)]
-pub struct Exec {
-    /// The `read` account, whose only writable face is a channel directory. `None` refuses that mode's channels.
-    pub read: Option<ExecAccount>,
-    /// `[exec.setup]`: whether a pending account may be made when a channel needs it.
-    pub setup: ExecSetup,
-}
-
-/// What `[exec.setup]` permits: just-in-time account creation, and the SSH policy.
-#[derive(Debug, Clone, Default)]
-pub struct ExecSetup {
-    /// A named user whose account or password is missing is pending, not a startup
-    /// error. See `docs/notes/server-exec.md`.
-    pub create: bool,
-    /// The SSH policy: `none` today; `copy` is refused when a setup would run.
-    pub ssh: SshMode,
-}
-
-/// The SSH policy a home states for a JIT account.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SshMode {
-    /// Never touch the key.
-    #[default]
-    None,
-    /// Named by the home; the setup skill refuses it until the copy exists.
-    Copy,
-}
-
-impl Exec {
-    /// The account `mode` logs a relay on as, when this home names one.
-    ///
-    /// # Invariant
-    ///
-    /// `all` has no account: it is the server's own identity, so the programs it
-    /// starts hold exactly this user's rights. See `docs/notes/server-explore.md`.
-    pub fn account(&self, mode: crate::explore::Mode) -> Option<&ExecAccount> {
-        match mode {
-            crate::explore::Mode::All => None,
-            crate::explore::Mode::Read => self.read.as_ref(),
-        }
-    }
-
-    /// The table that names a mode's account: `[exec.read]` for `read`. `all` is
-    /// this server and names none.
-    pub fn table_of(mode: crate::explore::Mode) -> &'static str {
-        match mode {
-            crate::explore::Mode::Read => "[exec.read]",
-            // Only the refusal for an accountless mode reads this, and `all` is
-            // never accountless: it is the server.
-            crate::explore::Mode::All => "",
-        }
-    }
-}
-
-/// The account a home runs a mode's channels as.
-///
-/// # Invariant
-///
-/// Named in the mode's own table: a home that states an account states it for every
-/// channel of a session in that mode, and a channel that could not log on as it is a
-/// channel that fails. Read when a channel starts (`Current::now`), so an edit is the
-/// next channel's. See [`SPEC`](SPEC.md), "Exec Account".
-#[derive(Debug, Clone)]
-pub struct ExecAccount {
-    pub user: String,
-    /// Where the account's password is read, absolute.
-    pub password_file: PathBuf,
-    /// The config table this account was named in, so a refusal or a failure on
-    /// its behalf says where the home stated it.
-    pub table: &'static str,
-    /// Whether `[exec.setup] create = true` lets a channel make this account.
-    pub create: bool,
-}
-
-/// The model the server talks to by default: which provider serves it, and how.
 #[derive(Debug, Clone)]
 pub struct ModelConfig {
     /// The provider's id, e.g. `deepseek-official`; only used in messages.
@@ -565,7 +482,6 @@ struct FileConfig {
     session: Option<FileSession>,
     transport: Option<FileTransport>,
     endpoint: Option<FileEndpoint>,
-    exec: Option<FileExec>,
 }
 
 impl FileConfig {
@@ -589,139 +505,6 @@ impl FileConfig {
 struct FileSession {
     /// `all` or `read`. Absent is the compiled default, `all`.
     mode: Option<String>,
-}
-
-/// `[exec]`, as a home states it: `[exec.read]`'s table, and the setup switch.
-#[derive(Debug, Default, Deserialize, Serialize)]
-struct FileExec {
-    /// The retired `no-del-home` mode's account, read only to refuse it. No mode runs programs as an `[exec]` account now.
-    user: Option<String>,
-    /// The same table's password file, refused with it.
-    password_file: Option<PathBuf>,
-    /// `[exec.read]`: the account that reads.
-    read: Option<FileExecAccount>,
-    /// `[exec.setup]`: the permission to make a pending account.
-    setup: Option<FileExecSetup>,
-}
-
-/// `[exec.setup]`, as a home states it.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-struct FileExecSetup {
-    /// A named user with a missing account or password is pending, not an error.
-    create: Option<bool>,
-    /// `none` (today's only implemented value) or `copy` (refused for now).
-    ssh: Option<String>,
-}
-
-/// One of `[exec]`'s account tables, as a home states it.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-struct FileExecAccount {
-    /// A local account's name. Absent is no account.
-    user: Option<String>,
-    /// The file holding that account's password; a relative path is inside the home.
-    password_file: Option<PathBuf>,
-}
-
-/// `[exec]` and its `read` sub-table, as the accounts a home's modes use.
-///
-/// # Invariant
-///
-/// One rule for every table: a table that names an account names its password
-/// too, so a half-stated one is a config to fix and not a quieter home, whichever
-/// mode it belongs to.
-fn exec_accounts(file: Option<&FileExec>, home: &Path) -> anyhow::Result<Exec> {
-    let Some(file) = file else {
-        return Ok(Exec::default());
-    };
-    // A home naming the removed account needs repair: no mode uses that user, and `[exec]` would appear to guard it.
-    let named = file
-        .user
-        .as_deref()
-        .map(str::trim)
-        .filter(|user| !user.is_empty());
-    if let Some(user) = named {
-        anyhow::bail!(
-            "[exec] names user = {user:?}: the mode that ran programs as an account of \
-             this table was removed, so nothing would log on as it. Delete `user` and \
-             `password_file` from [exec]; the reading account belongs in [exec.read]"
-        );
-    }
-    let setup = exec_setup(file.setup.as_ref())?;
-    Ok(Exec {
-        read: exec_account("[exec.read]", file.read.as_ref(), home, setup.create)?,
-        setup,
-    })
-}
-
-/// `[exec.setup]`, read once for both account tables.
-fn exec_setup(file: Option<&FileExecSetup>) -> anyhow::Result<ExecSetup> {
-    let Some(file) = file else {
-        return Ok(ExecSetup::default());
-    };
-    let ssh = match file.ssh.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        None | Some("none") => SshMode::None,
-        Some("copy") => SshMode::Copy,
-        Some(other) => anyhow::bail!(
-            "[exec.setup] ssh = {other:?}: say \"none\", the only value this build \
-             implements (\"copy\" is a later feature)"
-        ),
-    };
-    Ok(ExecSetup {
-        create: file.create.unwrap_or(false),
-        ssh,
-    })
-}
-
-/// One `[exec]` table, as the account it may name.
-///
-/// # Invariant
-///
-/// A table that names a user names its password too: "no account" is the table's
-/// absence, so a half-stated one is a config to fix and not a quieter home.
-/// `table` is `&'static str` because the only spellings are this module's own
-/// three, so the account can carry its table for every later word about it.
-fn exec_account(
-    table: &'static str,
-    file: Option<&FileExecAccount>,
-    home: &Path,
-    create: bool,
-) -> anyhow::Result<Option<ExecAccount>> {
-    let Some(file) = file else {
-        return Ok(None);
-    };
-    let Some(user) = file
-        .user
-        .as_deref()
-        .map(str::trim)
-        .filter(|user| !user.is_empty())
-    else {
-        return Ok(None);
-    };
-    let Some(password_file) = file.password_file.as_ref() else {
-        anyhow::bail!(
-            "{table} names user = {user:?} and no password_file: a channel could not log on \
-             as it, so this home would start none"
-        );
-    };
-    let password_file = if password_file.is_absolute() {
-        password_file.clone()
-    } else {
-        home.join(password_file)
-    };
-    let password_file = std::path::absolute(&password_file).unwrap_or(password_file);
-    // With create, the setup writes this file; without it, a missing file is fatal.
-    if !password_file.is_file() && !create {
-        anyhow::bail!(
-            "{table} password_file {} is not a file: a channel could not log on as {user:?}",
-            password_file.display()
-        );
-    }
-    Ok(Some(ExecAccount {
-        user: user.to_string(),
-        password_file,
-        table,
-        create,
-    }))
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -1216,9 +999,6 @@ impl Config {
                 .unwrap_or(DEFAULT_QUOTA_INTERVAL_SECS),
         );
 
-        // A name with no password cannot start a channel: say it here, naming the file.
-        let exec = exec_accounts(file.exec.as_ref(), &home)?;
-
         // Absent is the compiled default, `all`; an empty word is absent, not a mode.
         let session_mode = match file
             .session
@@ -1251,7 +1031,6 @@ impl Config {
             disk_low,
             quota_interval,
             ship_url,
-            exec,
         })
     }
 }

@@ -37,18 +37,13 @@ a relative path unchanged would place it against that directory instead. A relat
 path on the session's peer is joined in the peer's spelling, never with the Windows
 host's separator.
 
-Whose process it is depends on the session's mode: `all`, the default, is this
-server's own process, and what it may not do is a shape `tools::destructive` refuses;
-`read` starts the relay as the account `[exec.read]` names, so the program inherits
-those rights instead of this user's.
-A mode whose account is pending -- `[exec.setup] create = true` and a missing local
-user, password file or setup stamp -- runs the content's `exec-setup` skill before the
-channel directory exists; a declined setup fails the channel. A `read` channel's
-directory is granted to that account before launch, because `out` and
-`status` are written there; a `read` mode whose account the home does not name refuses the
-channel on this machine. A channel on a peer has no account of ours to resolve: it runs as
-the connecting SSH user, JIT does not reach it, and the mode's jail does not follow the
-link (see `docs/notes/server-explore.md`). See `docs/notes/server-exec.md`.
+Whose process it is depends on the session's mode: `all`, the default, starts the
+program as this server's own process, and what it may not do is a shape
+`tools::destructive` refuses; `read` starts the relay normally but asks it for the
+Windows restricted-token launcher. The relay alone writes the channel directory; the
+program runs at Low integrity with write accesses restricted. A channel on a peer runs as
+the connecting SSH user, and the mode's token jail does not follow the link (see
+`docs/notes/server-explore.md`). See `docs/notes/server-exec.md`.
 
 ### The name is not the path
 

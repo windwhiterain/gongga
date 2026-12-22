@@ -1,5 +1,5 @@
 {
-    "run":  "C:\\resource\\gongga\\.worktrees\\mode-read-token\\.dev\\read-token-probe\\run-314d1e7d433e41d091f1bc438124db98",
+    "run":  "C:\\resource\\gongga\\.worktrees\\mode-read-token\\.dev\\final-probe\\run-9b00ef187e784bc587980a2249275e99",
     "current_user":  "YANYANGTHESELEC\\17124",
     "current_user_sid":  "S-1-5-21-904751006-3364546484-1702153977-1001",
     "restricting_sids":  "logon SID, Everyone",
@@ -68,7 +68,7 @@
                     {
                         "scenario":  "delete-channel-file-denied",
                         "exit":  0,
-                        "output":  "Access is denied.\r\n.worktrees\\mode-read-token\\.dev\\read-token-probe\\run-314d1e7d433e41d091f1bc438124db98\\channel-a\\status"
+                        "output":  "Access is denied.\r\n.worktrees\\mode-read-token\\.dev\\final-probe\\run-9b00ef187e784bc587980a2249275e99\\channel-a\\status"
                     },
                     {
                         "scenario":  "rename-channel-file-denied",

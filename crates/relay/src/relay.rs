@@ -8,6 +8,7 @@
 //! stdin, which nobody can re-open, and appends the child's output to a file. It is
 //! started detached, so a `cancel` does not end it.
 
+use anyhow::Context as _;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -46,9 +47,8 @@ pub struct Words {
 ///
 /// # Invariant
 ///
-/// Written in place, never by a rename: the account a home names is writable
-/// and not deletable, and a read that lands mid-write parses as no JSON at
-/// all, so the reader looks again.
+/// Written in place, never by a rename: the relay owns this file, and a read that
+/// lands mid-write parses as no JSON at all, so the reader looks again.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Status {
     /// The program's pid, so `del_job` can end a tree the relay no longer holds.
@@ -78,16 +78,26 @@ fn program_of(name: &str) -> std::path::PathBuf {
     .unwrap_or_else(|| std::path::PathBuf::from(name))
 }
 
+/// The process handle is platform-specific, but the channel loop asks the same three
+/// questions of either kind.
+enum Process {
+    Plain(std::process::Child),
+    #[cfg(windows)]
+    Restricted(crate::restricted::Owned),
+}
+
 /// A channel's program, and the streams this process holds of it.
 struct Program {
     stdin: Option<Box<dyn Write + Send>>,
     stdout: Option<Box<dyn Read + Send>>,
     stderr: Option<Box<dyn Read + Send>>,
-    child: std::process::Child,
+    process: Process,
+    pid: u32,
 }
 
 impl Program {
-    fn new(mut child: std::process::Child) -> Self {
+    fn plain(mut child: std::process::Child) -> Self {
+        let pid = child.id();
         Self {
             stdin: child
                 .stdin
@@ -101,12 +111,31 @@ impl Program {
                 .stderr
                 .take()
                 .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-            child,
+            process: Process::Plain(child),
+            pid,
+        }
+    }
+
+    #[cfg(windows)]
+    fn restricted(spawned: crate::restricted::Spawned) -> Self {
+        let crate::restricted::Spawned {
+            stdin,
+            stdout,
+            stderr,
+            process,
+            pid,
+        } = spawned;
+        Self {
+            stdin: Some(Box::new(stdin)),
+            stdout: Some(Box::new(stdout)),
+            stderr: Some(Box::new(stderr)),
+            process: Process::Restricted(process),
+            pid,
         }
     }
 
     fn id(&self) -> u32 {
-        self.child.id()
+        self.pid
     }
 
     fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
@@ -130,18 +159,31 @@ impl Program {
     }
 
     fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(self.child.try_wait()?.and_then(|status| status.code()))
+        match &mut self.process {
+            Process::Plain(child) => Ok(child.try_wait()?.and_then(|status| status.code())),
+            #[cfg(windows)]
+            Process::Restricted(child) => child.try_wait(),
+        }
     }
 
     fn kill(&mut self) -> std::io::Result<()> {
-        self.child.kill()
+        match &mut self.process {
+            Process::Plain(child) => child.kill(),
+            #[cfg(windows)]
+            Process::Restricted(child) => child.kill(),
+        }
     }
 
     /// The handle the spawner handed back, which is what a job is armed with.
     #[cfg(windows)]
     fn handle(&self) -> std::os::windows::io::RawHandle {
-        use std::os::windows::io::AsRawHandle as _;
-        self.child.as_raw_handle()
+        match &self.process {
+            Process::Plain(child) => {
+                use std::os::windows::io::AsRawHandle as _;
+                child.as_raw_handle()
+            }
+            Process::Restricted(child) => child.handle(),
+        }
     }
 }
 
@@ -149,24 +191,40 @@ impl Program {
 ///
 /// # Invariant
 ///
-/// Plain `Command`, because the account a home names is this process's own
-/// identity by the time it runs: the server logs this *relay* on, so a program
-/// started here inherits the account with no second logon, and its command
-/// line is `CreateProcessW`'s 32767 characters, never the 1023 a logon call's
-/// own line is cut at. See `docs/notes/server-exec.md`.
-fn start(words: &Words) -> anyhow::Result<Program> {
+/// `all` uses the relay's identity. `read` uses the Windows restricted token and never
+/// retries unrestricted. Python runs through uv in both modes.
+fn start(words: &Words, read_only: bool) -> anyhow::Result<Program> {
     let python = matches!(words.program.as_str(), "python" | "python3");
     let program = if python {
         crate::detect::uv().ok_or_else(|| anyhow::anyhow!("a Python channel needs uv on PATH"))?
     } else {
         program_of(&words.program)
     };
-    let mut command = Command::new(program);
+    let mut args = words.args.clone();
     if python {
-        command.args(["run", "--no-project", "python"]);
+        let mut through_uv = vec![
+            "run".to_string(),
+            "--no-project".to_string(),
+            "python".to_string(),
+        ];
+        through_uv.append(&mut args);
+        args = through_uv;
     }
+    #[cfg(windows)]
+    if read_only {
+        let spawned = crate::restricted::spawn(&program, &args, &words.cwd, &words.env)
+            .with_context(|| {
+                format!("starting {:?} read-only in {:?}", words.program, words.cwd)
+            })?;
+        return Ok(Program::restricted(spawned));
+    }
+    #[cfg(not(windows))]
+    if read_only {
+        anyhow::bail!("read-only channels require the Windows restricted-token launcher");
+    }
+    let mut command = Command::new(program);
     command
-        .args(&words.args)
+        .args(&args)
         .current_dir(&words.cwd)
         .envs(words.env.iter().map(|(k, v)| (k.clone(), v.clone())))
         .stdin(Stdio::piped())
@@ -181,11 +239,11 @@ fn start(words: &Words) -> anyhow::Result<Program> {
     let child = command
         .spawn()
         .map_err(|e| anyhow::anyhow!("starting {:?} in {:?}: {e}", words.program, words.cwd))?;
-    Ok(Program::new(child))
+    Ok(Program::plain(child))
 }
 
-/// Runs one channel until its program ends.
-pub fn run(dir: &Path) -> anyhow::Result<()> {
+/// Runs one channel. `read_only` is a launch flag an older relay refuses, never ignores.
+pub fn run(dir: &Path, read_only: bool) -> anyhow::Result<()> {
     let words: Words = serde_json::from_slice(&std::fs::read(dir.join("cmd"))?)?;
     // SPEC's "validate" is the protocol and not the build: a peer's relay is whatever
     // that machine installed.
@@ -196,7 +254,7 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
             words.build
         );
     }
-    let mut child = start(&words)?;
+    let mut child = start(&words, read_only)?;
     let pid = child.id();
     // Its streams are pumped into `out` here: Git's bash cannot write to an inherited
     // handle.

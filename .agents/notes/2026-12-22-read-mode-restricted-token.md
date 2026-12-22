@@ -2,11 +2,10 @@
 
 ## Status
 
-Probe complete with the exact final token shape; product implementation not started. The user
-approved investigating a restricted-token replacement and explicitly accepted the widened
-read boundary (the current user's readable files, including SSH private keys and the home
-key). The architecture below changes the old "channel directory is writable" contract and
-needs approval before implementation.
+Implementation and verification complete. The user approved the restricted-token
+replacement and explicitly accepted the widened read boundary (the current user's readable
+files, including SSH private keys and the home key). The old "channel directory is
+writable" contract was replaced: the relay alone writes channel state.
 
 Committed probe: `scripts/read_mode_token_probe.ps1`. Committed result:
 `.agents/notes/2026-12-22-read-mode-token-probe.json`. The script exits nonzero unless
@@ -50,7 +49,7 @@ or UAC setup is needed.
 
 Probe: `scripts/read_mode_token_probe.ps1` in worktree `mode-read-token`.
 Result: `.agents/notes/2026-12-22-read-mode-token-probe.json`, produced by
-`.dev/read-token-probe/run-314d1e7d433e41d091f1bc438124db98/result.json`. The token carries
+`.dev/final-probe/run-9b00ef187e784bc587980a2249275e99/result.json`. The token carries
 only the logon SID and Everyone; there is no capability SID or capability ACE.
 
 | scenario | observed |
@@ -82,15 +81,19 @@ All thirteen assertions pass; the probe's final line is `PASS · read-only restr
 - The relay is trusted code; the restriction applies to the user program and descendants.
 - This replaces the old contract that a read channel could write its own directory.
 
-## Implementation scope after approval
+## Implemented scope
 
-1. Rewrite SPEC's Exec Account section and synchronize `docs/notes/server-exec.md`,
+1. Rewrote SPEC's Exec Permission section and synchronized `server-exec.md`,
    `server-channel.md`, `server-explore.md`, `server-config.md`, `server-commands.md`, and
    mode descriptions.
-2. Remove `[exec.read]`, `[exec.setup]`, account setup state, password paths, and the
-   `exec-setup` skill and its on-disk artifacts.
-3. Add a relay-side Windows restricted-token launcher; keep Unix behavior unchanged.
-4. Replace `scripts/relay_account_selftest.sh` with a no-account real-process self-test
-   covering read, denied writes, PowerShell, no-window startup, and fail-closed behavior.
-5. Run the required build, format, comments, layout, skill-contract, handoff, and ship
-   gates that apply, recording exit codes and a verification JSON.
+2. Removed `[exec.read]`, `[exec.setup]`, account setup state, password paths, and the
+   `exec-setup` skill. Content protocol 32 retires the installed skill through the new
+   harness retirement root.
+3. Added the relay-side Windows restricted-token launcher; Unix `read` remains refused.
+4. Replaced the account selftest with `scripts/relay_read_only_selftest.sh` and retained
+   the 13-check native probe.
+5. Verified a real server and CLI: `read` cannot write a workspace file, `all` still can,
+   and a pre-existing `exec-setup` skill is removed during content install.
+
+Final gates: full `mbx build`, `mbx fmt --check`, comments, test layout, skill contract,
+relay/token selftest, ship selftest, and `scripts/ship.sh --check` all exited 0.

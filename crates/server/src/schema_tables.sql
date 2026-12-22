@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- Whether a periodic time notice keeps this session's prefix warm. Off by
     -- default: a session that never asked starts no timer of its own.
     cache_keepalive INTEGER NOT NULL DEFAULT 0,
-    -- Which account this session's programs run as, in the mode's own spelling
+    -- Which permission mode this session's programs run under, in the mode's own spelling
     -- (`all`, `read`). NULL is `all`, so a row written before this column existed
     -- reads what a session that never asked reads.
     -- See `docs/notes/server-explore.md`.

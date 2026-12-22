@@ -146,6 +146,8 @@ struct Retired {
 enum RetiredRoot {
     /// The machine's `~/.agents`, which is now the community clone's alone.
     Machine,
+    /// The home's `skills`, for a harness skill this content stopped shipping.
+    Harness,
 }
 
 /// The manifest this build carries. A manifest that does not parse is a build bug,
@@ -817,15 +819,20 @@ fn tidy(home: &Path, paths: &Paths, content: &Content) {
         }
         let _ = std::fs::remove_dir(&bucket);
     }
-    // A path an earlier commit installed on the machine, which this content dropped.
-    for old in content
-        .declared
-        .skills
-        .retired
-        .iter()
-        .filter(|old| old.root == RetiredRoot::Machine)
-    {
-        retire(&machine_root(), &old.path);
+    // A path an earlier commit installed, which this content no longer has.
+    for (root, kind) in [
+        (machine_root(), RetiredRoot::Machine),
+        (home.to_path_buf(), RetiredRoot::Harness),
+    ] {
+        for old in content
+            .declared
+            .skills
+            .retired
+            .iter()
+            .filter(|old| old.root == kind)
+        {
+            retire(&root, &old.path);
+        }
     }
 }
 

@@ -158,12 +158,10 @@ checkout to make the branch in, and resolving that here -- rather than at the ne
 told in one queued message that it changed -- a mode that moved silently would be a rule
 the agent never read. The message is a notice (`notice: "explore"`), so it owes no turn: a
 person who sets the mode on an idle session gets the setting, not a turn they did not ask
-for. A mode is also an account: the row is read at every channel launch, so a mode changed
-mid-turn lands on the next program. A local channel whose account is pending
-(`[exec.setup] create = true` and no local user, password file or setup stamp) runs the
-content's `exec-setup` skill before the relay; a declined setup fails that channel rather
-than running it as the server. See `docs/notes/server-explore.md` and
-`docs/notes/server-exec.md`.
+for. A mode is also a permission: the row is read at every channel launch, so a mode
+changed mid-turn lands on the next program. A local `read` channel asks the relay for
+the Windows restricted-token launcher; a failure is a failed channel, never an
+unrestricted retry. See `docs/notes/server-explore.md` and `docs/notes/server-exec.md`.
 
 `set_session` is where a session's hands meet its mode. A session may tighten its own mode
 (`all` -> `read`) and may not widen it; it may not change another

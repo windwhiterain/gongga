@@ -105,20 +105,26 @@ fn gongga_cli(
 - waited: what this call itself spent, from the moment it spoke to the channel: the wait it
   was given, or less when the marker matched or the program ended.
 
-## Exec Account
-a channel's program is the one process a session can make, so the home may say which account it
-runs as.
-- `[exec] user` names a local account and `[exec] password_file` the file holding its password;
-  a home that names neither runs programs as this server, which is what every home did before.
-- the server starts the relay as that account, and the relay starts the program as itself with
-  the streams, environment and directory it was given; what that program starts inherits the
-  account.
-- a logon that fails fails the channel, with the logon's own words. It never runs the program as
-  this server instead: a channel with more rights than the home stated is the one outcome this
-  cannot have.
-- which files that account may read, write and delete is its own ACLs and nothing here: the
-  reason a directory is writable and not deletable is written on the directory, so `icacls` can
-  state it and `icacls` can change it.
+## Exec Permission
+A session's mode decides what its programs may do. `all` runs them as this server. `read`
+keeps the relay as this server's trusted process and starts the program on Windows with a
+write-restricted, Low-integrity token; it needs no local account, password or ACL setup.
+- the restricted token carries the current logon SID and Everyone as its restricting SIDs,
+  disables maximum privileges, and merges Everyone into its default DACL so process startup
+  and piped streams work.
+- the relay alone writes the channel's `cmd`, `in`, `out`, `err` and `status` files. The
+  read-mode program and its descendants cannot write the channel directory or ordinary
+  Medium-integrity files, and cannot delete or rename them.
+- token construction, integrity adjustment or process creation that fails fails the channel.
+  It never retries as an unrestricted process. A platform without this launcher refuses
+  `read` rather than silently widening it.
+- reads, sockets and process visibility are not confined: the program can read what this
+  user can read, including SSH private keys and the home key. Low-integrity objects,
+  devices and hard-link aliases keep their own ACL behavior. AppContainer package ACEs
+  can make a file unreadable to a Low-integrity token even when this user can read it
+  through an unrestricted process.
+- a channel on a peer runs as that peer's connecting user; this launch path does not carry
+  the restricted-token request across the link.
 
 ## Server Cmd
 each cmd has internal timeout that timeout will abort with a harness bug result.

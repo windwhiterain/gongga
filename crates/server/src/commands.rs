@@ -1983,7 +1983,7 @@ fn session_config_args(remotes: &[String], update: bool) -> Vec<protocol::ArgSpe
         config_arg(remotes, update),
         kind_arg(
             "mode",
-            "What this session's programs may do. all (the default) runs them as this server, with every right this user has; the one shape the harness refuses is a command that looks like a recursive delete of the home it runs in. read runs them as the account [exec.read] names: reads only, the channel's own directory the one writable face, the write-shaped tools refused outright, and a program that writes anyway is still reported. A session may only tighten its own mode (all -> read): widening it, or changing another session's, is the operator's.",
+            "What this session's programs may do. all (the default) runs them as this server, with every right this user has; the one shape the harness refuses is a command that looks like a recursive delete of the home it runs in. read runs them with a Windows write-restricted Low-integrity token: the relay alone writes channel state, the write-shaped tools are refused outright, and a program that writes anyway is still reported. Reads remain this user's reads, including SSH private keys and the home key; network and process visibility are not confined. A session may only tighten its own mode (all -> read): widening it, or changing another session's, is the operator's.",
             false,
             "mode",
             Some("all|read"),

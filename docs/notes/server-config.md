@@ -397,7 +397,7 @@ things come out of it, and they are not the same kind:
 
 | what | when it is read | why |
 | --- | --- | --- |
-| the model, the timeouts, the retries, the shell, the tool rows, the `[exec]` accounts and `[exec.setup]`, the `[channel.*]` names, the agent numbers, the disk threshold | from the installed snapshot (`Current::now`) | an edit changes the next request or channel after `update_config`, without a restart |
+| the model, the timeouts, the retries, the shell, the tool rows, the `[channel.*]` names, the agent numbers, the disk threshold | from the installed snapshot (`Current::now`) | an edit changes the next request or channel after `update_config`, without a restart |
 | `home`, `db_path`, `bind`, `key` | once, at startup (`Current::anchor`) | a database and a listening socket do not move |
 
 `commands::refresh_config` is the one refresh door. It validates a complete
@@ -415,19 +415,14 @@ bytes still advance the read, because only a successful read says the file was
 intentionally installed.
 
 `Channels` holds the `Current`, not a copy of these tables: after `update_config`,
-`[exec.read]` appended while the server runs is the next channel's, and a
-`[channel.<name>]` added the same way is the next start's. The selftest proves the
-first case in one server lifetime (`scripts/relay_account_selftest.sh`, scene 8).
+a `[channel.<name>]` added while the server runs is the next start's. A session's
+mode is stored in its row and read at each channel launch, so a mode changed mid-turn
+lands on the next program. There is no exec-account table or setup prompt.
 
-`[exec.setup]` is read by the same rule. With `create = true`, an
-`[exec.read]` table whose user, password file, local account or
-`<home>/exec/setup-read.json` stamp is missing is *pending*: the config loads, and
-the channel start runs the content's `exec-setup` skill before it launches anything.
-Without `create`, a named user and an absent password file remain the startup error
-they were. The account name itself is never generated: `[exec.setup]` permits making
-the user a table already names. A home that still states `[exec] user` is refused:
-the mode that table served is gone. `ssh` is `none` today; `copy` loads but the skill
-refuses it. See `docs/notes/server-exec.md`.
+Legacy `[exec]`, `[exec.read]` and `[exec.setup]` tables are unknown to the loader and
+ignored; no code creates an account or reads a password from them. Content protocol 32
+removes the shipped setup table and retires the `exec-setup` skill. See
+`docs/notes/server-exec.md`.
 
 A file that stops parsing is refused by `update_config`: the last good config,
 tool registry and prompt snapshot all keep serving. Readers never stat, watch or

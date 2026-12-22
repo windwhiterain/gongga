@@ -85,4 +85,7 @@
 # and must keep the last content that speaks 30.
 [ship]
 url = "https://github.com/windwhiterain/gongga-ship.git"
-protocol = 31
+# 32: read mode uses the server's Windows restricted-token launcher instead of a
+# local account. The exec-setup skill and `[exec.setup]` are gone, so a protocol-31
+# server must keep the last content that speaks 31.
+protocol = 32

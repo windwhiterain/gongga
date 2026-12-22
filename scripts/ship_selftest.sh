@@ -109,9 +109,13 @@ seed_content() {
   mkdir -p "$repo/config" "$repo/skills/marker" "$repo/python"
   cp "$reference/config/config.toml" "$repo/config/config.toml"
   # The declaration below names a Python surface, and a home refuses a checkout that
-  # declares one and has none: the fixture ships the real contract, so what a home reads
-  # there is a file rather than a name.
-  cp "$reference"/python/*.py "$repo/python/"
+  # declares one and has none. The current content keeps that surface under
+  # `skills/harness-python`; the scratch declaration flattens it to `python`.
+  if [[ -d "$reference/skills/harness-python" ]]; then
+    cp "$reference"/skills/harness-python/*.py "$repo/python/"
+  else
+    printf '%s\n' '# scratch Python surface' >"$repo/python/gongga_skill.py"
+  fi
   git -C "$repo" init -q -b main
 }
 
@@ -124,6 +128,10 @@ python = "python"
 
 [skills]
 harness = "skills"
+
+[[skills.retired]]
+path = "skills/exec-setup"
+root = "harness"
 TOML
   cat > "$repo/skills/marker/SKILL.md" <<SKILL
 ---
@@ -236,7 +244,7 @@ marker() { sed -n 's/^marker \(.*\)$/\1/p' "$1/ship/skills/marker/SKILL.md" 2>/d
 installed_commit() { git -C "$1/ship" rev-parse HEAD 2>/dev/null | tr -d '\r\n'; }
 
 say "== a fresh home clones the content and installs it"
-home=$work/home-1; mkdir -p "$home"; log=$work/home-1.log
+home=$work/home-1; mkdir -p "$home/skills/exec-setup"; printf '%s\n' 'retired skill' >"$home/skills/exec-setup/SKILL.md"; log=$work/home-1.log
 pid=$(start_server "$home" "$remote" "$log")
 wait_marker "$home" B; rc=$?
 ok "the branch's content is installed (marker $(marker "$home"))" $rc
@@ -244,6 +252,9 @@ got=$(installed_commit "$home"); [[ "$got" == "$commit_b" ]]; rc=$?
 ok "the home pins the commit it installed (${got:0:7})" $rc
 [[ -d "$home/ship/.git" ]]; rc=$?
 ok "the content is a checkout in the home, not a bare cache" $rc
+for _ in $(seq 1 150); do [[ ! -e "$home/skills/exec-setup" ]] && break; sleep 0.2; done
+[[ ! -e "$home/skills/exec-setup" ]]; rc=$?
+ok "a retired harness skill is removed from the home" $rc
 stop_server "$pid" "$home"
 
 # A personal commit is read where it sits: on top of a commit this build can read.

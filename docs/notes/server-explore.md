@@ -5,19 +5,16 @@
 `--mode` on `set_session` picks, per session, what its programs may do. Two words,
 tightest last:
 
-| mode | runs as | `~` |
+| mode | program permission | ordinary files |
 | --- | --- | --- |
 | `all` (default) | this server, this user | every right, deletion included; the one shape refused is `tools::destructive`'s match |
-| `read` | `[exec.read]`'s account | read and execute; a channel's own directory is the one writable face |
+| `read` | Windows write-restricted Low-integrity token | no write, delete or rename; the relay alone writes channel state |
 
-`read` is a permission, not a sentence: the server logs the relay on as that account,
-and the rights the account holds are the rights a program has. The harness's own
-refusals are a second belt, for the one surface no account on this machine is stopped
-from writing — a workspace outside `~` — and for a mode whose account the home has not
-named. A home that does not name `[exec.read]` has no account for that mode, and its
-channels are refused rather than run as this server. `all` is not an account at all: a
-program under it is this server's own process, with this user's rights — the key, the
-server's process, everything — which is what the mode is for.
+`read` is a permission, not a sentence. The relay stays trusted and starts the program
+with the restricted token described in `docs/notes/server-exec.md`; the program and its
+descendants inherit it. No account is created. The harness's write-shaped tool refusals
+and before/after workspace report remain a second belt. A platform without the Windows
+launcher refuses `read` instead of running it as this server.
 
 `no-del-home` is gone (2026-12-08). It ran its programs as a second account whose ACLs
 said "read and write, never delete", and an account that cannot delete cannot commit a
@@ -28,22 +25,11 @@ a new hole. What stands in its place is a guess at the command's shape — see
 `docs/notes/server-destructive.md` — and `15-to-16.py` rewrites the rows that carried the
 word.
 
-A read session is a jail in the directions the machine's ACLs cover: `~` is read-only to
-it (the channel's own directory excepted, because that is where the relay writes `out`
-and `status`), and its programs inherit that. What it may write outside `~` is its own
-account's ACLs — the workspace's `Authenticated Users: Modify` on this machine, for one —
-which is why the harness still refuses the write-shaped tools outright and still reports
-a program that wrote anyway. Neither belt is undone: reverting would delete work that is
-the operator's. The account reads `.ssh`'s directory and source `config`; the source
-private key stays this user's alone, because OpenSSH refuses a key another user can
-read. With `ssh = "copy"`, the account instead holds its own copy and its own config and
-known_hosts. `all` is this user, so it is the one mode that holds the source key.
-
-The home's key is readable to the reading account, because the `gongga_cli` route needs
-it, and a program that reads the key can greet the server as any session. So the jail
-stops a program writing as itself; it does not stop one that impersonates a writing
-session, and the mode guard reads the session a caller *claims*. A per-session credential
-is the fix this build does not make.
+The read token does not confine reads. A read program can read everything this user can
+read, including `.ssh` private keys and `<home>/server.key`; a program that reads the key
+can greet the server as any session. The jail stops writes as this process, not
+impersonation of a writing session. Low-integrity objects, devices, hard-link aliases and
+AppContainer package ACLs retain the boundaries documented in `server-exec.md`.
 
 ## The ladder, and who may move a session
 
@@ -129,12 +115,12 @@ model reads a moment later either way.
 
 `remote.is_some()` is skipped and this is a real hole: a peer's workspace is not on this
 filesystem, so a remote call's writes are neither refused nor reported. A peer that never
-ran Gongga has no account this home can name, so a remote channel runs as the connecting
-SSH user with whatever rights that user holds -- `read` included. No refusal: the
-harness's write-shaped tools are still refused here, but the account jail does not follow
-the link, and the program can write with the peer user's rights. A peer that states its
-own account for the mode is the peer's provider's work; the wire carries the mode's
-intent, never this home's user or ACL. A writing mode keeps its prior behaviour across the
+ran Gongga has no token jail this home can impose, so a remote channel runs as the
+connecting SSH user with whatever rights that user holds -- `read` included. No refusal:
+the harness's write-shaped tools are still refused here, but the restricted-token boundary
+does not follow the link, and the program can write with the peer user's rights. The remote
+channel-start call does not carry a token-launcher request; the wire carries the mode's
+intent, never this home's token or identity. A writing mode keeps its prior behaviour across the
 link (`docs/notes/server-remote.md`).
 
 ## the pending task and its kind

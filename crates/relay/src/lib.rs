@@ -14,5 +14,7 @@ pub mod detect;
 #[cfg(windows)]
 pub mod job;
 pub mod relay;
+#[cfg(windows)]
+pub mod restricted;
 
 pub use relay::{Words, run};

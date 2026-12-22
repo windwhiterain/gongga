@@ -24,7 +24,8 @@ pub enum Mode {
     /// The default mode has every user right because `all` runs as this server. See `tools::destructive`.
     #[default]
     All,
-    /// This reads: `[exec.read]` can write only a channel directory. Refuse write-shaped tools and report a program's change.
+    /// Windows read mode: write-restricted Low-IL token. Refuse write tools and report
+    /// changes.
     Read,
 }
 
