@@ -81,7 +81,9 @@ clones, fetches, checks out or tidies anything.
 
 `update` is the only writing path. It clones a missing checkout, points `origin` at the URL
 the config names, fetches, fast-forwards `main`, rebases `local`, settles the exact-protocol
-commit, tidies old copies, and replaces the live answer. Normal
+commit, tidies old copies, and replaces the live answer. Every call fetches again: callers
+share an in-flight fetch, and a finished one is never a reason to skip the next update --
+`update_ship` on demand is how content arrives (SPEC `## Filesystem Refresh`). Normal
 startup spawns it on its own thread after the port binds and never joins it.
 
 Validation failure is the one exception: when update may recover the home, startup awaits

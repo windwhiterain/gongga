@@ -116,6 +116,14 @@ seed_content() {
   else
     printf '%s\n' '# scratch Python surface' >"$repo/python/gongga_skill.py"
   fi
+  # The interactive Python project the declaration names: a home refuses a checkout
+  # that declares one and has none.
+  if [[ -d "$reference/skills/ptc" ]]; then
+    cp -r "$reference/skills/ptc" "$repo/ptc"
+  else
+    mkdir -p "$repo/ptc"
+    printf '[project]\nname = "scratch-ptc"\nversion = "0.0.0"\n' >"$repo/ptc/pyproject.toml"
+  fi
   git -C "$repo" init -q -b main
 }
 
@@ -125,6 +133,7 @@ content_commit() { # repo, protocol, marker text, message
 protocol = $protocol
 config = "config/config.toml"
 python = "python"
+ptc = "ptc"
 
 [skills]
 harness = "skills"
@@ -305,6 +314,37 @@ ok "the home installs from a new checkout (marker $(marker "$home8"))" $rc
 [[ -d "$home8/ship/.git" && -d "$home8/ship.git" ]]; rc=$?
 ok "the old bare cache is not adopted or removed" $rc
 stop_server "$pid" "$home8"
+
+say "== update_ship fetches again within one server lifetime"
+# SPEC's Filesystem Refresh: content arrives when update_ship is called -- a fetch
+# the process already made at startup must not answer a later update.
+remote9=$work/remote9.git
+git clone -q --bare "$remote8" "$remote9" 2>/dev/null
+home9=$work/home-9; mkdir -p "$home9"; log9=$work/home-9.log
+pid=$(start_server "$home9" "$remote9" "$log9")
+wait_marker "$home9" D; rc=$?
+ok "the server starts on D (marker $(marker "$home9"))" $rc
+work9=$work/content-9
+git clone -q "$remote9" "$work9" 2>/dev/null
+commit_e=$(content_commit "$work9" "$proto" "E" "protocol $proto: E")
+git -C "$work9" push -q origin main
+wait_file "$home9/server.http"; rc=$?
+ok "the HTTP door is published" $rc
+endpoint=$(tr -d '\r\n' < "$home9/server.http")
+key=$(tr -d '\r\n' < "$home9/server.key")
+answer=$(curl -s --max-time 60 -X POST "http://$endpoint/cmd" \
+  -H "Authorization: Bearer $key" -H 'X-Gongga-Session: ship-selftest' \
+  -H 'Content-Type: application/json' -d '{"name":"update_ship","args":{}}')
+say "     update_ship: $answer"
+printf '%s' "$answer" | grep -q '"ok":true'; rc=$?
+ok "update_ship answers ok on the running server" $rc
+printf '%s' "$answer" | grep -q "${commit_e:0:10}"; rc=$?
+ok "and names the commit it settled (${commit_e:0:10})" $rc
+wait_marker "$home9" E; rc=$?
+ok "the same server installs the newer commit (marker $(marker "$home9"))" $rc
+got=$(installed_commit "$home9"); [[ "$got" == "$commit_e" ]]; rc=$?
+ok "the home now pins E (${got:0:7})" $rc
+stop_server "$pid" "$home9"
 
 # ------------------------------------------------------------------ the tool ---
 # `scripts/ship.sh` reads the manifest, the content manifest, the checkout and the
