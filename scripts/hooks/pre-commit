@@ -34,6 +34,14 @@ case "$origin_url" in
   exit 1
   ;;
 esac
+# Content and community sources have their own repositories. A parent commit
+# must not pass while either working tree carries edits that its tests can see
+# but its recorded submodule commit does not.
+if ! out=$(bash scripts/submodule_clean_check.sh 2>&1); then
+  printf '%s\n' "$out" | sed 's/^/  /' >&2
+  printf '\npre-commit: ship or gongga-agents has uncommitted changes.\n' >&2
+  exit 1
+fi
 # A clone without its submodules has no content to disagree with yet.
 [[ -d ship/.git || -f ship/.git ]] || exit 0
 [[ -f scripts/ship.sh ]] || exit 0

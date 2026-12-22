@@ -1,6 +1,7 @@
 
 **WRITING RUST TEST IS NOT ALLOWED**
 **CODE THAT WILL PANIC IS NOT ALLOWED**
+**Compatibility Fallback IS NOT ALLOWED**
 
 - @file(SPEC.md) is the only source of truth (agents should not edit without user's permission).
 - @skill(whiting-dev) must be followed.
@@ -10,6 +11,7 @@
 - session turn end should kill all process it spawns, so the user never holds a process tied to a session.
 - a test's server home lives in its own worktree; never share one, never write in someone else's.
 - before running anything that writes a home, confirm `--home` / `GONGGA_HOME` is yours: pointing at a live home asks its server to `cancel` (see `docs/notes/bundle-main.md`).
+- **不许直接修改任何 home 的安装副本作为开发或修复手段，包括 live home、测试 home 和 `$GONGGA_HOME/skills`、`$GONGGA_HOME/ship`、`$GONGGA_HOME/bin`；也不许直接修改 `~/.agents/gongga-agents` 或 `~/.agents/skills` 的安装副本。** 内容只在源仓 `ship/` 修改、提交并发布，社区内容只在社区源仓修改并同步，二进制只在源码构建后由安装流程放置；这些安装目录仅可用于读取诊断，或由明确归属于本会话的测试按既有协议写入。
 - track WIP under `.agents/notes/`.
 - 主仓上游是 `gongga.git`，绝不是 `gongga-ship`。设错就 `git remote set-url origin https://github.com/windwhiterain/gongga.git`，**然后 `git fetch --prune origin`**（worktree 共享主仓 config，一处设错处处错）。pre-commit 拦 origin 指向 `gongga-ship` 的提交。
 - 删掉一个 feature 时，顺手删掉它写在盘上的产物（grep 它用过的路径）。
@@ -30,6 +32,7 @@
   mbx fmt --check
   comments-check --config comments-check.toml        # 对着基线比
   test-layout-check --config test-layout.toml
+   bash scripts/submodule_clean_check.sh              # ship / gongga-agents 无未提交改动
   bash scripts/skill_contract.sh
   bash scripts/handoff_selftest.sh                   # 动了 schema 或 handoff 时必跑
   bash scripts/ship.sh --check                       # 动了内容时必跑
@@ -83,7 +86,9 @@
 
 **内容没有 pin。** 到达一台机器的是那台 home 的 `[ship] url`（本机是 `C:/resource/gongga/ship`）；home 启动时和每小时 fetch 一次，把 `local` rebase 到那个 `main`。提交落到那个 `main` 就算发布。
 
-1. 在 `ship/` 里改并**在 `ship/` 里提交**（`scripts/ship.sh -m`）；
+**不许在 `<home>/ship` 里修内容。** 那是运行副本，不是开发位置；直接修改会留下未提交改动、挡住自动 rebase，并造成源仓与运行内容不一致。发现 home 安装副本有异常时，只记录并回源仓修复，除非用户明确要求恢复该 home。
+
+1. 在源仓 `ship/` 里改并**在源仓 `ship/` 里提交**（`scripts/ship.sh -m`）；
 2. 让提交落到内容仓的 `main`；
 3. home 下一次 fetch 把它 rebase 进 `local`；
 4. 判据：`git -C <home>/ship log --oneline -1` 是你的提交，且 `git -C <home>/ship show HEAD:skills/<name>/__init__.py` 已是新内容。
@@ -129,6 +134,8 @@ mbx gc --dry-run    # 会删什么
 - 清显式 `CARGO_TARGET_DIR` 的侧树用 `env -u CARGO_TARGET_DIR cargo clean`（空值从 cargo 1.98 起是错误）。
 
 ## 社区目录（`~/.agents/gongga-agents`）
+
+**不许直接修改 `~/.agents/gongga-agents` 或 `~/.agents/skills` 作为开发或修复手段。** 它们是安装/同步副本；社区内容只在社区源仓修改并提交，再通过正常同步流程更新。发现安装副本异常时只记录并回源仓修复，除非用户明确要求恢复该目录。
 
 主检出在 `local`，`main` 是上游；本机私有事实提交在 `local`，上游更新是 rebase。服务端启动时和每小时：`fetch origin` → 快进 `main` → `local` rebase 到 `main`（冲突整体 abort 并报告）。
 
