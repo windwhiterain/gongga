@@ -26,7 +26,7 @@ complete a skill name is what that rule prevents.
 ## Roots
 
 Each field is a directory *of* skill directories, not a skill: `<cwd>/.agents/skills`,
-`<home>/skills`, `~/.agents/skills`. `project` and `machine` are `Option` because the
+`<home>/ship/skills`, `~/.agents/skills`. `project` and `machine` are `Option` because the
 layers can be genuinely absent -- a session whose directory is on a peer has no project
 layer on this disk, and a machine whose home cannot be found has no general layer -- and
 a placeholder path there would read the process's own directory as a root, which is a

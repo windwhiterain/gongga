@@ -194,27 +194,18 @@ cp "$work/config.keep" "$home/ship/config/config.toml"
 stop
 
 say "== an older build's copies go, and a file that is not a copy stays"
-mkdir -p "$home/.ship-base/home" "$home/skills/alpha" "$home/skills/beta" "$home/lib"
+mkdir -p "$home/.ship-base/home" "$home/lib"
 cp "$home/ship/config/config.toml" "$home/config.toml"
 cp "$home/ship/config/config.toml" "$home/.ship-base/home/config.toml"
 echo 'deadbeef' > "$home/.ship-pin"
-cp "$home/ship/skills/alpha/SKILL.md" "$home/skills/alpha/SKILL.md"
-cp "$home/ship/skills/beta/SKILL.md" "$home/skills/beta/SKILL.md"
-printf 'edited by a person\n' >> "$home/skills/beta/SKILL.md"
 cp "$home/ship/skills/harness-python/gongga_skill.py" "$home/lib/gongga_skill.py"
 start
 [[ ! -e "$home/config.toml" ]]
 ok "a config that was the content's own copy is gone" $?
 [[ ! -e "$home/.ship-base" && ! -e "$home/.ship-pin" ]]
 ok "the merge base and the pin an older build kept are gone" $?
-[[ ! -e "$home/skills/alpha" ]]
-ok "a skill directory that was a copy of the content's is gone" $?
 [[ ! -e "$home/lib/gongga_skill.py" ]]
 ok "a Python file that was a copy of the content's is gone" $?
-[[ -f "$home/skills/beta/SKILL.md" ]]
-ok "a skill directory somebody edited is kept" $?
-grep -q 'differs from the content' "$log"
-ok "and the log says which one was kept, and why" $?
 say "removals: $(grep -c 'is gone' "$log")"
 stop
 

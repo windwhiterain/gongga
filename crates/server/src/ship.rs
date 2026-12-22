@@ -35,9 +35,6 @@ const PIN_FILE: &str = ".ship-pin";
 /// Where an older build installed the content's config in the home.
 const OLD_CONFIG: &str = "config.toml";
 
-/// Where it installed the content's skills.
-const OLD_SKILLS: &str = "skills";
-
 /// Where it installed the Python surface.
 const OLD_LIB: &str = "lib";
 
@@ -788,35 +785,6 @@ fn tidy(home: &Path, paths: &Paths, content: &Content) {
         // Only an empty `lib` goes: whatever else is there is somebody's.
         let _ = std::fs::remove_dir(&lib);
     }
-    let bucket = home.join(OLD_SKILLS);
-    if let Ok(entries) = std::fs::read_dir(&bucket) {
-        for entry in entries.flatten() {
-            let at = entry.path();
-            let Some(name) = at.file_name() else {
-                continue;
-            };
-            let theirs = paths.skills.join(name);
-            if !at.is_dir() || std::fs::symlink_metadata(&theirs).is_err() {
-                continue;
-            }
-            if same_tree(&at, &theirs) {
-                let _ = std::fs::remove_dir_all(&at);
-                tracing::info!(
-                    removed = %at.display(),
-                    skill = %theirs.display(),
-                    "content: the copy of this skill an older build installed is gone"
-                );
-            } else {
-                tracing::warn!(
-                    kept = %at.display(),
-                    skill = %theirs.display(),
-                    "an older build installed this skill here and it differs from the content's, \
-                     so it is kept and read by nobody"
-                );
-            }
-        }
-        let _ = std::fs::remove_dir(&bucket);
-    }
     // A path an earlier commit installed on the machine, which this content no longer has.
     for old in content
         .declared
@@ -832,35 +800,6 @@ fn tidy(home: &Path, paths: &Paths, content: &Content) {
 /// Whether a file holds exactly these bytes, which is what makes it a copy of ours.
 fn same_bytes(at: &Path, bytes: &[u8]) -> bool {
     std::fs::read(at).ok().as_deref() == Some(bytes)
-}
-
-/// Whether two directories hold the same files, byte for byte.
-fn same_tree(left: &Path, right: &Path) -> bool {
-    match (tree(left, Path::new("")), tree(right, Path::new(""))) {
-        (Some(left), Some(right)) => left == right,
-        _ => false,
-    }
-}
-
-/// Every file under `dir`, by its path within it and its bytes, in one order.
-///
-/// # Invariant
-///
-/// A directory that cannot be read answers nothing, so it is never equal to another:
-/// an unreadable tree is not a copy this install may delete.
-fn tree(dir: &Path, under: &Path) -> Option<Vec<(PathBuf, Vec<u8>)>> {
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let rel = under.join(entry.file_name());
-        let at = entry.path();
-        if at.is_dir() {
-            out.extend(tree(&at, &rel)?);
-        } else {
-            out.push((rel, std::fs::read(&at).ok()?));
-        }
-    }
-    out.sort();
-    Some(out)
 }
 
 /// Takes away a path an earlier commit installed, which this content no longer has.

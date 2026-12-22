@@ -49,7 +49,7 @@ impl Bucket {
 pub struct Roots {
     /// `<cwd>/.agents/skills`; `None` when that checkout is another machine's.
     pub project: Option<PathBuf>,
-    /// `<home>/skills`, installed from the pin.
+    /// `<home>/ship/skills`, the content checkout's own skill directories.
     pub home: PathBuf,
     /// `~/.agents/skills`; `None` when this machine cannot say where home is.
     pub machine: Option<PathBuf>,

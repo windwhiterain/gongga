@@ -101,15 +101,14 @@ the Python surface, and `config::load_with_home` for the config.
 
 ## tidy
 
-An older build installed copies: `<home>/config.toml`, `<home>/skills/<name>`,
-`<home>/lib/*.py`, and the `.ship-base/` it merged them against. They are no longer read, and
-`tidy` takes them away during `update`, whether that update ran in the background or as
-validation recovery. Its rule is bytes, because provenance is not on disk:
+An older build installed copies: `<home>/config.toml`, `<home>/lib/*.py`, and the
+`.ship-base/` it merged them against. They are no longer read, and `tidy` takes them away
+during `update`, whether that update ran in the background or as validation recovery. Its
+rule is bytes, because provenance is not on disk:
 
 | path | goes when | stays when |
 | --- | --- | --- |
 | `<home>/config.toml` | its bytes are the content's config | it differs: kept, and named in the log |
-| `<home>/skills/<name>` | `<name>` is a skill the content ships and every file in it is that skill's | any file differs, or the content never shipped that name (never looked at) |
 | `<home>/lib/<file>` | the content's `python` tree has that name and the bytes are its | it differs, or the name is not the content's |
 | `<home>/.ship-base`, `<home>/.ship-pin` | always: a record of a merge that no longer happens | -- |
 | `<machine>/<retired path>` | always: the content dropped a path an earlier commit installed there | -- |
