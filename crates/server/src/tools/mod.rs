@@ -329,7 +329,7 @@ pub fn document(text: String) -> Value {
 }
 
 /// Projects one string below its JSON; a missing or non-string path changes nothing.
-fn unescaped_result(result: &Value, path: &str) -> Option<String> {
+pub(crate) fn unescaped_result(result: &Value, path: &str) -> Option<String> {
     let text = result.pointer(path)?.as_str()?;
     let mut projected = result.clone();
     *projected.pointer_mut(path)? = Value::String("<unescape>".into());

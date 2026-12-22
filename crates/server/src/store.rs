@@ -4638,13 +4638,14 @@ impl MessageRow {
         row
     }
 
-    /// Flattens one stored row for a reader, using the provider item for a tool result.
+    /// Flattens one stored row for a reader, using provider projections for tool results.
     ///
     /// # Invariant
     ///
     /// A tool result's body is the exact output stored in its wire item, because that
-    /// is the projection the agent saw. `display` keeps the original answer and never
-    /// substitutes for a missing wire item.
+    /// is the projection the agent saw. A channel notice is a late exec result, so its
+    /// injection body uses that same `/output` projection. `display` keeps the original
+    /// answer and never substitutes for a missing wire item.
     pub(crate) fn parse_stored(index: i64, kind: &str, display: &str, wire: Option<&str>) -> Self {
         let mut row = Self::parse(index, kind, display);
         if row.kind == Kind::ToolResult.as_str() {
@@ -4657,9 +4658,31 @@ impl MessageRow {
                         .map(str::to_string)
                 })
                 .unwrap_or_default();
+        } else if row.kind == Kind::Inject.as_str()
+            && let Some(projected) = projected_injection(&row.text)
+        {
+            row.text = projected;
         }
         row
     }
+}
+
+/// Projects a channel notice's stored exec envelope for a reader.
+///
+/// # Invariant
+///
+/// A channel notice is a late `exec` result. Its raw envelope is recognized by the
+/// fields every channel result carries, and its body is rendered exactly like the
+/// ordinary tool result's `/output` projection.
+fn projected_injection(text: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if !["id", "time", "waited", "matched", "exit"]
+        .iter()
+        .all(|key| value.get(*key).is_some())
+    {
+        return None;
+    }
+    crate::tools::unescaped_result(&value, "/output")
 }
 
 /// The plan line: which references the head carries, never their bodies.

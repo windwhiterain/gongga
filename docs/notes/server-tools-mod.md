@@ -108,7 +108,9 @@ answer also removes its old projection, so projected text can never bypass
 
 Native tools declare the same optional path through `Cmd::unescape`. `exec` uses
 `/output` relative to its own result object, and the registry applies that projection
-after the shared cap has run.
+after the shared cap has run. A channel end notice is a late `exec` result: the notifier
+applies the same projection before queueing the injection, and replay projects a stored
+raw channel envelope when it flattens the row for a reader.
 
 ## ToolContext::wait_limit
 

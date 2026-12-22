@@ -445,7 +445,10 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                         dir: &spill_dir,
                         peer,
                     };
-                    let message = outcome.result(capped_at, &place).to_string();
+                    let result = outcome.result(capped_at, &place);
+                    // A late channel end is an exec result and uses the same provider projection.
+                    let message = crate::tools::unescaped_result(&result, "/output")
+                        .unwrap_or_else(|| result.to_string());
                     // Invariant: late channel results use the ordinary message branch.
                     if let Err(e) =
                         crate::commands::deliver_injected(&end.session, message, end.waited).await
