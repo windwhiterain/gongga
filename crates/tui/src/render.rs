@@ -1071,7 +1071,7 @@ fn draw_panes(f: &mut Frame, s: &mut Screen, area: Rect) {
             let line = "─".repeat(rule.width as usize);
             f.render_widget(Paragraph::new(Line::from(Span::styled(line, dim()))), rule);
         }
-        draw_rows(f, s, &slot.name, slot.body, true);
+        draw_rows(f, s, &slot.name, slot.body);
     }
 }
 
@@ -1080,11 +1080,11 @@ fn draw_command(f: &mut Frame, s: &mut Screen, area: Rect) {
     let Some(name) = s.panes.command().map(|pane| pane.name.clone()) else {
         return;
     };
-    draw_rows(f, s, &name, area, false);
+    draw_rows(f, s, &name, area);
 }
 
 /// One pane's rows, and the scroll bound it writes back.
-fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool) {
+fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect) {
     if area.height == 0 {
         return;
     }
@@ -1092,11 +1092,8 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     let width = area.width.saturating_sub(1).max(1) as usize;
     // Give history and the streaming widget separate areas, so history cannot push or clip the widget.
 
-    // A command area has no stream, so it must not lose rows to the reservation.
-    let tail_height = match bottom {
-        true => s.panes.streaming_rows(name, width, area.height as usize) as u16,
-        false => 0,
-    };
+    // History and streaming own separate rectangles in every event pane.
+    let tail_height = s.panes.streaming_rows(name, width, area.height as usize) as u16;
     let history_area = Rect {
         height: area.height - tail_height,
         ..area
@@ -1112,11 +1109,6 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
     let Some(pane) = s.panes.get_mut(name) else {
         return;
     };
-    if !bottom {
-        // The command row starts at `cmd | result`; the last wrapped row hides its name.
-        pane.follow = false;
-        pane.offset = first;
-    }
     if history_height == 0 {
         // A full-pane stream must not leave an invisible history offset behind.
         pane.to_bottom();
@@ -1141,9 +1133,9 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect, bottom: bool
         .map(|(kind, shown, rule)| shown_row(*kind, shown, *rule, width as u16))
         .collect();
     drop(split);
-    let tail_scrolled = bottom
-        && s.panes
-            .streaming_scrolled(&name, width, area.height as usize);
+    let tail_scrolled = s
+        .panes
+        .streaming_scrolled(&name, width, area.height as usize);
     f.render_widget(Paragraph::new(history_lines), history_area);
     if widget_area.height > 0 {
         f.render_widget(Paragraph::new(tail_lines), widget_area);

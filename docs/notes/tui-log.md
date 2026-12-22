@@ -60,7 +60,9 @@ so streaming no longer pulls the operator back to the bottom on the next token.
 
 History and streaming are independent widgets. Their rectangles are disjoint and
 include the separator in the streaming rectangle; hit-testing, copy and drawing use
-the same split. A wheel over streaming changes only the shown `OpenView`'s
+the same split. Session and command panes use the same split. A command pane keeps
+its `cmd | result` history rows above the reservation, so opening a command never
+hides the pair it belongs to. A wheel over streaming changes only the shown `OpenView`'s
 `inner` row, including on its separator, margins and rules, and reaching either
 scroll bound never passes that gesture to history. History keeps its pane offset.
 
