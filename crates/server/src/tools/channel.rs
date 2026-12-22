@@ -10,7 +10,9 @@
 //! never holds a pipe of the program's own.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use protocol::{ToolAnswerEvent, ToolStream};
@@ -121,8 +123,9 @@ pub struct ChannelEnd {
     pub waited: bool,
 }
 
-/// How a finished channel reaches its session: an inbox row, built by the caller.
-pub type Notifier = Arc<dyn Fn(ChannelEnd) + Send + Sync>;
+/// How a finished channel reaches its session through ordinary message delivery.
+pub type Notifier =
+    Arc<dyn Fn(ChannelEnd) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 use std::sync::Arc;
 
@@ -1363,7 +1366,8 @@ impl Channels {
                     None,
                     false,
                     true,
-                );
+                )
+                .await;
                 continue;
             }
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -1396,7 +1400,8 @@ impl Channels {
                         None,
                         false,
                         true,
-                    );
+                    )
+                    .await;
                 }
                 Ok(Err(e)) => {
                     tracing::warn!(channel = %row.path, error = %e, "could not reach this channel; it is left for the next start")
@@ -1522,7 +1527,8 @@ impl Channels {
             Some(exit),
             false,
             true,
-        );
+        )
+        .await;
         Some(exit)
     }
 
@@ -1578,7 +1584,7 @@ impl Channels {
     }
 
     /// The one door for a channel's end news: the wait flag is the one-speaker token.
-    fn notice_end(
+    async fn notice_end(
         &self,
         row: &ChannelRow,
         output: String,
@@ -1629,7 +1635,8 @@ impl Channels {
                 exit,
                 matched,
                 waited,
-            });
+            })
+            .await;
         }
     }
 
@@ -1670,7 +1677,9 @@ impl Channels {
                     }
                     if let Some(why) = row.start_error.clone() {
                         // A failed start speaks in the network's words, never as an exit.
-                        channels.notice_end(&row, why, row.upto, None, false, true);
+                        channels
+                            .notice_end(&row, why, row.upto, None, false, true)
+                            .await;
                         continue;
                     }
                     let Ok(place) = channels.place(&row).await else {
@@ -1690,14 +1699,16 @@ impl Channels {
                     if ended.is_none() && !looked.matched {
                         continue;
                     }
-                    channels.notice_end(
-                        &row,
-                        looked.window,
-                        looked.upto,
-                        ended,
-                        looked.matched,
-                        ended.is_some(),
-                    );
+                    channels
+                        .notice_end(
+                            &row,
+                            looked.window,
+                            looked.upto,
+                            ended,
+                            looked.matched,
+                            ended.is_some(),
+                        )
+                        .await;
                 }
             }
         })

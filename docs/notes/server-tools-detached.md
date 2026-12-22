@@ -222,10 +222,11 @@ spawned has its handle, so `try_wait` is the process, not a guess. Only adopted 
 need a listing, and they are listed in one batch, which is why the poll rate is a
 listing rate and not a per-job signal.
 
-The notice is the row `wait` wakes for. That is the whole reason the watcher exists:
-before it, a detached bash's end was visible only to whoever thought to call
-`list_bash`, so "stay in this turn until the job you started ends" was a poll loop with
-a model in it.
+The notice goes through `commands::deliver_injected` and the ordinary
+`send_message` / `deliver` branch; detached code never writes `pending_tasks` directly.
+It is the row `wait` wakes for. That is the whole reason the watcher exists: before it,
+a detached bash's end was visible only to whoever thought to call `list_bash`, so
+"stay in this turn until the job you started ends" was a poll loop with a model in it.
 
 Notices stop with the server: the watcher holds the shutdown token, and a job that
 ended because the process stopped did not finish. The `noticed` flag is left unset
