@@ -86,6 +86,26 @@ Repo split: file/image/ptc driver live in `ship/`; browser/computer_use/web-sear
 research/lsp live in the community source repo (`~/.agents/gongga-agents`), never in
 the installed copies.
 
+## unescape fix (published this turn)
+
+Why ptc answers stayed double-escaped: `[tool.ptc]` forwards to `run_code`, and
+unescape follows the command's declaration (`tools/mod.rs:730`). exec declares
+`/output` natively, `read` declares `/output/text` in the manifest, but run_code's
+`[[command]]` entry declared none. The channel-notice path hardcodes `/output`
+(`lib.rs:457`, `store.rs:4716`), which is why wait-cut continuations arrived readable
+while in-wait answers did not.
+
+Fix: `unescape = "/output/output"` on run_code in `ship/ship.toml` (run_code returns
+exec's Result; the frame is that result's output). Content commit `68f13a0` pushed to
+origin/main; the main checkout's ship `main` mirror (the live home's `[ship] url`)
+fast-forwarded 444cc79 -> 68f13a0. No protocol bump: unescape is protocol-37 behavior,
+content minimum stays 39. Gates: `ship.sh --check` exit 0 (39=39, published),
+skill_contract 0, submodule_clean_check 0, git_check 0. No Rust edits this round;
+Rust gates not run. Takes effect at the live server's next evolve.
+
+Also this turn: feature/ptc rebased onto main edf96360 (docs commits d92abe54,
+bfc6bc06 on top); merge to main + worktree/branch cleanup still pending.
+
 ## Pending from the previous handoff (not done this turn)
 
 - merge docs commit `027b80cd` to main; delete `feature/ptc` + `.worktrees/ptc`;
