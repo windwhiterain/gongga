@@ -1,39 +1,95 @@
-# desktop/main.rs
+# desktop native window
 
 ## The native window
 
 `crates/desktop` (`gongga-desktop`) is the Rune front-end. It is a workspace member
 but not a default member, and `gongga-bundle` carries it only with the `desktop`
-feature. The default build therefore keeps the TUI path and does not compile Rune.
+feature (`gongga desktop` in the bundle's `WORDS`). The default build therefore
+keeps the TUI path and does not compile Rune.
 
-The window starts one `gongga-client` through `client::child`, speaks the same
-`RenderMessage` / `UiIntent` JSON Lines as the TUI, and owns no server state. There
-is no HTTP server, WebSocket, browser page or WebAssembly target.
+The binary builds for the GUI subsystem on Windows and attaches the parent console
+at startup. It answers `--help` (exit 0, client flags listed) and `--version` (exit 0,
+`client::protocol::version_line()`) before parsing anything else, and returns exit 2
+on a command-line error without opening a window. Rune consumes its own runner and
+script flags before `args::parse(rune::extra_args())`; `args.rs` accepts the client's
+connection flags plus `--instance` and refuses one-shot command words.
 
-`args.rs` accepts the client's connection flags plus `--instance`. Rune consumes its
-own tooling flags before the application reads `rune::extra_args()`. The desktop
-handles `--help` before Rune so the client flags, including `--client_only`, are
-visible. A plain
-headless snapshot starts no client; an explicit home, client home or server is the
-caller's statement that the run owns the client it starts.
+The window starts one `gongga-client` through `client::child` (found beside
+`gongga-desktop`, so a bundle's payload directory has everything it needs), speaks
+the same `RenderMessage` / `UiIntent` JSON Lines as the TUI, and owns no server
+state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
 
-`model.rs` is the drawing's copy of render-wire state. The client remains the owner
-of the transcript journal, paging, completion and session semantics. The TUI is the
-reference for behaviour that has not yet gained a native control.
+## Modules
 
-Ctrl+Q and the Quit button send `UiIntent::Quit`; closing the window drops the
-intent channel, closes the client's stdin and waits for the child. A client that
-ends first leaves the window open with its reason, so a refused key or protocol is
-visible instead of closing the only screen that could explain it.
+- `state.rs`: window `State` — model, composer draft and cursor, completion popup,
+  fold-open overrides, sticky/pane state, `Room`/`Columns`/`Viewport` reporting and
+  global key capture. `on_edit` of the composer is a pure accessor (`|s| &mut s.draft`).
+  `poll` syncs an external `Draft` frame only into an empty local draft, and reports
+  an initial `Viewport` for every shown window not yet in `views` — including a
+  window with zero entries, which has no virtual rows to fire `on_visible_rows`.
+- `session_list.rs`: sidebar over `client::tree` rows — hierarchy indent, group fold,
+  status dots, sticky and status marks, selection gestures (`Plain`, Ctrl/Cmd
+  `Toggle`, Shift/Alt `Range`) and Enter/Delete keys. Right-click opens a menu with
+  sticky, toggle window, scroll to bottom, copy session name and delete session.
+- `transcript.rs`: one card per `Layout.shown` pane, laid out horizontally side by
+  side. Foldable entries draw `Model` summary rows (TUI `summary_rows` shapes:
+  reasoning first + last line, inject first line, tool tag, call summary, result
+  mark and ticking clock). Fold open defaults to `!entry.folded()` (`done &&
+  foldable()`). An unfolded call draws every `Head` field and its result body;
+  `block_size` bounds inner height and `box_edge` adds horizontal inner margin in
+  character advances (never capped). Non-head non-foldable rows draw `tag` before
+  `text`, as TUI's `Entry::view_row` does, so command results never draw a bare `→`.
+  Prose keeps its document spans, links open externally, fenced code draws as a
+  syntax-highlighted `CodeView` card with a clean-source copy button, and a live
+  answer appends an inline `▌` caret to its last row. A scrolled-up pane shows a
+  bottom button that returns it to newest.
+- `chrome.rs`: top bar, ended banner, command strip, horizontally wrapped quota
+  strip, composer and 11-binding hotkey reminder in SPEC's vertical order (split,
+  quota, command strip, composer, hotkeys). The completion popup is anchored above
+  the composer in a portal overlay and lists every candidate in a scrolling box,
+  scrolled into view on Up/Down.
+- `ink.rs`: OpenCode theme (`rune-theme-opencode`) mapping from `LineKind` and
+  document span classes to fonts and colours.
+- `view.rs`: root tree. `measure-mono` (`"0000000000"` in mono font at `LINE_PX`)
+  sits inside a `row()` so its laid-out width is ten monospace glyph advances, not
+  the stretched width of the root column. `report_measurements` derives mono
+  advance and line height from it and reports `Room` and `Columns` only for
+  `Layout.shown` windows (matching TUI `Panes::rooms` and `Panes::columns`).
 
-Session rows send `SelectSession` with the client resolving plain, toggle and range
-gestures from the visible list. Right-click makes a session sticky; Delete removes
-it. The transcript splits by `Layout.shown`, and Older/Newer send a measured
-`Viewport`. Pane height and monospace advance are read from Rune's layout and reported
-as `Room` and `Columns` only when they change.
+## Exit and lifecycle
 
-Completion requests carry the draft's UTF-8 byte cursor. A response is applied only
-when its line and cursor still match, through the client's own `Completion::apply`.
-Physical Tab, Up, Down and Escape are intercepted before text editing; scripted
-logical keys remain Rune's input path. Tool calls fold by key, entries can be copied,
-and the sidebar draws the published quota rows.
+Ctrl+Q and the Quit button send `UiIntent::Quit` and drop the pipe; closing the
+window drops the pipe's `Client` handle. The pipe owner closes the child's stdin
+and awaits the child, so no `gongga-client` outlives its window. A client that ends
+first leaves the window open with an ended banner carrying its exit reason, so a
+refused key or protocol is visible instead of closing the only screen that could
+explain it.
+
+## Verification
+
+Two scripts write `.dev/verify/<sha>-desktop-*.json` and end with one PASS/FAIL line:
+
+- `scripts/desktop_selftest.sh` (Python driver `desktop_selftest.py`): stages
+  `gongga-desktop.exe` and `gongga-mock-client.exe` (hardlinked, named
+  `gongga-client.exe`) into a fresh worktree-local `.dev/desktop-selftest` run
+  directory per scenario. It replays `scripts/desktop_mock_frames.txt` headlessly
+  with scripted taps/keys and checks element-tree text, keys and geometry across 17
+  checks: SPEC vertical chrome order, marks/results/quota/hotkeys, code card clean
+  source and syntax spans, inline caret, ticking tool clock, click-to-unfold call
+  fields and result body, group fold and PageUp bottom button, bottom-button return,
+  physical Tab completion and follow-up popup, `Older`/`Newer at`/`Drop` anchor
+  order, `Draft` not overwriting non-empty composer, Shift+Up recall, Ctrl+V real
+  clipboard paste once, and light theme toggle.
+- `scripts/desktop_live_selftest.sh` (Python driver `desktop_live_selftest.py`):
+  starts `scripts/fake_llm.py` and a real `gongga-server` in a temporary worktree
+  home with explicit `GONGGA_KEY`, a kernel-allocated HTTP port and a local ship
+  mirror whose `protocol` matches `crates/server/ship.toml`. Fifteen checks verify
+  real turns, real SQLite rows and real windows: a live native window drives a turn
+  whose `read` tool output (`DESKTOP_LIVE_READ_MARKER_42`) and markdown answer land
+  in `messages`/`tool_calls`, captures the OS window via `PrintWindow`, exits 0 on
+  Ctrl+Q and leaves zero child client processes. Headless runs with a real
+  `gongga-client` child then check full-width markdown spans, the full user prompt,
+  command result text, unfolded tool head fields and result marker, Ctrl+Click
+  adding a second pane horizontally, and typing `/set_session` in the composer
+  creating a real SQLite `sessions` row. Last screenshots stay in
+  `.dev/desktop-live/last/`.

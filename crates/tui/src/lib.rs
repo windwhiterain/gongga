@@ -6,7 +6,6 @@
 //! program: the command surface and the wire stay usable from a script, and a
 //! new command never changes this crate.
 
-mod clipboard;
 mod closing;
 mod cover;
 mod handoff;
@@ -17,7 +16,6 @@ pub mod pipe;
 pub mod program;
 mod render;
 pub mod run;
-mod tree;
 mod vt_input;
 
 use std::collections::HashMap;
@@ -25,7 +23,9 @@ use std::io::{self, Stdout, Write, stdout};
 use std::path::Path;
 
 use anyhow::Context;
+use client::clipboard;
 use client::render_wire::UiIntent;
+use client::tree;
 use crossterm::cursor::Show;
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,

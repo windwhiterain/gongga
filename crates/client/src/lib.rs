@@ -4,6 +4,7 @@
 
 pub mod catalog;
 pub mod child;
+pub mod clipboard;
 pub mod commands;
 pub mod complete;
 pub mod document;
@@ -20,6 +21,7 @@ pub mod server;
 pub mod sticky_value;
 pub mod store;
 pub mod terminal_text;
+pub mod tree;
 pub mod used;
 pub mod window_command;
 pub mod window_index;
@@ -1491,7 +1493,7 @@ impl Client {
     /// where a session is clicked -- and `shown` is the ones drawn beside it. The
     /// two orders differ on purpose: the list by the turn that ended last, the
     /// split by when a session was made, so no pane moves under a reader.
-    /// See `docs/notes/tui-tree.md`.
+    /// See `docs/notes/client-tree.md`.
     fn layout(&self) -> Layout {
         Layout {
             listed: self.listed(),
@@ -1508,7 +1510,7 @@ impl Client {
     /// `created_at`, never the turn that ended: a frame the operator is reading
     /// must not be moved by a turn that finished somewhere else. A name the server
     /// no longer has is not drawn, and a name this client remembers while offline
-    /// keeps the place it had, last. See `docs/notes/tui-tree.md`.
+    /// keeps the place it had, last. See `docs/notes/client-tree.md`.
     fn split(&self) -> Vec<String> {
         let mut held: Vec<&protocol::SessionInfo> = self
             .sessions

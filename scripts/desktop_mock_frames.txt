@@ -1,0 +1,29 @@
+# A transcript in the render wire's real shapes, replayed by gongga-mock-client.
+# Call heads use `c:<id>` keys and result streams use `t:<id>` keys, exactly as
+# gongga-client emits them; reasoning `prefix` is empty as on the live wire.
+{"type":"layout","layout":{"listed":[{"id":1,"name":"desktop/demo","status":"running","title":"ctx 48.2k/200k · cached 81% · 42 tps · ttft 0.6s · cwd C:/resource/gongga · worktree main clean · model kimi-k3 · effort high"},{"id":2,"name":"desktop/web","status":"wait","title":"ctx 19.4k/200k · cached 64% · model kimi-k3"},{"id":3,"name":"server/api","status":"idle","title":"ctx 12.0k · model qwen4-max"},{"id":4,"name":"server/auth","status":"error","title":"ctx 31k · model qwen4-max · auth failed"},{"id":5,"name":"scratch/probe","status":"idle","title":"ctx 4k · model flash"}],"shown":["desktop/demo"],"command":"cmd","quota":[{"provider":"kimi-coding","request":12,"text":"kimi-coding  5h 82%  week 64%  resets 15:00","kind":"system"},{"provider":"qwen-token-plan","request":9,"text":"qwen-token-plan  money ¥18.40  week 71%","kind":"system"},{"provider":"legacy","request":4,"text":"legacy: quota unreadable (401)","kind":"error"}]}}
+{"type":"server","label":"own #4242 · 127.0.0.1:18888","ours":true}
+{"type":"status","text":"running"}
+{"type":"sticky_session","name":"desktop/demo"}
+{"type":"render","block_size":8,"box_edge":2}
+{"type":"line","window":"desktop/demo","kind":"user","text":"Read the desktop model and check why finished tool calls lost their summary."}
+{"type":"stream","window":"desktop/demo","key":"r1","kind":"reasoning","prefix":"","text":"Inspect how c: and t: keys are emitted on the wire.\n\nTrace seal_quiet and document refits carefully.\nKeep one object per transcript index.","done":true}
+{"type":"line","window":"desktop/demo","kind":"inject","text":"Context notice: 72% used — handoff remains available in this turn.\nSecond line of harness guidance."}
+{"type":"document","window":"desktop/demo","key":"a1","kind":"assistant","tag":"","rows":[[{"text":"Desktop findings","class":"heading"}],[{"text":"Use the ","class":"text"},{"text":"render_wire","class":"code"},{"text":" contract and keep ","class":"text"},{"text":"one object per key","class":"strong"},{"text":" (see ","class":"text"},{"text":"spec","class":"emphasis"},{"text":" · ","class":"text"},{"text":"(https://example.com/spec)","class":"link"},{"text":").","class":"text"}],[{"text":"| object | key | summary |","class":"text"}],[{"text":"|-----------------------|","class":"marker"}],[{"text":"| call   | c:<id> | head    |","class":"text"}],[{"text":"| result | t:<id> | verdict |","class":"text"}],[{"text":"```rust","class":"marker"}],[{"text":"fn pair(key: &str) -> String {","class":"code_block"}],[{"text":"    format!(\"t:{}\", key)","class":"code_block"}],[{"text":"}","class":"code_block"}],[{"text":"```","class":"marker"}]],"code_blocks":[{"row":6,"text":"fn pair(key: &str) -> String {\n    format!(\"t:{}\", key)\n}"}],"done":true}
+{"type":"tool_call","window":"desktop/demo","key":"c:11","head":{"kind":"call","name":"read","description":"Read model.rs around stream sealing","fields":[{"label":"path","value":"crates/desktop/src/model.rs","summary":true},{"label":"offset","value":"470","summary":false},{"label":"limit","value":"90","summary":false}]},"streamed":false,"started_at":0}
+{"type":"stream","window":"desktop/demo","key":"t:11","kind":"system","prefix":"⠋","text":"","done":false}
+{"type":"stream","window":"desktop/demo","key":"t:11","kind":"tool_output","prefix":"1.24s ","text":"    fn apply_stream(&mut self, window: &str, key: &str, kind: LineKind, tag: &str, text: &str, done: bool) {\n        // 24 lines of returned source body\n        entry.text.push_str(text);\n","done":true}
+{"type":"relabel","window":"desktop/demo","key":"t:11","tag":"1.24s ","kind":"tool_output"}
+{"type":"tool_call","window":"desktop/demo","key":"c:12","head":{"kind":"call","name":"exec","description":"Run a missing binary to show failure state","fields":[{"label":"bin","value":"no-such-program","summary":true}]},"streamed":false,"started_at":0}
+{"type":"stream","window":"desktop/demo","key":"t:12","kind":"system","prefix":"⠋","text":"","done":false}
+{"type":"stream","window":"desktop/demo","key":"t:12","kind":"tool_error","prefix":"0.02s ","text":"exec failed: no-such-program is not on PATH","done":true}
+{"type":"relabel","window":"desktop/demo","key":"t:12","tag":"0.02s ","kind":"tool_error"}
+{"type":"tool_call","window":"desktop/demo","key":"c:13","head":{"kind":"call","name":"exec","description":"Run the slow integration build still in flight","fields":[{"label":"bin","value":"bash","summary":true},{"label":"args","value":"-lc 'mbx build -p gongga-desktop'","summary":false}]},"streamed":false,"started_at":0}
+{"type":"stream","window":"desktop/demo","key":"t:13","kind":"system","prefix":"⠋","text":"Compiling gongga-desktop...\nlinking debug binary","done":false}
+{"type":"line","window":"desktop/demo","kind":"warning","text":"Provider rate limit soft warning: retry window 2s"}
+{"type":"line","window":"desktop/demo","kind":"error","text":"exec failed earlier on stale branch; recovered via merge"}
+{"type":"line","window":"cmd","kind":"command","text":"/set_render{\"block_size\":8}"}
+{"type":"line","window":"cmd","kind":"result","text":"render config saved to client.toml"}
+{"type":"stream","window":"desktop/demo","key":"a2","kind":"assistant","prefix":"","text":"Live answer streaming in.","done":false}
+{"type":"document","window":"desktop/demo","key":"a2","kind":"assistant","tag":"","rows":[[{"text":"Next I will keep the wire structure and live clocks visible.","class":"text"}]],"code_blocks":[],"done":false}
+{"type":"stopped","session":"scratch/probe","failed":true}

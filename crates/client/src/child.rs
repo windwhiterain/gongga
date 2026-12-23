@@ -26,16 +26,32 @@ pub struct Child {
 /// a crashed client; closing stdin is the window leaving and an ended stdout is the client
 /// leaving. Neither side polls the other's pid. See `docs/notes/client-pipe.md`.
 pub fn spawn(args: &Args) -> anyhow::Result<Child> {
+    spawn_program(args, &program()?, None)
+}
+
+/// Starts `binary` as this window's pipe client, optionally pinning `GONGGA_SERVER_BIN`.
+pub fn spawn_program(
+    args: &Args,
+    binary: &Path,
+    server_bin: Option<&Path>,
+) -> anyhow::Result<Child> {
     let client_home = crate::client_home_of(args);
     let log = client_home.join("client.log");
-    let mut process = Command::new(program()?)
+    let mut command = Command::new(binary);
+    command
         .args(arguments(args))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr(&client_home))
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    if let Some(server) = server_bin {
+        command.env("GONGGA_SERVER_BIN", server);
+    }
+    #[cfg(windows)]
+    command.creation_flags(console::flags(0));
+    let mut process = command
         .spawn()
-        .context("starting gongga-client")?;
+        .with_context(|| format!("starting {}", binary.display()))?;
     let (Some(input), Some(output)) = (process.stdin.take(), process.stdout.take()) else {
         anyhow::bail!("gongga-client did not provide its pipes");
     };

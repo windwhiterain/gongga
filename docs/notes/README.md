@@ -237,10 +237,10 @@ argv to `client::main` when invoked under that name or given a command.
 | [`tui-render.md`](tui-render.md) | `crates/tui/src/render.rs` |
 | [`tui-roster.md`](tui-roster.md) | `crates/client/src/window_roster.rs` (A-2; the TUI re-export was deleted 2026-11-10) |
 | [`tui-table.md`](tui-table.md) | `crates/tui/src/table.rs` |
-| [`tui-tree.md`](tui-tree.md) | `crates/tui/src/tree.rs` |
+| [`client-tree.md`](client-tree.md) | `crates/client/src/tree.rs` |
 | [`tui-run.md`](tui-run.md) | `crates/tui/src/run.rs` |
 | [`tui-frame_cost.md`](tui-frame_cost.md) | `crates/tui/examples/frame_cost.rs` |
-| [`tui-clipboard.md`](tui-clipboard.md) | `crates/tui/src/clipboard.rs` |
+| [`client-clipboard.md`](client-clipboard.md) | `crates/client/src/clipboard.rs` |
 | [`tui-closing.md`](tui-closing.md) | `crates/tui/src/closing.rs` |
 | [`tui-cover.md`](tui-cover.md) | `crates/tui/src/cover.rs` |
 | [`tui-paste.md`](tui-paste.md) | `crates/tui/src/lib.rs` -- a paste arrives whole |
@@ -249,7 +249,7 @@ argv to `client::main` when invoked under that name or given a command.
 
 | note | source |
 | --- | --- |
-| [`desktop-main.md`](desktop-main.md) | `crates/desktop/src/main.rs`, `crates/desktop/src/args.rs` |
+| [`desktop-main.md`](desktop-main.md) | `crates/desktop/src/main.rs`, `args.rs`, `state.rs`, `view.rs`, `chrome.rs`, `session_list.rs`, `transcript.rs`, `ink.rs` |
 | [`desktop-pipe.md`](desktop-pipe.md) | `crates/desktop/src/pipe.rs` |
 | [`desktop-model.md`](desktop-model.md) | `crates/desktop/src/model.rs` |
 

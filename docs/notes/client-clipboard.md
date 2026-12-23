@@ -1,4 +1,4 @@
-# clipboard.rs
+# client/clipboard.rs
 
 Putting text on the operator's clipboard, with whichever tool this machine has.
 
@@ -109,7 +109,7 @@ stdout, which the caller redirects into the destination file. The distinction is
 
 ## dest_dir
 
-Where a pasted picture is written: a `gongga-tui` directory under the system
+Where a pasted picture is written: a `gongga-clipboard` directory under the system
 temp directory, created if it is missing. The file name is generated
 (`gongga-paste-<pid>-<n>.png`) rather than taken from the clipboard, which
 matters twice over: the name is one this program made and can read back, and the

@@ -1,4 +1,4 @@
-# tui/tree.rs
+# client/tree.rs
 
 ## Why a tree at all
 

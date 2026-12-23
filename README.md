@@ -69,6 +69,7 @@ gongga desktop
 mbx install --path crates/bundle --force
 gongga tui
 ```
+For the desktop from a local build, add `--features desktop` and run `gongga desktop`.
 
 ## Use
 type this command in the tui to create your fist session:

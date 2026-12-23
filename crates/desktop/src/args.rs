@@ -51,6 +51,12 @@ pub fn parse(extra: &[String]) -> anyhow::Result<Parsed> {
     Ok(Parsed { client })
 }
 
+pub fn version_requested() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .any(|value| matches!(value.to_str(), Some("--version" | "-V")))
+}
+
 pub fn help_requested() -> bool {
     std::env::args_os()
         .skip(1)

@@ -245,7 +245,7 @@ window stop my server", which is why the bar exists at all -- the four labels ar
 
 SPEC's session list, on the left of the body: a tree, one row per prefix of a name.
 
-The rows themselves are `tui-tree.md`'s; what this function decides is their look. One
+The rows themselves are `client-tree.md`'s; what this function decides is their look. One
 row reads as `○  [api]` expanded and `○ |[work]` folded: the status mark and its space,
 the indent, the `|` a fold draws (and nothing when it draws none), the label. Indent and marker are painted cyan -- `structure`, the ink a window's rules
 already use -- because they are the shape of the tree and not a fact about a session.
@@ -270,7 +270,7 @@ Two facts, one column each, and each look means one of them:
   that session's events. A row that only groups carries the strongest mark under it
   (`tree::Mark`, error over stopped over running over wait over idle), so a folded group
   still says whether something inside it needs attention; a row that names a session
-  carries that session and nothing else (`tui-tree.md`).
+  carries that session and nothing else (`client-tree.md`).
 - **the name's brightness**: bright when the session has a window beside the list, dim
   when it does not. The right-hand split states the same fact, said again where it is
   clicked.

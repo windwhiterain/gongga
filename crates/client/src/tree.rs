@@ -5,7 +5,7 @@
 //! One projection per layout: [`rows`] is the only place a name is cut into
 //! segments, and the frame, the click and the scroll bound all read what it
 //! returned, so a row cannot be drawn on one line and clicked on another.
-//! See `docs/notes/tui-tree.md`.
+//! See `docs/notes/client-tree.md`.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -120,7 +120,7 @@ struct Node {
 ///
 /// A row that names a session reports that session alone; a row that only groups
 /// reports the strongest mark below it. The row clicked for a window answers for that
-/// window. See `docs/notes/tui-tree.md`.
+/// window. See `docs/notes/client-tree.md`.
 pub fn rows(listed: &[Listed], folded: &BTreeSet<String>, unseen: &BTreeSet<String>) -> Vec<Row> {
     let mut nodes: Vec<Node> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -168,7 +168,7 @@ pub fn rows(listed: &[Listed], folded: &BTreeSet<String>, unseen: &BTreeSet<Stri
         }
     }
     // A row's place is the last index under its name, so a group moves as one.
-    // See `docs/notes/tui-tree.md`.
+    // See `docs/notes/client-tree.md`.
     roots.sort_by_key(|&at| nodes[at].latest);
     for at in 0..nodes.len() {
         let mut children = std::mem::take(&mut nodes[at].children);
@@ -206,7 +206,7 @@ pub fn rows(listed: &[Listed], folded: &BTreeSet<String>, unseen: &BTreeSet<Stri
 /// # Invariant
 ///
 /// An error keeps its own mark: the failure is the stronger fact, and it is
-/// already the loudest mark in the column. See `docs/notes/tui-tree.md`.
+/// already the loudest mark in the column. See `docs/notes/client-tree.md`.
 fn mark_of(listed: &Listed, unseen: &BTreeSet<String>) -> Mark {
     let mark = Mark::of(&listed.status);
     if mark == Mark::Idle && unseen.contains(&listed.name) {

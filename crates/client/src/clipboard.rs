@@ -1,11 +1,18 @@
 //! Putting text on the operator's clipboard, with whichever tool this machine has.
 //!
-//! See `docs/notes/tui-clipboard.md`.
+//! See `docs/notes/client-clipboard.md`.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// A clipboard tool process: never flashes a console window on a desktop paste.
+fn command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    console::apply(&mut cmd, 0);
+    cmd
+}
 
 /// Programs that read stdin and put it on the clipboard, tried in order.
 ///
@@ -45,7 +52,7 @@ fn readers() -> &'static [(&'static str, &'static [&'static str])] {
 
 /// Programs that read an image from the clipboard, tried in order.
 ///
-/// See `docs/notes/tui-clipboard.md`.
+/// See `docs/notes/client-clipboard.md`.
 fn image_candidates() -> Vec<ImageTool> {
     if cfg!(windows) {
         // `-STA` or `GetImage()` throws; `-File` or no `$args[0]`.
@@ -94,7 +101,7 @@ fn powershell_image_script() -> &'static str {
     use std::sync::OnceLock;
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
-        let dir = std::env::temp_dir().join("gongga-tui");
+        let dir = std::env::temp_dir().join("gongga-clipboard");
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("gongga-clip-image.ps1");
         let script = "Add-Type -AssemblyName System.Windows.Forms;\n$img = [System.Windows.Forms.Clipboard]::GetImage();\nif ($img) {\n    $path = $args[0];\n    $img.Save($path, [System.Drawing.Imaging.ImageFormat]::Png);\n}\n";
@@ -153,7 +160,7 @@ pub fn paste() -> FromClipboard {
 pub fn paste_with(tools: &[(&'static str, &'static [&'static str])]) -> FromClipboard {
     let mut last: Option<String> = None;
     for (program, args) in tools {
-        match Command::new(program).args(*args).output() {
+        match command(program).args(*args).output() {
             Ok(out) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout).to_string();
                 return if text.is_empty() {
@@ -210,7 +217,7 @@ pub fn copy_with(text: &str, tools: &[(&'static str, &'static [&'static str])]) 
     }
     let mut last: Option<String> = None;
     for (program, args) in tools {
-        let spawned = Command::new(program)
+        let spawned = command(program)
             .args(*args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -323,7 +330,7 @@ impl ImageTool {
 /// The directory is created if it does not exist, so the tools that follow
 /// never fail because a temp path was missing.
 fn dest_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("gongga-tui");
+    let dir = std::env::temp_dir().join("gongga-clipboard");
     let _ = fs::create_dir_all(&dir);
     dir
 }
@@ -377,7 +384,7 @@ pub fn paste_image_with(tools: &[ImageTool], dest_dir: &Path) -> ImageClipboard 
 fn run_image_tool(tool: &ImageTool, dest: &Path) -> Option<Result<bool, String>> {
     match tool.mode {
         ImageToolMode::WritesToPath => {
-            let mut cmd = Command::new(tool.program);
+            let mut cmd = command(tool.program);
             cmd.args(tool.args).arg(dest);
             match cmd.output() {
                 Ok(out) if out.status.success() => {
@@ -396,7 +403,7 @@ fn run_image_tool(tool: &ImageTool, dest: &Path) -> Option<Result<bool, String>>
             }
         }
         ImageToolMode::PrintsToStdout => {
-            let mut cmd = Command::new(tool.program);
+            let mut cmd = command(tool.program);
             cmd.args(tool.args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -460,5 +467,5 @@ fn run_image_tool(tool: &ImageTool, dest: &Path) -> Option<Result<bool, String>>
 pub fn paste_text(raw: &str) -> String {
     // Windows clipboards hand back CRLF; `\r` would otherwise render as a glyph.
     let text = raw.replace("\r\n", "\n").replace('\r', "\n");
-    client::terminal_text::terminal_text(&text)
+    crate::terminal_text::terminal_text(&text)
 }

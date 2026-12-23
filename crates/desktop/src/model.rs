@@ -1,94 +1,454 @@
-//! The desktop's render-wire state.
-//!
-//! Contract: `crates/client/src/render_wire.rs`; the client owns transcript semantics.
+//! Desktop render-wire state, mirroring TUI's block machine. See client `render_wire`.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use client::complete::Completion;
-use client::render_wire::{PastRow, RenderMessage};
+use client::evolve::UiEvolve;
+use client::protocol::Head;
+use client::render_wire::{CodeBlock, DocumentSpan, PastRow, RenderMessage};
+use client::{CALL_KEY, COMMAND_ROW_PREFIX, LineKind, RESULT_KEY};
+
+/// SPEC's `RenderConfig` defaults before the client sends `Render`.
+const DEFAULT_BLOCK_SIZE: usize = 8;
+const DEFAULT_BOX_EDGE: usize = 2;
+
+const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub enum Effect {
     None,
-    Completion(Completion),
     Draft(String),
+    Completion(Completion),
+    RefreshCompletion,
+    Evolve(UiEvolve),
+    BadFrame(String),
 }
 
+pub struct RunClock {
+    pub window: String,
+    pub started_ms: i64,
+}
+
+/// One object of a window's run: a line, a streaming or finished block, or a call.
+///
+/// # Invariant
+///
+/// `rows` is the parsed body a `Document` carries; `text` is the raw stream or plain
+/// line body. `done` is the TUI's `sealed`: a foldable entry folds only once `done`.
+/// `revision` increments on every visible mutation so `memo` rows stay valid.
 #[derive(Clone)]
 pub struct Entry {
     pub key: String,
-    pub window: String,
-    pub kind: String,
+    pub kind: LineKind,
     pub tag: String,
     pub text: String,
+    pub rows: Vec<Vec<DocumentSpan>>,
+    pub code_blocks: Vec<CodeBlock>,
+    pub head: Option<Head>,
+    pub done: bool,
+    pub document: bool,
+    pub streamed: bool,
+    pub started_at: i64,
+    pub revision: u64,
+}
+
+impl Entry {
+    fn line(kind: LineKind, text: String) -> Self {
+        Self {
+            key: String::new(),
+            kind,
+            tag: String::new(),
+            text,
+            rows: Vec::new(),
+            code_blocks: Vec::new(),
+            head: None,
+            done: true,
+            document: false,
+            streamed: false,
+            started_at: 0,
+            revision: 0,
+        }
+    }
+
+    fn bump(&mut self) {
+        self.revision = self.revision.saturating_add(1);
+    }
+
+    pub fn foldable(&self) -> bool {
+        self.kind.folds() || self.head.is_some()
+    }
+
+    pub fn folded(&self) -> bool {
+        self.done && self.foldable()
+    }
+
+    pub fn has_body(&self) -> bool {
+        !self.rows.is_empty()
+            || !self.text.trim().is_empty()
+            || self
+                .head
+                .as_ref()
+                .is_some_and(|head| !head.fields.is_empty())
+    }
+
+    pub fn copy_text(&self) -> String {
+        if !self.rows.is_empty() {
+            return self
+                .rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|span| span.text.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        if !self.text.is_empty() {
+            return self.text.clone();
+        }
+        match &self.head {
+            Some(head) => call_detail(head),
+            None => self.tag.clone(),
+        }
+    }
+
+    /// SPEC's folded summary rows, matching the TUI's `summary_rows` shapes.
+    pub fn summary_rows(&self) -> Vec<String> {
+        match self.kind {
+            LineKind::Reasoning => {
+                let first = first_line(&self.text);
+                let last = last_line(&self.text);
+                match (first, last) {
+                    (Some(first), Some(last)) if first != last => {
+                        vec![format!("{}{}", self.tag, first), format!("… {last}")]
+                    }
+                    (Some(first), _) => vec![format!("{}{}", self.tag, first)],
+                    _ if !self.tag.trim().is_empty() => vec![self.tag.trim_end().to_string()],
+                    _ => vec!["thinking…".to_string()],
+                }
+            }
+            LineKind::Inject => match first_line(&self.text) {
+                Some(first) => vec![first.to_string()],
+                None => vec![String::new()],
+            },
+            LineKind::ToolOutput | LineKind::ToolError => {
+                vec![self.tag.trim_end().to_string()]
+            }
+            _ => match &self.head {
+                Some(head) => vec![head.summary()],
+                None => match first_line(&self.text) {
+                    Some(first) => vec![first.to_string()],
+                    None => vec![self.tag.trim_end().to_string()],
+                },
+            },
+        }
+    }
+}
+
+/// One window's objects in transcript order, with O(1) key lookup and sealed keys.
+pub struct Window {
+    pub entries: Vec<Entry>,
+    index: HashMap<String, usize>,
+    completed: HashSet<String>,
+}
+
+impl Window {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            index: HashMap::new(),
+            completed: HashSet::new(),
+        }
+    }
+
+    fn reindex(&mut self) {
+        self.index.clear();
+        for (position, entry) in self.entries.iter().enumerate() {
+            self.index.insert(entry.key.clone(), position);
+        }
+    }
+
+    pub fn position(&self, key: &str) -> Option<usize> {
+        self.index.get(key).copied()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Entry> {
+        self.position(key).and_then(|at| self.entries.get(at))
+    }
+
+    fn remove_at(&mut self, at: usize) -> Option<Entry> {
+        if at >= self.entries.len() {
+            return None;
+        }
+        let removed = self.entries.remove(at);
+        self.completed.insert(removed.key.clone());
+        self.reindex();
+        Some(removed)
+    }
 }
 
 pub struct Model {
-    pub entries: Vec<Entry>,
+    pub windows: HashMap<String, Window>,
     pub sessions: Vec<client::Listed>,
     pub shown: Vec<String>,
     pub command: String,
     pub quota: Vec<client::QuotaRow>,
     pub status: String,
-    pub server: String,
+    pub status_kind: LineKind,
+    pub server_label: Option<String>,
+    pub server_ours: bool,
     pub sticky: Option<String>,
+    pub block_size: usize,
+    pub box_edge: usize,
     pub ended: Option<String>,
+    pub unseen: BTreeSet<String>,
+    pub clocks: HashMap<String, RunClock>,
+    pub now_ms: i64,
+    clock_bucket: i64,
+    next_line_id: u64,
 }
 
 impl Default for Model {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            windows: HashMap::new(),
             sessions: Vec::new(),
             shown: Vec::new(),
             command: String::new(),
             quota: Vec::new(),
             status: "starting".to_string(),
-            server: String::new(),
+            status_kind: LineKind::System,
+            server_label: None,
+            server_ours: false,
             sticky: None,
+            block_size: DEFAULT_BLOCK_SIZE,
+            box_edge: DEFAULT_BOX_EDGE,
             ended: None,
+            unseen: BTreeSet::new(),
+            clocks: HashMap::new(),
+            now_ms: wall_millis(),
+            clock_bucket: -1,
+            next_line_id: 0,
         }
     }
 }
 
 impl Model {
+    pub fn entries(&self, window: &str) -> &[Entry] {
+        self.windows
+            .get(window)
+            .map(|run| run.entries.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn is_running(&self) -> bool {
+        !self.clocks.is_empty()
+    }
+
+    pub fn tick(&mut self, now_ms: i64) -> bool {
+        self.now_ms = now_ms;
+        if self.clocks.is_empty() {
+            return false;
+        }
+        let bucket = now_ms / 100;
+        if bucket == self.clock_bucket {
+            return false;
+        }
+        self.clock_bucket = bucket;
+        true
+    }
+
+    pub fn spinner_glyph(&self) -> &'static str {
+        let phase = ((self.now_ms / 100).rem_euclid(SPINNER.len() as i64)) as usize;
+        SPINNER.get(phase).copied().unwrap_or("⠋")
+    }
+
+    pub fn clock_for(&self, result_key: &str) -> Option<&RunClock> {
+        self.clocks.get(result_key)
+    }
+
+    pub fn note(&mut self, kind: LineKind, text: impl Into<String>) {
+        self.status_kind = kind;
+        self.status = text.into();
+    }
+
     pub fn apply(&mut self, line: &str) -> Effect {
-        let Ok(frame) = serde_json::from_str::<RenderMessage>(line) else {
-            return Effect::None;
+        match serde_json::from_str::<RenderMessage>(line) {
+            Ok(frame) => self.apply_frame(frame),
+            Err(error) => Effect::BadFrame(error.to_string()),
+        }
+    }
+
+    fn next_key(&mut self) -> String {
+        let key = format!("line-{}", self.next_line_id);
+        self.next_line_id = self.next_line_id.saturating_add(1);
+        key
+    }
+
+    fn stamp(&mut self, entry: &mut Entry) {
+        if entry.key.is_empty() {
+            entry.key = self.next_key();
+        }
+    }
+
+    fn push_entry(&mut self, window: &str, mut entry: Entry) -> usize {
+        self.stamp(&mut entry);
+        let run = self.window_mut(window);
+        let position = run.entries.len();
+        run.index.insert(entry.key.clone(), position);
+        run.entries.push(entry);
+        position
+    }
+
+    fn window_mut(&mut self, window: &str) -> &mut Window {
+        self.windows
+            .entry(window.to_string())
+            .or_insert_with(Window::new)
+    }
+
+    fn seal_entry(&mut self, window: &str, key: &str) {
+        let ghost_result = self
+            .windows
+            .get(window)
+            .and_then(|run| run.get(key))
+            .is_some_and(|entry| {
+                let command_result = key
+                    .strip_prefix(RESULT_KEY)
+                    .is_some_and(|row| row.starts_with(COMMAND_ROW_PREFIX));
+                key.starts_with(RESULT_KEY)
+                    && !matches!(entry.kind, LineKind::ToolOutput | LineKind::ToolError)
+                    && !command_result
+            });
+        self.clocks.remove(key);
+        if ghost_result {
+            if let Some(run) = self.windows.get_mut(window)
+                && let Some(at) = run.position(key)
+            {
+                run.remove_at(at);
+            }
+            return;
+        }
+        if let Some(run) = self.windows.get_mut(window) {
+            if let Some(at) = run.position(key)
+                && let Some(entry) = run.entries.get_mut(at)
+            {
+                if !entry.document {
+                    let kept = entry.text.trim_end().len();
+                    entry.text.truncate(kept);
+                }
+                entry.done = true;
+                entry.bump();
+            }
+            run.completed.insert(key.to_string());
+        }
+    }
+
+    fn stop_window_clocks(&mut self, window: &str) {
+        self.clocks.retain(|_, clock| clock.window != window);
+    }
+
+    fn drop_window(&mut self, window: &str) {
+        self.windows.remove(window);
+        self.stop_window_clocks(window);
+    }
+
+    /// The insertion index before the `at`-th sealed history entry.
+    ///
+    /// # Invariant
+    ///
+    /// `Newer.at` counts older history objects already held, excluding live streams.
+    fn anchor_position(&self, window: &str, at: usize) -> usize {
+        let Some(run) = self.windows.get(window) else {
+            return 0;
         };
-        self.apply_frame(frame)
+        let mut seen = 0usize;
+        let mut last_done = 0usize;
+        for (position, entry) in run.entries.iter().enumerate() {
+            if entry.done {
+                if seen == at {
+                    return position;
+                }
+                seen += 1;
+                last_done = position + 1;
+            }
+        }
+        last_done.min(run.entries.len())
+    }
+
+    fn insert_page(&mut self, window: &str, rows: &[PastRow], at: usize) {
+        let position = self.anchor_position(window, at);
+        let mut fresh: Vec<Entry> = Vec::new();
+        let mut keys = Vec::new();
+        for row in rows {
+            let mut entry = past_entry(row);
+            if entry.key.is_empty() {
+                entry.key = format!("past-{}", self.next_line_id);
+                self.next_line_id = self.next_line_id.saturating_add(1);
+            }
+            let duplicate = self
+                .windows
+                .get(window)
+                .is_some_and(|run| run.index.contains_key(&entry.key) || keys.contains(&entry.key));
+            if !duplicate {
+                keys.push(entry.key.clone());
+                fresh.push(entry);
+            }
+        }
+        let run = self.window_mut(window);
+        let insert_at = position.min(run.entries.len());
+        run.entries.splice(insert_at..insert_at, fresh);
+        run.reindex();
+        for key in keys {
+            run.completed.insert(key);
+        }
     }
 
     fn apply_frame(&mut self, frame: RenderMessage) -> Effect {
+        self.now_ms = wall_millis();
         match frame {
-            RenderMessage::Status { text } => self.status = text,
-            RenderMessage::Note { text, .. } => self.status = text,
+            RenderMessage::Status { text } => self.note(LineKind::System, text),
+            RenderMessage::Note { kind, text } => self.note(kind, text),
             RenderMessage::Server { label, ours } => {
-                self.server = label.unwrap_or_else(|| {
-                    if ours {
-                        "this desktop's server".to_string()
-                    } else {
-                        "connected server".to_string()
-                    }
-                });
+                self.server_label = label;
+                self.server_ours = ours;
             }
             RenderMessage::Stopped { session, failed } => {
-                self.status = if failed {
-                    format!("{session} failed")
-                } else {
-                    format!("{session} stopped")
-                };
+                self.stop_window_clocks(&session);
+                if !self.shown.contains(&session) {
+                    self.unseen.insert(session.clone());
+                }
+                if failed {
+                    self.note(LineKind::Error, format!("{session} stopped with an error"));
+                }
             }
             RenderMessage::Layout { layout } => {
                 self.sessions = layout.listed;
                 self.shown = layout.shown;
                 self.command = layout.command;
                 self.quota = layout.quota;
+                if let Some(sticky) = self.sticky.clone() {
+                    if self.sessions.iter().any(|row| row.name == sticky) {
+                        if !self.shown.contains(&sticky) {
+                            self.shown.push(sticky);
+                        }
+                    } else {
+                        self.sticky = None;
+                    }
+                }
+                self.unseen.retain(|name| !self.shown.contains(name));
             }
-            RenderMessage::Line { window, kind, text } => self.entries.push(Entry {
-                key: String::new(),
-                window,
-                kind: format!("{kind:?}"),
-                tag: String::new(),
-                text,
-            }),
+            RenderMessage::Render {
+                block_size,
+                box_edge,
+            } => {
+                self.block_size = block_size;
+                self.box_edge = box_edge;
+            }
+            RenderMessage::Line { window, kind, text } => {
+                let entry = Entry::line(kind, text);
+                self.push_entry(&window, entry);
+            }
             RenderMessage::Stream {
                 window,
                 key,
@@ -96,127 +456,101 @@ impl Model {
                 prefix,
                 text,
                 done,
-            } => {
-                if let Some(entry) = self.find(&key) {
-                    if entry.tag != prefix && done {
-                        entry.tag = prefix;
-                    }
-                    entry.text.push_str(&text);
-                    entry.kind = format!("{kind:?}");
-                } else if !text.trim().is_empty() || !prefix.is_empty() {
-                    self.entries.push(Entry {
-                        key,
-                        window,
-                        kind: format!("{kind:?}"),
-                        tag: prefix,
-                        text,
-                    });
-                }
-            }
+            } => self.apply_stream(&window, &key, kind, &prefix, &text, done),
             RenderMessage::Document {
                 window,
                 key,
                 kind,
                 tag,
                 rows,
-                ..
-            } => {
-                let text = document_text(&rows);
-                if let Some(entry) = self.find(&key) {
-                    entry.window = window;
-                    entry.kind = format!("{kind:?}");
-                    entry.tag = tag;
-                    entry.text = text;
-                } else {
-                    self.entries.push(Entry {
-                        key,
-                        window,
-                        kind: format!("{kind:?}"),
-                        tag,
-                        text,
-                    });
-                }
-            }
+                code_blocks,
+                done,
+            } => self.apply_document(&window, &key, kind, tag, rows, code_blocks, done),
             RenderMessage::ToolCall {
-                window, key, head, ..
+                window,
+                key,
+                head,
+                streamed,
+                started_at,
+            } => self.apply_tool_call(&window, &key, head, streamed, started_at),
+            RenderMessage::Relabel {
+                window,
+                key,
+                tag,
+                kind,
             } => {
-                let label = if head.description.is_empty() {
-                    head.name
-                } else {
-                    format!("{} · {}", head.name, head.description)
-                };
-                if let Some(entry) = self.find(&key) {
-                    entry.window = window;
-                    entry.tag = label;
-                    entry.kind = "ToolCall".to_string();
-                } else {
-                    self.entries.push(Entry {
-                        key,
-                        window,
-                        kind: "ToolCall".to_string(),
-                        tag: label,
-                        text: String::new(),
-                    });
-                }
-            }
-            RenderMessage::Relabel { key, tag, kind, .. } => {
-                if let Some(entry) = self.find(&key) {
+                self.clocks.remove(&key);
+                if let Some(run) = self.windows.get_mut(&window)
+                    && let Some(at) = run.position(&key)
+                    && let Some(entry) = run.entries.get_mut(at)
+                {
                     entry.tag = tag;
-                    entry.kind = format!("{kind:?}");
+                    entry.kind = kind;
+                    entry.bump();
                 }
             }
-            RenderMessage::Rewrite { key, text, .. } => {
-                if let Some(entry) = self.find(&key) {
+            RenderMessage::Rewrite { window, key, text } => {
+                if let Some(run) = self.windows.get_mut(&window)
+                    && let Some(at) = run.position(&key)
+                    && let Some(entry) = run.entries.get_mut(at)
+                    && !entry.done
+                    && entry.text != text
+                {
                     entry.text = text;
+                    entry.bump();
                 }
             }
-            RenderMessage::Older { window, rows, .. } => {
-                let past = Self::past_entries(&window, &rows);
-                let position = self.window_anchor(&window, 0);
-                self.entries.splice(position..position, past);
-            }
-            RenderMessage::Newer { window, rows, at } => {
-                let past = Self::past_entries(&window, &rows);
-                let position = self.window_anchor(&window, at);
-                self.entries.splice(position..position, past);
-            }
-            RenderMessage::Forget { window } | RenderMessage::Clear { window } => {
-                self.entries.retain(|entry| entry.window != window);
-            }
-            RenderMessage::StickySession { name } => self.sticky = name,
+            RenderMessage::Older { window, rows } => self.insert_page(&window, &rows, 0),
+            RenderMessage::Newer { window, rows, at } => self.insert_page(&window, &rows, at),
             RenderMessage::Replace { window, rows } => {
-                self.entries.retain(|entry| entry.window != window);
-                self.entries.extend(Self::past_entries(&window, &rows));
+                self.windows.remove(&window);
+                self.stop_window_clocks(&window);
+                self.insert_page(&window, &rows, 0);
             }
             RenderMessage::Drop {
                 window,
                 first,
                 last,
             } => {
-                let positions: Vec<usize> = self
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, entry)| (entry.window == window).then_some(index))
-                    .collect();
-                let remove: Vec<usize> = positions
-                    .into_iter()
-                    .skip(first)
-                    .take(last.saturating_sub(first).saturating_add(1))
-                    .collect();
-                for index in remove.into_iter().rev() {
-                    self.entries.remove(index);
+                let mut gone: Vec<String> = Vec::new();
+                if let Some(run) = self.windows.get_mut(&window) {
+                    let front = first.min(run.entries.len());
+                    let back = last.min(run.entries.len() - front);
+                    let back_start = run.entries.len() - back;
+                    let mut removed: Vec<Entry> = run.entries.drain(0..front).collect();
+                    removed.extend(run.entries.drain((back_start - front)..));
+                    for entry in removed {
+                        gone.push(entry.key);
+                    }
+                    run.reindex();
+                }
+                for key in gone {
+                    self.clocks.remove(&key);
                 }
             }
-            RenderMessage::Repoint { .. } => self.entries.clear(),
-            RenderMessage::Evolve { build, .. } => {
-                self.ended = Some(format!(
-                    "UI evolution to build {build} needs the TUI front-end; restart this desktop window"
-                ));
+            RenderMessage::Forget { window } | RenderMessage::Clear { window } => {
+                self.drop_window(&window);
             }
+            RenderMessage::StickySession { name } => self.sticky = name,
             RenderMessage::Draft { text } => return Effect::Draft(text),
-            RenderMessage::Render { .. } => {}
-            RenderMessage::Vocabulary { .. } => {}
+            RenderMessage::Repoint { .. } => {
+                self.windows.clear();
+                self.clocks.clear();
+            }
+            RenderMessage::Vocabulary { .. } => return Effect::RefreshCompletion,
+            RenderMessage::Evolve {
+                build,
+                client,
+                tui,
+                server_bin,
+            } => {
+                return Effect::Evolve(UiEvolve {
+                    build,
+                    client,
+                    tui,
+                    server_bin,
+                });
+            }
             RenderMessage::Completion {
                 line,
                 cursor,
@@ -239,86 +573,292 @@ impl Model {
         Effect::None
     }
 
-    fn find(&mut self, key: &str) -> Option<&mut Entry> {
-        self.entries.iter_mut().find(|entry| entry.key == key)
+    fn apply_stream(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        tag: &str,
+        text: &str,
+        done: bool,
+    ) {
+        // Assistant bodies travel as `Document` rows; a second text copy would double them.
+        if kind == LineKind::Assistant {
+            return;
+        }
+        if self
+            .windows
+            .get(window)
+            .is_some_and(|run| run.completed.contains(key))
+        {
+            return;
+        }
+        if done {
+            self.clocks.remove(key);
+        }
+        let existing = self.windows.get(window).and_then(|run| run.position(key));
+        if let Some(at) = existing {
+            let old_tag = self
+                .windows
+                .get(window)
+                .and_then(|run| run.entries.get(at))
+                .map(|entry| entry.tag.clone())
+                .unwrap_or_default();
+            if !old_tag.is_empty() && old_tag != tag && !tag.is_empty() && !done {
+                self.seal_entry(window, key);
+                return;
+            }
+        }
+        match (existing, text.is_empty() && done) {
+            (Some(at), true) => {
+                if let Some(run) = self.windows.get_mut(window)
+                    && let Some(entry) = run.entries.get_mut(at)
+                {
+                    if !tag.is_empty() {
+                        entry.tag = tag.to_string();
+                    }
+                    entry.kind = kind;
+                    entry.bump();
+                }
+                self.seal_entry(window, key);
+            }
+            (Some(at), false) => {
+                if let Some(run) = self.windows.get_mut(window)
+                    && let Some(entry) = run.entries.get_mut(at)
+                {
+                    entry.text.push_str(text);
+                    if done {
+                        if !tag.is_empty() {
+                            entry.tag = tag.to_string();
+                        }
+                        entry.kind = kind;
+                    }
+                    entry.bump();
+                }
+                if done {
+                    self.seal_entry(window, key);
+                }
+            }
+            (None, _) if text.trim().is_empty() && tag.is_empty() => {}
+            (None, _) => {
+                let mut entry = Entry::line(kind, text.to_string());
+                entry.key = key.to_string();
+                entry.tag = tag.to_string();
+                entry.done = false;
+                entry.streamed = true;
+                self.push_entry(window, entry);
+                if done {
+                    self.seal_entry(window, key);
+                }
+            }
+        }
     }
 
-    fn past_entries(window: &str, rows: &[PastRow]) -> Vec<Entry> {
-        rows.iter()
-            .map(|row| {
-                let mut entry = past_entry(row);
-                entry.window = window.to_string();
-                entry
-            })
-            .collect()
-    }
-
-    fn window_anchor(&self, window: &str, at: usize) -> usize {
-        let mut seen = 0;
-        self.entries
+    fn apply_document(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        tag: String,
+        rows: Vec<Vec<DocumentSpan>>,
+        code_blocks: Vec<CodeBlock>,
+        done: bool,
+    ) {
+        let empty = rows
             .iter()
-            .position(|entry| {
-                if entry.window != window {
-                    return false;
+            .all(|row| row.iter().all(|span| span.text.is_empty()));
+        if done && empty {
+            let is_open = self
+                .windows
+                .get(window)
+                .and_then(|run| run.get(key))
+                .is_some_and(|entry| !entry.done);
+            if is_open {
+                self.seal_entry(window, key);
+            }
+            return;
+        }
+        let existing = self.windows.get(window).and_then(|run| run.position(key));
+        if let Some(at) = existing {
+            let allowed = self
+                .windows
+                .get(window)
+                .and_then(|run| run.entries.get(at))
+                .is_some_and(|entry| !entry.done || (entry.document && done));
+            if !allowed {
+                return;
+            }
+            if let Some(run) = self.windows.get_mut(window)
+                && let Some(entry) = run.entries.get_mut(at)
+            {
+                entry.kind = kind;
+                entry.tag = tag;
+                entry.rows = rows;
+                entry.code_blocks = code_blocks;
+                entry.document = true;
+                entry.done = done;
+                entry.bump();
+            }
+            if done {
+                self.window_mut(window).completed.insert(key.to_string());
+            }
+        } else {
+            let mut entry = Entry::line(kind, String::new());
+            entry.key = key.to_string();
+            entry.tag = tag;
+            entry.rows = rows;
+            entry.code_blocks = code_blocks;
+            entry.document = true;
+            entry.done = done;
+            self.push_entry(window, entry);
+            if done {
+                self.window_mut(window).completed.insert(key.to_string());
+            }
+        }
+    }
+
+    fn apply_tool_call(
+        &mut self,
+        window: &str,
+        key: &str,
+        head: Head,
+        streamed: bool,
+        started_at: i64,
+    ) {
+        if self
+            .windows
+            .get(window)
+            .is_some_and(|run| run.completed.contains(key))
+        {
+            return;
+        }
+        let detail = call_detail(&head);
+        let kind = LineKind::from_head(head.kind);
+        let summary = head.summary();
+        let existing = self.windows.get(window).and_then(|run| run.position(key));
+        match existing {
+            Some(at) => {
+                if let Some(run) = self.windows.get_mut(window)
+                    && let Some(entry) = run.entries.get_mut(at)
+                {
+                    entry.kind = kind;
+                    entry.tag = summary;
+                    entry.text = detail;
+                    entry.rows.clear();
+                    entry.head = Some(head);
+                    entry.done = true;
+                    entry.streamed = streamed;
+                    entry.started_at = started_at;
+                    entry.bump();
                 }
-                if seen == at {
-                    return true;
-                }
-                seen += 1;
-                false
-            })
-            .unwrap_or(self.entries.len())
+                self.window_mut(window).completed.insert(key.to_string());
+            }
+            None => {
+                let mut entry = Entry::line(kind, detail);
+                entry.key = key.to_string();
+                entry.tag = summary;
+                entry.head = Some(head);
+                entry.streamed = streamed;
+                entry.started_at = started_at;
+                self.push_entry(window, entry);
+                self.window_mut(window).completed.insert(key.to_string());
+            }
+        }
+        if let Some(call_id) = key.strip_prefix(CALL_KEY)
+            && !call_id.starts_with(COMMAND_ROW_PREFIX)
+        {
+            let result_key = format!("{RESULT_KEY}{call_id}");
+            let started_ms = if started_at > 0 {
+                started_at
+            } else {
+                self.now_ms
+            };
+            self.clocks.insert(
+                result_key,
+                RunClock {
+                    window: window.to_string(),
+                    started_ms,
+                },
+            );
+        }
     }
 }
 
-fn document_text(rows: &[Vec<client::render_wire::DocumentSpan>]) -> String {
-    rows.iter()
-        .map(|row| {
-            row.iter()
-                .map(|span| span.text.as_str())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+pub fn wall_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|span| span.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
+fn first_line(text: &str) -> Option<&str> {
+    text.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+fn last_line(text: &str) -> Option<&str> {
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+}
+
+/// The TUI's structured call body, kept as canonical text for copy and fallback.
+fn call_detail(call: &Head) -> String {
+    let mut rows: Vec<String> = Vec::new();
+    if !call.name.is_empty() {
+        rows.push(format!("name: {}", call.name));
+    }
+    if !call.description.is_empty() {
+        rows.push(format!("description: {}", call.description));
+    }
+    for field in &call.fields {
+        let name = match field.label.is_empty() {
+            true if call.name == "exec" => "args",
+            true => "value",
+            false => field.label.as_str(),
+        };
+        let mut lines = field.value.split('\n');
+        rows.push(match lines.next() {
+            None | Some("") => format!("{name}:"),
+            Some(first) => format!("{name}: {first}"),
+        });
+        rows.extend(lines.map(str::to_string));
+    }
+    rows.join("\n")
 }
 
 fn past_entry(row: &PastRow) -> Entry {
     match row {
-        PastRow::Line { kind, text } => Entry {
-            key: String::new(),
-            window: String::new(),
-            kind: format!("{kind:?}"),
-            tag: String::new(),
-            text: text.clone(),
-        },
-        PastRow::Call { key, head, .. } => Entry {
-            key: key.clone(),
-            window: String::new(),
-            kind: "ToolCall".to_string(),
-            tag: if head.description.is_empty() {
-                head.name.clone()
-            } else {
-                format!("{} · {}", head.name, head.description)
-            },
-            text: String::new(),
-        },
+        PastRow::Line { kind, text } => Entry::line(*kind, text.clone()),
+        PastRow::Call {
+            key,
+            head,
+            streamed,
+        } => {
+            let mut entry = Entry::line(LineKind::from_head(head.kind), call_detail(head));
+            entry.key = key.clone();
+            entry.tag = head.summary();
+            entry.head = Some(head.clone());
+            entry.streamed = *streamed;
+            entry.done = true;
+            entry
+        }
         PastRow::Block {
             key,
             kind,
             tag,
             text,
             rows,
-            ..
-        } => Entry {
-            key: key.clone(),
-            window: String::new(),
-            kind: format!("{kind:?}"),
-            tag: tag.clone(),
-            text: if rows.is_empty() {
-                text.clone()
-            } else {
-                document_text(rows)
-            },
-        },
+            code_blocks,
+        } => {
+            let mut entry = Entry::line(*kind, text.clone());
+            entry.key = key.clone();
+            entry.tag = tag.clone();
+            entry.rows = rows.clone();
+            entry.code_blocks = code_blocks.clone();
+            entry.document = !rows.is_empty();
+            entry.done = true;
+            entry
+        }
     }
 }
