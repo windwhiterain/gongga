@@ -64,10 +64,14 @@ worktree, fails to delete the directory (`failed to delete ...: Permission denie
 Windows), and leaves a directory nothing lists any more. Measured, and the reason the
 removal has a working directory of its own.
 
-A `cwd` that sits in no repository means the worktree went without git. The registration
-is pruned when git still lists it, the branch is deleted when it is still there, and the
-answer says the worktree was already gone. A directory that is not registered as that
-branch's worktree is left alone: nothing here removes a directory git does not claim.
+A `cwd` that sits in no repository means the worktree went without git. This includes a
+`cwd` deleted before the ask: git cannot start standing in it, so discovery asks the
+space whether the directory is still there and reads an answered absence as the same
+`None`; an unreachable machine is not an absence, and its error still refuses the delete.
+The registration is pruned when git still lists it, the branch is deleted when it is
+still there, and the answer says the worktree was already gone. A directory that is not
+registered as that branch's worktree is left alone: nothing here removes a directory git
+does not claim.
 
 ## What it holds, as the card says it
 
