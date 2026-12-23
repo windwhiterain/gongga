@@ -4726,10 +4726,12 @@ async fn skill_command(
         .and_then(|document| document.get("functions"))
         .and_then(serde_json::Value::as_object)
         .and_then(|functions| functions.get(function));
+    // A skill answers its top-level string at /output unless its schema names another path.
     let unescape = function_schema
         .and_then(|schema| schema.get("unescape"))
         .and_then(serde_json::Value::as_str)
-        .map(str::to_string);
+        .map(str::to_string)
+        .or_else(|| Some(crate::tools::SKILL_UNESCAPE.to_string()));
     let required = function_schema
         .and_then(|schema| schema.get("harness_control"))
         .and_then(serde_json::Value::as_bool)

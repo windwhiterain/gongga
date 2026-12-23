@@ -97,6 +97,14 @@ with `<unescape>`, and appends the original string below it. A path that is abse
 or names a non-string leaves the ordinary JSON projection alone. There is no
 recursive field walk: one command configures one path.
 
+A skill function carries the same optional path in its own `schema.json` entry.
+When the entry names none, a `Cmd.skill` answer defaults to `/output`: a top-level
+string result is the payload, and the pointer is inert for an object or array.
+A package whose text sits inside a structured answer declares a narrower pointer
+through the module global `RESULT_UNESCAPE`; `schemas.py` writes that path and the
+`/output` default into every generated function entry. `skill_commands::rows`
+reads the same member into the catalog rows it publishes.
+
 The original answer stays in `display`; `wire_item` stores the projected text in
 `content`. A live answer's final body and trajectory replay both read that stored
 projection, so the front-end shows the same body the agent receives. If output

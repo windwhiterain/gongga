@@ -328,6 +328,14 @@ pub fn document(text: String) -> Value {
     }
 }
 
+/// The provider projection for a skill answer that names no narrower result path.
+///
+/// # Invariant
+///
+/// `/output` projects only a top-level string. An object or array keeps its ordinary
+/// JSON projection, so the same default is safe for every skill result shape.
+pub(crate) const SKILL_UNESCAPE: &str = "/output";
+
 /// Projects one string below its JSON; a missing or non-string path changes nothing.
 pub(crate) fn unescaped_result(result: &Value, path: &str) -> Option<String> {
     let text = result.pointer(path)?.as_str()?;

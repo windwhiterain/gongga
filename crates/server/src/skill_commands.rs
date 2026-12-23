@@ -43,7 +43,8 @@ pub fn rows(known: &[CommandSpec]) -> Vec<CommandSpec> {
                 unescape: schema
                     .get("unescape")
                     .and_then(Value::as_str)
-                    .map(str::to_string),
+                    .map(str::to_string)
+                    .or_else(|| Some(crate::tools::SKILL_UNESCAPE.to_string())),
                 target: CommandTarget::Server,
                 name: function.clone(),
                 description: format!("Run `{function}` of the `{}` skill.", skill.name),
