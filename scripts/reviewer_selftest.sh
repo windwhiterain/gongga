@@ -92,7 +92,7 @@ export GONGGA_SHIP_URL="$remote"
 [[ -d "$home/ship/.git" ]] || git clone -q "$GONGGA_SHIP_URL" "$home/ship"
 # The working-tree bytes of the skills under test, the way a home installs them.
 mkdir -p "$home/ship/skills"
-for skill in reviewer subagent gongga; do
+for skill in reviewer subagent harness-python; do
   rm -rf "$home/ship/skills/$skill"
   cp -r "$root/ship/skills/$skill" "$home/ship/skills/$skill"
 done

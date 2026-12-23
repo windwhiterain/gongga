@@ -44,9 +44,9 @@ commands. The crate rename has landed:
 - `[client]` = `crates/client` (`gongga-client`), renamed from `crates/link`;
   `[tui]` = `crates/tui`. The `link-*.md` notes became `client-*.md`.
 - `rpc` is not a crate: `client::commands`, `Catalog`, `parse_args`, `gongga_cli.py`.
-- `[cli]: python` = the content repository's `skills/gongga` package (`gongga.py`,
-  `gongga_cli.py`, `gongga_skill.py`), installed into `<home>/ship/skills/gongga`.
-  This repository carries none of it: see `server-ship.md`, "plans".
+- `[cli]: python` = the content repository's `python/` tree (`gongga.py`,
+  `gongga_cli.py`, `gongga_skill.py`), installed into `<home>/ship/skills/harness-python`. This repository
+  carries none of it: see `server-ship.md`, "plans".
 - `cli` was kept where it is a name, not a crate: `gongga-cli` (argv0 and
   command name), the `cli` clap layer word, and `cli-bin-gongga.md`. The window
   state file has had three names: `cli.toml` -> `tui.toml` -> `client.toml`
@@ -77,17 +77,16 @@ commands. The crate rename has landed:
 | note | source |
 | --- | --- |
 | [`skill-lib.md`](skill-lib.md) | `crates/skill/src/lib.rs` |
-| [`skill-package.md`](skill-package.md) | `crates/skill/src/package.rs`, `ship/skills/gongga/gongga_skill.py` |
+| [`skill-package.md`](skill-package.md) | `crates/skill/src/package.rs`, `ship/skills/harness-python/gongga_skill.py` |
 
 ### python
 
-The Python files are the content repository's `skills/gongga` package, installed
-under `<home>/ship/skills/gongga`; their notes stay here because what they
-implement is this server's contract.
+The Python files are the content repository's `python/` tree, installed under
+`<home>/ship/skills/harness-python`; their notes stay here because what they implement is this server's contract.
 
 | note | source |
 | --- | --- |
-| [`python-client.md`](python-client.md) | `ship/skills/gongga/gongga.py` |
+| [`python-client.md`](python-client.md) | `ship/skills/harness-python/gongga.py` |
 
 ### console
 

@@ -91,10 +91,10 @@ layer the session's own checkout holds is read where that checkout is, so a sess
 peer is handed that peer's `.agents/skills` too -- read through its `Space`, never
 through this disk. The package is handed `GONGGA_SKILL_LIB`, so a skill's own `import
 gongga` resolves against the home's client; its contract file is the content
-repository's `gongga_skill.py`, read in the checkout (`<home>/ship/skills/gongga/gongga_skill.py`
+repository's `gongga_skill.py`, read in the checkout (`<home>/ship/skills/harness-python/gongga_skill.py`
 under the shipped mapping). The default process uses the target skill's project
 when it has `pyproject.toml`, and the shared runtime project otherwise; the
-contract always comes from `gongga`. A project's `.venv` lives beside
+contract always comes from `harness-python`. A project's `.venv` lives beside
 that project and is ignored by the content repository.
 
 A session whose own directory is on a peer has none *here*, so the process stands in this

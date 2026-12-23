@@ -132,7 +132,7 @@ server_pid=$(child_pid)
 for _ in $(seq 1 150); do grep -q 'content: this home reads the checkout in place' "$log" && break; sleep 0.2; done
 rm -rf "$home/ship/skills/gongga" "$home/ship/skills/self-control"
 cp -r "$root/ship/skills/gongga" "$home/ship/skills/gongga"
-cp "$root/ship/skills/gongga/"*.py "$home/ship/skills/gongga/"
+cp "$root/ship/skills/harness-python/"*.py "$home/ship/skills/harness-python/"
 cp "$root/ship/config/config.toml" "$home/ship/config/config.toml"
 # The client is the home's shim, written by the server it talks to (`docs/notes/cli-bin-gongga.md`).
 cli=("$home/bin/gongga-cli" --home "$home" --server "$http_endpoint")

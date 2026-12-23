@@ -198,7 +198,7 @@ mkdir -p "$home/.ship-base/home" "$home/lib"
 cp "$home/ship/config/config.toml" "$home/config.toml"
 cp "$home/ship/config/config.toml" "$home/.ship-base/home/config.toml"
 echo 'deadbeef' > "$home/.ship-pin"
-cp "$home/ship/skills/gongga/gongga_skill.py" "$home/lib/gongga_skill.py"
+cp "$home/ship/skills/harness-python/gongga_skill.py" "$home/lib/gongga_skill.py"
 start
 [[ ! -e "$home/config.toml" ]]
 ok "a config that was the content's own copy is gone" $?

@@ -117,7 +117,7 @@ import sys
 import time
 
 root, remotes, pid_file = sys.argv[1:]
-sys.path.insert(0, os.path.join(root, "ship", "skills", "gongga"))
+sys.path.insert(0, os.path.join(root, "ship", "skills", "harness-python"))
 import gongga
 
 client = None

@@ -120,7 +120,7 @@ export GONGGA_HTTP="127.0.0.1:$http_port"
 unset GONGGA_KEY GONGGA_SESSION GONGGA_REMOTE GONGGA_REMOTE_CWD
 # The CLI is the env-less one: `gongga_cli.py --home --server` beats an inherited
 # GONGGA_HOME, and this shell's may name somebody else's home.
-cli=("$root/scripts/uv-python.sh" "$home/ship/skills/gongga/gongga_cli.py" --home "$home" --server "127.0.0.1:$port")
+cli=("$root/scripts/uv-python.sh" "$home/ship/skills/harness-python/gongga_cli.py" --home "$home" --server "127.0.0.1:$port")
 
 created=$("${cli[@]}" '{"name":"set_session","args":{"id":"p","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"remote://'"$peer_name"'//"}}}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]] || echo "$created" >&2; ok "a session is created on $peer_name" $?

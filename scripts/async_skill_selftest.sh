@@ -42,7 +42,7 @@ sys.path.insert(0, sys.argv[1])
 import gongga
 c = gongga.connect(timeout=1.0)
 c.call("ls_session")
-c.close()' "$home/ship/skills/gongga" >/dev/null 2>&1
+c.close()' "$home/ship/python" >/dev/null 2>&1
 }
 
 verbose="${1:-}"
@@ -104,9 +104,9 @@ mkdir -p "$home" "$content/python" "$content/config" "$content/skills" "$work"
 # The content under test is the working tree's bytes, committed into this run's own
 # repository so the home can install them. A clone of a checkout would carry only
 # committed state, which is not what an edit being checked is.
-cp "$from"/skills/gongga/*.py "$content/python/"
-cp "$from"/skills/gongga/pyproject.toml "$content/python/"
-cp "$from"/skills/gongga/uv.lock "$content/python/" 2>/dev/null || true
+cp "$from"/skills/harness-python/*.py "$content/python/"
+cp "$from"/skills/harness-python/pyproject.toml "$content/python/"
+cp "$from"/skills/harness-python/uv.lock "$content/python/" 2>/dev/null || true
 cp "$from/config/config.toml" "$content/config/config.toml"
 mkdir -p "$content/skills/placeholder"
 cat > "$content/skills/placeholder/SKILL.md" <<'MD'
@@ -309,7 +309,7 @@ c = gongga.connect()
 r = c.call("slow", skill="asink", text="refused", seconds=0)
 print("ok=" + str(r.ok))
 print(r.message)
-c.close()' "$home/ship/skills/gongga" 2>&1)
+c.close()' "$home/ship/python" 2>&1)
 say "$out"
 [[ "$out" == *"ok=False"* && "$out" == *"asink.slow is async"* && "$out" == *'bin="gongga_cli"'* ]]
 ok "the command layer refuses an async function and names the exec door" $?

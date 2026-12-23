@@ -14,7 +14,7 @@ from: a client cannot complete `path`, and nothing refuses a call that forgot it
 The declaration carries three words and no arguments. What a call carries is the
 function's signature, asked of the package at start through the shipped uv project
 (`{"skill": "<dir>", "manifest": true}` -> `{"functions": {...}}`) and answered by
-`ship/skills/gongga/gongga_skill.py` out of `inspect.signature`. So an argument added to the
+`ship/skills/harness-python/gongga_skill.py` out of `inspect.signature`. So an argument added to the
 function is an argument of the command, and one removed stops being offered: there is no
 second list to drift.
 

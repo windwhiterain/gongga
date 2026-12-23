@@ -90,7 +90,7 @@ server_pid=$(tr -d '\r\n' < "$home/server.lock")
 # the explicit update_skills command then re-reads the declarations and republishes them.
 result=$(env GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" - "$home" "$root" <<'PY'
 import os, sys, time
-sys.path.insert(0, os.path.join(sys.argv[2], "ship", "skills", "gongga"))
+sys.path.insert(0, os.path.join(sys.argv[2], "ship", "skills", "harness-python"))
 import gongga
 c = gongga.connect()
 c.pump(0.3)
@@ -141,7 +141,7 @@ ok "C the harness re-published the catalog after it settled the content" $?
 # D: the explicit cmd path -- a client calls update_skills and receives the republish.
 d_result=$(env GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" - "$root" <<'PY'
 import os, sys, time
-sys.path.insert(0, os.path.join(sys.argv[1], "ship", "skills", "gongga"))
+sys.path.insert(0, os.path.join(sys.argv[1], "ship", "skills", "harness-python"))
 import gongga
 c = gongga.connect(); c.pump(0.3)
 reply = c.call("update_skills")

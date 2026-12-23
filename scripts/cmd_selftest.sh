@@ -249,7 +249,7 @@ say "$packed"
 
 inproc=$("$root/scripts/uv-python.sh" -c "
 import sys
-sys.path.insert(0, r'$(cygpath -m "$home")/ship/skills/gongga')
+sys.path.insert(0, r'$(cygpath -m "$home")/ship/skills/harness-python')
 import gongga_skill
 print(gongga_skill.run(r'$(cygpath -m "$home")/ship/skills/echo-pkg', 'echo',
                        {'first': 'in', 'second': 'process'}), end='')
@@ -260,7 +260,7 @@ ok "the contract is importable: no process, no command line" $?
 # The Python client: one function per command the server publishes, no process and
 # no command line. It is installed beside the home like the skill contract.
 client=$(GONGGA_HTTP="$http_endpoint" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" -c "
-import sys; sys.path.insert(0, r'$(cygpath -m "$home")/ship/skills/gongga')
+import sys; sys.path.insert(0, r'$(cygpath -m "$home")/ship/skills/harness-python')
 import gongga
 s = gongga.connect()
 s.set_session(id='from-python', config={'model_config': {'model': 'fake/flash-fake'}, 'workspace': {'cwd': r'$(cygpath -m "$root")'}})

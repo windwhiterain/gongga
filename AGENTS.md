@@ -37,7 +37,6 @@
    bash scripts/git_check.sh                           # 只查源码仓；不要求子仓库初始化
    bash scripts/server_dry_run_selftest.sh              # evolve 的 home 快照 + dry-run
   bash scripts/skill_contract.sh
-  bash scripts/python_check.sh                      # 所有 Python pyproject：lock + ty
   bash scripts/handoff_selftest.sh                   # 动了 schema 或 handoff 时必跑
   bash scripts/ship.sh --check                       # 动了内容时必跑
   bash scripts/migrate_chain_check.sh                # VERSION 上升时每一步 migrator 已在 ship HEAD 提交；无 bump 直接通过

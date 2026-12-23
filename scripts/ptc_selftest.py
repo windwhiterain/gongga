@@ -12,8 +12,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "ship/skills/gongga"))
-import gongga  # noqa: E402
+sys.path.insert(0, str(ROOT / "ship/skills/harness-python"))
+import gongga
 
 
 def free_port():
@@ -150,8 +150,6 @@ def main():
         assert direct.ok and "direct-channel" in direct.message
 
         def cell(code, wait=60000, channel="probe/kernel"):
-            if client is None:
-                raise RuntimeError("the PTC client is not connected")
             reply = client.call("run_code", session="probe", id=channel, code=code, wait=wait)
             print(f"cell {code!r}: ok={reply.ok} message={reply.message}", flush=True)
             if not reply.ok:

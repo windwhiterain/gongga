@@ -1,8 +1,8 @@
-# `ship/skills/gongga/gongga.py`
+# `ship/skills/harness-python/gongga.py`
 
 `gongga.py` is the Python client for the server's command layer. It lives in the
 content repository and is installed at
-`<home>/ship/skills/gongga/gongga.py`; the agent-facing manual is the
+`<home>/ship/skills/harness-python/gongga.py`; the agent-facing manual is the
 `gongga` skill, while this note records the wire and lifetime rules the module
 implements.
 
@@ -87,11 +87,8 @@ that needs the refusal's data should inspect `reply.ok` explicitly instead.
 `gongga.py` is a library, not a model-callable skill function. `connect()`
 returns a stateful `Client` and `call()` returns a `Reply`; neither is a JSON
 tool answer. Skill packages and the PTC kernel import the module directly. The
-public `gongga` skill documents that use, and the same directory is the
-shared runtime. Its package `__init__.py` delegates the client attributes to
-`gongga.py` through `__getattr__`, so `import gongga` works whether the runtime
-directory or the skills root is on `sys.path`; skill discovery still sees only
-`ask`.
+public `gongga` skill documents that use, while `harness-python` remains the
+internal shared runtime.
 
 A script should not spawn `gongga-cli` and parse its printed lines when it can
 use this client. The command line is the human-facing shape; `Reply` already

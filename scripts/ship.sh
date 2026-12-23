@@ -45,12 +45,12 @@ for argument in "$@"; do
     --check | --dry-run) writing=no ;;
   esac
 done
-schemas="$here/../ship/skills/gongga/schemas.py"
+schemas="$here/../ship/skills/harness-python/schemas.py"
 if [[ -f "$schemas" ]]; then
   if [[ "$writing" == yes ]]; then
-    uv run --project "$here/../ship/skills/gongga" python "$schemas" "$here/../ship/skills"
+    uv run --project "$here/../ship/skills/harness-python" python "$schemas" "$here/../ship/skills"
   else
-    uv run --project "$here/../ship/skills/gongga" python "$schemas" --check "$here/../ship/skills"
+    uv run --project "$here/../ship/skills/harness-python" python "$schemas" --check "$here/../ship/skills"
   fi
 fi
 

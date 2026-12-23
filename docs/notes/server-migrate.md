@@ -105,7 +105,7 @@ message, and leaves every other row untouched.
 
 ## an_interpreter_is_asked_not_looked_for
 
-A migrator runs through `uv run --project <home>/ship/skills/gongga python`, the same shipped
+A migrator runs through `uv run --project <home>/ship/skills/harness-python python`, the same shipped
 package environment as a skill. `GONGGA_PYTHON` can name an explicit runner instead;
 then the migrator uses that program with no added argv. Normal startup therefore
 resolves `uv` on `PATH` and does not probe `python3` or `python`.
