@@ -2,7 +2,7 @@
 
 Date: 2026-12-23
 Branch: `fix/canonical-render-wire`
-Status: implemented and verified; merge/evolve pending.
+Status: implemented, verified, merged, and evolved live.
 
 ## Invariants
 
@@ -31,9 +31,13 @@ semantics now live in `Client::settle_fill` and `Client::update`, which emit
 - `mbx test -p gongga-tui --lib`: 10 passed.
 - Full real TUI gate: 17 cases, 0 failures.
 - Desktop selftest: all checks passed, including canonical Insert/Trim order.
-- Concurrent client interval probe: 3157 frames; per-window indexes were unique,
-  gap-free, and strictly increasing while live messages raced Older/Newer fills.
+- Concurrent client interval probe on the final staged build: 3158 frames;
+  per-window indexes were unique, gap-free, and strictly increasing while live
+  messages raced Older/Newer fills.
+- Desktop selftest against the main Desktop binary: all checks passed.
 - TUI resize replay: `ROW25` stayed on terminal row 12 from width 100 to 60.
 - Second-session layout replay: the first pane's `ROW25` stayed on row 12.
 - `mbx fmt --check`, `comments-check`, `test-layout-check`, and
   `submodule_clean_check`: exit 0.
+- Live UI evolve: build `98f92d15671e`, TUI `66804`, client `42096`,
+  `client.lock=42096`, server parent `66804`; server replayed and resumed 2 turns.
