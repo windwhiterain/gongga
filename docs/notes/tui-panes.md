@@ -54,7 +54,8 @@ does not request `Insert` or `Trim`. The client maps the ordinals onto its inter
 and sends one canonical interval operation.
 
 The list is drawn from the announced roster as a tree. Folding and expanded headers
-are view state only. Hiding a session removes its pane from the split but keeps its
+are view state only, and header or streaming expansion is drawn in overlay rects
+that never change `slot.body` or the base history/streaming split. Hiding a session removes its pane from the split but keeps its
 blocks and its runtime pane in `Panes::hidden`. Showing it restores that pane, and a
 whole-run `Replace` keeps the old visible object's screen row by ordinal.
 

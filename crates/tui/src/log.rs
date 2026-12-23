@@ -708,6 +708,10 @@ pub struct Split<'a> {
     pub tail: Viewport<'a>,
     /// Rows the tail takes, so history uses the rest of the pane.
     pub history_height: usize,
+    /// Content rows of the tail frame, without its separator.
+    pub tail_height: usize,
+    /// Whether `tail` starts with its separator rule.
+    pub separator: bool,
 }
 
 /// One cell of a window, as the walk that answers a press and a wheel finds it.
@@ -1620,42 +1624,34 @@ impl Log {
         self.box_hit(&hit)
     }
 
-    /// The active block at a row of the pane's always-visible tail.
+    /// The active block at a content row of the streaming tail.
     pub fn streaming_block_at(
         &mut self,
         window: &str,
         width: usize,
-        height: usize,
+        tail_height: usize,
         row: usize,
         column: usize,
     ) -> Option<BlockId> {
-        if let Some(hit) = self.streaming_hit(window, width, height, row, column) {
+        if let Some(hit) = self.streaming_hit(window, width, tail_height, row, column) {
             return Some(hit.block);
         }
         self.lay_out(window, width);
-        let tail = self.streaming_height(window, height);
-        let total = tail + usize::from(tail > 0 && tail < height);
-        (row < total)
+        (row < tail_height)
             .then(|| self.active_view(window).map(|view| view.block))
             .flatten()
     }
 
-    /// The code block whose copy button covers this streaming-reservation cell.
+    /// The code block whose copy button covers this streaming content row.
     pub fn streaming_code_block_at(
         &mut self,
         window: &str,
         width: usize,
-        height: usize,
+        tail_height: usize,
         row: usize,
         column: usize,
     ) -> Option<String> {
         self.lay_out(window, width);
-        let tail_height = self.streaming_height(window, height);
-        let separator = tail_height > 0 && tail_height < height;
-        if separator && row == 0 {
-            return None;
-        }
-        let row = row.checked_sub(usize::from(separator && row > 0))?;
         if row >= tail_height {
             return None;
         }
@@ -1670,16 +1666,16 @@ impl Log {
         entry.code_at(row.checked_add(start)?, column)
     }
 
-    /// The opened active block holding a cell of the streaming tail.
+    /// The opened active block holding a content cell of the streaming tail.
     pub fn streaming_box_at(
         &mut self,
         window: &str,
         width: usize,
-        height: usize,
+        tail_height: usize,
         row: usize,
         column: usize,
     ) -> Option<(BlockId, usize)> {
-        let hit = self.streaming_hit(window, width, height, row, column)?;
+        let hit = self.streaming_hit(window, width, tail_height, row, column)?;
         let entry = self.entries.get(&hit.block)?;
         // Like TUI's `box_edge`, each open-block side belongs to the pane's wheel while the reservation covers it.
         let margin = box_margin(entry.width, self.edge);
@@ -1698,30 +1694,29 @@ impl Log {
         (entry.full_rows() > body).then_some((hit.block, body))
     }
 
+    /// # Invariant
+    ///
+    /// `row` is a content row below the separator, and `tail_height` is the
+    /// content height the caller drew and hit-tested: the overlay and the base
+    /// reservation pass their own geometry rather than re-deriving it here.
     fn streaming_hit(
         &mut self,
         window: &str,
         width: usize,
-        height: usize,
+        tail_height: usize,
         row: usize,
         column: usize,
     ) -> Option<Hit> {
         self.lay_out(window, width);
-        let tail_height = self.streaming_height(window, height);
-        let separator = tail_height > 0 && tail_height < height;
+        if row >= tail_height {
+            return None;
+        }
         let block = self.active_view(window)?.block;
         let expanded = self
             .views
             .get(window)
             .is_some_and(|ledger| ledger.streaming_expanded);
-        if separator && row == 0 {
-            return None;
-        }
-        let row = row - usize::from(separator && row > 0);
         if !expanded {
-            if row + 1 != tail_height {
-                return None;
-            }
             return Some(Hit {
                 block,
                 index: 0,
@@ -2272,30 +2267,34 @@ impl Log {
         self.history_window(window, height, offset)
     }
 
-    /// The rows the reservation takes: its configured height, always.
+    /// Expanded overlay content rows above its top rule.
     ///
     /// # Invariant
     ///
-    /// Fixed, empty or not, and whether it shows a running stream or an item the
-    /// operator opened. That is what makes opening an item free: the reservation was
-    /// already that tall, so growing its content moves nothing above it.
-    fn streaming_height(&self, window: &str, height: usize) -> usize {
+    /// An overlay never joins the base split: it exists only while the region is
+    /// expanded and has content to show, and its height never exceeds `available`.
+    /// `available` includes the one-row rule, so the smallest overlay is two rows.
+    pub fn streaming_overlay_height(&self, window: &str, available: usize) -> usize {
         let expanded = self
             .views
             .get(window)
             .is_some_and(|ledger| ledger.streaming_expanded);
-        // Folded is one row; expanded is `block_size`. Each widget owns its rectangle and scroll row.
-        if !expanded {
-            return usize::from(height > 0);
+        if available < 2 || !expanded || !self.streaming_visible(window) {
+            return 0;
         }
-        match self.block_size {
-            0 => height,
-            rows => rows.min(height),
-        }
+        let content = match self.block_size {
+            0 => available - 1,
+            rows => rows.min(available - 1),
+        };
+        content + 1
     }
 
-    /// Whether the streaming reservation is showing a row before its newest.
-    pub fn streaming_scrolled(&mut self, window: &str, width: usize, height: usize) -> bool {
+    /// Whether the streaming tail is showing a row before its newest.
+    ///
+    /// # Invariant
+    ///
+    /// `tail_height` is the content height the frame drew, never a pane height.
+    pub fn streaming_scrolled(&mut self, window: &str, width: usize, tail_height: usize) -> bool {
         self.lay_out(window, width);
         let Some(view) = self.active_view(window) else {
             return false;
@@ -2303,8 +2302,7 @@ impl Log {
         let Some(entry) = self.entries.get(&view.block) else {
             return false;
         };
-        let tail = self.streaming_height(window, height);
-        let travel = entry.full_rows().saturating_sub(tail);
+        let travel = entry.full_rows().saturating_sub(tail_height);
         view.inner != usize::MAX && view.inner < travel
     }
 
@@ -2316,19 +2314,26 @@ impl Log {
     }
 
     /// Scrolls only the streaming widget, positive into its past.
+    ///
+    /// # Invariant
+    ///
+    /// `tail_height` is the content height the frame drew, so scrolling an overlay
+    /// uses the overlay's rows and never resizes the history beneath it.
     pub fn scroll_streaming(
         &mut self,
         window: &str,
         width: usize,
         rows: i64,
-        height: usize,
+        tail_height: usize,
     ) -> bool {
         self.lay_out(window, width);
+        if tail_height == 0 {
+            return false;
+        }
         let Some(view) = self.active_view(window) else {
             return false;
         };
-        let body = self.streaming_height(window, height);
-        self.scroll_block(view.block, rows, body)
+        self.scroll_block(view.block, rows, tail_height)
     }
 
     /// Toggles the streaming reservation, even when it holds no active block.
@@ -2351,23 +2356,33 @@ impl Log {
             .is_some_and(|ledger| ledger.streaming.is_some() || ledger.viewed.is_some())
     }
 
-    /// Rows the streaming widget needs before the window's layout clamp.
-    pub fn streaming_rows_natural(&mut self, window: &str, width: usize, history: usize) -> usize {
+    /// Base rows the streaming widget reserves in chrome before layout clamping.
+    ///
+    /// # Invariant
+    ///
+    /// Expansion never changes chrome: only visibility may change this count, and
+    /// expanded content lives in an overlay rather than in reserved rows.
+    pub fn streaming_rows_natural(&mut self, window: &str, width: usize, height: usize) -> usize {
         self.lay_out(window, width);
         if !self.streaming_visible(window) {
             return 0;
         }
-        let tail = match self.block_size {
-            0 => history,
-            rows => rows,
-        };
-        tail + 1
+        self.base_tail_rows(height)
     }
 
-    /// Rows reserved for the streaming widget, including its separator.
+    /// Base rows reserved for the folded streaming widget, including its separator.
+    ///
+    /// # Invariant
+    ///
+    /// Independent of `streaming_expanded`: opening or closing the overlay must not
+    /// change `history_height`, scroll bounds, or any other window's rows.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
         self.lay_out(window, width);
-        let tail = self.streaming_height(window, height);
+        self.base_tail_rows(height)
+    }
+
+    fn base_tail_rows(&self, height: usize) -> usize {
+        let tail = usize::from(height > 0);
         tail + usize::from(tail > 0 && tail < height)
     }
 
@@ -2391,7 +2406,7 @@ impl Log {
         min_history: usize,
     ) -> Split<'_> {
         self.lay_out(window, width);
-        let mut tail_height = self.streaming_height(window, height);
+        let mut tail_height = usize::from(height > 0);
         let mut separator = tail_height > 0 && tail_height < height;
         let available = height.saturating_sub(min_history + usize::from(separator));
         tail_height = tail_height.min(available);
@@ -2404,15 +2419,24 @@ impl Log {
             history,
             tail,
             history_height,
+            tail_height,
+            separator,
         }
     }
 
-    /// The fixed streaming reservation at its folded or expanded height.
-    pub fn streaming_window(&mut self, window: &str, width: usize, height: usize) -> Viewport<'_> {
+    /// The expanded streaming overlay's frame for its own content height.
+    ///
+    /// # Invariant
+    ///
+    /// Row zero of the frame is its top rule; content rows are `content_height`.
+    pub fn streaming_overlay_frame(
+        &mut self,
+        window: &str,
+        width: usize,
+        content_height: usize,
+    ) -> Viewport<'_> {
         self.lay_out(window, width);
-        let tail_height = self.streaming_height(window, height);
-        let separator = tail_height > 0 && tail_height < height;
-        self.streaming_frame(window, width, tail_height, separator)
+        self.streaming_frame(window, width, content_height, content_height > 0)
     }
 
     /// The reservation's own rows, zoomed or not.
@@ -2641,8 +2665,7 @@ impl Log {
         if ledger.blocks.is_empty() {
             return None;
         }
-        let tail = self.streaming_height(window, height);
-        let tail_rows = tail + usize::from(tail > 0 && tail < height);
+        let tail_rows = self.base_tail_rows(height);
         let height = height.saturating_sub(tail_rows);
         let first = self.entries[&ledger.blocks[0]].top;
         let total = ledger.blocks.last().map_or(first, |at| {

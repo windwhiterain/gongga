@@ -153,12 +153,28 @@ struct PaneCell {
     scroll: i64,
     /// The cell's row inside the scrollable history.
     row: usize,
-    /// The cell's row inside the streaming tail, when it is below history.
+    /// Whether the cell belongs to the streaming tail or its overlay, rule included.
+    in_stream: bool,
+    /// The cell's content row inside the streaming tail (`None` on its rule row).
     tail_row: Option<usize>,
-    /// Rows the streaming tail occupies.
+    /// Content rows the streaming tail occupies, without its rule.
     tail_height: usize,
     /// The cell's column inside the window, for the margin a box leaves each side.
     column: usize,
+}
+
+/// The topmost expanded streaming overlay covering this cell.
+///
+/// # Invariant
+///
+/// `slots` is in draw order with the command pane last; reverse order is front to
+/// back, so a hit on overlapping overlays picks the one drawn on top.
+fn stream_overlay_in(slots: &[render::Slot], column: u16, row: u16) -> Option<(&str, Rect)> {
+    slots
+        .iter()
+        .rev()
+        .filter_map(|slot| slot.stream_overlay.map(|rect| (slot.name.as_str(), rect)))
+        .find(|(_, rect)| render::covers(rect, column, row))
 }
 
 /// Everything the renderer reads, separate from the terminal it draws to.
@@ -245,9 +261,27 @@ impl Screen {
             header: None,
             rule: None,
             body: chunks[3],
+            header_overlay: None,
+            stream_overlay: render::command_stream_overlay(&self.panes, chunks[1].y, chunks[3]),
             note: None,
         });
         (slots, list, command)
+    }
+
+    /// The completion popup's rect for this terminal size, if one is drawn.
+    fn completion_rect(&mut self, width: u16, height: u16) -> Option<Rect> {
+        let area = Rect::new(0, 0, width, height);
+        let input = render::input_rows(self.input.text(), width, height);
+        let chrome = self.panes.chrome(width.saturating_sub(1).max(1) as usize);
+        let chunks = render::areas(area, input, chrome);
+        render::completion_rect(&self, area, chunks[4])
+    }
+
+    fn in_header_overlay(&mut self, width: u16, height: u16, column: u16, row: u16) -> bool {
+        self.hit_slots(width, height).iter().any(|slot| {
+            slot.header_overlay
+                .is_some_and(|rect| render::covers(&rect, column, row))
+        })
     }
 
     /// The shown panes, without the command area's separate row.
@@ -278,7 +312,17 @@ impl Screen {
         column: u16,
         row: u16,
     ) -> Option<String> {
-        render::pane_at(&self.hit_slots(width, height), column, row).map(str::to_string)
+        if self
+            .completion_rect(width, height)
+            .is_some_and(|rect| render::covers(&rect, column, row))
+        {
+            return None;
+        }
+        let slots = self.hit_slots(width, height);
+        if let Some((name, _)) = stream_overlay_in(&slots, column, row) {
+            return Some(name.to_string());
+        }
+        render::pane_at(&slots, column, row).map(str::to_string)
     }
 
     /// The session a click on `row` names, from the list, a pane, or a group.
@@ -289,9 +333,48 @@ impl Screen {
         column: u16,
         row: u16,
     ) -> Option<Hit> {
+        // The completion popup is modal to the pointer: nothing beneath it answers.
+        if self
+            .completion_rect(width, height)
+            .is_some_and(|rect| render::covers(&rect, column, row))
+        {
+            return None;
+        }
         let (mut slots, list, command) = self.layout_slots(width, height);
         if let Some(command) = command {
             slots.push(command);
+        }
+        // Overlays answer before anything drawn beneath them.
+        if let Some((name, rect)) =
+            stream_overlay_in(&slots, column, row).map(|(n, r)| (n.to_string(), r))
+        {
+            let width = rect.width.saturating_sub(1).max(1) as usize;
+            let content_height = (rect.height - 1) as usize;
+            if self.panes.streaming_scrolled(&name, width, content_height)
+                && render::bottom_rect(rect).is_some_and(|hint| render::covers(&hint, column, row))
+            {
+                return Some(Hit {
+                    name,
+                    part: Part::StreamBottom,
+                });
+            }
+            return Some(Hit {
+                name,
+                part: Part::Pane,
+            });
+        }
+        if let Some(name) = slots
+            .iter()
+            .find(|slot| {
+                slot.header_overlay
+                    .is_some_and(|rect| render::covers(&rect, column, row))
+            })
+            .map(|slot| slot.name.clone())
+        {
+            return Some(Hit {
+                name,
+                part: Part::Header,
+            });
         }
         // The hint answers before the row it covers, the list's included.
         if let Some(target) = render::bottom_at(&slots, list, &mut self.panes, column, row) {
@@ -339,22 +422,24 @@ impl Screen {
         row: u16,
     ) -> Option<crate::log::BlockId> {
         let cell = self.cell_at(width, height, column, row)?;
-        match cell.tail_row {
-            Some(row) => self.panes.streaming_block_at(
+        if cell.in_stream {
+            let row = cell.tail_row?;
+            self.panes.streaming_block_at(
                 &cell.name,
                 cell.width,
                 cell.tail_height,
                 row,
                 cell.column,
-            ),
-            None => self.panes.block_at(
+            )
+        } else {
+            self.panes.block_at(
                 &cell.name,
                 cell.width,
                 cell.height,
                 cell.scroll,
                 cell.row,
                 cell.column,
-            ),
+            )
         }
     }
 
@@ -367,22 +452,24 @@ impl Screen {
         row: u16,
     ) -> Option<String> {
         let cell = self.cell_at(width, height, column, row)?;
-        match cell.tail_row {
-            Some(row) => self.panes.streaming_code_block_at(
+        if cell.in_stream {
+            let row = cell.tail_row?;
+            self.panes.streaming_code_block_at(
                 &cell.name,
                 cell.width,
                 cell.tail_height,
                 row,
                 cell.column,
-            ),
-            None => self.panes.code_block_at(
+            )
+        } else {
+            self.panes.code_block_at(
                 &cell.name,
                 cell.width,
                 cell.height,
                 cell.scroll,
                 cell.row,
                 cell.column,
-            ),
+            )
         }
     }
 
@@ -400,22 +487,19 @@ impl Screen {
         row: u16,
     ) -> Option<(crate::log::BlockId, usize)> {
         let cell = self.cell_at(width, height, column, row)?;
-        match cell.tail_row {
-            Some(row) => self.panes.streaming_box_at(
-                &cell.name,
-                cell.width,
-                cell.tail_height,
-                row,
-                cell.column,
-            ),
-            None => self.panes.box_at(
+        if cell.in_stream {
+            let row = cell.tail_row?;
+            self.panes
+                .streaming_box_at(&cell.name, cell.width, cell.tail_height, row, cell.column)
+        } else {
+            self.panes.box_at(
                 &cell.name,
                 cell.width,
                 cell.height,
                 cell.scroll,
                 cell.row,
                 cell.column,
-            ),
+            )
         }
     }
 
@@ -427,11 +511,42 @@ impl Screen {
     /// The width is one column short, as the renderer measures, and the row is
     /// counted from the window's first: the same numbers the frame was drawn with,
     /// so a hit cannot land on a row the frame drew something else on.
+    ///
+    /// # Invariant
+    ///
+    /// Overlays answer before the base pane, and a rule row never maps to a hidden
+    /// history row: a cell no visible widget drew has no item underneath it.
     fn cell_at(&mut self, width: u16, height: u16, column: u16, row: u16) -> Option<PaneCell> {
+        if self
+            .completion_rect(width, height)
+            .is_some_and(|rect| render::covers(&rect, column, row))
+        {
+            return None;
+        }
         let slots = self.hit_slots(width, height);
-        let slot = slots
-            .iter()
-            .find(|slot| render::covers(&slot.body, column, row))?;
+        if let Some((name, rect)) = stream_overlay_in(&slots, column, row) {
+            let name = name.to_string();
+            let log_width = rect.width.saturating_sub(1).max(1) as usize;
+            let tail_height = (rect.height - 1) as usize;
+            let local = (row - rect.y) as usize;
+            return Some(PaneCell {
+                name: name.clone(),
+                width: log_width,
+                height: 0,
+                scroll: self.panes.get(&name).map(|p| p.offset).unwrap_or(0),
+                row: 0,
+                in_stream: true,
+                tail_row: (local > 0 && local <= tail_height).then_some(local - 1),
+                tail_height,
+                column: (column - rect.x) as usize,
+            });
+        }
+        let slot = slots.iter().find(|slot| {
+            render::covers(&slot.body, column, row)
+                && !slot
+                    .header_overlay
+                    .is_some_and(|rect| render::covers(&rect, column, row))
+        })?;
         let body = slot.body;
         let width = body.width.saturating_sub(1).max(1) as usize;
         let height = body.height.max(1) as usize;
@@ -441,24 +556,30 @@ impl Screen {
             .map(|pane| pane.offset)
             .unwrap_or(0);
         let split = self.panes.split(&slot.name, width, height, scroll);
-        let row = (row - body.y) as usize;
-        let tail_row = row.checked_sub(split.history_height);
+        let local = (row - body.y) as usize;
+        let in_stream = local >= split.history_height;
+        let tail_local = local.saturating_sub(split.history_height);
+        let tail_row = (in_stream
+            && !(split.separator && tail_local == 0)
+            && tail_local < split.tail_height + usize::from(split.separator))
+        .then(|| tail_local - usize::from(split.separator && tail_local > 0));
         Some(PaneCell {
             name: slot.name.clone(),
             width,
             height: split.history_height,
             scroll,
-            row: tail_row.map_or(row, |_| row.min(split.history_height.saturating_sub(1))),
+            row: local.min(split.history_height.saturating_sub(1)),
+            in_stream,
             tail_row,
-            tail_height: height - split.history_height,
+            tail_height: split.tail_height,
             column: (column - body.x) as usize,
         })
     }
 
-    /// The session whose fixed streaming reservation contains this cell.
+    /// The session whose streaming tail or overlay contains this cell.
     fn streaming_at(&mut self, width: u16, height: u16, column: u16, row: u16) -> Option<String> {
         self.cell_at(width, height, column, row)
-            .filter(|cell| cell.tail_row.is_some())
+            .filter(|cell| cell.in_stream)
             .map(|cell| cell.name)
     }
 
@@ -480,10 +601,13 @@ impl Screen {
         };
         if hit.part == Part::Pane
             && let Some(cell) = self.cell_at(width, height, column, row)
-            && cell.tail_row.is_some()
+            && cell.in_stream
         {
             self.panes
                 .scroll_streaming(&cell.name, cell.width, rows, cell.tail_height);
+            return true;
+        }
+        if self.in_header_overlay(width, height, column, row) {
             return true;
         }
         if hit.part == Part::Pane

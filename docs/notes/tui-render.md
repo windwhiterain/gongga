@@ -388,28 +388,31 @@ falls back to the name.
 
 ## pane_header_rows, wrap_words
 
-A title that does not fit its column is drawn over several rows instead of being cut.
-`pane_header_rows` is the one place that decides where it breaks, and it is asked
-twice for one frame -- once by `pane_slots` to reserve the rows, once by
-`draw_pane_header` to fill them -- so the reservation and the drawing cannot
-disagree. Two wrapping rules (the layout using one, ratatui's `Wrap` using another)
-was exactly the bug that followed the first attempt: the header reserved four rows and
-needed five, and the last field of the session's title was silently gone.
+`pane_header_rows` is the one place that decides where an opened title breaks, and
+both `slot_of` (the overlay's height) and `draw_pane_header` (its text) call it, so
+the rectangle and the text cannot disagree. Two wrapping rules (the layout using
+one, ratatui's `Wrap` using another) was exactly the bug that followed the first
+attempt: the header reserved four rows and needed five, and the last field of the
+session's title was silently gone.
 
 The name is bracketed -- `[main]` -- in both areas, so a name reads as a name rather
 than as the first word of the events beside it. That is also why the client stopped
 prefixing `[session] ` to the text: one place says who is speaking.
 
-A header never takes the column's last row: a title that needs more room than the
-column has is cut by the column's own height, and `pane_slots` keeps one row for the
-events, which are what the window is for.
+The base header is one row whether folded or expanded, so `slot.body`, the history
+height, scroll offsets and viewport reports never change when a header opens. The
+opened header is `Slot::header_overlay`: drawn after the pane with `Clear` over the
+rows from `inner.y` down, its height capped at `inner.height - 1`, and `header_at`
+answers for it before `bottom_at` or `pane_at`. A click anywhere on the overlay
+toggles the header shut instead of reaching an event hidden underneath; the wheel
+over it is consumed without scrolling history.
 
 A folded header is one row and is cut, never wrapped: `folded_row` fills the column
 with the title's characters up to its last column and marks a cut with `…`. Wrapping
 first -- taking the first row of `wrap_words` -- ended the row at the last space that
 fit, so a title showed less than its column could hold, broke in a different place for every title of the same length, and left no `…` behind because the dropped text was
 never part of the row it drew. A fold is a line: the operator reads it as the title, and
-where a word ends is not a fact about the title. Only the opened header wraps, because
+where a word ends is not a fact about the title. Only the opened overlay wraps, because
 then every row is read as prose.
 
 ## draw_command
@@ -469,6 +472,11 @@ says out loud -- silently dropping a session's window is how a user decides the 
 broken.
 
 A header costs one row of the body's height, once, however many windows there are.
+Streaming expansion likewise costs no extra base rows: `slot.stream_overlay` is
+anchored to the bottom of `body` and drawn over it after `draw_rows`, and a command
+pane's `stream_overlay` may extend upward over `chunks[1]` without changing
+`command_rows`. `Log::split` always uses the folded tail height, and hit-testing
+checks `stream_overlay` before any base slot (front to back, command last).
 
 The sticky window's shape is one variant: its column gets a `frame` and its header and
 rows are laid out one row inside it, so the rules are drawn where the window is rather
@@ -611,6 +619,12 @@ end; a caret on the first or the last row has nowhere to go and answers `None`.
 The window follows the selection. `move_selection` walks the whole list, so drawing
 only the first screenful leaves the ninth candidate selected with nothing
 highlighted -- and Tab still inserts it.
+
+`completion_rect` is the one rectangle for drawing and hit-testing. The popup is a
+pure overlay: it never enters `areas`, is clamped to the space above the input so it
+never covers the prompt or help rows, and is drawn last. `session_at_row`,
+`pane_at_row` and `cell_at` all answer nothing on a cell inside it, so a click or
+wheel on the popup cannot select, fold or scroll the windows underneath.
 
 The title is the answer's `subject`: `--cache_tier` over a list of tiers,
 `completions` when the list is command names, flag names or references. A value
