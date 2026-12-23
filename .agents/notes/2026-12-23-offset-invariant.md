@@ -2,7 +2,7 @@
 
 Date: 2026-12-23
 Branch: `fix/offset-invariant`
-Status: continuity verified; resize geometry fallback restored, verification pending.
+Status: all invariants verified, merged, and evolved live.
 
 ## Contract
 
@@ -54,10 +54,12 @@ hidden blocks instead.
   scroll back down, `expect TURN07` passed; exit 0.
 - `mbx fmt --check`, `comments-check`, `test-layout-check`, and
   `submodule_clean_check`: exit 0.
-- Real client pipe probe: 3160 frames, including live messages during Older/Newer
-  fills; per-window indexes were unique, gap-free, and strictly increasing.
-- Real TUI resize replay: `ROW25` stayed on terminal row 12 from width 100 to 60.
-- Real TUI layout replay: opening a second session kept the first pane's `ROW25`
-  on terminal row 12.
-- Live UI evolve: build `dfb29ac65c8b`, TUI `65412`, client `68988`,
-  `client.lock=68988`, server parent `65412`; server replayed and resumed 5 turns.
+- Real client pipe probe on the final staged build: 3339 frames, including live
+  messages during Older/Newer fills; per-window indexes were unique, gap-free,
+  and strictly increasing.
+- Real TUI resize replay on the final staged build: `ROW25` stayed on terminal
+  row 12 from width 100 to 60.
+- Real TUI layout replay on the final staged build: opening a second session kept
+  the first pane's `ROW25` on terminal row 12.
+- Final live UI evolve: build `4de65780287c`, TUI `55000`, client `63572`,
+  `client.lock=63572`, server parent `55000`; server replayed and resumed 3 turns.
