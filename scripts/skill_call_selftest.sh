@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A skill call (`Cmd.skill`) on real processes: a package's call arrives as one JSON line on stdin, a
 # directory that is not a package is refused with the sentence that says what to make,
-# and the package's own `import gongga` resolves against this home's `harness-python` runtime.
+# and the package's own `import gongga` resolves against this home's `gongga` runtime.
 #
 # One line of verdict at the end; `-v` names the server log.
 set -uo pipefail
@@ -123,6 +123,10 @@ printf '#!/usr/bin/env bash\necho entry-ran\n' > "$checkout/.agents/skills/entry
 if ! git clone -q "${GONGGA_SHIP_URL:-$root/ship}" "$home/ship" >>"$log" 2>&1; then
   echo "could not clone the content repository into $home/ship" >&2; exit 1
 fi
+cp "$root/ship/ship.toml" "$home/ship/ship.toml"
+rm -rf "$home/ship/skills/gongga" "$home/ship/skills/harness-python"
+cp -r "$root/ship/skills/gongga" "$home/ship/skills/gongga"
+cp "$root/ship/config/config.toml" "$home/ship/config/config.toml"
 
 # One model, for a session to name: no request is made here, so the endpoint is a port
 # nothing listens on.
@@ -164,8 +168,8 @@ wait_http "$http_endpoint" || { echo "the server never answered on $http_endpoin
 say "server log: $log"
 cli=("$home/bin/gongga-cli" --home "$home" --server "$http_endpoint")
 
-[[ -f "$home/ship/skills/harness-python/gongga_skill.py" && -f "$home/ship/skills/harness-python/gongga.py" ]]
-ok "the content installs the package contract and the client into harness-python/" $?
+[[ -f "$home/ship/skills/gongga/gongga_skill.py" && -f "$home/ship/skills/gongga/gongga.py" ]]
+ok "the content installs the package contract and the client into gongga/" $?
 
 created=$("${cli[@]}" '{"name":"new_session","args":{"id":"reader","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$checkout")"'"}}}}' 2>&1)
 say "$created"
@@ -183,11 +187,11 @@ ok "a package's named session replaces the caller environment and its output is 
 # answer travels as a JSON line, so a separator is an escape there and a slash in the
 # path: the comparison drops separators rather than normalising them.
 flat=$(compact "$out")
-want=$(compact "$(native "$home/ship/skills/harness-python/gongga.py")")
+want=$(compact "$(native "$home/ship/skills/gongga/gongga.py")")
 imported=1
 [[ "$flat" == *"$want"* ]] && imported=0
 [[ $imported == 0 ]] || say "want=$want got=${flat:0:400}"
-ok "the package imports gongga from this home's harness-python runtime/" $imported
+ok "the package imports gongga from this home's gongga runtime/" $imported
 
 # (b) a body is refused: one sentence naming the package to make, and the SKILL.md it read
 out=$(GONGGA_SESSION=reader "${cli[@]}" '{"name":"anything","skill":"body","args":{}}' 2>&1)

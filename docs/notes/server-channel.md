@@ -255,7 +255,7 @@ its sentinel is the table's, and the model never carries it.
 ## The `gongga_cli` route
 
 `exec` translates `bin = "gongga_cli"` before it starts a channel. The route runs the
-home's `skills/harness-python/gongga_cli.py` with `uv run --project <home>/ship/skills/harness-python python`,
+home's `skills/gongga/gongga_cli.py` with `uv run --project <home>/ship/skills/gongga python`,
 prefixes the call's `args`
 with that script, and supplies the server's key for the client. It is a real channel:
 `wait` belongs to `exec`, the command keeps running when that wait ends, and a later

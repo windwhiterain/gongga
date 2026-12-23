@@ -63,7 +63,7 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY \
 # Readiness is the real client handshake, not a slept port probe.
 "$root/scripts/uv-python.sh" - "$port" "$key" "$home" "$root" <<'PY'
 import sys, time
-sys.path.insert(0, sys.argv[4] + "/ship/skills/harness-python")
+sys.path.insert(0, sys.argv[4] + "/ship/skills/gongga")
 import gongga
 end = time.time() + 30
 while True:
@@ -92,7 +92,7 @@ grep -q "config refreshed" "$log" || hard "the startup config refresh did not fi
 
 "$root/scripts/uv-python.sh" - "$port" "$key" "$home" "$root" "$log" <<'PY'
 import os, re, sys, time
-sys.path.insert(0, sys.argv[4] + "/ship/skills/harness-python")
+sys.path.insert(0, sys.argv[4] + "/ship/skills/gongga")
 import gongga
 port, key, home, root, log = sys.argv[1:]
 path = os.path.join(home, "ship", "config", "config.toml")
