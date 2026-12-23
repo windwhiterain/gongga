@@ -4,16 +4,25 @@
 window's ledger is the front-end's view of the client's index interval: the same
 objects, in the same order, with no row numbers attached.
 
+## Stable screen position
+
+A drawn row is `top - offset`. Page insertion may move a suffix block's `top`,
+but when that suffix is visible the pane moves `offset` by the same delta:
+`Δtop == Δoffset`, so `top - offset` is invariant. This is the hard contract the
+order fix must preserve.
+
 ## One integer position per block
 
-A block's `top` is assigned when it enters the history and rewritten only when
-its window changes width. A frame draws `top - offset`. Ordinary appends, seals
-and labels leave every existing `top` alone, so a growing block cannot move the
-row an operator is reading.
+A block's `top` is assigned when it enters the history. A frame draws
+`top - offset`. Ordinary appends, seals and labels leave every existing `top`
+alone, so a growing block cannot move the row an operator is reading. A page
+insertion moves the suffix `top` by the page height and moves a scrolled pane's
+`offset` by the same amount, preserving `top - offset` for the row being read.
 
 * `attach` places a new finished block at the end of its window.
 * `insert_page` places `Older` above the first block and `Newer` at the client's
-  transcript anchor; every old block keeps its position.
+  transcript anchor. The suffix moves down without overlap; `Panes::insert_page`
+  compensates the reader's offset when that suffix is visible.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
   captures the old visible object's ordinal and screen row first, then restores that
   row against the new run when the ordinal still exists. A following pane still

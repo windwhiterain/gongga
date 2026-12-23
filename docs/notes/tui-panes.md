@@ -10,7 +10,9 @@ height, row count and width.
 ## Offset has two writers
 
 The operator's scroll gesture writes `offset`, and going to or keeping the bottom
-writes it. A bound changing under the view does not: a page landing above, a row
+writes it. Page insertion also writes it when the inserted suffix is visible: the
+suffix `top` and `offset` move by the same page height, so `top - offset` stays
+fixed. A bound changing under the view does not: a page landing above, a row
 landing below or a block growing only changes the numbers around the row being
 read. A width change is the exception: after reflow, a scrolled pane adopts the
 offset that keeps its middle visible user block on the same screen row. Every

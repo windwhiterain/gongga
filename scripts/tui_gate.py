@@ -107,6 +107,10 @@ def newer_page(window, at, rows):
     )
 
 
+def older_page(window, rows):
+    return json.dumps({"type": "older", "window": window, "rows": rows})
+
+
 def frames(run_dir):
     out = []
     current = None
@@ -496,6 +500,80 @@ def case_late_newer_page_keeps_transcript_order():
     return script, check, "IDX03", ""
 
 
+def case_newer_page_above_scrolled_view_keeps_rows():
+    """A page above a scrolled viewport moves top and offset together."""
+
+    def past(text):
+        return {"row": "line", "kind": "inject", "text": text}
+
+    script = GREETING + [
+        line("main", "inject", "ROW%02d" % index) for index in range(1, 31)
+    ] + [
+        '{"type":"status","text":"PAGE_READY"}',
+        "#wait 3000",
+        newer_page("main", 2, [past("ROW_INSERT")]),
+        "#wait 200",
+        '{"type":"status","text":"PAGE_LANDED"}',
+        "#wait 300",
+    ]
+
+    def check(fs):
+        landed = next((index for index, frame in enumerate(fs) if has(frame, "PAGE_LANDED")), None)
+        if landed is None or landed == 0:
+            return False, "the newer page never landed"
+        before = fs[landed - 1]
+        after = fs[-1]
+        if has(before, "ROW01"):
+            return False, "the viewport never scrolled away from the first row"
+        old = {row.strip(): index for index, row in enumerate(before) if "ROW" in row}
+        new = {row.strip(): index for index, row in enumerate(after) if "ROW" in row}
+        shared = old.keys() & new.keys()
+        moved = {row: (old[row], new[row]) for row in shared if old[row] != new[row]}
+        return bool(shared) and not moved, "%d visible row(s) kept their screen row%s" % (
+            len(shared),
+            "" if not moved else ": %s" % moved,
+        )
+
+    return script, check, "PAGE_READY", "up2"
+
+
+def case_older_page_above_scrolled_view_keeps_rows():
+    """An Older page above a scrolled viewport also preserves screen rows."""
+
+    def past(text):
+        return {"row": "line", "kind": "inject", "text": text}
+
+    script = GREETING + [
+        line("main", "inject", "ROW%02d" % index) for index in range(1, 31)
+    ] + [
+        '{"type":"status","text":"PAGE_READY"}',
+        "#wait 3000",
+        older_page("main", [past("ROW_OLDER")]),
+        "#wait 200",
+        '{"type":"status","text":"PAGE_LANDED"}',
+        "#wait 300",
+    ]
+
+    def check(fs):
+        landed = next((index for index, frame in enumerate(fs) if has(frame, "PAGE_LANDED")), None)
+        if landed is None or landed == 0:
+            return False, "the older page never landed"
+        before = fs[landed - 1]
+        after = fs[-1]
+        if has(before, "ROW01"):
+            return False, "the viewport never scrolled away from the first row"
+        old = {row.strip(): index for index, row in enumerate(before) if "ROW" in row}
+        new = {row.strip(): index for index, row in enumerate(after) if "ROW" in row}
+        shared = old.keys() & new.keys()
+        moved = {row: (old[row], new[row]) for row in shared if old[row] != new[row]}
+        return bool(shared) and not moved, "%d visible row(s) kept their screen row%s" % (
+            len(shared),
+            "" if not moved else ": %s" % moved,
+        )
+
+    return script, check, "PAGE_READY", "up2"
+
+
 def case_command_expands_in_reservation():
     """A command summary stays in history and opens its body in the reservation."""
     script = GREETING_COMMAND + [
@@ -555,6 +633,8 @@ BUILT = {
     "tool_call_expands_once": case_tool_call_expands_once,
     "command_expands_in_reservation": case_command_expands_in_reservation,
     "late_newer_page_keeps_transcript_order": case_late_newer_page_keeps_transcript_order,
+    "newer_page_above_scrolled_view_keeps_rows": case_newer_page_above_scrolled_view_keeps_rows,
+    "older_page_above_scrolled_view_keeps_rows": case_older_page_above_scrolled_view_keeps_rows,
 }
 
 

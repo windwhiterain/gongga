@@ -3,8 +3,9 @@
 //! # Invariant
 //!
 //! A line names the window it belongs to, and every view reads the same blocks: the
-//! layout says what a frame shows, never what the client holds. See
-//! `docs/notes/tui-panes.md`.
+//! layout says what a frame shows, never what the client holds. A drawn row is
+//! `top - offset`; page insertion preserves it by moving a visible suffix's `top`
+//! and the pane `offset` by the same delta. See `docs/notes/tui-panes.md`.
 
 use crate::log::{BlockId, Log, Split, Viewport};
 use crate::tree::{self, Row};
@@ -22,6 +23,11 @@ pub struct Pane {
     ///
     /// An absolute row of the scrollback, never a distance from its newest one: a row
     /// arriving below cannot move what the operator is reading.
+    ///
+    /// # Invariant
+    ///
+    /// A drawn row is `top - offset`. When a page inserts before the visible
+    /// suffix, this offset and the suffix tops move by the same page height.
     pub offset: i64,
     /// Whether this view was at its newest row when it was last drawn.
     pub follow: bool,
@@ -158,7 +164,10 @@ impl Pane {
     ///
     /// # Invariant
     ///
-    /// Only a frame knows the view's height, so it supplies the bound. But only `keep bottom` may write the offset: a following window is newest by definition. Never move an operator-scrolled window when a bound changes. A page above, a row below, or a growing block changes the numbers but leaves the read row where it was. See `docs/notes/tui-log.md`.
+    /// Only a frame knows the view's height, so it supplies the bound. `keep bottom`
+    /// and page-insertion compensation write the offset: a following window is newest
+    /// by definition, and a scrolled window keeps `top - offset` fixed. See
+    /// `docs/notes/tui-log.md`.
     pub fn bound(&mut self, first: i64, rows: usize, height: usize) {
         let max = first + (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
@@ -576,7 +585,7 @@ impl Panes {
 
     /// Puts a page of the past above what `window` holds, and answers its rows.
     pub fn prepend(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        self.log.prepend(window, rows).0
+        self.insert_page(window, 0, rows)
     }
 
     /// Puts a page of what comes after at its window-local transcript anchor.
@@ -586,7 +595,34 @@ impl Panes {
         rows: &[client::render_wire::PastRow],
         at: usize,
     ) -> usize {
-        let (added, _top) = self.log.append_page(window, rows, at);
+        self.insert_page(window, at, rows)
+    }
+
+    /// Inserts a page and keeps a scrolled reader on the same screen row.
+    ///
+    /// # Invariant
+    ///
+    /// When the insertion is at or above the first visible object, `Δtop` and
+    /// `Δoffset` both equal the page height, so `top - offset` is unchanged.
+    fn insert_page(
+        &mut self,
+        window: &str,
+        at: usize,
+        rows: &[client::render_wire::PastRow],
+    ) -> usize {
+        let first_visible = self.get(window).and_then(|pane| {
+            if pane.follow || pane.last_height == 0 {
+                return None;
+            }
+            Some(self.log.visible(window, pane.last_height, pane.offset).0)
+        });
+        let (added, _top) = self.log.insert_page(window, at, rows);
+        if let Some(first_visible) = first_visible
+            && first_visible >= at
+            && let Some(pane) = self.get_mut(window)
+        {
+            pane.offset += added as i64;
+        }
         added
     }
 

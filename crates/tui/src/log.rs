@@ -3,7 +3,10 @@
 //! # Invariant
 //!
 //! A frame touches only the visible rows, and an append lands on exactly the
-//! rows a reflow of the whole line would. See `docs/notes/tui-log.md`.
+//! rows a reflow of the whole line would. A drawn row is `top - offset`. Page
+//! insertion moves the suffix `top`; when that suffix is visible, the pane moves
+//! `offset` by the same delta, so the reader's screen row is invariant. See
+//! `docs/notes/tui-log.md`.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -40,9 +43,10 @@ struct Entry {
     ///
     /// # Invariant
     ///
-    /// Assigned when the block enters history and rewritten only when the window
-    /// changes width. A block that grew would otherwise move every block after it;
-    /// a block that can still grow stays outside history.
+    /// Assigned when the block enters history. A page inserted before it moves its
+    /// `top` by the page height, and the pane moves `offset` by the same amount, so
+    /// `top - offset` stays fixed. Width changes re-place the run and restore the
+    /// reader through the resize anchor.
     top: i64,
     /// The window this block belongs to, as the line said.
     ///
@@ -881,9 +885,9 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// A position is assigned when the block is placed and rewritten only by a
-    /// width change: a screen row is `top - offset`, so a scroll or a resize anchor
-    /// is the only thing that may move a block on screen.
+    /// A screen row is `top - offset`. Appends and seals leave existing tops alone;
+    /// page insertion moves the suffix top and compensates the pane offset, and a
+    /// width change restores the reader through the resize anchor.
     fn end_top(&self, window: &str) -> i64 {
         self.views
             .get(window)
@@ -1057,7 +1061,13 @@ impl Log {
     }
 
     /// Inserts finished blocks at a window-local position.
-    fn insert_page(&mut self, name: &str, at: usize, rows: &[PastRow]) -> (usize, i64) {
+    ///
+    /// # Invariant
+    ///
+    /// The suffix starting at `at` moves down by the page height, so no two blocks
+    /// overlap. The pane layer compensates a scrolled offset when that suffix is
+    /// what the reader sees, preserving its screen row.
+    pub(crate) fn insert_page(&mut self, name: &str, at: usize, rows: &[PastRow]) -> (usize, i64) {
         if rows.is_empty() {
             return (0, 0);
         }
@@ -1093,7 +1103,6 @@ impl Log {
                         .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
                 })
                 .unwrap_or(0);
-            // Anchor the page before the insertion point without moving live blocks.
             let widths: Vec<i64> = ids
                 .iter()
                 .map(|at| self.entries[at].rows() as i64)
@@ -1105,6 +1114,11 @@ impl Log {
                     entry.top = cursor;
                 }
                 cursor += width;
+            }
+            for block in ledger.blocks[at..].iter().copied() {
+                if let Some(entry) = self.entries.get_mut(&block) {
+                    entry.top += total;
+                }
             }
         }
         for at in &ids {

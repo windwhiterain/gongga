@@ -18,6 +18,8 @@ rewrites another block's position.
 Every transcript index owns exactly one block, and block order strictly follows
 transcript index order. There is no row index or transcript number in this
 structure. The client's interval and page anchor supply the meaning of the run's
-order; the ledger supplies only the front-end's contiguous objects.
+order; the ledger supplies only the front-end's contiguous objects. Screen position
+is `top - offset`: page insertion moves the suffix `top`, and the pane compensates
+`offset` so the row under the reader does not move.
 
 See `tui-log.md`.
