@@ -46,4 +46,4 @@ became ordinary `text/user` and replay drew it as the operator's message.
 - [x] Implementation
 - [x] Static verification
 - [x] Real-process restart/replay verification
-- [ ] Final gates, commit and merge
+- [x] Final gates, commit and merge
