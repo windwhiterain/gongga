@@ -19,7 +19,11 @@ pub struct AttemptProbe {
     outcome: String,
     finish_reason: Option<String>,
     request_bytes: usize,
+    /// When the request was handed to the HTTP client, on the attempt's clock.
+    send_ms: Option<u64>,
     headers_ms: Option<u64>,
+    /// What the connection settled on (`HTTP/1.1`, `HTTP/2.0`), when it answered.
+    http_version: Option<String>,
     first_chunk_ms: Option<u64>,
     last_chunk_ms: Option<u64>,
     first_event_ms: Option<u64>,
@@ -67,7 +71,9 @@ impl AttemptProbe {
             outcome: "ended".to_string(),
             finish_reason: None,
             request_bytes: 0,
+            send_ms: None,
             headers_ms: None,
+            http_version: None,
             first_chunk_ms: None,
             last_chunk_ms: None,
             first_event_ms: None,
@@ -116,9 +122,21 @@ impl AttemptProbe {
         self.outcome = outcome.to_string();
     }
 
-    pub fn headers(&mut self, status: reqwest::StatusCode, request_bytes: usize) {
+    /// The moment the request was handed to the HTTP client.
+    ///
+    /// # Invariant
+    ///
+    /// `send_ms` is taken before the call that waits for the answer, so it is never
+    /// later than `headers_ms`: the gap between them is the provider's wait, and
+    /// `send_ms` is what the client spent before it. See `docs/notes/server-llm.md`.
+    pub fn sent(&mut self) {
+        self.send_ms = Some(self.ms());
+    }
+
+    pub fn headers(&mut self, status: reqwest::StatusCode, request_bytes: usize, version: &str) {
         self.status = Some(status.as_u16());
         self.request_bytes = request_bytes;
+        self.http_version = Some(version.to_string());
         self.headers_ms = Some(self.ms());
     }
 
@@ -314,6 +332,8 @@ impl AttemptProbe {
             "usage": self.usage,
         });
         value["raw_sse_path"] = self.raw_sse_path.map(Value::from).unwrap_or(Value::Null);
+        value["send_ms"] = self.send_ms.map(Value::from).unwrap_or(Value::Null);
+        value["http_version"] = self.http_version.map(Value::from).unwrap_or(Value::Null);
         value["raw_sse_bytes"] = Value::from(self.raw_sse_bytes);
         value["raw_sse_error"] = self.raw_sse_error.map(Value::from).unwrap_or(Value::Null);
         value

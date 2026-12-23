@@ -2264,6 +2264,8 @@ async fn read_stream_inner(
         request = request.header(name, value);
     }
     let request = request.body(body.into_vec());
+    // Stamped before the wait: everything after this line is the provider's time.
+    probe.sent();
 
     let response = match tokio::select! {
         // Nothing else listens to the token: a stop
@@ -2302,6 +2304,7 @@ async fn read_stream_inner(
     probe.headers(
         response.status(),
         bytes.load(std::sync::atomic::Ordering::Relaxed),
+        &format!("{:?}", response.version()),
     );
     tracing::info!(
         status = %response.status(),
