@@ -2,7 +2,7 @@
 
 Date: 2026-12-23
 Branch: `fix/first-open-viewport`
-Status: implemented and verified; merge/evolve pending.
+Status: implemented, verified, merged, and evolved live.
 
 ## Invariants
 
@@ -34,3 +34,5 @@ identity changes at identical ordinals.
   `expect The log is a window` passed, exit 0.
 - `mbx fmt --check`, `comments-check`, `test-layout-check`, and
   `submodule_clean_check`: exit 0.
+- Live UI evolve: build `063e88fd357b`, TUI `70188`, client `59248`,
+  `client.lock=59248`, server parent `70188`; server replayed and resumed 2 turns.
