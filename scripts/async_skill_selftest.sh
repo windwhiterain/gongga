@@ -2,8 +2,10 @@
 # The async skill contract at L3: a command refuses an `async def` function and names
 # `exec`'s `gongga_cli` door, that door runs the function in the CLI process, a sync
 # function still travels to the server, and a real turn's exec channel holds the wait
-# and reads the answer back. One server lifecycle, one scratch content repository copied
-# from the checkout under test, and a project skill of this run's own.
+# and reads the answer back. A sync skill's top-level string answer is also checked
+# against the `<unescape>` projection the provider receives. One server lifecycle, one
+# scratch content repository copied from the checkout under test, and a project skill of
+# this run's own.
 #
 # `GONGGA_SHIP_CONTENT` names a content checkout to copy the Python surface from; it
 # defaults to this checkout's `ship`, which a linked worktree does not have.
@@ -161,6 +163,8 @@ async def slow(text: str = "", seconds: float = 0):
 def quick(text: str = ""):
     return f"SYNC_ANSWER:{text}"
 PY
+# The same generator writes this skill's schema, so the selftest also proves that a
+# schemaless function still gets the top-level `/output` projection from the server.
 "$root/scripts/uv-python.sh" "$content/python/schemas.py" "$checkout/.agents/skills" || {
   echo "could not write the test skill's schema" >&2
   exit 2
@@ -252,6 +256,26 @@ print("exit=" + str(result.get("exit")))
 INNER
 }
 
+last_projected_tool() {
+  "$root/scripts/uv-python.sh" - "$home" "$1" <<'INNER'
+import json, sqlite3, sys
+c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
+row = c.execute("select id from sessions where name=?", (sys.argv[2],)).fetchone()
+if row is None:
+    print("")
+    raise SystemExit
+for (content,) in c.execute(
+    "select content from messages where session_id=? and kind='tool_result' order by [index] desc limit 1",
+    (row[0],),
+):
+    try:
+        item = json.loads(content or "{}")
+    except ValueError:
+        item = {}
+    print(item.get("output", "") if isinstance(item, dict) else "")
+INNER
+}
+
 fake_up "" "{}" || { echo "the stand-in never answered on 127.0.0.1:$fake_port" >&2; exit 1; }
 server_bin="$bin/gongga-server.exe"
 [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server"
@@ -269,9 +293,10 @@ if ! dial_ready "$port"; then
   exit 1
 fi
 export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
+cli=("$home/bin/gongga-cli" --home "$home" --server "$GONGGA_HTTP" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 created=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$checkout")"'"}}}}' 2>&1)
+say "$created"
 [[ "$created" == *'"ok":true'* ]]
 ok "a session stands in the checkout holding the async skill" $?
 
@@ -306,6 +331,17 @@ slow_commands=$(grep -c 'command=slow' "$log" 2>/dev/null || true)
 quick_commands=$(grep -c 'command=quick' "$log" 2>/dev/null || true)
 [[ "$slow_commands" == 1 && "$quick_commands" == 1 ]]
 ok "only the refused slow call reached the command layer; quick was forwarded" $?
+
+# A turn's tool call is the other half of the skill contract: the model reaches a
+# skill through `gongga_cli`, and sees a top-level string answer as the JSON
+# envelope with `<unescape>` and the raw text below it, not as one escaped string.
+fake_up "gongga_cli" '{"cmd":{"name":"quick","skill":"asink","args":{"text":"via-model"}}}'
+"${cli[@]}" '{"name":"send_message","args":{"session":"reader","message":"ask the skill"}}' >/dev/null 2>&1
+wait_turn reader || { say "the skill turn never ended"; fails=$((fails + 1)); }
+projected=$(last_projected_tool reader)
+say "$projected"
+[[ "$projected" == *'"output":"<unescape>"'* && "$projected" == *'SYNC_ANSWER:via-model'* ]]
+ok "a skill's top-level string answer is projected below its JSON" $?
 
 # The model's own door: exec starts the CLI as a channel and owns its wait. The
 # async function answers in that process, so one call observes both the output and
