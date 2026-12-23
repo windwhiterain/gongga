@@ -12,6 +12,11 @@ is must be a program and not a mode of somebody else's.
 flags at all is a legitimate way to start it -- every value then comes from the
 home's config, and that is how a staged successor is launched.
 
+`--dry-run` is the handover preflight: it runs the start checks through migration,
+prompt validation, database open and model-client construction, then exits without
+locking the home, binding a port, installing binaries or resuming turns. It may write
+to the supplied home, so `evolve` gives it a disposable SQLite snapshot.
+
 ## From<Command> for Args
 
 The command layer's `Command` is clap's, the library's `Args` is not: keeping clap

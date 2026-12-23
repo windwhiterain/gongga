@@ -1881,6 +1881,11 @@ bash --detached: <launcher>      # 继任者在旧进程之外等端口
 home 就空着，没有进程去 resume 这个回合 —— 一次失败的进化会吃掉用户的活。现在失败模式是
 「继任者起不来 → swap 检查到 launcher 不在 → 拒绝 cancel → 旧服务端照常活着」。
 
+**cancel 前还必须证明 home 能启动**：`swap` 先用 SQLite backup 把 home 快照到临时目录，
+再让 staged server 在快照上跑 `--dry-run`。dry-run 走 content/config/provider 校验、
+迁移、prompt 校验、DB open 和 model client 构造，但不 lock、不 bind、不安装、不 resume。
+迁移失败或配置不兼容时，旧 server 和当前回合都不动。
+
 **为什么 stage 独立二进制而不是 bundle**：evolve 需要的是“把新程序放上磁盘但不启动”，
 bundle 的普通入口会先 retire 旧 build 再运行程序，不适合选择性交接。`mbx build` 后把
 server / client / TUI / relay 复制到 `.dev/evolve-<stamp>/`，既避开 Windows 的运行中 exe

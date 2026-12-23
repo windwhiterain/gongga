@@ -60,6 +60,15 @@ behind, with `6-to-7.py` only in the fetched commit. The server used to wait for
 fetch before every migration; now the content needed to serve the build is validated
 first, and the background update never holds the port.
 
+If the validated content's migrator itself fails, startup awaits a content update and
+runs the failed step again. The version file has not advanced, and every migrator is
+idempotent, so this is a recovery path rather than a second migration. It lets a home
+whose protocol already matches pick up a fixed migrator without a manual reset or a
+network wait on every ordinary start.
+
+`--dry-run` uses the same recovery on a disposable home snapshot. `evolve` therefore
+proves the migrator chain before it cancels the only server that can serve the home.
+
 ## session_affinity_is_a_stored_key
 
 Version 12 adds `sessions.session_key`. The 11-to-12 step gives each existing session

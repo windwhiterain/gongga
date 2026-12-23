@@ -41,7 +41,9 @@ $S clean --artifacts
 2. 把四个二进制复制到 `.dev/evolve-<stamp>/`，用 `GONGGA_BUILD` 或 git sha/dirty 状态生成 manifest 的 build id；
 3. 写 manifest：parts、build、owner、各二进制路径、旧 server argv 和 launcher。
 
-内容 fetch 和协议检查由 server 启动时负责，evolve 不重复执行。
+内容 fetch 和协议检查由 server 启动时负责，evolve 不重复执行；但 server 交接必须在
+`swap` 的 cancel 之前，把 home 快照到临时目录，并让 staged server 在快照上跑
+`--dry-run`。快照用 SQLite backup，避免复制正在写入的 WAL。
 
 暂存目录与运行目录分离，因此 Windows 上正在运行的 exe 不会挡住构建。`clean --artifacts`
 会删除非 current、非 live 的旧暂存目录；仍被进程持有的目录会留下并报告。
@@ -54,7 +56,7 @@ server 替换保持原生命周期：
 stage → launch（channel 中的 detached launcher）
       → 等旧 server.lock 与端口都释放
       → exec staged gongga-server <旧 argv>
-swap → 确认 launcher 心跳新鲜 + --check-config 成功
+swap → 确认 launcher 心跳新鲜 + 拷贝 home + staged server --dry-run 成功
       → cancel --keep_alive true
       → 新 server bind → resume pending turn
 ```
@@ -71,9 +73,11 @@ that kill, the launcher verifies that the pid image is `gongga-server`; if the d
 parent is the same-image supervisor, it ends that supervisor first. Kills are pid-only
 and never use `taskkill /T`, so detached relay children survive.
 
-`--check-config` 现在直接运行 staged `gongga-server`，不再经过 bundle；它只读配置，
-不 lock、不建 db、不 bind。输出写文件再看退出码，不用命令替换，避免 provider 发现
-脚本继承 stdout 后把等待卡住。
+`--dry-run` 直接运行 staged `gongga-server`，不再经过 bundle；它在临时 home 副本上
+完成 content/config/provider 校验、迁移、prompt 校验、DB open 和 model client
+构造，但不 lock、不 bind、不安装二进制、不 resume。输出写文件再看退出码，不用命令
+替换，避免 provider 发现脚本继承 stdout 后把等待卡住。dry-run 失败时旧 server 和
+当前回合都保持原样。
 
 ## client：换进程，不换窗口和 server
 

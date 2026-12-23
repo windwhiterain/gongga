@@ -67,7 +67,8 @@ successor may use the staged server; otherwise `GONGGA_SERVER_BIN` pins the old 
 - A UI successor that cannot start leaves the terminal restored; it never runs two
   renderers over the same raw-mode console.
 - `evolve.sh` still requires the server successor to be launched, heartbeat-fresh,
-  outside the cancelled job, and able to run `--check-config` before server cancel.
+  outside the cancelled job, and able to run `--dry-run` on a SQLite-consistent copy
+  of the home before server cancel.
 
 ## Verification
 
@@ -77,6 +78,11 @@ home and kernel-assigned UDP port. It then runs two scenarios in that lifecycle:
 1. `client`: client lock pid changes; TUI and server pids stay the same.
 2. `ui`: a successor TUI appears, the client lock changes again, and the owned server
    restarts with the old binary and `--parent` set to the new TUI.
+
+`scripts/server_dry_run_selftest.sh` covers the server preflight: it keeps a source
+SQLite connection open in WAL mode, snapshots the home with `copy_home.py`, runs the
+successor's `--dry-run` twice on the copy, and checks that only the copy reaches
+version 24 with its append-only trigger restored and no `server.lock`/`server.http`.
 
 The script removes only processes whose pids it recorded from its own status/lock
 files and deletes its worktree-local home. It starts with the real cover, dismisses

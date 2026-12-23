@@ -71,9 +71,9 @@ Each decision writes one line to the same log, prefixed `watchdog:`, so
 
 ## What the supervisor does not do
 
-- **No tokio runtime.** The fork happens before clap; `--help` and `--version` are
-  answered by the child path, so a question does not build a process to print one
-  line.
+- **No tokio runtime.** The fork happens before clap; `--help`, `--version`,
+  `--check-config` and `--dry-run` answer by exiting, so a question does not build a
+  supervised server or restart its refusal.
 - **No `server.lock`.** The lock still belongs to the server, so `server.lock`
   still holds the pid of the process that serves. `evolve`'s `running_pid`,
   `status`, and the stale-lock takeover are unchanged.

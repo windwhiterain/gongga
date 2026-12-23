@@ -35,6 +35,7 @@
   test-layout-check --config test-layout.toml
    bash scripts/submodule_clean_check.sh              # 已安装 ship / gongga-agents 无未提交改动；未安装则跳过
    bash scripts/git_check.sh                           # 源码仓只在 main，禁止 local
+   bash scripts/server_dry_run_selftest.sh              # evolve 的 home 快照 + dry-run
   bash scripts/skill_contract.sh
   bash scripts/handoff_selftest.sh                   # 动了 schema 或 handoff 时必跑
   bash scripts/ship.sh --check                       # 动了内容时必跑

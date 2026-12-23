@@ -312,6 +312,12 @@ path.unlink(missing_ok=True)
 conn = sqlite3.connect(path)
 conn.execute("create table messages (id integer primary key, display text not null)")
 conn.execute("create table pending_tasks (id integer primary key, payload text not null)")
+conn.execute("""
+create trigger context_no_update before update on messages
+begin
+    select raise(abort, 'context is append only: no API may change a written row');
+end
+""")
 old = {"role": "user", "text": "look", "images": [
     {"path": "shot.png", "media_type": "image/png", "copy": 7}
 ]}
@@ -320,13 +326,24 @@ conn.execute("insert into pending_tasks values (1, ?)", (json.dumps(old),))
 conn.commit()
 conn.close()
 subprocess.run([sys.executable, script, "--home", home, "--db", database], check=True)
+subprocess.run([sys.executable, script, "--home", home, "--db", database], check=True)
 conn = sqlite3.connect(path)
 for table, column in (("messages", "display"), ("pending_tasks", "payload")):
     row = json.loads(conn.execute(f"select {column} from {table}").fetchone()[0])
     assert "images" not in row and row["attachments"][0]["modality"] == "image", row
+trigger = conn.execute(
+    "select sql from sqlite_master where type='trigger' and name='context_no_update'"
+).fetchone()
+assert trigger, "the append-only trigger was not restored"
+try:
+    conn.execute("update messages set display = display where id = 1")
+except sqlite3.IntegrityError as error:
+    assert "append only" in str(error), error
+else:
+    raise AssertionError("the restored trigger still allows a message update")
 conn.close()
 INNER
-ok "the migration rewrites stored and pending attachment rows" $?
+ok "the migration rewrites attachment rows and restores the append-only trigger" $?
 
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [[ $fails == 0 ]]; then printf 'PASS · upload · %s\n' "$sha"

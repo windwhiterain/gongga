@@ -870,6 +870,35 @@ cmd_swap() {
     die "no gongga CLI answered${CLI_TRIED:+ (tried:$CLI_TRIED)}; nothing was changed"
   fi
 
+  # Invariant: a successor is proved on a disposable copy before any request can
+  # cancel the old server. The copy uses SQLite backup, so a live WAL is a
+  # consistent snapshot rather than a racing file copy.
+  case ",$parts," in
+    *,server,*)
+      local copy_home check_home check_log
+      copy_home="$RUN/evolve-$stamp-check-home"
+      check_home="$(cygpath -w "$copy_home" 2>/dev/null || printf '%s' "$copy_home")"
+      check_log="$RUN/evolve-$stamp-dry-run.log"
+      rm -rf "$copy_home"
+      if ! uv run --no-project python "$ROOT/.agents/skills/evolve/copy_home.py" \
+        "$(cygpath -w "$HOME_DIR" 2>/dev/null || printf '%s' "$HOME_DIR")" "$check_home" \
+        >"$check_log" 2>&1; then
+        cat "$check_log" >&2
+        rm -rf "$copy_home"
+        die "could not copy $HOME_DIR for the successor dry run; nothing was changed"
+      fi
+      if GONGGA_HOME="$check_home" "$exe" --home "$check_home" --dry-run >>"$check_log" 2>&1; then
+        grep -m1 '^dry run ok' "$check_log" || true
+      else
+        code=$?
+        cat "$check_log" >&2
+        rm -rf "$copy_home"
+        die "the successor dry run failed on the copied home (exit $code, above); not cancelling -- the old server keeps the home and this turn keeps running"
+      fi
+      rm -rf "$copy_home"
+      ;;
+  esac
+
   # Client/UI requests go first. A UI handoff of an owned server cancels that
   # server itself; an unowned server stays up until the explicit server branch
   # below, when server was selected.
@@ -919,18 +948,6 @@ PY
   local pid
   pid="$(running_pid || true)"
   [ -n "$pid" ] || die "no live server on $HOME_DIR; refusing to cancel"
-  local check_log check_home code
-  check_log="$RUN/.config-check.log"
-  check_home="$(cygpath -w "$RUN/check-home" 2>/dev/null || printf '%s' "$RUN/check-home")"
-  GONGGA_HOME="$check_home" "$exe" --home "$HOME_DIR" --check-config >"$check_log" 2>&1
-  code=$?
-  if [ "$code" -ne 0 ]; then
-    cat "$check_log" >&2
-    die "the successor cannot read $HOME_DIR/config.toml (exit $code, above); not cancelling -- the old server keeps the home and this turn keeps running"
-  fi
-  grep -m1 '^config ok' "$check_log" || true
-  rm -f "$check_log"
-
   disk_line "disk before:"
   echo "old server pid $pid; successor $exe (pid $launch_pid) is waiting"
   echo "cancelling: this turn is cancelled and preserved, the successor resumes it"

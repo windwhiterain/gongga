@@ -155,6 +155,15 @@ exists and does not parse refuses the start, naming the file and the error, and
 that works. The empty list an unread roster leaves is never what a session is failed
 against -- that failure would name neither the file nor the mistake in it.
 
+## run (dry run)
+
+`Args::dry_run` answers whether a successor can start on a disposable home. After
+content, config and roster validation it runs the same migration recovery, prompt
+validation, `Store::open` and `LlmClient::new` as a real start, prints `dry run ok`,
+and returns before the home lock, binary install, HTTP/UDP bind, channel adoption or
+turn resume. Because migration and content recovery write, the caller must copy the
+home first; `evolve` uses SQLite backup rather than copying a live WAL file.
+
 ## run (the subscription matcher)
 
 One task for every armed pattern, subscribed to the bus. Event publishing does not

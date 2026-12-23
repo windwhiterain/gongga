@@ -12,8 +12,9 @@ all crates has name "gongga-xxx", alias with name "xxx" in workspace manifest, l
 - [bundle]: binary, bundle server/cli/tui's binary, route the cmd.
   - `tui [--client_only]`: `bundle server` and connected to it, kill/exit will cancel the server it spawn.
     - `--client_only`: suppress auto spawn server.
-  - `server (route to server: [--home <path>] [--check-config])`: extract server/cli into `<home>/bin/`, if previous binary exists and are running and version does not match, cancel server, skill cli, then replace.
+   - `server (route to server: [--home <path>] [--check-config] [--dry-run])`: extract server/cli into `<home>/bin/`, if previous binary exists and are running and version does not match, cancel server, skill cli, then replace.
     - `--check-config`: read the home's config the way a start would, print the file it read, and exit 0; a config this build cannot read is a refusal, exit 2. Nothing is claimed, bound or opened — no home lock, no db, no port, no ship install. A handover asks this with the successor's binary *before* it cancels the server that config belongs to: a config the old build wrote and the new one dropped is a home left with no server, and a cancel cannot be taken back.
+     - `--dry-run`: validate a disposable home through content/config/provider validation, migration, prompt validation, database open and model-client construction, print `dry run ok`, and exit 0; a refusal exits 2. It may write migrations or content updates to the supplied home, so the caller must supply a disposable copy. It never takes the home lock, binds a port, installs binaries, or resumes turns. `evolve` must snapshot the home with SQLite backup and run the successor's `--dry-run` on that copy before any cancel.
 - [...]: more crates may be added, with the same naming and layout.
 
 ## Client

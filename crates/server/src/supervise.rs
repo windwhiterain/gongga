@@ -216,6 +216,8 @@ pub fn answers_alone() -> bool {
             // A config check answers by exiting: a supervisor around it would
             // restart the refusal, and the one asking reads a code.
             || arg == "--check-config"
+            // A dry run answers by exiting; a supervisor would restart its refusal.
+            || arg == "--dry-run"
     })
 }
 

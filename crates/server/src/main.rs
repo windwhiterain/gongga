@@ -55,6 +55,9 @@ struct Command {
     /// cancel cannot be taken back.
     #[arg(long)]
     check_config: bool,
+    /// Validate a disposable home through migration and database open, then exit.
+    #[arg(long, conflicts_with = "check_config")]
+    dry_run: bool,
 }
 
 impl From<Command> for Args {
@@ -72,6 +75,7 @@ impl From<Command> for Args {
             parent_build: c.parent_build,
             force: c.force,
             check_config: c.check_config,
+            dry_run: c.dry_run,
         }
     }
 }

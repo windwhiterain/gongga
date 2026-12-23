@@ -62,7 +62,7 @@ mod transcript;
 mod transport;
 mod worktree;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -113,6 +113,13 @@ pub struct Args {
     /// config -- and stops before the home lock, the database, the port or the
     /// ship install, so running it against a live home touches nothing.
     pub check_config: bool,
+    /// Validate a disposable home through migration and database open, then exit.
+    ///
+    /// # Invariant
+    ///
+    /// A dry run may write migrations and content updates to its home, so callers
+    /// must supply a disposable copy. It never locks, binds, installs or resumes.
+    pub dry_run: bool,
 }
 
 /// The same as an empty command line: every value comes from the home's config.
@@ -131,6 +138,7 @@ impl Default for Args {
             parent_build: None,
             force: false,
             check_config: false,
+            dry_run: false,
         }
     }
 }
@@ -157,6 +165,17 @@ pub enum LogFormat {
 /// any more, so there is no second read to wait for.
 fn config_from(args: &Args) -> anyhow::Result<Config> {
     Config::load_with_home(args.config.as_deref(), args.home.as_deref())
+}
+
+fn migrate_home(home: &Path, db: &Path) -> anyhow::Result<migrate::Report> {
+    match migrate::bring_forward(home, db) {
+        Ok(report) => Ok(report),
+        Err(error) => {
+            tracing::warn!(%error, "migration failed; refreshing content before retry");
+            ship::update(home, None)?;
+            migrate::bring_forward(home, db)
+        }
+    }
 }
 
 pub fn main(args: Args) -> anyhow::Result<()> {
@@ -275,6 +294,32 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         println!("config ok: {}", cfg.config_path.display());
         return Ok(());
     }
+    if args.dry_run {
+        let migrated = migrate_home(&home, &cfg.db_path)?;
+        let config = crate::config::Current::load(Some(&cfg.config_path), args.home.as_deref())?;
+        let cfg = config.anchor();
+        let missing = prompts::install(&cfg.config_path);
+        if !missing.is_empty() {
+            let content_id = match content.commit.is_empty() {
+                true => "the validated working tree".to_string(),
+                false => format!("commit {}", content.commit),
+            };
+            anyhow::bail!(
+                "{} says nothing about {missing:?}, and the validated ship content ({content_id}) \
+                 cannot answer either; the server would send an empty prompt",
+                cfg.config_path.display()
+            );
+        }
+        let _store = store::Store::open(&cfg.db_path)?;
+        drop(LlmClient::new(&cfg.model)?);
+        println!(
+            "dry run ok: {} (version {}, {} migration step(s))",
+            cfg.home.display(),
+            migrate::VERSION,
+            migrated.steps.len()
+        );
+        return Ok(());
+    }
     // Claim the home before opening the database: one server per home.
     let _instance = home_lock::HomeLock::acquire(&cfg.home, "server.lock", "gongga server")?;
     instance::record_dir(&cfg.home);
@@ -285,7 +330,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         let home = cfg.home.clone();
         tokio::task::spawn_blocking(move || shell_command::install_pair(&home))
     };
-    let migrated = migrate::bring_forward(&cfg.home, &cfg.db_path)?;
+    let migrated = migrate_home(&cfg.home, &cfg.db_path)?;
     if !migrated.steps.is_empty() {
         tracing::info!(
             from = migrated.from,
