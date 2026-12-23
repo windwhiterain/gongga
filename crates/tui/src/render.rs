@@ -315,10 +315,14 @@ fn slot_of(panes: &Panes, name: &str, column: Rect, sticky: Option<&str>) -> Slo
         height: inner.height.saturating_sub(used),
         ..inner
     };
-    let header_overlay = (panes.header_expanded(name) && inner.height > rows).then(|| {
+    // Invariant: the expanded header keeps its own seam row and never resizes `body`.
+    let header_overlay = (panes.header_expanded(name) && inner.height > used).then(|| {
         let wanted = pane_header_rows(name, note.as_deref(), inner.width, true).len() as u16;
-        let height = wanted.min(inner.height - rows).max(1);
-        Rect { height, ..inner }
+        let text_rows = wanted.min(inner.height - used).max(1);
+        Rect {
+            height: text_rows + 1,
+            ..inner
+        }
     });
     let overlay_rows = panes.streaming_overlay_height(name, body.height as usize);
     let stream_overlay = bottom_overlay(body, overlay_rows, body.y);
@@ -1114,26 +1118,45 @@ fn draw_panes(f: &mut Frame, s: &mut Screen, area: Rect) {
             draw_pane_header(f, &slot.name, header, filled, note, false);
         }
         if let Some(rule) = slot.rule {
-            // SPEC: a header and the events are two areas, and this row is the seam.
-            let line = "─".repeat(rule.width as usize);
-            f.render_widget(Paragraph::new(Line::from(Span::styled(line, dim()))), rule);
+            draw_seam(f, rule);
         }
         draw_rows(f, s, &slot.name, slot.body);
         if let Some(rect) = slot.stream_overlay {
             draw_stream_overlay(f, s, &slot.name, rect);
         }
         if let Some(rect) = slot.header_overlay {
+            // Invariant: Clear covers the base seam, so the overlay draws its own below.
             f.render_widget(Clear, rect);
+            let text_area = Rect {
+                height: rect.height.saturating_sub(1),
+                ..rect
+            };
             draw_pane_header(
                 f,
                 &slot.name,
-                rect,
+                text_area,
                 slot.frame.is_none() && Some(slot.name.as_str()) == sticky.as_deref(),
                 slot.note.as_deref(),
                 true,
             );
+            if text_area.height > 0 {
+                draw_seam(
+                    f,
+                    Rect {
+                        y: text_area.y + text_area.height,
+                        height: 1,
+                        ..rect
+                    },
+                );
+            }
         }
     }
+}
+
+/// SPEC: the one-row seam between a header and the events below it.
+fn draw_seam(f: &mut Frame, rule: Rect) {
+    let line = "─".repeat(rule.width as usize);
+    f.render_widget(Paragraph::new(Line::from(Span::styled(line, dim()))), rule);
 }
 
 /// Draws the expanded streaming widget over `rect` without touching base geometry.

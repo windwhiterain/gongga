@@ -402,7 +402,8 @@ prefixing `[session] ` to the text: one place says who is speaking.
 The base header is one row whether folded or expanded, so `slot.body`, the history
 height, scroll offsets and viewport reports never change when a header opens. The
 opened header is `Slot::header_overlay`: drawn after the pane with `Clear` over the
-rows from `inner.y` down, its height capped at `inner.height - 1`, and `header_at`
+rows from `inner.y` down (followed by its own `─` seam row after `Clear` clears
+the base seam), its height capped at `inner.height - 1`, and `header_at`
 answers for it before `bottom_at` or `pane_at`. A click anywhere on the overlay
 toggles the header shut instead of reaching an event hidden underneath; the wheel
 over it is consumed without scrolling history.
