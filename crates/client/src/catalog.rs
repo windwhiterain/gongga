@@ -883,12 +883,20 @@ fn session_on_line<'a>(
 }
 
 /// The session a line acts on: the value of its kind-`session` argument.
+///
+/// # Invariant
+///
+/// A bare message has no command words to bind, so its session is the sticky
+/// message session rather than the server's own directory.
 /// See `docs/notes/cli-catalog.md`.
 fn session_named(
     all: &[CommandSpec],
     message_session: Option<&str>,
     words: &[String],
 ) -> Option<String> {
+    if words.is_empty() {
+        return message_session.map(str::to_string);
+    }
     let spec = words
         .first()
         .map(|c| c.trim_start_matches('/'))

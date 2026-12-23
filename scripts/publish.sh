@@ -165,6 +165,14 @@ fi
 # the repository above it when that path holds an entry git cannot read.
 gitdir=""
 worktree=""
+# A commit hook exports its parent repository's Git environment. Each checkout
+# here names its own git dir and work tree, so it must not inherit the parent's
+# index or object database.
+git_without_inherited_env() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
+    -u GIT_PREFIX git "$@"
+}
+
 open_repo() {
   local path=$1 entry
   [[ -d $path ]] || { disagree "no checkout at $path"; return 1; }
@@ -182,12 +190,12 @@ open_repo() {
     disagree "$path holds no .git: not a checkout (for content: git submodule update --init ship)"
     return 1
   fi
-  git --git-dir="$gitdir" --work-tree="$worktree" rev-parse --git-dir >/dev/null 2>&1 || {
+  git_without_inherited_env --git-dir="$gitdir" --work-tree="$worktree" rev-parse --git-dir >/dev/null 2>&1 || {
     disagree "$entry does not hold a repository git can read (an interrupted clone leaves one)"
     return 1
   }
 }
-g() { git --git-dir="$gitdir" --work-tree="$worktree" "$@"; }
+g() { git_without_inherited_env --git-dir="$gitdir" --work-tree="$worktree" "$@"; }
 
 open_repo "$repo_path" || exit 1
 head=$(g rev-parse --verify -q HEAD || true)
