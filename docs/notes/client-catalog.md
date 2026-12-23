@@ -253,7 +253,13 @@ than `starts_with`. An exact prefix match sorts first (a stable sort, so the
 catalog's own order decides between equals): Tab on a word that is already whole
 completes nothing instead of reordering the popup under the operator's eyes.
 
-The command list is the same rule, and it was the one place still prefix-only:
+Listed values and remembered non-path values are matched case-insensitively. The
+filter folds runs of whitespace, `-`, and `_` into one separator on both sides, so
+`deepseek flash` finds `DeepSeek-Flash`; accepting the candidate still writes the
+published label. Path-like completion keeps its exact prefix rule because its
+separators navigate the filesystem.
+
+The command list is the same anywhere-match rule, and it was the one place still prefix-only:
 `/render` found nothing, because no command starts with "render" -- `set_render` and
 `set_render_session` have it in the middle. `a_command_name_matches_anywhere` is the
 test that would have caught it.

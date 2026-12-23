@@ -1117,19 +1117,46 @@ fn pick<'a>(values: impl Iterator<Item = &'a str>, token: &str, detail: &str) ->
 
 /// The candidates whose label holds `token` anywhere, prefix matches first.
 ///
+/// Matching ignores case and folds runs of whitespace, `-`, and `_` into one
+/// separator.
+///
 /// # Invariant
 ///
 /// A list that already carries a label and a right-hand column is offered as it
 /// stands: SPEC's `match candidates in any char position`, and a stable order, so
 /// the list's own order decides between equals.
 fn narrowed(items: &[Item], token: &str) -> Vec<Item> {
-    let mut got: Vec<Item> = items
+    let token = normalized_match_text(token);
+    if token.is_empty() {
+        return items.to_vec();
+    }
+    let mut got: Vec<(Item, String)> = items
         .iter()
-        .filter(|item| item.label.contains(token))
-        .cloned()
+        .map(|item| {
+            let label = normalized_match_text(&item.label);
+            (item.clone(), label)
+        })
+        .filter(|(_, label)| label.contains(&token))
         .collect();
-    got.sort_by_key(|c| !c.label.starts_with(token));
-    got
+    got.sort_by_key(|(_, label)| !label.starts_with(&token));
+    got.into_iter().map(|(item, _)| item).collect()
+}
+
+fn normalized_match_text(text: &str) -> String {
+    let mut normalized = String::with_capacity(text.len());
+    let mut separator_pending = false;
+    for character in text.chars().flat_map(char::to_lowercase) {
+        if character.is_whitespace() || matches!(character, '-' | '_') {
+            separator_pending = true;
+            continue;
+        }
+        if separator_pending && !normalized.is_empty() {
+            normalized.push('-');
+        }
+        separator_pending = false;
+        normalized.push(character);
+    }
+    normalized
 }
 
 /// The value written after `--flag` on this line, in either spelling.
@@ -1679,7 +1706,7 @@ fn written_value(item: &Item) -> String {
 fn answers(fragment: &str, path_like: bool, raw: &str) -> bool {
     match path_like {
         true => raw.starts_with(fragment),
-        false => raw.contains(fragment),
+        false => normalized_match_text(raw).contains(&normalized_match_text(fragment)),
     }
 }
 
