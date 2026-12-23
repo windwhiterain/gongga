@@ -108,6 +108,14 @@ message's text part is `input_text` -- the part an input message's content array
 admits -- never `output_text`, which strict Responses endpoints refuse outside a
 full output message.
 
+Authorship is payload metadata, not text: new `text` and `inject` rows state
+`display.by`, and `thinking_mark` is harness-authored by kind. `sent_text` is the
+one provider projection that adds `<harness>…</harness>` for those rows; canonical
+`display.text` and the UI body stay unwrapped. A rendered late tool result uses its
+`render.text` projection and is harness-authored even when it opened a turn as a
+`text` row. A harness-generated `tool_result` carries the same `by` marker, so an
+interrupted call's answer is wrapped at projection too.
+
 `error` is trajectory audit data: the operator and later readers can find why a
 turn failed, but the model never receives it as context. It therefore joins the
 rows for which `None` means "no request is built from this row", alongside a
@@ -599,7 +607,9 @@ whatever is still in this table is what the next start owes.
 An operator's message and a background job's result remain owed until they are
 appended. Channel and detached producers call `commands::deliver_injected`, so their
 text enters the same `send_message` / `deliver` branch as an ordinary message; only
-the durable inbox representation is shared. A context notice is different: it is advice about a measurement, and a
+the durable inbox representation is shared. Authorship and optional render metadata
+ride that payload through queueing, so a harness notice delivered later is still a
+harness message and a late tool result is still a rendered tool result. A context notice is different: it is advice about a measurement, and a
 handover can make that measurement obsolete while the notice waits in the inbox.
 Marked notices carry their context generation and token limit. A database trigger
 advances the generation whenever a handover resets a nonzero context to zero.

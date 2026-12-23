@@ -13,6 +13,14 @@ the shipped content behind it is what answers when the home says nothing; both a
 read from disk. The one list this module does own is `REQUIRED`, because the code is
 the only party that knows which names it asks for.
 
+## Harness marker
+
+`harness_wrap` builds the provider-visible marker around harness prose. Canonical
+storage removes that wrapper again and records authorship as `display.by`; the one
+provider projection adds `<harness>…</harness>` back for every harness-authored
+message. The UI therefore never has to strip the tag from a stored row, and a message
+cannot be wrapped by one delivery path but not another.
+
 ## SYSTEM: the prose as written, with no value in it
 
 `instructions` opens every request and is read, not rendered: `system()` substitutes

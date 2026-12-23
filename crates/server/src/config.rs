@@ -219,8 +219,7 @@ pub fn accepts_image(modalities: Option<&[String]>) -> bool {
     }
 }
 
-/// Why an image cannot be sent to `model`: the `image_refusal` template, with the
-/// roster's own list and the implicit text modality spelt out for it.
+/// Why an image cannot be sent: the `image_refusal` template with the roster's modalities.
 pub fn image_refusal(
     prompts: &crate::prompts::Prompts,
     model: &str,

@@ -402,11 +402,7 @@ impl LlmClient {
     pub fn vision(&self, prompts: &crate::prompts::Prompts) -> Vision {
         Vision {
             accepts_image: self.accepts_image(),
-            refusal: crate::config::image_refusal(
-                prompts,
-                &self.model,
-                self.modalities.as_deref(),
-            ),
+            refusal: crate::config::image_refusal(prompts, &self.model, self.modalities.as_deref()),
         }
     }
 
