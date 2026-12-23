@@ -277,6 +277,8 @@ pub struct ToolOutcome {
     pub output: Value,
     /// The provider-only projection when a command named one result path to unescape.
     pub wire_output: Option<String>,
+    /// The JSON Pointer behind `wire_output`, so a capped answer projects its new text.
+    pub unescape: Option<String>,
     pub ok: bool,
     /// Whether this call ends the turn: no further request follows it.
     pub end_turn: bool,
@@ -298,6 +300,7 @@ impl ToolOutcome {
         Self {
             output,
             wire_output: None,
+            unescape: None,
             ok,
             end_turn: false,
             result_index: None,
@@ -307,6 +310,12 @@ impl ToolOutcome {
     /// States the exact provider text for this answer, leaving `output` unchanged.
     pub fn with_wire_output(mut self, output: String) -> Self {
         self.wire_output = Some(output);
+        self
+    }
+
+    /// States the result path whose string the provider projection appends.
+    pub fn with_unescape(mut self, path: Option<String>) -> Self {
+        self.unescape = path;
         self
     }
 }
@@ -620,8 +629,10 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     if !rows.is_empty() {
         answer["events"] = Value::Array(rows);
     }
-    let wire_output = unescape.and_then(|path| unescaped_result(&answer, &path));
-    let mut outcome = ToolOutcome::of(answer, done.ok);
+    let wire_output = unescape
+        .clone()
+        .and_then(|path| unescaped_result(&answer, &path));
+    let mut outcome = ToolOutcome::of(answer, done.ok).with_unescape(unescape);
     if let Some(projected) = wire_output {
         outcome = outcome.with_wire_output(projected);
     }
@@ -1037,7 +1048,10 @@ impl ToolRegistry {
             Err(why) => return ToolOutcome::err(format!("`{name}` did not run: {why}")),
         };
         let unescape = tool.unescape().map(str::to_string);
-        let outcome = invoke(name, tool, args, ctx).await;
+        let mut outcome = invoke(name, tool, args, ctx).await;
+        if let Some(path) = unescape.as_ref() {
+            outcome = outcome.with_unescape(Some(path.clone()));
+        }
         let mut outcome = capped(ctx, name, &shared, cap, outcome);
         if outcome.wire_output.is_none()
             && let Some(path) = unescape
@@ -1443,11 +1457,14 @@ pub(crate) fn capped(
         &place,
         &label,
     );
-    // A changed answer invalidates its projection, so capped text cannot leak.
+    // A capped answer is projected from its new text, never from the discarded one.
     let wire_output = if output == outcome.output {
         outcome.wire_output.clone()
     } else {
-        None
+        outcome
+            .unescape
+            .as_deref()
+            .and_then(|path| unescaped_result(&output, path))
     };
     ToolOutcome {
         output,

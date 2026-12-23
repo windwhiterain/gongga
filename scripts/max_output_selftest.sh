@@ -176,7 +176,7 @@ server_pid=$(child_pid)
 for _ in $(seq 1 50); do [[ -x "$home/bin/gongga-cli" ]] && break; sleep 0.2; done
 [[ -x "$home/bin/gongga-cli" ]] || { echo "the server wrote no bin/gongga-cli" >&2; tail -20 "$log"; exit 1; }
 export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
+cli=("$home/bin/gongga-cli" --home "$home" --server "$GONGGA_HTTP" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 # A turn is counted, not timed: the stand-in answers in milliseconds, so a count taken
 # after `send_message` returns can already include the turn it is waiting for.

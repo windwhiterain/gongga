@@ -86,8 +86,11 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf "$home"; mkdir -p "$work" "$home"
-# This checkout's own content: a home with none reaches for the network.
-git clone --quiet "$root/ship" "$home/ship" 2>/dev/null || cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
+# This checkout's own content: never fall back to the live home's copy.
+export GONGGA_SHIP_URL="${GONGGA_SHIP_URL:-$root/ship}"
+if ! git clone -q "$GONGGA_SHIP_URL" "$home/ship" >>"$log" 2>&1; then
+  echo "could not clone the content repository into $home/ship" >&2; exit 1
+fi
 : > "$log"; : > "$dump"
 export GONGGA_HOME="$home"
 export FAKE_LLM_DUMP="$dump"
