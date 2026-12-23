@@ -367,21 +367,25 @@ pub struct CompletionUpdate {
     pub edit: Option<(String, usize)>,
     /// A `Complete` query `(line, byte cursor)` the front-end sends now.
     pub request: Option<(String, usize)>,
+    /// Whether the open popup changed (opened, closed, or replaced), so the window redraws.
+    pub changed: bool,
 }
 
 /// Popup selection, last queried line and pending Tab shared by front-ends.
 ///
 /// # Invariant
 ///
-/// `asked` is the `(line, cursor)` the last query asked about. A late answer
-/// applies only while the draft and caret still equal the answer's own; one Tab
-/// spends itself on the next matching answer or on the next line change. A
-/// front-end keeps no second popup or pending-Tab flag beside this session.
+/// `asked` is the last queried `(line, cursor)`; `is_open` holds only when
+/// `popup` answers it. A stale popup may stay drawn over a newer draft, but
+/// never accepts or moves selection. Answers apply only to their own line and
+/// caret, and never reopen a dismissed position. One Tab spends on one matching
+/// answer or line change. UIs redraw when `CompletionUpdate::changed`.
 #[derive(Debug, Clone, Default)]
 pub struct CompletionSession {
     popup: Option<Completion>,
-    asked: (String, usize),
+    asked: Option<(String, usize)>,
     tab_asked: bool,
+    closed_for: Option<(String, usize)>,
 }
 
 impl CompletionSession {
@@ -389,12 +393,20 @@ impl CompletionSession {
         self.popup.as_ref()
     }
 
+    /// Whether a popup answering the last asked line and caret is open.
     pub fn is_open(&self) -> bool {
-        self.popup.is_some()
+        self.popup.as_ref().is_some_and(|popup| {
+            self.asked
+                .as_ref()
+                .is_some_and(|asked| asked.0 == popup.line && asked.1 == popup.cursor)
+        })
     }
 
-    /// Moves the highlighted row; returns false when no popup is open.
+    /// Moves the highlighted row; returns false when no current popup is open.
     pub fn move_selection(&mut self, delta: isize) -> bool {
+        if !self.is_open() {
+            return false;
+        }
         let Some(popup) = self.popup.as_mut() else {
             return false;
         };
@@ -405,50 +417,72 @@ impl CompletionSession {
     pub fn close(&mut self) {
         self.popup = None;
         self.tab_asked = false;
+        self.closed_for = self.asked.clone();
     }
 
-    /// Pipe mode: records an edit or caret move and reports whether to send `Complete`.
+    /// Pipe mode: records a line/caret change and reports whether to send `Complete`; keeps the drawn popup.
     pub fn line_changed(&mut self, line: &str, cursor: usize) -> bool {
-        if self.asked.0 == line && self.asked.1 == cursor {
+        if self
+            .asked
+            .as_ref()
+            .is_some_and(|asked| asked.0 == line && asked.1 == cursor)
+        {
             return false;
         }
-        self.asked = (line.to_string(), cursor);
-        self.popup = None;
+        self.asked = Some((line.to_string(), cursor));
+        self.closed_for = None;
         self.tab_asked = false;
         true
     }
 
     /// Pipe mode: asks again for the current line when the vocabulary changed.
     pub fn refresh_pipe(&mut self, line: &str, cursor: usize) {
-        self.asked = (line.to_string(), cursor);
+        self.asked = Some((line.to_string(), cursor));
+        self.closed_for = None;
     }
 
-    /// Pipe mode Tab: accepts an open popup, or asks and spends the answer on the first candidate.
+    /// Pipe mode Tab: accepts a current popup, or spends the in-flight (or a new) query on its first candidate.
     pub fn tab_pipe(&mut self, line: &str, cursor: usize) -> CompletionUpdate {
-        if self.popup.is_some() {
+        self.closed_for = None;
+        if self.is_open() {
             return self.accept_pipe(None);
         }
         self.tab_asked = true;
-        self.asked = (line.to_string(), cursor);
+        if self
+            .asked
+            .as_ref()
+            .is_some_and(|asked| asked.0 == line && asked.1 == cursor)
+        {
+            return CompletionUpdate::default();
+        }
+        self.asked = Some((line.to_string(), cursor));
         CompletionUpdate {
             edit: None,
             request: Some((line.to_string(), cursor)),
+            changed: false,
         }
     }
 
-    /// Pipe mode click: accepts `chosen` from the open popup and queries the resulting line.
+    /// Pipe mode click or accept: applies a current popup and queries the resulting line.
     pub fn accept_pipe(&mut self, chosen: Option<usize>) -> CompletionUpdate {
-        let Some(edit) = self.accept_in_place(chosen) else {
+        if !self.is_open() {
             return CompletionUpdate::default();
+        }
+        let Some(edit) = self.accept_in_place(chosen) else {
+            return CompletionUpdate {
+                changed: true,
+                ..CompletionUpdate::default()
+            };
         };
-        self.asked = edit.clone();
+        self.asked = Some(edit.clone());
         CompletionUpdate {
             request: Some(edit.clone()),
             edit: Some(edit),
+            changed: true,
         }
     }
 
-    /// Pipe mode answer: opens the popup, or spends a pending Tab on its first item.
+    /// Pipe mode answer: replaces the popup, or spends a pending Tab on its first item.
     pub fn receive_pipe(
         &mut self,
         mut completion: Completion,
@@ -456,6 +490,13 @@ impl CompletionSession {
         cursor: usize,
     ) -> CompletionUpdate {
         if completion.line != line || completion.cursor != cursor {
+            return CompletionUpdate::default();
+        }
+        if self
+            .closed_for
+            .as_ref()
+            .is_some_and(|closed| closed.0 == line && closed.1 == cursor)
+        {
             return CompletionUpdate::default();
         }
         if let Some(previous) = self.popup.as_ref()
@@ -466,11 +507,15 @@ impl CompletionSession {
                 .selected
                 .min(completion.items.len().saturating_sub(1));
         }
+        self.asked = Some((line.to_string(), cursor));
         let offered = !completion.items.is_empty();
         self.popup = offered.then_some(completion);
         let spend_tab = std::mem::take(&mut self.tab_asked);
         if !spend_tab || !offered {
-            return CompletionUpdate::default();
+            return CompletionUpdate {
+                changed: true,
+                ..CompletionUpdate::default()
+            };
         }
         self.accept_pipe(None)
     }
@@ -480,8 +525,9 @@ impl CompletionSession {
         let offered = completer.complete(line, cursor);
         let fresh = (!offered.items.is_empty())
             .then(|| Completion::from_offered(line.to_string(), cursor, offered));
-        self.asked = (line.to_string(), cursor);
+        self.asked = Some((line.to_string(), cursor));
         self.tab_asked = false;
+        self.closed_for = None;
         self.popup = match (self.popup.take(), fresh) {
             (Some(old), Some(mut new)) if old.same_offering(&new) => {
                 new.selected = old.selected.min(new.items.len().saturating_sub(1));
@@ -502,12 +548,16 @@ impl CompletionSession {
             self.refresh_local(completer, line, cursor);
         }
         let Some(edit) = self.accept_in_place(None) else {
-            return CompletionUpdate::default();
+            return CompletionUpdate {
+                changed: true,
+                ..CompletionUpdate::default()
+            };
         };
         self.refresh_local(completer, &edit.0, edit.1);
         CompletionUpdate {
             edit: Some(edit),
             request: None,
+            changed: true,
         }
     }
 

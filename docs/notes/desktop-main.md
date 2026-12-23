@@ -27,7 +27,9 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   composer is a pure accessor (`|s| &mut s.draft`). Because completion state lives
   in `client`, `poll` calls `completion.line_changed(text, cursor)` and sends
   `UiIntent::Complete` once per changed line or caret, so typing `/` and command
-  arguments opens the same popup TUI shows without pressing Tab. Tab on a closed
+  arguments opens the same popup TUI shows without pressing Tab. The previous
+  popup stays drawn until the new answer lands (no blank-frame blink), and only a
+  popup matching the current line and caret (`is_open`) accepts keys or clicks. Tab on a closed
   popup asks and accepts the first candidate of that answer, then asks about the
   resulting line; Tab on an open popup accepts the highlighted candidate and asks
   about the resulting line. Only an answer matching both the current draft and

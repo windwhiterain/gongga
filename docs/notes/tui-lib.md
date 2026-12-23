@@ -47,9 +47,14 @@ message rather than merely the newest object already held.
 `Screen::completion` is `client::CompletionSession` (the same state machine the
 desktop uses; see `docs/notes/client-complete.md`). In pipe mode `next_event`
 calls `line_changed` and emits `UiIntent::Complete` once per changed line or
-caret; Tab calls `tab_pipe`, and `set_completion` returns the follow-up
-`UiIntent::Complete` for `run::apply_frame` when an answer spends a pending Tab.
-In-process mode uses `refresh_local` and `tab_local` on the shared completer.
+caret; the drawn popup stays up until the answer replaces it (`refresh_completion`
+in pipe mode no longer closes it). Tab calls `tab_pipe`, and `set_completion`
+returns the follow-up `UiIntent::Complete` for `run::apply_frame` when an answer
+spends a pending Tab. Every `CompletionUpdate` with `changed` (and any accepted
+`edit`) sets `dirty` so `draw` paints the new popup immediately rather than
+waiting for an unrelated frame. Only `is_open` popups accept keys or selection
+moves. In-process mode uses `refresh_local` and `tab_local` on the shared
+completer.
 
 A path candidate is compared with the text it replaces inside
 `Completion::accept`, ignoring surrounding quotes and a trailing comma. An equal

@@ -26,19 +26,31 @@ queried `(line, cursor)` and the pending-Tab flag. Pipe front-ends (TUI and nati
 desktop) keep one `CompletionSession` and hold no parallel popup or Tab flag:
 
 - `line_changed(line, cursor)` is called on the loop/poll pass; it returns true
-  (closing the popup and clearing any pending Tab) once per changed line or caret,
-  and the front-end sends `UiIntent::Complete` for that pair. Typing `/` or an
-  argument therefore opens the popup without pressing Tab, and caret moves re-ask
-  for the new position.
-- `tab_pipe(line, cursor)` with an open popup accepts the highlighted row and
-  asks about the resulting line; with no popup open it marks `tab_asked` and
-  asks now. `receive_pipe` applies an answer only while its line and cursor
-  still equal the draft, and spends `tab_asked` by accepting the first item and
-  returning the follow-up query. Closing on Escape (`close`) keeps the popup
-  closed until the line or caret next changes.
-- `accept_pipe(chosen)` handles a click on a row by the same accept-and-ask path.
-  Every transition returns `CompletionUpdate { edit, request }`; the front-end
-  writes `edit` into its editor before sending `request`.
+  (clearing any pending Tab and dismissal, and keeping the drawn popup until its
+  replacement lands) once per changed line or caret, and the front-end sends
+  `UiIntent::Complete` for that pair. Keeping the drawn popup avoids a blank-popup
+  frame on every keystroke: typing `/` and then arguments repaints into the same
+  open box rather than closing and reopening it.
+- `is_open()` is true only when the open `popup` answers `asked`. While the client
+  is answering a newer line, `popup()` still draws the old popup, but that popup
+  is stale: `move_selection`, `accept_pipe` and `tab_pipe` never apply or select
+  from it.
+- `tab_pipe(line, cursor)` with a current popup accepts the highlighted row and
+  asks about the resulting line. With no current popup it marks `tab_asked` and
+  either spends the query already in flight for `(line, cursor)` (sending no
+  duplicate `Complete`) or sends one now. `receive_pipe` replaces the popup only
+  while its line and cursor still equal the draft, and spends `tab_asked` by
+  accepting the first item and returning the follow-up query.
+- Closing on Escape (`close`) records `closed_for` so a query already in flight
+  for that position cannot reopen the popup after it was dismissed. A line or
+  caret change (`line_changed`), explicit `refresh_pipe` or Tab clears it.
+- `accept_pipe(chosen)` handles a click on a current row by the same
+  accept-and-ask path. Every transition returns
+  `CompletionUpdate { edit, request, changed }`; the front-end writes `edit` into
+  its editor before sending `request`, and **marks itself dirty (redraws) whenever
+  `changed` is true**. A pipe window's `draw` skips clean windows, so an answer
+  applied without marking dirty never reaches the screen until some unrelated
+  event dirties it.
 - `refresh_local` and `tab_local` serve an in-process `SharedCompleter` without a
   pipe, and keep the selected row when `same_offering` says the question did not
   change.

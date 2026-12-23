@@ -1047,6 +1047,9 @@ impl Tui {
             self.screen.input.set_cursor(caret);
             self.dirty = true;
         }
+        if update.changed {
+            self.dirty = true;
+        }
         update
             .request
             .map(|(line, cursor)| UiIntent::Complete { line, cursor })
@@ -2185,17 +2188,16 @@ impl Tui {
     /// the only thing that changes the popup then, and nothing else would ask for
     /// the frame that shows it.
     pub fn refresh_completion(&mut self) {
-        // A pipe window's words come from its client's next answer, not from the
-        // popup the previous line opened.
         if self.asks_client {
-            self.screen.completion.close();
+            // Keep the drawn popup until the answer replaces it; `is_open` blocks stale applies.
+            self.dirty = true;
         } else {
             let (line, cursor) = self.input_line();
             self.screen
                 .completion
                 .refresh_local(&self.completer, &line, cursor);
+            self.dirty = true;
         }
-        self.dirty = true;
     }
 
     fn close_completion(&mut self) {
