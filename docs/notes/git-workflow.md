@@ -91,22 +91,19 @@ never installed it, or any push made by something other than this git; the recei
 side is what covers those -- no force-push and no branch deletion on the content
 repository's `main`.
 
-## Checking the shape, which is not publishing
+## Checking the source shape, which is not publishing
 
-    scripts/git_check.sh     # 0 every checkout is allowed, 1 at least one is not
+    scripts/git_check.sh     # 0 the source checkout is allowed, 1 it is not
 
-Read-only: nothing is fetched, nothing is written, no remote is asked. One line per
-checkout -- branch, ahead/behind, hooks, dirty -- then `PASS` or `FAIL`. It allows the
-source on `main` or on a named `<prefix>/<name>` branch, and the content and agents on
-exactly `main` or `local`; it reports a detached content checkout with nothing in it as
-`pristine` (what `git submodule update --init` leaves). What fails is a branch this flow
-does not allow, a conflict left in the tree, hooks not installed where they are needed,
-and an upstream that names another of the three repositories.
+Read-only: nothing is fetched, nothing is written, no remote is asked. It checks only
+the source checkout -- branch, ahead/behind, hooks, conflicts, and upstream -- then
+prints `PASS` or `FAIL`. It allows `main` or a named `<prefix>/<name>` branch. A fresh
+worktree passes without initializing `ship` or `gongga-agents`.
 
-That last one is the failure worth keeping: it is the shape of the mistake that pointed
-the source repository's `origin` at the content URL. This is **not** `publish.sh
---check`, which answers "is what I would publish published" -- false for any work in
-progress. This asks whether publishing is the next step.
+Content and community checkouts are checked by their own publish flows. The source
+repository asks about content only when a commit changes `ship` or
+`crates/server/ship.toml`; that compatibility check is `ship.sh --check --local` in
+`pre-commit`. This keeps an uninitialized submodule out of ordinary source-only gates.
 
 ## A home reads its checkout; editing it is a commit on `local`
 
