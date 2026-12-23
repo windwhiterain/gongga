@@ -178,8 +178,12 @@ fn session_row(state: &State, row_data: &RowData, k: &'static Kit) -> El {
         .gap(6.0)
         .child(
             text(row_data.label.clone())
-                .font(if is_shown { k.ty.ui_medium } else { k.ty.ui })
-                .color(if is_shown {
+                .font(if is_shown || is_sticky {
+                    k.ty.ui_medium
+                } else {
+                    k.ty.ui
+                })
+                .color(if is_shown || is_sticky {
                     k.c.text_base
                 } else {
                     k.c.text_muted
@@ -187,19 +191,7 @@ fn session_row(state: &State, row_data: &RowData, k: &'static Kit) -> El {
                 .truncate()
                 .grow(1.0),
         );
-    if is_sticky {
-        name_cell = name_cell.child(text("sticky").font(k.ty.small).color(k.c.text_accent));
-    }
     if row_data.session {
-        let status_word = status_word(row_data.mark);
-        if !status_word.is_empty() {
-            name_cell = name_cell.child(
-                text(status_word)
-                    .font(k.ty.small)
-                    .color(mark_color)
-                    .truncate(),
-            );
-        }
         let select_name = name.clone();
         let key_name = name.clone();
         name_cell = name_cell
@@ -254,14 +246,17 @@ fn session_row(state: &State, row_data: &RowData, k: &'static Kit) -> El {
         .center_y()
         .gap(2.0)
         .padding(3.0)
-        .child(el().w(row_data.depth as f32 * 14.0))
-        .child(
-            text(glyph)
-                .font(k.ty.small)
-                .color(mark_color)
-                .w(14.0)
-                .align(rune::Align::Center),
-        );
+        .radius(k.radius.sm);
+    if is_sticky {
+        line = line.fill(k.c.layer_01);
+    }
+    line = line.child(el().w(row_data.depth as f32 * 14.0)).child(
+        text(glyph)
+            .font(k.ty.small)
+            .color(mark_color)
+            .w(14.0)
+            .align(rune::Align::Center),
+    );
     if row_data.group {
         let group_name = name.clone();
         let fold_label = if row_data.collapsed {
@@ -292,16 +287,6 @@ fn session_row(state: &State, row_data: &RowData, k: &'static Kit) -> El {
         line = line.child(el().w(18.0));
     }
     line.child(name_cell)
-}
-
-fn status_word(mark: Mark) -> &'static str {
-    match mark {
-        Mark::Running => "run",
-        Mark::Wait => "wait",
-        Mark::Stopped => "done",
-        Mark::Error => "err",
-        Mark::Idle => "",
-    }
 }
 
 fn status_mark(mark: Mark, k: &Kit) -> (&'static str, Color) {

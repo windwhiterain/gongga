@@ -109,11 +109,7 @@ fn pane(state: &State, window: &str, k: &'static Kit) -> El {
         .h_full()
         .fill(k.c.bg_base)
         .radius(k.radius.md);
-    card = if is_sticky {
-        card.border(1.5, k.c.border_focus)
-    } else {
-        card.border(1.0, k.c.border_muted)
-    };
+    card = card.border(1.0, k.c.border_muted);
 
     let header_window = window.to_string();
     let sticky_window = window.to_string();
@@ -226,10 +222,11 @@ fn pane(state: &State, window: &str, k: &'static Kit) -> El {
                 },
                 move |state: &State, index| match state.model.entries(&build_window).get(index) {
                     Some(entry) => {
-                        // Invariant: version hashes every State input entry_view reads besides entry.
+                        // Invariant: version hashes theme kit and every State input entry_view reads besides entry.
                         let entry = entry.clone();
                         let default_open = !entry.folded();
                         let version = (
+                            k.dark,
                             entry.revision,
                             state.is_open(&entry.key, default_open),
                             state.model.block_size,
@@ -324,7 +321,8 @@ pub fn entry_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
                 state.entry_menu(key.clone(), false, false, copy_text.clone(), press, tx);
             },
         )
-        .padding(3.0)
+        .px(12.0)
+        .py(3.0)
 }
 
 fn marked_text(kind: LineKind, body_text: &str, k: &Kit) -> El {
@@ -366,6 +364,7 @@ fn assistant_view(entry: &Entry, k: &Kit) -> El {
     col()
         .w_full()
         .items_stretch()
+        .px(12.0)
         .py(4.0)
         .gap(2.0)
         .child(body)
@@ -414,11 +413,7 @@ fn foldable_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
             summary_lines = summary_lines.child(
                 text(line)
                     .font(kind_ink(entry.kind, k).style(k))
-                    .color(if entry.kind == LineKind::ToolCall {
-                        k.c.warning.fg
-                    } else {
-                        k.c.text_muted
-                    })
+                    .color(k.c.text_muted)
                     .truncate()
                     .w_full(),
             );
@@ -493,18 +488,22 @@ fn foldable_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
             }
         });
 
-    let card = col().w_full().py(1.0).child(toggle_area.on_secondary_press(
-        move |state: &mut State, press: rune::PointerPress, tx: &mut Tx| {
-            state.entry_menu(
-                menu_key.clone(),
-                default_open,
-                true,
-                copy_text.clone(),
-                press,
-                tx,
-            );
-        },
-    ));
+    let card = col()
+        .w_full()
+        .px(8.0)
+        .py(1.0)
+        .child(toggle_area.on_secondary_press(
+            move |state: &mut State, press: rune::PointerPress, tx: &mut Tx| {
+                state.entry_menu(
+                    menu_key.clone(),
+                    default_open,
+                    true,
+                    copy_text.clone(),
+                    press,
+                    tx,
+                );
+            },
+        ));
     if open && entry.has_body() {
         card.child(expanded_body(state, entry, !entry.done, k))
     } else {
@@ -523,16 +522,17 @@ fn expanded_body(state: &State, entry: &Entry, live: bool, k: &Kit) -> El {
         let ink = kind_ink(entry.kind, k);
         text(entry.text.clone())
             .font(ink.style(k))
-            .color(if entry.kind == LineKind::Reasoning {
-                k.c.text_muted
-            } else {
-                k.c.text_base
-            })
+            .color(ink.color)
             .w_full()
             .selectable(true)
     };
     let capped = bounded_body(inner, state.model.block_size, live);
-    col().w_full().pl(18.0).px(box_px).py(4.0).child(capped)
+    col()
+        .w_full()
+        .pl(24.0 + box_px)
+        .pr(box_px)
+        .py(4.0)
+        .child(capped)
 }
 
 fn bounded_body(inner: El, block_size: usize, live: bool) -> El {
@@ -591,7 +591,7 @@ fn call_summary_text(head: &protocol::Head, k: &Kit) -> El {
         let start = line.len();
         line.push_str(&head.name);
         let end = line.len();
-        spans.push(Span::new(start, end).bold().color(k.c.warning.fg));
+        spans.push(Span::new(start, end).bold().color(k.c.text_base));
     }
     for field in head.fields.iter().filter(|field| field.summary) {
         if field.value.is_empty() {

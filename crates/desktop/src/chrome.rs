@@ -3,7 +3,7 @@
 use rune::{El, ScrollSpec, Side, Tx, auto_grow, col, el, row, text, text_input};
 use rune_kit::Kit;
 
-use crate::ink::{kind_ink, status_accent};
+use crate::ink::{mark_color, status_accent};
 use crate::state::{State, completion_physical, quit, submit};
 use crate::transcript::entry_view;
 
@@ -66,7 +66,7 @@ pub fn top_bar(state: &State, dark: bool, k: &Kit) -> El {
                 .child(
                     text(status.clone())
                         .font(k.ty.ui_compact)
-                        .color(accent)
+                        .color(k.c.text_muted)
                         .truncate()
                         .grow(1.0),
                 ),
@@ -79,7 +79,7 @@ pub fn top_bar(state: &State, dark: bool, k: &Kit) -> El {
                 .radius(k.radius.sm)
                 .fill(k.c.layer_01)
                 .child(
-                    text(if dark { "Dark" } else { "Light" })
+                    text(if dark { "Light" } else { "Dark" })
                         .font(k.ty.small)
                         .color(k.c.text_muted),
                 )
@@ -135,7 +135,6 @@ pub fn quota_strip(state: &State, k: &Kit) -> El {
     let mut items = row().w_full().flex_wrap().gap(8.0).padding(8.0).center_y();
     items = items.child(text("QUOTA").font(k.ty.small_medium).color(k.c.text_muted));
     for (index, quota) in state.model.quota.iter().enumerate() {
-        let ink = kind_ink(quota.kind, k);
         items = items.child(
             row()
                 .key(format!("quota-{index}"))
@@ -147,7 +146,7 @@ pub fn quota_strip(state: &State, k: &Kit) -> El {
                 .child(
                     text(quota.text.clone())
                         .font(k.ty.small)
-                        .color(ink.color)
+                        .color(mark_color(quota.kind, k))
                         .nowrap()
                         .selectable(true),
                 ),
@@ -388,7 +387,8 @@ pub fn hotkeys_strip(_state: &State, k: &Kit) -> El {
         .w_full()
         .flex_wrap()
         .gap(12.0)
-        .padding(8.0)
+        .px(12.0)
+        .py(4.0)
         .fill(k.c.bg_base);
     for (index, entry) in HELP.iter().enumerate() {
         row_ = row_.child(
@@ -399,7 +399,7 @@ pub fn hotkeys_strip(_state: &State, k: &Kit) -> El {
                 .child(
                     text((*entry).to_string())
                         .font(k.ty.small)
-                        .color(k.c.text_muted)
+                        .color(k.c.text_faint)
                         .nowrap(),
                 ),
         );

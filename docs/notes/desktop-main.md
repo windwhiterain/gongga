@@ -44,9 +44,10 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   `measurements`, and `follows` with the old model, so the successor client
   receives fresh geometry without a scroll.
 - `session_list.rs`: sidebar over `client::tree` rows — hierarchy indent, group fold,
-  status dots, sticky and status marks, selection gestures (`Plain`, Ctrl/Cmd
-  `Toggle`, Shift/Alt `Range`) and Enter/Delete keys. Right-click opens a menu with
-  sticky, toggle window, scroll to bottom, copy session name and delete session.
+  one status glyph per row, sticky rows on a `layer_01` highlight (no status words),
+  selection gestures (`Plain`, Ctrl/Cmd `Toggle`, Shift/Alt `Range`) and Enter/Delete
+  keys. Right-click opens a menu with sticky, toggle window, scroll to bottom, copy
+  session name and delete session.
 - `transcript.rs`: one card per `Layout.shown` pane, laid out horizontally side by
   side. Foldable entries draw `Model` summary rows (TUI `summary_rows` shapes:
   reasoning first + last line, inject first line, tool tag, call summary, result
@@ -55,17 +56,24 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   `block_size` bounds inner height and `box_edge` adds horizontal inner margin in
   character advances (never capped). Non-head non-foldable rows draw `tag` before
   `text`, as TUI's `Entry::view_row` does, so command results never draw a bare `→`.
+  All rows keep a horizontal inset from the pane border, panes share a quiet
+  `border_muted` outline (no bright sticky ring), and virtual-row `memo` versions
+  include `k.dark` so switching theme rebuilds rows with the active palette.
   Prose keeps its document spans, links open externally, fenced code draws as a
   syntax-highlighted `CodeView` card with a clean-source copy button, and a live
   answer appends an inline `▌` caret to its last row. A scrolled-up pane shows a
   bottom button that returns it to newest.
-- `chrome.rs`: top bar, ended banner, command strip, horizontally wrapped quota
-  strip, composer and 11-binding hotkey reminder in SPEC's vertical order (split,
-  quota, command strip, composer, hotkeys). The completion popup is anchored above
-  the composer in a portal overlay and lists every candidate in a scrolling box,
-  scrolled into view on Up/Down.
+- `chrome.rs`: top bar (accent on the status dot only, muted status text, theme
+  button labelled with the target theme), ended banner, command strip,
+  horizontally wrapped quota strip, composer and faint 11-binding hotkey reminder
+  in SPEC's vertical order (split, quota, command strip, composer, hotkeys). The
+  completion popup is anchored above the composer in a portal overlay and lists
+  every candidate in a scrolling box, scrolled into view on Up/Down.
 - `ink.rs`: OpenCode theme (`rune-theme-opencode`) mapping from `LineKind` and
-  document span classes to fonts and colours.
+  document span classes to fonts and colours. Body ink mirrors TUI `content_for`:
+  user and assistant bodies use `text_base`, all other bodies use `text_muted`,
+  and kind colour lives on the mark glyph; inline code uses `text_base` on a
+  `layer_02` chip.
 - `view.rs`: root tree. `measure-mono` (`"0000000000"` in mono font at `LINE_PX`)
   sits inside a `row()` so its laid-out width is ten monospace glyph advances, not
   the stretched width of the root column. `report_measurements` derives mono
