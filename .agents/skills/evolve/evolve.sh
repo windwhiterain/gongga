@@ -602,6 +602,12 @@ cmd_stage() {
   disk_line "disk:"
   echo "== build =="
   ( cd "$ROOT" && mbx build ) || die "building the harness failed"
+  # The dirty tree this build compiled may raise VERSION without a commit hook ever
+  # firing. Judge the chain the way the build sees it and refuse while the old server
+  # still owns the home: a successor missing a migrator dies in bring_forward before
+  # swap cancels anything.
+  bash "$ROOT/scripts/migrate_chain_check.sh" --root "$ROOT" \
+    || die "the build raises VERSION past a migrator not committed on ship HEAD; publish it first (scripts/ship.sh -m ...)"
 
   local suffix="" stage program source build sha
   [ -f "$ROOT/target/debug/gongga-server.exe" ] && suffix=".exe"
