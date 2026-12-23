@@ -28,8 +28,10 @@ scroll gesture clamps back into the run and clears the anchor.
 
 The implementation removes the `fb61c552` compensation write: page insertion
 moves hidden blocks and leaves `offset` untouched. `Pane::settle` likewise leaves
-a scrolled offset unchanged when ordinary bounds change; the next scroll gesture
-clamps it. See `.agents/notes/2026-12-23-offset-invariant.md`.
+a scrolled offset unchanged when ordinary bounds change. A geometry change with
+no resize anchor clamps once to the new bounds; with an anchor, the restored
+offset may remain outside the run and the viewport pads the exposed side. The next
+scroll gesture clamps normally. See `.agents/notes/2026-12-23-offset-invariant.md`.
 
 `scroll_by` clamps within the pane's signed interval. Its lower bound is `first`,
 not zero, because an older page can place objects at negative positions. Every

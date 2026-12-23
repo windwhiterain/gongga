@@ -112,15 +112,20 @@ impl Pane {
     ///
     /// A view following the tail stays at it; a view scrolled away holds its own
     /// offset, so a taller window or a row that arrived adds nothing to what the
-    /// operator was reading and takes nothing away. A resize keeps the anchor's
-    /// offset even outside the run's bounds; the next scroll gesture clamps it.
+    /// operator was reading and takes nothing away. A resize with an anchor keeps
+    /// that offset even outside the run's bounds; without an anchor, a geometry
+    /// change clamps once. An ordinary bound change never writes a scrolled offset.
     pub fn settle(&mut self, first: i64, rows: usize, height: usize, width: usize) {
         // The bound is in the interval's space, so newest stays reachable when a past page puts the first row below zero.
         let max = first + (rows as i64 - height as i64).max(0);
+        let geometry_changed = self.last_width != width || self.last_height != height;
         self.first = first;
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
+            false if geometry_changed && self.resize_anchor.is_none() => {
+                self.offset.clamp(first, max)
+            }
             false => self.offset,
         };
         self.last_height = height;
@@ -629,7 +634,7 @@ impl Panes {
             }
             Some(self.log.visible(window, pane.last_height, pane.offset).0)
         });
-        let (added, _top, actual_at) = self.log.insert_page(window, at, rows, first_visible);
+        let (added, _top, _actual_at) = self.log.insert_page(window, at, rows, first_visible);
         self.refresh_bounds(window);
         added
     }

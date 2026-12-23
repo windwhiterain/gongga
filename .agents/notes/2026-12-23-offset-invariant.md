@@ -2,7 +2,7 @@
 
 Date: 2026-12-23
 Branch: `fix/offset-invariant`
-Status: implemented, verified, merged, and evolved live.
+Status: continuity verified; resize geometry fallback restored, verification pending.
 
 ## Contract
 
@@ -31,8 +31,11 @@ first visible object, the visible prefix keeps its `top`; the hidden suffix move
 down to make room. In both cases `offset` is unchanged and the first visible row
 keeps its screen row.
 
-`Pane::settle` no longer clamps a scrolled offset when ordinary bounds change. The
-next scroll gesture performs that clamp, so a changed bound cannot move the reader.
+`Pane::settle` leaves a scrolled offset untouched on ordinary bound changes. When
+geometry changes and no resize anchor exists, it clamps once to the new bounds;
+when an anchor exists, the anchor-restored offset may remain outside the run and
+the viewport pads the exposed side. The next scroll gesture performs the normal
+clamp.
 
 ## Rejected behavior
 
@@ -51,5 +54,10 @@ hidden blocks instead.
   scroll back down, `expect TURN07` passed; exit 0.
 - `mbx fmt --check`, `comments-check`, `test-layout-check`, and
   `submodule_clean_check`: exit 0.
+- Real client pipe probe: 3160 frames, including live messages during Older/Newer
+  fills; per-window indexes were unique, gap-free, and strictly increasing.
+- Real TUI resize replay: `ROW25` stayed on terminal row 12 from width 100 to 60.
+- Real TUI layout replay: opening a second session kept the first pane's `ROW25`
+  on terminal row 12.
 - Live UI evolve: build `dfb29ac65c8b`, TUI `65412`, client `68988`,
   `client.lock=68988`, server parent `65412`; server replayed and resumed 5 turns.
