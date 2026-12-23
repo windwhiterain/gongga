@@ -345,18 +345,7 @@ pub async fn run(
                     at -= 1;
                 }
                 let offered = window.shared().complete(&line, at);
-                let (start, end, _) = crate::token_bounds(&line, at);
-                ui.show_completion(&crate::Completion {
-                    line,
-                    cursor,
-                    start: offered.start.unwrap_or(start),
-                    // A JSON value ends at its own token, not at the whitespace
-                    // around it.
-                    end: offered.end.unwrap_or(end),
-                    subject: offered.subject,
-                    items: offered.items,
-                    selected: 0,
-                });
+                ui.show_completion(&crate::Completion::from_offered(line, cursor, offered));
             }
             // How tall each pane is drawn: what one page of the past is sized by.
             Step::Input(FrontendEvent::Intent(UiIntent::Room { windows })) => {

@@ -291,14 +291,14 @@ pub fn composer_area(state: &State, k: &'static Kit) -> El {
                 .child(send),
         );
 
-    match &state.completion {
+    match state.completion.popup() {
         Some(_) => box_.portal("completion", completion_popup(state, k)),
         None => box_,
     }
 }
 
 fn completion_popup(state: &State, k: &Kit) -> El {
-    let Some(completion) = &state.completion else {
+    let Some(completion) = state.completion.popup() else {
         return el();
     };
     let total = completion.items.len();

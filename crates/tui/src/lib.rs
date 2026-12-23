@@ -72,7 +72,7 @@ pub fn main(args: client::Args) -> anyhow::Result<()> {
 
 // The vocabulary is the command layer's, re-exported so this crate can name it.
 pub use client::{
-    Completer, Completion, Item, Layout, LineKind, Listed, QuotaRow, SharedCompleter, token_bounds,
+    Completer, Completion, CompletionSession, Layout, LineKind, Listed, QuotaRow, SharedCompleter,
 };
 
 /// What Ctrl+C does to the terminal rather than to the conversation.
@@ -167,7 +167,7 @@ pub struct Screen {
     cover: Option<cover::Cover>,
     /// The windows the events area is split into: a frame may not walk their logs.
     pub panes: Panes,
-    pub completion: Option<Completion>,
+    pub completion: CompletionSession,
     pub input: InputLine,
     pub status: String,
     /// What kind of thing the status line is saying, for its colour.
@@ -206,7 +206,7 @@ impl Screen {
     /// about what the pasted text means now. The text goes in whole, never key by
     /// key, so a newline inside it cannot press Enter.
     pub fn insert_paste(&mut self, text: &str) {
-        self.completion = None;
+        self.completion.close();
         self.input.insert_str(text);
     }
 
@@ -652,15 +652,6 @@ pub struct Tui {
     /// asks its client for items and never answers itself. A window that
     /// answers itself — a test — leaves it false and keeps the local completer.
     asks_client: bool,
-    /// The line the client was last asked about, so one question is one intent.
-    asked: (String, usize),
-    /// A Tab pressed before the items arrived, waiting for the answer.
-    ///
-    /// # Invariant
-    ///
-    /// One Tab, one answer: the flag is spent by the completion that lands or by a
-    /// line that changed since, so a late answer is not applied to other words.
-    tab_asked: bool,
     /// The rows each pane could draw when they were last reported to the client.
     ///
     /// # Invariant
@@ -940,7 +931,7 @@ impl Tui {
             screen: Screen {
                 cover,
                 panes: Panes::new(),
-                completion: None,
+                completion: CompletionSession::default(),
                 input: InputLine::default(),
                 status: "connecting".to_string(),
                 status_kind: LineKind::System,
@@ -957,8 +948,6 @@ impl Tui {
             dragging: None,
             note_window: client::COMMAND_WINDOW.to_string(),
             asks_client: false,
-            asked: (String::new(), 0),
-            tab_asked: false,
             rooms: Vec::new(),
             columns: Vec::new(),
             viewed: Vec::new(),
@@ -1028,20 +1017,26 @@ impl Tui {
     /// and caret it was computed for, and one for other words is dropped, never
     /// applied -- the keys typed while the question was out are the operator's, and
     /// the ranges of an older answer address text that is no longer there.
-    pub fn set_completion(&mut self, completion: Completion) {
-        if completion.line != self.screen.input.text()
-            || completion.cursor != self.screen.input.cursor()
-        {
-            return;
+    pub fn set_completion(&mut self, completion: Completion) -> Option<UiIntent> {
+        let (line, cursor) = self.input_line();
+        let update = self
+            .screen
+            .completion
+            .receive_pipe(completion, &line, cursor);
+        self.apply_completion_update(update)
+    }
+
+    /// Writes an accepted edit before sending its follow-up query.
+    fn apply_completion_update(&mut self, update: client::CompletionUpdate) -> Option<UiIntent> {
+        if let Some((text, caret)) = update.edit {
+            self.screen.input.clear();
+            self.screen.input.insert_str(&text);
+            self.screen.input.set_cursor(caret);
+            self.dirty = true;
         }
-        // An answer with nothing in it is the popup shut, and still an answer.
-        let offered = !completion.items.is_empty();
-        self.screen.completion = offered.then_some(completion);
-        if self.tab_asked {
-            self.tab_asked = false;
-            self.apply_completion();
-        }
-        self.dirty = true;
+        update
+            .request
+            .map(|(line, cursor)| UiIntent::Complete { line, cursor })
     }
 
     /// The line the operator is on, for a `Complete` intent.
@@ -1245,7 +1240,7 @@ impl Tui {
 
     /// Puts a line back into the prompt, cursor at the end. The counterpart of Enter.
     pub fn restore_input(&mut self, text: &str) {
-        self.screen.completion = None;
+        self.screen.completion.close();
         self.screen.input.clear();
         self.screen.input.insert_str(text);
         self.screen.input.to_document_end();
@@ -1254,7 +1249,7 @@ impl Tui {
 
     /// Restores a draft and its byte cursor after a window handoff.
     pub fn restore_input_at(&mut self, text: &str, cursor: usize) {
-        self.screen.completion = None;
+        self.screen.completion.close();
         self.screen.input.clear();
         self.screen.input.insert_str(text);
         self.screen.input.set_cursor(cursor);
@@ -1488,15 +1483,10 @@ impl Tui {
             // The line, and each pane's height: asked here, where every key and
             // every frame comes back through.
             if self.asks_client {
-                let line = self.input_line();
-                if line != self.asked {
-                    self.asked = line.clone();
-                    // An answer for the old line is not an answer for this one.
-                    self.tab_asked = false;
-                    return Some(UiEvent::Intent(UiIntent::Complete {
-                        line: line.0,
-                        cursor: line.1,
-                    }));
+                let (line, cursor) = self.input_line();
+                if self.screen.completion.line_changed(&line, cursor) {
+                    self.dirty = true;
+                    return Some(UiEvent::Intent(UiIntent::Complete { line, cursor }));
                 }
                 let rooms = self.screen.panes.rooms();
                 if rooms != self.rooms {
@@ -1665,9 +1655,11 @@ impl Tui {
             Arrow::NextCmd => self.history_next(),
             Arrow::Bottom => self.screen.scroll_to_bottom(),
             Arrow::Line(up) => {
-                if let Some(c) = self.screen.completion.as_mut() {
-                    c.move_selection(if up { -1 } else { 1 });
-                } else {
+                if !self
+                    .screen
+                    .completion
+                    .move_selection(if up { -1 } else { 1 })
+                {
                     self.move_caret_row(up);
                 }
             }
@@ -1788,17 +1780,17 @@ impl Tui {
         match key.code {
             KeyCode::Esc => self.close_completion(),
             KeyCode::Tab => {
-                if self.screen.completion.is_none() && self.asks_client {
-                    // Candidates are a frame away: ask now, and the answer spends
-                    // this Tab. See `set_completion`.
-                    self.tab_asked = true;
-                    let (line, cursor) = self.input_line();
-                    return Some(UiEvent::Intent(UiIntent::Complete { line, cursor }));
+                let (line, cursor) = self.input_line();
+                let update = if self.asks_client {
+                    self.screen.completion.tab_pipe(&line, cursor)
+                } else {
+                    self.screen
+                        .completion
+                        .tab_local(&self.completer, &line, cursor)
+                };
+                if let Some(intent) = self.apply_completion_update(update) {
+                    return Some(UiEvent::Intent(intent));
                 }
-                if self.screen.completion.is_none() {
-                    self.refresh_completion();
-                }
-                self.apply_completion();
             }
             KeyCode::Enter => {
                 let raw = self.screen.input.text().trim().to_string();
@@ -2169,7 +2161,7 @@ impl Tui {
     fn newline(&mut self) {
         self.screen.input.insert('\n');
         // The popup was about the token before the break, not the one after it.
-        self.screen.completion = None;
+        self.screen.completion.close();
     }
 
     /// Re-asks what the line wants, after something the answer depends on changed.
@@ -2180,36 +2172,21 @@ impl Tui {
     /// the only thing that changes the popup then, and nothing else would ask for
     /// the frame that shows it.
     pub fn refresh_completion(&mut self) {
-        // No words here: the client's answer is the only one, and a local
-        // rebuild would close the popup it just sent.
+        // A pipe window's words come from its client's next answer, not from the
+        // popup the previous line opened.
         if self.asks_client {
-            self.screen.completion = None;
-            self.dirty = true;
-            return;
+            self.screen.completion.close();
+        } else {
+            let (line, cursor) = self.input_line();
+            self.screen
+                .completion
+                .refresh_local(&self.completer, &line, cursor);
         }
-        let fresh = next_completion(&self.screen.input, &self.completer);
-        // The row the operator moved to survives: an event is not a keystroke.
-        self.screen.completion = match (self.screen.completion.take(), fresh) {
-            (Some(old), Some(mut new)) if same_offering(&old, &new) => {
-                new.selected = old.selected.min(new.items.len() - 1);
-                Some(new)
-            }
-            (_, fresh) => fresh,
-        };
         self.dirty = true;
     }
 
     fn close_completion(&mut self) {
-        self.screen.completion = None;
-    }
-
-    fn apply_completion(&mut self) {
-        // Ask again right after applying, so Tab twice fills a flag and then its value.
-        apply_and_continue(
-            &mut self.screen.input,
-            &mut self.screen.completion,
-            &self.completer,
-        );
+        self.screen.completion.close();
     }
 
     /// Shift+↑: the last command line back into the prompt, and the one before
@@ -2405,49 +2382,20 @@ fn restore_once(restored: &mut bool, restore: impl FnOnce() -> io::Result<()>) -
 ///
 /// The arrows are not here: they move the caret too, but they answer to
 /// `handle_arrow`, which owns the modifiers a terminal may attach to them.
-fn edit_input(input: &mut InputLine, completion: &mut Option<Completion>, key: KeyCode) -> bool {
+fn edit_input(input: &mut InputLine, completion: &mut CompletionSession, key: KeyCode) -> bool {
     if !matches!(key, KeyCode::Delete | KeyCode::Home | KeyCode::End) {
         return false;
     }
-    *completion = None;
+    completion.close();
     match key {
         KeyCode::Delete => input.delete(),
         KeyCode::Home => input.home(),
         KeyCode::End => input.end(),
-        _ => unreachable!(),
+        _ => return false,
     }
     true
 }
 
-/// The completer's answer for this input as a popup; bounds share its split.
-fn next_completion(input: &InputLine, completer: &SharedCompleter) -> Option<Completion> {
-    let offered = completer.complete(input.text(), input.cursor());
-    let items = offered.items;
-    if items.is_empty() {
-        return None;
-    }
-    let (start, end, _) = token_bounds(input.text(), input.cursor());
-    Some(Completion {
-        // This answer is for the text it was computed from, and says so.
-        line: input.text().to_string(),
-        cursor: input.cursor(),
-        // A reference is replaced from its own `@`, which may sit inside the word.
-        start: offered.start.unwrap_or(start),
-        // A JSON value ends at its own token, not at the whitespace around it.
-        end: offered.end.unwrap_or(end),
-        subject: offered.subject,
-        items,
-        selected: 0,
-    })
-}
-
-/// Whether two offerings are the same question: the same token, the same answers.
-///
-/// # Invariant
-///
-/// The popup's own state is compared, not the line: a rebuild that offers the same
-/// list in the same place keeps the row the operator chose, and one that offers
-/// anything else starts over.
 /// Whether two reports of what the windows draw are the same band.
 ///
 /// # Invariant
@@ -2481,56 +2429,6 @@ fn same_view(
                 .unwrap_or(1);
             follows == s && first / room == f / room && last / room == l / room
         })
-}
-
-fn same_offering(old: &Completion, new: &Completion) -> bool {
-    old.start == new.start
-        && old.end == new.end
-        && old.subject == new.subject
-        && old.items.len() == new.items.len()
-        && old
-            .items
-            .iter()
-            .zip(&new.items)
-            .all(|(a, b)| a.label == b.label && a.detail == b.detail && a.path == b.path)
-}
-
-/// Applies the chosen candidate, then asks what the line wants next. See `docs/notes/tui-lib.md`.
-fn apply_and_continue(
-    input: &mut InputLine,
-    completion: &mut Option<Completion>,
-    completer: &SharedCompleter,
-) {
-    let Some(accepted) = completion.take() else {
-        return;
-    };
-    let Some(mut chosen) = accepted.current().cloned() else {
-        return;
-    };
-    if chosen.path && path_target_is_current(&accepted, &chosen) {
-        chosen.close_path();
-    }
-    let selected = accepted.selected;
-    let mut applied = accepted;
-    if let Some(item) = applied.items.get_mut(selected) {
-        *item = chosen;
-    }
-    apply_completion(input, &applied);
-    *completion = next_completion(input, completer);
-}
-
-/// Whether a path candidate names the text it is replacing.
-fn path_target_is_current(completion: &Completion, item: &Item) -> bool {
-    let (start, end) = item.range.unwrap_or((completion.start, completion.end));
-    let Some(current) = completion.line.get(start..end) else {
-        return false;
-    };
-    let current = current.strip_prefix('"').unwrap_or(current);
-    let current = current.strip_suffix(',').unwrap_or(current);
-    let current = current.strip_suffix('"').unwrap_or(current);
-    let target = item.label.strip_prefix('"').unwrap_or(&item.label);
-    let target = target.strip_suffix('"').unwrap_or(target);
-    current == target
 }
 
 /// A completer that always declines. Handy for tests and for headless modes.

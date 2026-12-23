@@ -1117,12 +1117,10 @@ fn pick<'a>(values: impl Iterator<Item = &'a str>, token: &str, detail: &str) ->
 
 /// The candidates whose label holds `token` anywhere, prefix matches first.
 ///
-/// Matching ignores case and folds runs of whitespace, `-`, and `_` into one
-/// separator.
-///
 /// # Invariant
 ///
-/// A list that already carries a label and a right-hand column is offered as it
+/// Matching ignores case and folds runs of whitespace, `-`, and `_` into one
+/// separator. A list that already carries a label and a right-hand column is offered as it
 /// stands: SPEC's `match candidates in any char position`, and a stable order, so
 /// the list's own order decides between equals.
 fn narrowed(items: &[Item], token: &str) -> Vec<Item> {

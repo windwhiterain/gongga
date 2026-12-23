@@ -11,6 +11,42 @@ popup says it is asking for), the range every item replaces, and the items.
 `Completion` is the open popup: the line and caret it answers, the same range,
 the items, and the selection.
 
+## One popup state machine, every pipe front-end
+
+`Completion::from_offered` is the one assembly of a `Completion` from a
+completer's `Offered`: `token_bounds` supplies the fallback replacement range
+(after clamping `cursor` down to a character boundary) and `offered.start`/`end`
+override it. `Completion::accept(chosen)` is the one application of a candidate
+to the whole draft: it picks `chosen` (or the current row), closes a path target
+when the text being replaced already names it, runs `Completion::apply`, and
+returns the new `(text, byte caret)`.
+
+`CompletionSession` in `crates/client/src/complete.rs` owns the popup, the last
+queried `(line, cursor)` and the pending-Tab flag. Pipe front-ends (TUI and native
+desktop) keep one `CompletionSession` and hold no parallel popup or Tab flag:
+
+- `line_changed(line, cursor)` is called on the loop/poll pass; it returns true
+  (closing the popup and clearing any pending Tab) once per changed line or caret,
+  and the front-end sends `UiIntent::Complete` for that pair. Typing `/` or an
+  argument therefore opens the popup without pressing Tab, and caret moves re-ask
+  for the new position.
+- `tab_pipe(line, cursor)` with an open popup accepts the highlighted row and
+  asks about the resulting line; with no popup open it marks `tab_asked` and
+  asks now. `receive_pipe` applies an answer only while its line and cursor
+  still equal the draft, and spends `tab_asked` by accepting the first item and
+  returning the follow-up query. Closing on Escape (`close`) keeps the popup
+  closed until the line or caret next changes.
+- `accept_pipe(chosen)` handles a click on a row by the same accept-and-ask path.
+  Every transition returns `CompletionUpdate { edit, request }`; the front-end
+  writes `edit` into its editor before sending `request`.
+- `refresh_local` and `tab_local` serve an in-process `SharedCompleter` without a
+  pipe, and keep the selected row when `same_offering` says the question did not
+  change.
+
+A vocabulary-change frame is not a line change: the front-end calls
+`refresh_pipe` (or sends `UiIntent::Complete` directly) for its current line and
+caret without discarding the question.
+
 **A JSON candidate rewrites the token the caret is in**, and reads nothing after it. The
 span is `json_place::token_at`'s: the quoted string the caret stands in, or the bare run
 around it, in the line's own offsets. What the operator wrote behind the caret is theirs —
@@ -50,12 +86,13 @@ closing quote appended the operator's next keys to the member instead of to the 
 **A path argument accepts the path itself before its children.** A value whose
 hint is `path`, or whose source is `Paths` or `Sessions`, is path-like. For a
 nonempty path-like fragment, the current fragment is the first candidate even when
-the source publishes no children. At application time the TUI compares the
-candidate with the text actually being replaced, ignoring surrounding quotes. An
-equal target finishes the string with the caret after the quote; a different target
-keeps the closing quote and the caret inside it, so a directory can still be
-descended into without consuming following JSON punctuation. A child is only the
-next existing component, never a deeper full path.
+the source publishes no children. At application time `Completion::accept` (shared
+by every front-end) compares the candidate with the text actually being replaced,
+ignoring surrounding quotes and a trailing comma. An equal target finishes the
+string with the caret after the quote; a different target keeps the closing quote
+and the caret inside it, so a directory can still be descended into without
+consuming following JSON punctuation. A child is only the next existing component,
+never a deeper full path.
 
 **The candidates come in the operator's order.** Every `Item` carries a `Rank`:
 what is *special* to the place (the path already typed, the `remote://` prefix, a

@@ -33,7 +33,10 @@ pub mod window_state;
 pub mod window_sync;
 
 pub use crate::catalog::Catalog;
-pub use crate::complete::{Completer, Completion, Item, Offered, SharedCompleter, token_bounds};
+pub use crate::complete::{
+    Completer, Completion, CompletionSession, CompletionUpdate, Item, Offered, SharedCompleter,
+    token_bounds,
+};
 pub use crate::server::{ensure, spawn, starts_here, stop};
 pub use protocol;
 

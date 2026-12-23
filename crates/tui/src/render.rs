@@ -97,7 +97,7 @@ pub fn draw(f: &mut Frame, s: &mut Screen) -> Rect {
     draw_quota(f, s, chunks[2]);
     draw_command(f, s, chunks[3]);
     draw_input(f, s, chunks[4]);
-    if s.completion.is_some() {
+    if s.completion.is_open() {
         draw_completion(f, s, chunks[4]);
     }
     draw_help(f, chunks[5]);
@@ -1371,7 +1371,7 @@ pub fn input_ends(s: &Screen, area: Rect) -> Vec<(u16, u16)> {
 }
 
 fn draw_completion(f: &mut Frame, s: &Screen, input_area: Rect) {
-    let Some(completion) = &s.completion else {
+    let Some(completion) = s.completion.popup() else {
         return;
     };
     let shown = completion.items.len().min(8);

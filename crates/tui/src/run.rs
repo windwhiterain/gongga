@@ -123,18 +123,15 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             end,
             subject,
             items,
-        } => {
-            tui.set_completion(client::Completion {
-                line,
-                cursor,
-                start,
-                end,
-                subject,
-                items,
-                selected: 0,
-            });
-            None
-        }
+        } => tui.set_completion(client::Completion {
+            line,
+            cursor,
+            start,
+            end,
+            subject,
+            items,
+            selected: 0,
+        }),
         RenderMessage::StickySession { name } => {
             tui.set_sticky_session(name.as_deref());
             None

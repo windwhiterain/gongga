@@ -21,12 +21,20 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
 
 ## Modules
 
-- `state.rs`: window `State` — model, composer draft and cursor, completion popup,
-  fold-open overrides, sticky/pane state, `Room`/`Columns`/`Viewport` reporting and
-  global key capture. `on_edit` of the composer is a pure accessor (`|s| &mut s.draft`).
-  `poll` syncs an external `Draft` frame only into an empty local draft, and reports
-  an initial `Viewport` for every shown window not yet in `views` — including a
-  window with zero entries, which has no virtual rows to fire `on_visible_rows`.
+- `state.rs`: window `State` — model, composer draft and cursor, the shared
+  `client::CompletionSession`, fold-open overrides, sticky/pane state,
+  `Room`/`Columns`/`Viewport` reporting and global key capture. `on_edit` of the
+  composer is a pure accessor (`|s| &mut s.draft`). Because completion state lives
+  in `client`, `poll` calls `completion.line_changed(text, cursor)` and sends
+  `UiIntent::Complete` once per changed line or caret, so typing `/` and command
+  arguments opens the same popup TUI shows without pressing Tab. Tab on a closed
+  popup asks and accepts the first candidate of that answer, then asks about the
+  resulting line; Tab on an open popup accepts the highlighted candidate and asks
+  about the resulting line. Only an answer matching both the current draft and
+  caret is shown. `poll` syncs an external `Draft` frame only into an empty local
+  draft, and reports an initial `Viewport` for every shown window not yet in
+  `views` — including a window with zero entries, which has no virtual rows to fire
+  `on_visible_rows`.
 - `session_list.rs`: sidebar over `client::tree` rows — hierarchy indent, group fold,
   status dots, sticky and status marks, selection gestures (`Plain`, Ctrl/Cmd
   `Toggle`, Shift/Alt `Range`) and Enter/Delete keys. Right-click opens a menu with
