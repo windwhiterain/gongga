@@ -139,9 +139,9 @@ pub struct Model {
     pub reasoning_default: Option<String>,
     /// How a level spelled by a caller maps onto one this model accepts.
     pub reasoning_mapping: HashMap<String, String>,
-    /// Non-text modalities this model takes in and gives back: `image`, `video`, `audio`.
+    /// Non-text modalities this model takes in and gives back.
     ///
-    /// `None` means the roster states no opinion; `Some([])` means text only.
+    /// `None` means no roster opinion; `Some([])` means text only.
     #[serde(default)]
     pub modalities: Option<Vec<String>>,
     /// Tools the provider runs on its own side, in the provider's own spelling.

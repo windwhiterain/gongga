@@ -112,7 +112,11 @@ after the shared cap has run. A channel end notice keeps the ordinary `Result`
 envelope as its canonical injection text. Optional `ToolResultRender` metadata
 carries the projected text and verdict head. The provider wire item and the UI both
 use that projection, while `display.text` stays unchanged; older raw channel envelopes
-are recognized when a row is read, without rewriting it.
+are recognized when a row is read, without rewriting it. Immediate delivery preserves
+the metadata even when the notice starts a turn or writes context. Authorship is
+explicit payload metadata, so the provider projection adds `<harness>` for every
+harness-authored message without putting the wrapper in canonical display text or the
+UI's tool-result body.
 
 ## ToolContext::wait_limit
 

@@ -76,7 +76,9 @@ fn an_explicit_empty_modality_list_stays_text_only() {
     text_only.fill_gaps_from(&discovered("deepseek-v4-pro"));
 
     assert_eq!(text_only.modalities, Some(Vec::new()));
-    assert!(!crate::config::accepts_image(text_only.modalities.as_deref()));
+    assert!(!crate::config::accepts_image(
+        text_only.modalities.as_deref()
+    ));
     assert!(crate::config::accepts_image(None::<&[String]>));
 }
 

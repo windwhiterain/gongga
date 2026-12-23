@@ -372,7 +372,7 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
             return;
         };
         let message = match expand_message(d.as_ref(), &session, notice).await {
-            Ok(message) => message,
+            Ok(message) => message.by_harness(),
             Err(e) => {
                 tracing::warn!(
                     session = %session.name(), error = %e,
@@ -389,7 +389,14 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
             "keepalive_notice",
             &json!({"generation": armed_generation}),
         );
-        let said = turn_under_gate(d.as_ref(), session.clone(), session.name(), &message, gate);
+        let said = turn_under_gate(
+            d.as_ref(),
+            session.clone(),
+            session.name(),
+            &message,
+            None,
+            gate,
+        );
         if !said.ok {
             tracing::warn!(
                 session = %session.name(), answer = %said.message,
@@ -2120,8 +2127,8 @@ fn arg_spec(
 /// missed name publishes a type the command refuses.
 fn type_of(name: &str) -> &'static str {
     match name {
-        "dream" | "harness_control" | "keep_alive" | "must_create" | "persistant" | "continue" | "replay"
-        | "enabled" | "instance" => "bool",
+        "dream" | "harness_control" | "keep_alive" | "must_create" | "persistant" | "continue"
+        | "replay" | "enabled" | "instance" => "bool",
         "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" | "rev" => "int",
         "value" => "string | number | boolean | array | object",
         "cmd" => "Cmd",
@@ -2563,12 +2570,7 @@ pub(crate) fn caller_session(
     }
 }
 
-/// Enforces `harness_control=false` before a harness command runs.
-///
-/// The permission is a namespace boundary, not a filesystem sandbox: ordinary
-/// `exec`/`read`/`write` tools still run in the session's workspace, while commands
-/// that address other sessions, channels, goals, schedules, or the whole server
-/// are refused unless their target is the caller itself or one of its descendants.
+/// Enforces `harness_control=false` as a namespace boundary, not a sandbox.
 pub(crate) fn guard_harness_control(
     d: &Dispatch,
     name: &str,
@@ -2588,12 +2590,10 @@ pub(crate) fn guard_harness_control(
     };
     let named = args.word("session").map(path_of);
     let target = match name {
-        "send_message" | "get_trajectory" | "mute_keepalive" | "new_channel"
-        | "new_channel_id" | "input_channel" | "rename_channel" | "ls_channel"
-        | "del_channel" | "subscribe" | "del_subscription" | "ls_subscription"
-        | "set_goal" | "del_goal" | "import_skill" | "del_skill" | "ls_skill" => {
-            session_of(args, Some(caller))
-        }
+        "send_message" | "get_trajectory" | "mute_keepalive" | "new_channel" | "new_channel_id"
+        | "input_channel" | "rename_channel" | "ls_channel" | "del_channel" | "subscribe"
+        | "del_subscription" | "ls_subscription" | "set_goal" | "del_goal" | "import_skill"
+        | "del_skill" | "ls_skill" => session_of(args, Some(caller)),
         "set_session" | "new_session" | "interrupt_session" | "sync_session" => {
             args.word("id").map(path_of)
         }
@@ -2626,9 +2626,9 @@ pub(crate) fn guard_harness_control(
             }
             session_of(args, Some(caller))
         }
-        "set_schedule" | "ls_schedule" | "del_schedule" | "trigger_event"
-        | "request_evolve" | "update_providers" | "update_skills" | "update_config"
-        | "update_remotes" | "update_ship" | "update_agents" | "cancel" | "set_raw_sse" => {
+        "set_schedule" | "ls_schedule" | "del_schedule" | "trigger_event" | "request_evolve"
+        | "update_providers" | "update_skills" | "update_config" | "update_remotes"
+        | "update_ship" | "update_agents" | "cancel" | "set_raw_sse" => {
             return refusal("the command controls the whole harness");
         }
         _ => return None,
@@ -2717,7 +2717,7 @@ async fn send_message(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         .get(&name)
         .map(|session| first_prompt_for(&d.store, session.id()))
         .unwrap_or(false);
-    deliver(d, &name, message, first_prompt, continue_turn, None).await
+    deliver(d, &name, message, first_prompt, continue_turn, false, None).await
 }
 
 /// Resolves a message's `@image(...)`, `@skill(...)` and `@file(...)` references before it
@@ -2773,10 +2773,11 @@ fn turn_under_gate(
     session: SessionHandle,
     name: &str,
     message: &crate::meta::Expanded,
+    render: Option<&ToolResultRender>,
     gate: tokio::sync::OwnedMutexGuard<()>,
 ) -> Outcome {
     let epoch = session.cancel_epoch();
-    match d.store.begin_turn(session.id(), name, message) {
+    match d.store.begin_turn(session.id(), name, message, render) {
         Ok((task, rows)) => {
             // Both rows are published before their position: the operator's line
             // and the plan notice behind it, if one landed.
@@ -2840,6 +2841,7 @@ pub(crate) async fn deliver_injected_with_render(
         message,
         first_prompt,
         continue_turn,
+        true,
         render.as_ref(),
     )
     .await;
@@ -2857,13 +2859,16 @@ pub(crate) async fn deliver_injected_with_render(
 /// # Invariant
 ///
 /// The gate is claimed before the durable write, so a second sender can only
-/// inject, never spawn a competing turn.
+/// inject, never spawn a competing turn. Authorship and render metadata follow every
+/// branch: a harness message stays harness-authored, and a late tool result stays a
+/// rendered tool result whether it starts a turn, writes context, or queues.
 pub(crate) async fn deliver(
     d: &Dispatch,
     name: &str,
     message: String,
     first_prompt: bool,
     continue_turn: bool,
+    harness: bool,
     render: Option<&ToolResultRender>,
 ) -> Outcome {
     let session = match d.sessions.get(name) {
@@ -2874,7 +2879,7 @@ pub(crate) async fn deliver(
         return Outcome::err(format!("session {name:?} is being deleted"));
     }
     let message = match expand_message(d, &session, message).await {
-        Ok(message) => message,
+        Ok(message) => message.saying(harness),
         Err(e) => return Outcome::err(e),
     };
     // SPEC's `cancel` queues notices: a turn started in the stop window is cut by it.
@@ -2919,7 +2924,10 @@ pub(crate) async fn deliver(
                 Err(e) => Outcome::err(format!("could not record the pending context: {e}")),
             };
         }
-        return match d.store.append_context(session.id(), &message, first_prompt) {
+        return match d
+            .store
+            .append_context(session.id(), &message, first_prompt, render)
+        {
             Ok(rows) => {
                 d.agent.announce_operator_rows(name, rows);
                 tracing::info!(session = %name, "context written: no turn was started");
@@ -2929,11 +2937,11 @@ pub(crate) async fn deliver(
         };
     }
     if let Some(gate) = session.try_claim() {
-        turn_under_gate(d, session, name, &message, gate)
+        turn_under_gate(d, session, name, &message, render, gate)
     } else {
         // A first prompt into an emptied transcript is written now, not queued.
         if first_prompt && d.store.last_index(session.id()).unwrap_or_default() == 0 {
-            return match d.store.write_first_prompt(session.id(), &message) {
+            return match d.store.write_first_prompt(session.id(), &message, render) {
                 Ok(rows) => {
                     d.agent.announce_operator_rows(name, rows);
                     tracing::info!(
@@ -3204,7 +3212,8 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         && !handle.tuning().harness_control
     {
         return Outcome::err(
-            "a session with harness_control=false cannot grant itself harness_control=true".to_string(),
+            "a session with harness_control=false cannot grant itself harness_control=true"
+                .to_string(),
         );
     }
     // What this session may do to the workspace. Absent keeps what it had.
@@ -3631,6 +3640,7 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             &json!({
                 "session": name,
                 "message": crate::explore::mode_notice(crate::prompts::shared(), mode),
+                "by": crate::store::BY_HARNESS,
                 "notice": "explore",
             }),
         ) {
@@ -5688,7 +5698,7 @@ async fn turn_for_goal(d: &Dispatch, session: &SessionHandle, name: &str) -> boo
     }
     let text = goal_notice(&goal.prompt);
     let message = match expand_message(d, session, text).await {
-        Ok(message) => message,
+        Ok(message) => message.by_harness(),
         Err(e) => {
             tracing::warn!(session = %name, error = %e, "the goal notice was not expanded");
             return false;
@@ -5699,7 +5709,7 @@ async fn turn_for_goal(d: &Dispatch, session: &SessionHandle, name: &str) -> boo
         "goal_turn",
         &json!({"state": goal.state.as_str()}),
     );
-    let said = turn_under_gate(d, session.clone(), name, &message, gate);
+    let said = turn_under_gate(d, session.clone(), name, &message, None, gate);
     if !said.ok {
         tracing::warn!(session = %name, answer = %said.message, "the goal turn was not recorded");
     }
@@ -5910,6 +5920,20 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
             call_id,
         })
     };
+    // A rendered row is a tool answer to the UI. The provider alone receives
+    // the harness marker added by projection.
+    let rendered = |render: &ToolResultRender| {
+        Event::ToolAnswer(ToolAnswerEvent {
+            session: name.to_string(),
+            call_id: render.call_id.clone(),
+            index: row.index,
+            tool: render.tool.clone(),
+            stream: render.stream,
+            text: render.text.clone(),
+            done: true,
+            head: Some(render.head.clone()),
+        })
+    };
     Some(match Kind::parse(&row.kind) {
         // A failure: the session's own line, on the wire and on replay. `server-agent.md`.
         Some(Kind::Error) => Event::Log {
@@ -5976,20 +6000,16 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
                 protocol::Head::new(kind, row.text.clone())
             })),
         }),
-        Some(Kind::Text) if row.role.as_deref() == Some("user") => said(ResponsePart::Input, None),
+        Some(Kind::Text) if row.role.as_deref() == Some("user") => match &row.render {
+            Some(render) => rendered(render),
+            None if row.harness => said(ResponsePart::Inject, None),
+            None => said(ResponsePart::Input, None),
+        },
         Some(Kind::Text) => said(ResponsePart::Output, row.call_id.clone()),
         Some(Kind::Inject) => match &row.render {
-            Some(render) => Event::ToolAnswer(ToolAnswerEvent {
-                session: name.to_string(),
-                call_id: render.call_id.clone(),
-                index: row.index,
-                tool: render.tool.clone(),
-                stream: render.stream,
-                text: render.text.clone(),
-                done: true,
-                head: Some(render.head.clone()),
-            }),
-            None => said(ResponsePart::Inject, None),
+            Some(render) => rendered(render),
+            None if row.harness => said(ResponsePart::Inject, None),
+            None => said(ResponsePart::Input, None),
         },
         // The harness's own words, drawn as the harness, not as the operator.
         Some(
