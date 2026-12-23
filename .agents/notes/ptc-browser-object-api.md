@@ -4,12 +4,14 @@ Session `ptc`, 2026-12-23. User verdicts: chose B (browser), "如果agent用cmd 
 非序列化对象的python API，harness要提示…应当在ptc里使用", "用 cmd call 的时候如果返回非
 序列化对象，cmd 要报错", "直接改 ~/.agents/gongga-agents 就行".
 
-## 1. browser skill — stateful objects (community clone `local`, commit ca3acb0)
+## 1. browser skill — stateful objects (community source main `ed4bbff`)
 
-Edited directly in `~/.agents/gongga-agents/skills/browser` (user's instruction; the clone is
-the copy in use, `~/.agents/skills/browser` symlinks into it). The clone was switched to its
-`local` branch and fast-forwarded onto `main` first (LOCAL.md: the checkout is always `local`;
-main is the mirror), so the commit rebases cleanly onto upstream on the next update_agents.
+Edited in `~/.agents/gongga-agents/skills/browser` first (user's instruction: the copy in
+use, `~/.agents/skills/browser` symlinks into it), then moved to the community SOURCE
+repo's `main` (`/c/resource/gongga/gongga-agents`, commit `ed4bbff`, pushed to github).
+The clone's `local` was reset to `main` — no private commit left. A feature change never
+belongs on `local` (AGENTS: `local` is the machine's private override only; the source
+repo has no local branch). `publish.sh agents --check` exit 0.
 
 - `browse.py`: every verb prints one JSON object; tabs are addressed by **CDP target id**
   (`--target T`, from `Target.getTargetInfo`); `--port` overrides the recorded port; verbs
@@ -53,8 +55,7 @@ ValueError naming the object type and the door that takes it; main prints it as 
 
 ## Open
 
-- The browser change sits only in the clone's `local` branch (ca3acb0); the community
-  source submodule `gongga-agents/` and github do not have it (per the user's "直接改"). If
-  it should survive a fresh clone, mirror it to the source repo and publish later.
+- LOCAL.md deleted from the community source main (`c2ed32e` file + model_pool reference,
+  `a290422` README link); clone synced to `a290422`. No LOCAL.md or reference remains.
 - The object layer changes the skill's public functions: other docs referencing
   `open_url/use/...` (if any) need the new names.
