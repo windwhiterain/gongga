@@ -2,7 +2,7 @@
 
 Date: 2026-12-23
 Branch: `fix/scroll-refill`
-Status: implemented and verified; commit, merge, and live evolve pending.
+Status: implemented, verified, merged to `main` at `7975d609`, and evolved live.
 
 ## Report
 
@@ -69,8 +69,19 @@ ordinal; `target_of` clamps it to `held.hi`.
   stabilize instead of shifting one row per refill; source instrumentation was
   removed afterward.
 
-## Remaining delivery
+## Live evolve
 
-Commit the verified patch, merge `fix/scroll-refill` to `main`, evolve the live
-client/UI, and record the final commit and process evidence under
-`.dev/verify/<sha>-scroll-refill.json`.
+- Stamp: `20261223-222231`; parts: `client,ui`; build: `7975d60943fd`.
+- Old TUI/client/server: `10024` / `72184` / `73196`.
+- Successor TUI/client: `17844` / `62220`; `client.lock=62220`.
+- Successor server parent: `17844`; `server.lock=14052`.
+- The successor server still uses `C:/resource/gongga/target/debug/gongga-server.exe`;
+  UI evolution did not replace the server binary.
+- Staged `gongga-tui --version` and `gongga-client --version` both report
+  `7975d60943fd`.
+
+## Delivery
+
+The feature branch is merged and the live UI/client run the verified build.
+Final machine-readable evidence is recorded at
+`.dev/verify/7975d609-scroll-refill.json`.
