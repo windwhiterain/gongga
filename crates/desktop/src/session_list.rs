@@ -35,8 +35,13 @@ pub fn sidebar(state: &State, k: &'static Kit) -> El {
                     .w_full()
                     .padding(6.0)
                     .radius(k.radius.sm)
-                    .fill(k.c.layer_01)
-                    .child(text("»").font(k.ty.body).color(k.c.text_base))
+                    .child(
+                        text("»")
+                            .font(k.ty.body)
+                            .color(k.c.text_muted)
+                            .w_full()
+                            .align(rune::Align::Center),
+                    )
                     .on_press(|state: &mut State, _: &mut Tx| state.sidebar_open = true),
             );
     }
@@ -103,7 +108,8 @@ pub fn sidebar(state: &State, k: &'static Kit) -> El {
                 .w_full()
                 .center_y()
                 .gap(8.0)
-                .padding(10.0)
+                .px(12.0)
+                .py(10.0)
                 .child(
                     text("SESSIONS")
                         .font(k.ty.small_medium)
@@ -119,10 +125,16 @@ pub fn sidebar(state: &State, k: &'static Kit) -> El {
                     el().key("sidebar-collapse")
                         .role("button")
                         .label("Collapse session list")
-                        .padding(4.0)
+                        .px(6.0)
+                        .py(3.0)
                         .radius(k.radius.sm)
-                        .fill(k.c.layer_01)
-                        .child(text("«").font(k.ty.small).color(k.c.text_muted))
+                        .child(
+                            text("«")
+                                .font(k.ty.small)
+                                .color(k.c.text_muted)
+                                .w_full()
+                                .align(rune::Align::Center),
+                        )
                         .on_press(|state: &mut State, _: &mut Tx| state.sidebar_open = false),
                 ),
         )
@@ -134,7 +146,8 @@ pub fn sidebar(state: &State, k: &'static Kit) -> El {
                 .w_full()
                 .center_y()
                 .gap(8.0)
-                .padding(10.0)
+                .px(12.0)
+                .py(8.0)
                 .child(
                     text(format!(
                         "{} shown · {} sessions",
@@ -172,13 +185,15 @@ fn session_row(state: &State, row_data: &RowData, k: &'static Kit) -> El {
         })
         .focusable(true)
         .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .h_full()
         .center_y()
-        .padding(4.0)
-        .gap(6.0)
         .child(
             text(row_data.label.clone())
-                .font(if is_shown || is_sticky {
+                .font(if row_data.group {
+                    k.ty.small_medium
+                } else if is_shown || is_sticky {
                     k.ty.ui_medium
                 } else {
                     k.ty.ui
@@ -240,23 +255,21 @@ fn session_row(state: &State, row_data: &RowData, k: &'static Kit) -> El {
         },
     );
 
+    // Invariant: every row stride is 30px (26px pill in a 30px slot) matching virtual_rows.
     let mut line = row()
-        .w_full()
-        .h(30.0)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h(26.0)
         .center_y()
-        .gap(2.0)
-        .padding(3.0)
-        .radius(k.radius.sm);
+        .gap(4.0)
+        .px(6.0)
+        .radius(k.radius.sm)
+        .focus_selected(is_sticky);
     if is_sticky {
-        line = line.fill(k.c.layer_01);
+        line = line.fill(k.c.pressed);
     }
-    line = line.child(el().w(row_data.depth as f32 * 14.0)).child(
-        text(glyph)
-            .font(k.ty.small)
-            .color(mark_color)
-            .w(14.0)
-            .align(rune::Align::Center),
-    );
+    line = line.child(el().w(row_data.depth as f32 * 14.0).shrink_by(0.0));
     if row_data.group {
         let group_name = name.clone();
         let fold_label = if row_data.collapsed {
@@ -269,14 +282,15 @@ fn session_row(state: &State, row_data: &RowData, k: &'static Kit) -> El {
             el().key(format!("fold-{name}"))
                 .role("button")
                 .label(fold_label)
-                .w(18.0)
-                .h(26.0)
+                .w(16.0)
+                .h(24.0)
+                .shrink_by(0.0)
                 .center_y()
                 .child(
                     text(chevron)
                         .font(k.ty.small)
                         .color(k.c.text_muted)
-                        .w(18.0)
+                        .w(16.0)
                         .align(rune::Align::Center),
                 )
                 .on_press(move |state: &mut State, _: &mut Tx| {
@@ -284,17 +298,39 @@ fn session_row(state: &State, row_data: &RowData, k: &'static Kit) -> El {
                 }),
         );
     } else {
-        line = line.child(el().w(18.0));
+        line = line.child(
+            text(glyph)
+                .font(k.ty.small)
+                .color(mark_color)
+                .w(16.0)
+                .shrink_by(0.0)
+                .align(rune::Align::Center),
+        );
     }
-    line.child(name_cell)
+    line = line.child(name_cell);
+    if row_data.group && row_data.session {
+        line = line.child(
+            text(glyph)
+                .font(k.ty.small)
+                .color(mark_color)
+                .w(16.0)
+                .shrink_by(0.0)
+                .align(rune::Align::Center),
+        );
+    }
+    row().w_full().h(30.0).px(6.0).center_y().child(line)
 }
 
+/// # Invariant
+///
+/// Shape carries what happened (`●` work, `…` wait, `○` idle/stopped, `✕` error);
+/// colour asks for attention only where the row wants the reader.
 fn status_mark(mark: Mark, k: &Kit) -> (&'static str, Color) {
     match mark {
         Mark::Running => ("●", k.c.success.fg),
-        Mark::Wait => ("…", k.c.success.fg),
-        Mark::Stopped => ("○", k.c.warning.fg),
+        Mark::Wait => ("…", k.c.warning.fg),
+        Mark::Stopped => ("○", k.c.text_muted),
         Mark::Error => ("✕", k.c.danger.fg),
-        Mark::Idle => ("○", k.c.success.fg),
+        Mark::Idle => ("○", k.c.text_faint),
     }
 }
