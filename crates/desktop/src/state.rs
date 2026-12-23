@@ -36,7 +36,9 @@ pub struct State {
     pub theme_dark: Option<bool>,
     pub measurements: RefCell<HashMap<String, (usize, usize)>>,
     pub line_metrics: RefCell<(f32, f32)>,
+    /// Last sent viewport ordinals; interval changes clear this cache.
     pub views: HashMap<String, (usize, usize, bool)>,
+    /// Last virtual-row range, retained while `views` is invalid.
     pub ranges: HashMap<String, (usize, usize)>,
     pub follows: HashMap<String, bool>,
 }
@@ -267,7 +269,29 @@ impl State {
             .unwrap_or(8)
     }
 
+    /// Reports virtual rows as indexed-history ordinals.
+    ///
+    /// # Invariant
+    ///
+    /// Index-zero live entries are a suffix. A following viewport, or one whose
+    /// bottom reaches that suffix, uses the one-past bottom so the client clamps
+    /// it to the newest indexed row.
     pub fn report_visible(&mut self, window: &str, first: usize, last: usize) -> bool {
+        let entries = self.model.entries(window);
+        let indexed = entries.partition_point(|entry| entry.index > 0);
+        let follows = self.follows_window(window);
+        let (first, last) = match indexed == 0 {
+            true => (0, 0),
+            false if first < indexed => (
+                first,
+                if follows || last >= indexed {
+                    indexed
+                } else {
+                    last
+                },
+            ),
+            false => (indexed - 1, indexed),
+        };
         self.ranges.insert(window.to_string(), (first, last));
         self.report_viewport(window, first, last)
     }
@@ -469,15 +493,17 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
         .model
         .shown
         .iter()
-        .filter(|window| !state.views.contains_key(*window))
+        .filter(|window| !state.views.contains_key(*window) && !state.ranges.contains_key(*window))
         .map(|window| {
             let follows = state.follows_window(window);
             (window.clone(), 0, 0, follows)
         })
         .collect();
     if !initial_views.is_empty() {
-        for (window, _, _, _) in &initial_views {
-            state.views.insert(window.clone(), (0, 0, true));
+        for (window, first, last, follows) in &initial_views {
+            state
+                .views
+                .insert(window.clone(), (*first, *last, *follows));
         }
         state.send(UiIntent::Viewport {
             windows: initial_views,
@@ -504,6 +530,9 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
         match event {
             pipe::Event::Frame(line) => match state.model.apply(&line) {
                 Effect::None => {}
+                Effect::ViewportInvalidated(window) => {
+                    state.views.remove(&window);
+                }
                 Effect::Draft(text) => {
                     if state.draft.text.is_empty() {
                         state.draft.replace_text(text);

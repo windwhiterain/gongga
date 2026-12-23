@@ -2561,11 +2561,85 @@ impl Log {
     /// The same signed coordinates and the same split a frame draws: an object's
     /// ordinal is its place in this window's order, never a transcript row.
     pub fn visible(&self, window: &str, height: usize, offset: i64) -> (usize, usize) {
+        self.visible_range(window, height, offset).unwrap_or((0, 0))
+    }
+
+    /// The first and last indexed history objects a history viewport shows.
+    ///
+    /// # Invariant
+    ///
+    /// Indexed history is a ledger prefix; index-zero live objects are its
+    /// suffix. Client ordinals count only the prefix. A following viewport, or
+    /// one whose bottom reaches the live suffix, uses the one-past bottom so the
+    /// client clamps it to the newest indexed row.
+    pub fn visible_history(
+        &self,
+        window: &str,
+        height: usize,
+        offset: i64,
+        follows: bool,
+    ) -> (usize, usize) {
         let Some(ledger) = self.views.get(window) else {
             return (0, 0);
         };
-        if ledger.blocks.is_empty() {
+        let indexed = ledger
+            .blocks
+            .partition_point(|at| self.entries[at].index > 0);
+        if indexed == 0 {
             return (0, 0);
+        }
+        let Some((first, last)) = self.visible_range(window, height, offset) else {
+            let first_top = ledger
+                .blocks
+                .first()
+                .map(|at| self.entries[at].top)
+                .unwrap_or(0);
+            let above = offset + height as i64 <= first_top;
+            return match follows || !above {
+                true => (indexed - 1, indexed),
+                false => (0, 0),
+            };
+        };
+        match first < indexed {
+            true => (
+                first,
+                if follows || last >= indexed {
+                    indexed
+                } else {
+                    last
+                },
+            ),
+            false => (indexed - 1, indexed),
+        }
+    }
+
+    /// The physical ordinal of the first visible indexed block.
+    ///
+    /// # Invariant
+    ///
+    /// Replacement anchors use physical ledger positions for `top_of`; filtered
+    /// client ordinals are never passed back into physical geometry.
+    pub fn visible_history_anchor(
+        &self,
+        window: &str,
+        height: usize,
+        offset: i64,
+    ) -> Option<usize> {
+        let ledger = self.views.get(window)?;
+        let indexed = ledger
+            .blocks
+            .partition_point(|at| self.entries[at].index > 0);
+        let (first, _) = self.visible_range(window, height, offset)?;
+        (first < indexed).then_some(first)
+    }
+
+    /// The physical first and last objects a history viewport shows.
+    fn visible_range(&self, window: &str, height: usize, offset: i64) -> Option<(usize, usize)> {
+        let Some(ledger) = self.views.get(window) else {
+            return None;
+        };
+        if ledger.blocks.is_empty() {
+            return None;
         }
         let tail = self.streaming_height(window, height);
         let tail_rows = tail + usize::from(tail > 0 && tail < height);
@@ -2577,7 +2651,7 @@ impl Log {
         let start = offset.max(first);
         let end = (offset + height as i64).min(total);
         if start >= end {
-            return (0, 0);
+            return None;
         }
         let at = |row| {
             ledger
@@ -2585,7 +2659,7 @@ impl Log {
                 .partition_point(|at| self.entries[at].top <= row)
                 .saturating_sub(1)
         };
-        (at(offset), at(end - 1))
+        Some((at(offset), at(end - 1)))
     }
 
     /// The screen-row coordinate of one object in a window's run.

@@ -1021,6 +1021,11 @@ impl Tui {
         self.columns.clear();
     }
 
+    /// Invalidates viewport ordinals after the client changes the held interval.
+    pub(crate) fn reset_viewport(&mut self) {
+        self.viewed.clear();
+    }
+
     /// Candidates the client computed from its own catalog.
     ///
     /// # Invariant

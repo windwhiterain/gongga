@@ -34,11 +34,15 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   resulting line; Tab on an open popup accepts the highlighted candidate and asks
   about the resulting line. Only an answer matching both the current draft and
   caret is shown. `poll` syncs an external `Draft` frame only into an empty local
-  draft, and reports an initial `Viewport` for every shown window not yet in
-  `views` — including a window with zero entries, which has no virtual rows to fire
-  `on_visible_rows`. Client evolution clears `views`, `ranges`, `measurements`,
-  and `follows` with the old model, so the successor client receives fresh geometry
-  without a scroll.
+  draft, and reports an initial `Viewport` for every shown window absent from
+  both `views` and `ranges` — including a window with zero entries, which has no
+  virtual rows to fire `on_visible_rows`. `Replace`/`Insert`/`Trim` invalidate
+  `views` but retain `ranges`, so polling cannot inject a stale `(0, 0, true)`
+  before virtual rows report the new interval. `report_visible` counts only the
+  indexed-history prefix and uses the one-past bottom when the viewport follows
+  or reaches live index-zero entries. Client evolution clears `views`, `ranges`,
+  `measurements`, and `follows` with the old model, so the successor client
+  receives fresh geometry without a scroll.
 - `session_list.rs`: sidebar over `client::tree` rows — hierarchy indent, group fold,
   status dots, sticky and status marks, selection gestures (`Plain`, Ctrl/Cmd
   `Toggle`, Shift/Alt `Range`) and Enter/Delete keys. Right-click opens a menu with

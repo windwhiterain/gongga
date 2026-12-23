@@ -1126,6 +1126,12 @@ struct Window {
     /// The rows the window's run holds: the client's single statement of them.
     held: Interval,
     /// The last viewport the window reported; nothing is asked for before one.
+    ///
+    /// # Invariant
+    ///
+    /// Ordinals are valid only for the ledger that reported them. `Replace`,
+    /// `Insert`, and `Trim` clear this field; the front-end must report the new
+    /// ledger before another interval update uses it.
     view: Option<View>,
     /// The request in flight, when one is. See [`Fill`].
     fill: Option<Fill>,
@@ -2691,6 +2697,7 @@ impl Client {
                     sink.replace(&name, &page.rows);
                     window.held = joined;
                     window.joining = None;
+                    window.view = None;
                     // Running results have no row in the page. Reopen each call
                     // with its server start time, then its result placeholder.
                     for (call_id, call) in &restore {
@@ -2704,6 +2711,7 @@ impl Client {
                     if !joined.is_empty() {
                         sink.insert_page(&name, &page.rows, held.lo);
                         window.held.lo = joined.lo;
+                        window.view = None;
                     }
                 }
                 FillKind::Below => {
@@ -2712,6 +2720,7 @@ impl Client {
                         // live objects stay after it.
                         sink.insert_page(&name, &page.rows, joined.hi + 1);
                         window.held.hi = joined.hi;
+                        window.view = None;
                     }
                 }
             }
@@ -2964,6 +2973,7 @@ impl Client {
                 let hi = held.hi - below as i64;
                 sink.trim(name, lo, hi);
                 window.held = Interval::span(lo, hi);
+                window.view = None;
             }
         }
         let held = window.held;

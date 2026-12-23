@@ -42,9 +42,12 @@ systems.
 ## Viewport reports
 
 For each drawn session pane, `views` reports `(window, first, last, follows)`:
-the first and last object ordinals in the viewport and whether its bottom is the
-run's end. A pane that has not been drawn reports nothing. The report changes by a
-page or when `follows` turns, never per wheel notch.
+the first and last indexed-history ordinals in the viewport and whether its
+bottom is the run's end. Physical index-zero live objects do not advance
+`first`; when the viewport follows the tail or reaches those live objects,
+`last` is the one-past-history ordinal that the client clamps to the interval's
+newest row. A pane that has not been drawn reports nothing. The report changes
+by a page or when `follows` turns, never per wheel notch.
 
 The pane does not know a transcript index, does not hold an `actual` range and
 does not request `Insert` or `Trim`. The client maps the ordinals onto its interval

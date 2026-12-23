@@ -20,6 +20,8 @@ pub enum Effect {
     Draft(String),
     Completion(Completion),
     RefreshCompletion,
+    /// The held interval changed, so cached viewport ordinals are invalid.
+    ViewportInvalidated(String),
     Evolve(UiEvolve),
     BadFrame(String),
 }
@@ -556,14 +558,19 @@ impl Model {
                 before,
             } => {
                 self.insert_page(&window, &rows, before);
+                return Effect::ViewportInvalidated(window);
             }
             RenderMessage::Replace { window, rows } => {
                 self.windows.remove(&window);
                 self.stamps.remove(&window);
                 self.stop_window_clocks(&window);
                 self.insert_page(&window, &rows, 1);
+                return Effect::ViewportInvalidated(window);
             }
-            RenderMessage::Trim { window, lo, hi } => self.trim(&window, lo, hi),
+            RenderMessage::Trim { window, lo, hi } => {
+                self.trim(&window, lo, hi);
+                return Effect::ViewportInvalidated(window);
+            }
             RenderMessage::Forget { window } | RenderMessage::Clear { window } => {
                 self.drop_window(&window);
             }

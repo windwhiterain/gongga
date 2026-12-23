@@ -553,7 +553,9 @@ impl Panes {
             if pane.follow || pane.last_height == 0 {
                 return None;
             }
-            let (ordinal, _) = self.log.visible(window, pane.last_height, pane.offset);
+            let ordinal = self
+                .log
+                .visible_history_anchor(window, pane.last_height, pane.offset)?;
             let top = self.log.top_of(window, ordinal)?;
             Some((ordinal, top - pane.offset))
         });
@@ -671,7 +673,12 @@ impl Panes {
             .iter()
             .filter(|pane| pane.kind == Kind::Shown && pane.last_height > 0)
             .map(|pane| {
-                let (first, last) = self.log.visible(&pane.name, pane.last_height, pane.offset);
+                let (first, last) = self.log.visible_history(
+                    &pane.name,
+                    pane.last_height,
+                    pane.offset,
+                    pane.follow,
+                );
                 (pane.name.clone(), first, last, pane.follow)
             })
             .collect()

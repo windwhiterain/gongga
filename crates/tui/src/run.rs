@@ -108,10 +108,12 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
         }
         RenderMessage::Replace { window, rows } => {
             tui.replace_rows(&window, &rows);
+            tui.reset_viewport();
             None
         }
         RenderMessage::Trim { window, lo, hi } => {
             tui.trim_rows(&window, lo, hi);
+            tui.reset_viewport();
             None
         }
         // The words changed: ask again for the line the operator is on.
@@ -147,6 +149,7 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             before,
         } => {
             tui.insert_rows(&window, &rows, before);
+            tui.reset_viewport();
             None
         }
         drawing => {

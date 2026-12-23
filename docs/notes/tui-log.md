@@ -108,9 +108,16 @@ the history or in the streaming reservation.
 ## Viewport geometry
 
 `Log::visible` maps the history viewport's signed positions to the first and last
-object ordinals it shows. `Panes` reports those ordinals and `follows` to the
-client. The log never reports a transcript row and never asks for a page. The
-streaming widget has its own viewport and is not part of this interval.
+physical object ordinals it shows. `Log::visible_history` is the client-facing
+mapping: indexed transcript objects form a prefix, index-zero live objects form
+a newer suffix, and only the prefix counts toward the client's interval
+ordinates. When the viewport follows the tail or its physical bottom reaches the
+live suffix, `last` is the one-past-history ordinal; the client clamps that to the
+newest indexed row. `Panes::views` reports this filtered range and `follows`.
+Replacement anchors keep the physical ordinal for `top_of`, and page insertion
+keeps using the physical first-visible ordinal. The log never reports a transcript
+row and never asks for a page. The streaming widget has its own viewport and is
+not part of this interval.
 
 Every transcript index owns exactly one render object, and object order strictly
 follows transcript index order. `Row` stamps live objects; page rows carry their
