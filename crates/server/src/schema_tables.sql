@@ -402,6 +402,10 @@ CREATE TABLE IF NOT EXISTS channels (
     -- close, so a recycled pid would make this server's death somebody else's.
     relay_started_at INTEGER,
     start_error TEXT,
+    -- Whether this channel survives its first successful `until` match. The value
+    -- is read only at startup; later calls inherit it. Timeout and interruption
+    -- never end a channel. See `docs/notes/server-channel.md`.
+    persistent INTEGER NOT NULL DEFAULT 0,
     UNIQUE (session, path)
 );
 

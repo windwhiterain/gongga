@@ -65,11 +65,16 @@ fn exec(
   bin: path = channel[id].bin, #summary
   args: list[str],
   input: optional[str] = none,
+  persistent: bool = false,
   id: Channel = "/{bin}/default",
   wait: optional[time] = none, #summary
   until: optional[str] = channel_default(),
   cwd: optional[path] = <session's cwd>) -> Result
 ):
+  # `input` is stdin text and may contain newlines; code belongs here, not in `args`.
+  # `persistent` is read only when a channel starts. A non-persistent channel ends
+  # after its first successful `until` match; timeout and interruption never end it.
+  # An existing channel keeps the value it was started with.
   # create a channel running the binary at `bin` if `id` does not exists.
   # if `id` exists and `bin` arg doesn't match the channel's `bin`, report error.
   # `cwd` says where the program runs and so which machine: it settles the channel's
@@ -90,6 +95,9 @@ fn gongga_cli(
   # equal to gongga_cli(Cmd{name: <tool>, args: args})
 ```
 - channel: a sub-process that can detached and adopted to live across server restart.
+  # a channel is non-persistent by default and ends after its first successful `until`
+  # match. `persistent = true` at startup keeps it for later input. Timeout, cancellation
+  # and an arriving message never end it.
   - when waiting timeout without util macthed, set the channel's wait flag.
   - `exec` will reset channel's wait flag.
   - when channel matched the util or finished, if there is wait flag, reset it and notice the session with `Result`.
@@ -142,8 +150,9 @@ Cmd := {
   skill: Skill = none # none: a native server cmd; some: that skill's function `name`, `args` its keyword arguments
 }
 Session := path # sticky
-fn new_channel(id: optional[Channel] = none, name: str, cwd: optional[path] = none, session: Session = caller()):
+fn new_channel(id: optional[Channel] = none, name: str, cwd: optional[path] = none, persistent: bool = false, session: Session = caller()):
   # a name in use is refused: `exec` speaks to that one.
+  # `persistent` is read only here, at startup; later calls inherit it.
   # `cwd` is where its program runs, and so which machine: a stated one that names a
   # machine is there, else the session's own.
 fn new_channel_id(prefix: optional[path] = none, session: Session = caller()) -> Channel

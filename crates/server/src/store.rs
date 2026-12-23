@@ -3544,12 +3544,14 @@ impl Store {
         // The relay's own pid and start, when this machine started it: a successor cannot
         // adopt what it cannot name.
         relay: Option<(u32, i64)>,
+        // Whether the channel survives its first successful `until` match.
+        persistent: bool,
     ) -> anyhow::Result<i64> {
         let conn = self.lock();
         conn.execute(
             "INSERT INTO channels (session, path, program, remote, dir, pid, started_at, \
-             relay_pid, relay_started_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             relay_pid, relay_started_at, persistent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 session,
                 path,
@@ -3560,6 +3562,7 @@ impl Store {
                 now_millis(),
                 relay.map(|(pid, _)| i64::from(pid)),
                 relay.map(|(_, at)| at),
+                persistent,
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -3579,12 +3582,13 @@ impl Store {
         path: &str,
         program: &str,
         remote: Option<&str>,
+        persistent: bool,
     ) -> anyhow::Result<i64> {
         let conn = self.lock();
         conn.execute(
-            "INSERT INTO channels (session, path, program, remote, dir, pid, started_at) \
-             VALUES (?1, ?2, ?3, ?4, '', 0, ?5)",
-            params![session, path, program, remote, now_millis()],
+            "INSERT INTO channels (session, path, program, remote, dir, pid, started_at, persistent) \
+             VALUES (?1, ?2, ?3, ?4, '', 0, ?5, ?6)",
+            params![session, path, program, remote, now_millis(), persistent],
         )?;
         Ok(conn.last_insert_rowid())
     }
@@ -3631,7 +3635,7 @@ impl Store {
     pub fn channels_of(&self, session: &str) -> anyhow::Result<Vec<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
              FROM channels WHERE session = ?1 ORDER BY path",
         )?;
         let rows = stmt
@@ -3649,7 +3653,7 @@ impl Store {
     pub fn every_channel(&self) -> anyhow::Result<Vec<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
              FROM channels ORDER BY id",
         )?;
         let rows = stmt
@@ -3662,7 +3666,7 @@ impl Store {
     pub fn channel_of(&self, session: &str, path: &str) -> anyhow::Result<Option<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
              FROM channels WHERE session = ?1 AND path = ?2",
         )?;
         let mut rows = stmt.query(params![session, path])?;
@@ -3676,7 +3680,7 @@ impl Store {
     pub fn channel_by_id(&self, id: i64) -> anyhow::Result<Option<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
              FROM channels WHERE id = ?1",
         )?;
         let mut rows = stmt.query(params![id])?;
@@ -3777,7 +3781,7 @@ impl Store {
         let conn = self.lock();
         let mut stmt = conn.prepare(
             "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, \
-             wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error
+             wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
              FROM channels WHERE detached = 1 ORDER BY id",
         )?;
         let rows = stmt
@@ -4368,6 +4372,13 @@ pub struct ChannelRow {
     /// no status to give, and a caller told an exit code would read it as the program's
     /// own failure. Set by the start that failed, cleared by the read that ends the row.
     pub start_error: Option<String>,
+    /// Whether the channel survives its first successful `until` match.
+    ///
+    /// # Invariant
+    ///
+    /// Startup state, not a per-call option: every later call reads this value and no
+    /// call changes it. A false value ends the channel only when a reply matches.
+    pub persistent: bool,
 }
 
 fn channel_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelRow> {
@@ -4388,6 +4399,7 @@ fn channel_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelRow> {
         relay_pid: row.get(13)?,
         relay_started_at: row.get(14)?,
         start_error: row.get(15)?,
+        persistent: row.get::<_, i64>(16)? != 0,
     })
 }
 

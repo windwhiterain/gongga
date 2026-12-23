@@ -78,6 +78,7 @@ trap cleanup EXIT
 rm -rf "$home"; mkdir -p "$work" "$home"
 : > "$log"
 export GONGGA_HOME="$home"
+export GONGGA_SHIP_URL="${GONGGA_SHIP_URL:-$root/ship}"
 
 # A channel that ends is news to its session, and news starts a turn: the turn needs a
 # model that answers, or the retries end the server and the run means nothing.
@@ -124,8 +125,9 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u G
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 server_pid=$(child_pid)
 wait_listening "$port" || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
+export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
 
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 # One field of the answer, written with no trailing newline: Python on Windows ends a
 # `print` with `\r\n`, and `$( )` strips only the `\n` -- which leaves a `\r` that makes
@@ -151,7 +153,7 @@ say "$setup"
 ok "set_session speaks the config shape" "$(has "$setup" '"ok":true' && echo 0 || echo 1)"
 
 # 1. A program started as a channel, and the name it answers by.
-started=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash"}}' 2>&1)
+started=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","persistent":true}}' 2>&1)
 say "$started"
 shell_id=$(field "$started" id)
 ok "exec bash opens a channel" "$([[ -n "$shell_id" ]] && echo 0 || echo 1)"
@@ -211,6 +213,47 @@ say "$empty"
 say "parsed: output=[$(field "$empty" output)]"
 ok "exec --wait 0 reads an empty window" "$([[ -z "$(field "$empty" output | tr -d '\n')" ]] && echo 0 || echo 1)"
 
+# 4b. Persistence is startup state. A non-persistent channel survives a wait that
+#     found no marker, then ends on its first successful match.
+short=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"'"$shell_id-short"'","wait":0}}' 2>&1)
+short_id=$(field "$short" id)
+ok "a non-persistent channel opens without a match" "$([[ -n "$short_id" ]] && echo 0 || echo 1)"
+short_match=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$short_id"'","input":"echo short-lived","wait":5000}}' 2>&1)
+say "short match: $short_match"
+ok "its first match is answered" \
+  "$([[ "$(field "$short_match" matched)" == True && "$(field "$short_match" output | tr -d '\n')" == short-lived ]] && echo 0 || echo 1)"
+listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)
+ok "the first match removes a non-persistent channel" "$(has "$listed" "$short_id" && echo 1 || echo 0)"
+short_again=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$short_id"'","input":"echo again","wait":1000}}' 2>&1)
+ok "the removed name cannot be written to" "$(has "$short_again" 'no channel' && echo 0 || echo 1)"
+
+# 4c. A timeout is not a match: the channel stays, and the next read can finish the
+#     reply. That next read is the first match, so it then ends the channel.
+timeout=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"'"$shell_id-timeout"'","wait":0}}' 2>&1)
+timeout_id=$(field "$timeout" id)
+timed_out=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$timeout_id"'","input":"sleep 1; echo late","wait":100}}' 2>&1)
+say "timeout: $timed_out"
+ok "a wait that ran out is not a match" "$([[ "$(field "$timed_out" matched)" == False ]] && echo 0 || echo 1)"
+listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)
+ok "timeout leaves the non-persistent channel alive" "$(has "$listed" "$timeout_id" && echo 0 || echo 1)"
+late=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$timeout_id"'","input":"echo after-timeout","wait":5000}}' 2>&1)
+say "after timeout: $late"
+ok "the next write still reaches the channel after a timeout" \
+  "$([[ "$(field "$late" matched)" == True && "$(field "$late" output)" == *after-timeout* ]] && echo 0 || echo 1)"
+listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)
+ok "that next match ends the non-persistent channel" "$(has "$listed" "$timeout_id" && echo 1 || echo 0)"
+
+# 4d. The command door inherits the same rule: `new_channel` defaults to non-persistent,
+#     and `input_channel` ends it on the first match.
+command_channel=$("${cli[@]}" '{"name":"new_channel","args":{"session":"main","id":"'"$shell_id-command"'","name":"bash"}}' 2>&1)
+command_id="$shell_id-command"
+command_match=$("${cli[@]}" '{"name":"input_channel","args":{"session":"main","id":"'"$command_id"'","input":"echo command-once","wait":5000}}' 2>&1)
+say "command match: $command_match"
+ok "input_channel answers the first match" \
+  "$([[ "$command_match" == *command-once* && "$command_match" == *'"matched":true'* ]] && echo 0 || echo 1)"
+listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)
+ok "input_channel removes a non-persistent channel on that match" "$(has "$listed" "$command_id" && echo 1 || echo 0)"
+
 # 5. A one-shot program: it ends, and `exit` is its own.
 once=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"'"$shell_id-oneshot"'","args":["-lc","echo done; exit 3"],"wait":8000}}' 2>&1)
 say "$once"
@@ -218,7 +261,7 @@ say "parsed: exit=[$(field "$once" exit)] output=[$(field "$once" output)]"
 oneshot_exit=$(field "$once" exit)
 oneshot_out=$(field "$once" output)
 say "one-shot: exit=[$oneshot_exit] out=[$oneshot_out]"
-ok "a one-shot channel reports its own exit" "$([[ "$oneshot_exit" == 3 && "$oneshot_out" == done ]] && echo 0 || echo 1)"
+ok "a one-shot channel reports its own exit" "$([[ "$oneshot_exit" == 3 && "$oneshot_out" == *done* ]] && echo 0 || echo 1)"
 
 # 5b. A channel is its program: the end removes the row, so the name is free and the
 #     next program may take it. A row that outlived its program was a name the next

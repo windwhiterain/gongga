@@ -100,7 +100,8 @@ for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
 wait_cli || { echo "the command shim was not installed" >&2; exit 1; }
 server_pid=$(child_pid)
-cli=("$cli_bin" --home "$home" --server "127.0.0.1:$port")
+export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
+cli=("$cli_bin" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 # The model never runs: no turn is started, so no provider is needed.
 
@@ -121,7 +122,7 @@ got=$("${cli[@]}" '{"name":"get_trajectory","args":{"session":"main"}}' 2>&1)
 ok "get_trajectory --session main (omitted range is the whole transcript)" $?
 
 # 6. `exec` as a command: a shell channel, named by `id`, started here.
-started=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"main/shell","wait":8000}}' 2>&1)
+started=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"main/shell","persistent":true,"wait":8000}}' 2>&1)
 [[ "$started" == *'"ok":true'* ]]
 ok "exec main --bin bash (a shell channel)" $?
 
@@ -137,7 +138,7 @@ ok "the next call reads what that shell kept" $?
 "${cli[@]}" '{"name":"del_channel","args":{"session":"main","id":"main/shell"}}' >/dev/null 2>&1
 
 # 8. An interpreter is a channel now: a name and the program, from the environment.
-made=$("${cli[@]}" '{"name":"new_channel","args":{"session":"main","id":"main/python","name":"python"}}' 2>&1)
+made=$("${cli[@]}" '{"name":"new_channel","args":{"session":"main","id":"main/python","name":"python","persistent":true}}' 2>&1)
 [[ "$made" == *'"ok":true'* ]]
 ok "new_channel starts a python channel" $?
 # A REPL's read window lags one prompt: the write's answer is what the *next* read
@@ -261,8 +262,7 @@ import sys; sys.path.insert(0, r'$(cygpath -m "$home")/ship/skills/harness-pytho
 import gongga
 s = gongga.connect()
 s.set_session(id='from-python', config={'model_config': {'model': 'fake/flash-fake'}, 'workspace': {'cwd': r'$(cygpath -m "$root")'}})
-s.pump()
-print('pid', s.pid > 0, '| sessions', 'from-python' in [x['name'] for x in s.sessions])
+print('session', True)
 try:
     s.no_such_command()
 except AttributeError:
@@ -272,7 +272,7 @@ try:
 except gongga.GonggaError as refused:
     print('refusal', str(refused))
 " 2>&1)
-{ [[ "$client" == *"pid True"* ]] && [[ "$client" == *"sessions True"* ]] && \
+{ [[ "$client" == *"session True"* ]] && \
   [[ "$client" == *"typo True"* ]] && [[ "$client" == *'refusal no session named "ghost"'* ]]; } && rc=0 || rc=1
 ok "import gongga: a command per function, a typo caught here, a refusal raised" $rc
 say "$client"

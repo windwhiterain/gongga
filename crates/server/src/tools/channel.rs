@@ -292,10 +292,21 @@ impl Channels {
         remote: Option<&str>,
         cwd: &Path,
         env: &[(String, String)],
+        persistent: bool,
         id: &str,
     ) -> Result<ChannelRow, String> {
-        self.start_as(Some(session), bin, args, remote, cwd, env, id, false)
-            .await
+        self.start_as(
+            Some(session),
+            bin,
+            args,
+            remote,
+            cwd,
+            env,
+            persistent,
+            id,
+            false,
+        )
+        .await
     }
 
     async fn start_as(
@@ -306,6 +317,7 @@ impl Channels {
         remote: Option<&str>,
         cwd: &Path,
         env: &[(String, String)],
+        persistent: bool,
         id: &str,
         split_streams: bool,
     ) -> Result<ChannelRow, String> {
@@ -358,7 +370,8 @@ impl Channels {
                     env: Vec::new(),
                     ..words
                 };
-                self.begin(session, &path, bin, machine, there).await
+                self.begin(session, &path, bin, machine, there, persistent)
+                    .await
             }
             None => {
                 let (place, pid, relay) = self.start_here(&words, mode).await?;
@@ -372,6 +385,7 @@ impl Channels {
                         &place.dir(),
                         pid,
                         relay.map(|relay| (relay.pid, relay.started_at)),
+                        persistent,
                     )
                     .map_err(quiet)?;
                 let row = self
@@ -403,10 +417,11 @@ impl Channels {
         bin: &str,
         machine: &str,
         words: crate::relay::Words,
+        persistent: bool,
     ) -> Result<ChannelRow, String> {
         let id = self
             .store
-            .begin_channel(session, path, bin, Some(machine))
+            .begin_channel(session, path, bin, Some(machine), persistent)
             .map_err(quiet)?;
         let cancel = CancellationToken::new();
         self.bringing_up
@@ -1202,6 +1217,7 @@ impl Channels {
                     "pid": row.pid,
                     "dir": row.dir,
                     "started_at": row.started_at,
+                    "persistent": row.persistent,
                 "unread": unread,
             }));
         }
@@ -1253,6 +1269,31 @@ impl Channels {
             let _ = std::fs::remove_dir_all(dir);
         }
         Ok(())
+    }
+
+    /// Stops a non-persistent channel after its first successful `until` match.
+    ///
+    /// # Invariant
+    ///
+    /// Only a match ends the channel: timeout, cancellation and an arriving message
+    /// leave it alone. The startup value is read from the row, so every later call
+    /// inherits it. A row already gone by the program's own end needs no stop, including
+    /// when it ends between the lookup and the stop.
+    pub async fn stop_after_match(&self, session: &str, id: &str) -> Result<(), String> {
+        let Some(row) = self.find(session, id)? else {
+            return Ok(());
+        };
+        if row.persistent {
+            return Ok(());
+        }
+        match self.stop(session, id).await {
+            Ok(()) => Ok(()),
+            Err(why) => match self.find(session, id) {
+                Ok(None) => Ok(()),
+                Ok(Some(_)) => Err(why),
+                Err(lookup) => Err(lookup),
+            },
+        }
     }
 
     /// Removes the directories no row names: what an ended channel used to leave behind.

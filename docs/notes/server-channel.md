@@ -143,6 +143,25 @@ marker matched, the program ended or the wait ran out. A poll of an hour-old cha
 states both, and only one of them is about the poll: a `wait: 1000` that found nothing
 answers `time: 3600.000s` beside `waited: 1.000s`.
 
+## A channel is persistent only when it says so
+
+`persistent` is startup state. A new channel defaults to false; its first successful
+`until` match ends the program and removes the row. Starting it with `persistent = true`
+keeps it after that match, and every later call inherits the stored value. The flag is
+not read again on a later `exec` or `input_channel`.
+
+Only a match ends a non-persistent channel. A wait that runs out, a cancellation, or an
+arriving message returns the output seen so far and leaves the channel exactly where it
+was, so the next call can continue it. A program that exits on its own still removes its
+row; there is no channel left to keep.
+
+Channels that predate this rule were persistent under the old contract. The 23-to-24
+migrator marks those existing rows persistent, while the schema default for every new
+row is false.
+
+A session's tool head is append-only. A session stamped before protocol 41 keeps the
+schema it was sent; start a new session to offer the new `persistent` argument.
+
 ## A call streams what it waits on
 
 SPEC's UI draws a `tool_result` as the channel's output streaming, so a waiting `exec`
@@ -212,9 +231,10 @@ including aliases, and repeats them in its description. The examples are suggest
 not a closed set: `bin` still accepts any program name or path.
 
 The same schema explains the persistent-shell contract: start an interactive configured
-channel without `args`, then call `exec` again with the same `id` and `input`, omitting
-`bin`. The process, working directory and environment persist until `del_channel` or
-the server ends the channel.
+channel with `persistent = true`, then call `exec` again with the same `id` and `input`,
+omitting `bin`. The process, working directory and environment persist until `del_channel`
+or the server ends the channel. Without `persistent = true`, the first successful marker
+match ends it.
 
 `spawn` is what the program starts with when a call gives no words of its own;
 `write` and `until` are the framing, and `exit_from_marker` says the marker's tail
@@ -242,6 +262,8 @@ call reads the same `id`.
 The route is server-local. A session whose workspace is on a peer still addresses this
 server's command layer, so the channel starts beside this home and ignores the call's
 `cwd`. The command itself reads the caller's session and uses that session's own space.
+The route follows the same persistence rule as any other channel: its first successful
+marker match ends it unless it was started with `persistent = true`.
 
 ## A channel on a peer
 
