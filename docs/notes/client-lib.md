@@ -91,7 +91,7 @@ change:
 
 * `Replace` starts an empty run;
 * `Older` prepends the rows above it;
-* `Newer` inserts the rows below the held interval at its transcript anchor;
+* `Newer` merges the rows below the held interval by transcript index;
 * `Drop` removes whole objects from either end.
 
 A window that leaves the shown set is invalidated. Its hidden events still reach

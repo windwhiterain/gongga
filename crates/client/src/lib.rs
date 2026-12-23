@@ -561,6 +561,8 @@ pub trait Sink {
     fn note(&mut self, _kind: LineKind, _text: &str) {}
     /// How the window lays itself out. A front-end that ignores it shows one list.
     fn layout(&mut self, _layout: &Layout) {}
+    /// Stamps the next live object in `window` with its transcript index.
+    fn row(&mut self, _window: &str, _index: i64) {}
     /// Replaces the whole text of a block: a call's structure, once known.
     fn rewrite(&mut self, _window: &str, _key: &str, _text: &str) {}
     /// Replaces a streamed block with its whole final body and seals it.
@@ -673,9 +675,8 @@ pub trait Sink {
     /// # Invariant
     ///
     /// One call for one page, for the same reason [`Sink::older_page`] is: the rows
-    /// are finished and their order is the transcript's. `at` is the number of
-    /// older objects already held, so a front-end inserts before live rows drawn
-    /// while the request was in flight instead of appending after them.
+    /// are finished and their order is the transcript's. Indexed rows choose the
+    /// insertion point; `at` is the secondary anchor for rows without an index.
     fn newer_page(&mut self, window: &str, rows: &[PastRow], _at: usize) {
         for row in rows {
             match row {
@@ -747,6 +748,8 @@ pub(crate) struct Page {
     pub(crate) rows: Vec<PastRow>,
     /// Where the block under a key is, while the change is still being collected.
     at: HashMap<String, usize>,
+    /// The transcript index currently being collected.
+    index: i64,
 }
 
 impl Page {
@@ -759,6 +762,7 @@ impl Page {
 impl Sink for Page {
     fn line(&mut self, _window: &str, kind: LineKind, text: &str) {
         self.rows.push(PastRow::Line {
+            index: self.index,
             kind,
             text: text.to_string(),
         });
@@ -778,13 +782,16 @@ impl Sink for Page {
             return;
         }
         // The newest object drawn into the block is where the block ends.
+        let row_index = self.index;
         if let Some(PastRow::Block {
+            index,
             kind: row_kind,
             tag: label,
             text: body,
             ..
         }) = self.block(key)
         {
+            *index = row_index;
             // A verdict changes the placeholder's kind too, or a refill draws its raw body.
             *row_kind = kind;
             if !tag.is_empty() {
@@ -797,6 +804,7 @@ impl Sink for Page {
             body.push_str(text);
         } else {
             self.rows.push(PastRow::Block {
+                index: self.index,
                 key: key.to_string(),
                 kind,
                 tag: tag.to_string(),
@@ -832,6 +840,7 @@ impl Sink for Page {
         _started_at: i64,
     ) {
         self.rows.push(PastRow::Call {
+            index: self.index,
             key: key.to_string(),
             head: head.clone(),
             streamed,
@@ -1978,7 +1987,9 @@ impl Client {
             return;
         }
         let done = row_done(&event);
+        sink.row(&name, row);
         self.handle_event(event, sink);
+        sink.row(&name, 0);
         let Some(window) = self.windows.get_mut(&name) else {
             return;
         };
@@ -2319,6 +2330,7 @@ impl Client {
         if first || source == EventSource::Live {
             // Argument streaming is over; open the running result now.
             let result = format!("{RESULT_KEY}{}", e.call_id);
+            sink.row(&e.session, 0);
             sink.stream(&e.session, &result, LineKind::System, "⠋", "", false);
         }
     }
@@ -2667,7 +2679,8 @@ impl Client {
         };
         let mut page = Page::default();
         let mut unanswered = BTreeMap::new();
-        for (_, event) in returned {
+        for (row, event) in returned {
+            page.index = row;
             match &event {
                 Event::ToolCall(e) => {
                     unanswered.insert(

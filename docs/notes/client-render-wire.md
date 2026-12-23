@@ -16,13 +16,14 @@ A finished run changes as whole objects:
 | --- | --- |
 | `Replace { rows }` | the run is exactly these objects, oldest first |
 | `Older { rows }` | prepend objects above the run |
-| `Newer { rows, at }` | insert objects at the window-local transcript anchor |
+| `Newer { rows, at }` | merge objects by transcript index; `at` is the secondary anchor |
 | `Drop { first, last }` | remove whole objects from the run's front and back |
 
-`PastRow` is one finished render object: a structured call, a line, or a block. It
-carries no transcript number. `Newer.at` counts the older transcript objects
-already held, so a late page is inserted before live objects drawn while its
-request was in flight. A markdown block carries the same `code_blocks` metadata
+`PastRow` is one finished render object: a structured call, a line, or a block.
+Every variant carries its transcript `index`. Live objects receive the same index
+from a `Row { window, index }` stamp before their first frame. `Newer` merges by
+index and never duplicates an index already in history; `at` is only the secondary
+anchor for a row without index metadata. A markdown block carries the same `code_blocks` metadata
 as a live `Document`, refitted with its rows when the pane width changes. The
 client owns the index interval; the front-end owns only the object's integer
 drawing position and its order in the run.
@@ -42,4 +43,5 @@ does not know a row number and does not decide what to fetch.
 `CursorMessage` has only `Settled`: an accepted command is the one cursor answer
 the front-end applies to its sticky state.
 
-See `client-lib.md` and `tui-log.md`.
+`Row` is a control frame: it changes no content and only stamps the next live
+object in its window. See `client-lib.md` and `tui-log.md`.

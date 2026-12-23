@@ -184,19 +184,23 @@ impl PipeFrontend {
         rows.iter()
             .map(|row| match row {
                 PastRow::Call {
+                    index,
                     key,
                     head,
                     streamed,
                 } => PastRow::Call {
+                    index: *index,
                     key: key.clone(),
                     head: terminal_head(head),
                     streamed: *streamed,
                 },
-                PastRow::Line { kind, text } => PastRow::Line {
+                PastRow::Line { index, kind, text } => PastRow::Line {
+                    index: *index,
                     kind: *kind,
                     text: terminal_text(text),
                 },
                 PastRow::Block {
+                    index,
                     key,
                     kind,
                     tag,
@@ -218,6 +222,7 @@ impl PipeFrontend {
                         );
                         let document = gongga_client::document::parse(&text, width);
                         PastRow::Block {
+                            index: *index,
                             key: key.clone(),
                             kind: *kind,
                             tag,
@@ -227,6 +232,7 @@ impl PipeFrontend {
                         }
                     } else {
                         PastRow::Block {
+                            index: *index,
                             key: key.clone(),
                             kind: *kind,
                             tag,
@@ -535,6 +541,13 @@ impl Drop for PipeSink<'_> {
 }
 
 impl Sink for PipeSink<'_> {
+    fn row(&mut self, window: &str, index: i64) {
+        self.wire.push(RenderMessage::Row {
+            window: window.to_string(),
+            index,
+        });
+    }
+
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
         let text = terminal_text(text);
         // A user message is a transcript row replayed from `events()`. Recording it here too drew it twice.

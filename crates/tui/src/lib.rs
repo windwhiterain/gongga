@@ -1149,6 +1149,11 @@ impl Tui {
         self.dirty = true;
     }
 
+    /// Stamps the next live object in `name` with its transcript index.
+    pub fn set_row_index(&mut self, name: &str, index: i64) {
+        self.screen.panes.set_row_index(name, index);
+    }
+
     /// Adds a finished line to the window `name` names.
     pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
         self.screen.panes.line(name, kind, text);

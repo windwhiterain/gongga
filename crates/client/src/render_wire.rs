@@ -112,6 +112,16 @@ pub enum RenderMessage {
     Layout {
         layout: Layout,
     },
+    /// Stamps the next live object in `window` with its transcript index.
+    ///
+    /// # Invariant
+    ///
+    /// Every history object carries one transcript index. A late page uses those
+    /// indexes to merge in transcript order instead of guessing a ledger ordinal.
+    Row {
+        window: String,
+        index: i64,
+    },
     /// The window's own cap and margin: why a block stops growing, and how much of
     /// its width a box gives back.
     ///
@@ -243,9 +253,8 @@ pub enum RenderMessage {
     ///
     /// # Invariant
     ///
-    /// `at` counts the older transcript objects already in the window. Insert
-    /// there, before any live objects drawn while the request was in flight;
-    /// appending would place older indexes after newer live rows. See
+    /// Indexed rows determine the insertion point, before any newer live objects.
+    /// `at` is the secondary ordinal anchor for a row without index metadata. See
     /// `docs/notes/client-render-wire.md`.
     Newer {
         window: String,
@@ -274,13 +283,14 @@ impl RenderMessage {
             | Self::Forget { window, .. }
             | Self::Clear { window, .. }
             | Self::Older { window, .. }
-            | Self::Newer { window, .. } => Some(window),
+            | Self::Newer { window, .. }
+            | Self::Row { window, .. } => Some(window),
             _ => None,
         }
     }
 }
 
-/// One finished object of an interval change: a call, a line, or an ended block.
+/// One finished interval object, carrying its transcript index.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "row", rename_all = "snake_case")]
 pub enum PastRow {
@@ -288,14 +298,15 @@ pub enum PastRow {
     ///
     /// # Invariant
     ///
-    /// Its key pairs it with the result; the client's interval supplies its order.
-    /// The front-end never needs the transcript number to rebuild the run.
+    /// Its key pairs it with the result; its index supplies transcript order.
     Call {
+        index: i64,
         key: String,
         head: protocol::Head,
         streamed: bool,
     },
     Line {
+        index: i64,
         kind: LineKind,
         text: String,
     },
@@ -309,6 +320,7 @@ pub enum PastRow {
     /// is one that arrived before this build parsed for it. See
     /// `docs/notes/client-render-wire.md`.
     Block {
+        index: i64,
         key: String,
         kind: LineKind,
         tag: String,
@@ -318,6 +330,17 @@ pub enum PastRow {
         #[serde(default)]
         code_blocks: Vec<CodeBlock>,
     },
+}
+
+impl PastRow {
+    /// The transcript index this finished object represents.
+    pub fn index(&self) -> i64 {
+        match self {
+            Self::Call { index, .. } | Self::Line { index, .. } | Self::Block { index, .. } => {
+                *index
+            }
+        }
+    }
 }
 
 /// The cursor half of `Sink`: the answers the daemon consumes itself.

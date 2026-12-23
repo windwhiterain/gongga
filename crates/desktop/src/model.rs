@@ -531,6 +531,7 @@ impl Model {
             RenderMessage::Forget { window } | RenderMessage::Clear { window } => {
                 self.drop_window(&window);
             }
+            RenderMessage::Row { .. } => {}
             RenderMessage::StickySession { name } => self.sticky = name,
             RenderMessage::Draft { text } => return Effect::Draft(text),
             RenderMessage::Repoint { .. } => {
@@ -829,11 +830,12 @@ fn call_detail(call: &Head) -> String {
 
 fn past_entry(row: &PastRow) -> Entry {
     match row {
-        PastRow::Line { kind, text } => Entry::line(*kind, text.clone()),
+        PastRow::Line { kind, text, .. } => Entry::line(*kind, text.clone()),
         PastRow::Call {
             key,
             head,
             streamed,
+            ..
         } => {
             let mut entry = Entry::line(LineKind::from_head(head.kind), call_detail(head));
             entry.key = key.clone();
@@ -850,6 +852,7 @@ fn past_entry(row: &PastRow) -> Entry {
             text,
             rows,
             code_blocks,
+            ..
         } => {
             let mut entry = Entry::line(*kind, text.clone());
             entry.key = key.clone();

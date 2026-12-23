@@ -450,11 +450,13 @@ impl Panes {
     pub fn clear(&mut self, window: &str) {
         self.hidden.remove(window);
         self.log.clear(window);
+        self.refresh_bounds(window);
     }
 
     /// Replaces the whole text of one block: an answer re-rendered as markdown.
     pub fn rewrite(&mut self, window: &str, key: &str, text: &str) {
         self.log.rewrite(window, key, text);
+        self.refresh_bounds(window);
     }
 
     /// Whether one block already exists under this key.
@@ -560,22 +562,27 @@ impl Panes {
                 pane.drawn_origin = None;
             }
         }
+        self.refresh_bounds(window);
         added
     }
 
     /// Whole objects leave either end; every other object keeps its position.
     pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) -> usize {
-        self.log.drop_ends(window, first, last)
+        let dropped = self.log.drop_ends(window, first, last);
+        self.refresh_bounds(window);
+        dropped
     }
 
     /// Replaces a call's provisional body with its structured head.
     pub fn describe(&mut self, name: &str, key: &str, head: &client::protocol::Head) {
         self.log.describe(name, key, head);
+        self.refresh_bounds(name);
     }
 
     /// Replaces the label of the block `key` names, and the kind it is drawn as.
     pub fn relabel(&mut self, window: &str, key: &str, tag: &str, kind: LineKind) {
         self.log.relabel(window, key, tag, kind);
+        self.refresh_bounds(window);
     }
 
     /// Shows (or clears) the clock a running call is spending on the call's own row.
@@ -616,14 +623,41 @@ impl Panes {
             }
             Some(self.log.visible(window, pane.last_height, pane.offset).0)
         });
-        let (added, _top) = self.log.insert_page(window, at, rows);
+        let (added, _top, actual_at) = self.log.insert_page(window, at, rows);
         if let Some(first_visible) = first_visible
-            && first_visible >= at
+            && first_visible >= actual_at
             && let Some(pane) = self.get_mut(window)
         {
             pane.offset += added as i64;
         }
+        self.refresh_bounds(window);
         added
+    }
+
+    /// Stamps the next live object in `window` with its transcript index.
+    pub fn set_row_index(&mut self, window: &str, index: i64) {
+        self.log.set_row_index(window, index);
+    }
+
+    /// Publishes current history geometry before the next input gesture.
+    ///
+    /// # Invariant
+    ///
+    /// A wheel or page key must clamp against the current `first` and `max_scroll`,
+    /// never the bounds left over from the previous frame.
+    fn refresh_bounds(&mut self, window: &str) {
+        let Some(pane) = self.get(window) else {
+            return;
+        };
+        if pane.last_width == 0 {
+            return;
+        }
+        let width = pane.last_width;
+        let height = pane.last_height;
+        let (first, rows) = self.log.bounds(window, width);
+        if let Some(pane) = self.get_mut(window) {
+            pane.bound(first, rows, height);
+        }
     }
 
     /// What each shown window's viewport can see, in objects counted in its run.
@@ -657,6 +691,7 @@ impl Panes {
             self.pin(name);
         }
         self.log.push(name, kind, text);
+        self.refresh_bounds(name);
     }
 
     /// A body as finished rows, from the client's one renderer.
@@ -685,6 +720,7 @@ impl Panes {
                 }
             }
         }
+        self.refresh_bounds(name);
     }
 
     pub fn stream(
@@ -697,6 +733,7 @@ impl Panes {
         done: bool,
     ) {
         self.log.stream(name, key, kind, prefix, text, done);
+        self.refresh_bounds(name);
     }
 
     /// The pane `name` shows, read-only.

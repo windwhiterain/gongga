@@ -143,6 +143,10 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             tui.set_sticky_session(name.as_deref());
             None
         }
+        RenderMessage::Row { window, index } => {
+            tui.set_row_index(&window, index);
+            None
+        }
         // A page of the past: newer than nothing, so it goes above what the
         // window holds instead of at its end.
         RenderMessage::Older { window, rows } => {
@@ -224,6 +228,7 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
         | RenderMessage::Completion { .. }
         | RenderMessage::Older { .. }
         | RenderMessage::Newer { .. }
+        | RenderMessage::Row { .. }
         | RenderMessage::Replace { .. }
         | RenderMessage::Drop { .. }
         | RenderMessage::StickySession { .. }

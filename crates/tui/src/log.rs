@@ -39,6 +39,8 @@ const COPY_WIDTH: usize = COPY_LABEL.len();
 /// line carried, and `at` is where the block sits inside that window's own rows.
 struct Entry {
     kind: LineKind,
+    /// The transcript index this object represents; zero until a row stamp arrives.
+    index: i64,
     /// The virtual row this block's first row is drawn at, in its own window.
     ///
     /// # Invariant
@@ -146,6 +148,7 @@ impl Entry {
     fn with_tag(window: &str, kind: LineKind, tag: &str, text: String, width: usize) -> Self {
         let mut entry = Self {
             kind,
+            index: 0,
             window: Arc::from(window),
             key: String::new(),
             tag: tag.to_string(),
@@ -734,6 +737,8 @@ pub struct Log {
     next_id: BlockId,
     /// One ledger per window name a line has carried, each at its own width.
     views: HashMap<Arc<str>, Ledger>,
+    /// The transcript index stamped for the next live object in each window.
+    stamps: HashMap<Arc<str>, i64>,
     /// Open streams by window, then key; values are stable block identities.
     open: HashMap<Arc<str>, HashMap<String, BlockId>>,
     /// The terminal frame was consumed. A late frame cannot reopen a finished generation, even after its block leaves.
@@ -750,6 +755,7 @@ impl Default for Log {
             entries: HashMap::new(),
             next_id: 0,
             views: HashMap::new(),
+            stamps: HashMap::new(),
             open: HashMap::new(),
             completed: HashMap::new(),
             // The reservation's height, like TUI's `RenderConfig.block_size`. Unconfigured windows still reserve something.
@@ -857,6 +863,7 @@ impl Log {
     /// Takes one window's blocks and ledger out of memory.
     fn drop_window(&mut self, window: &str) {
         self.completed.remove(window);
+        self.stamps.remove(window);
         if let Some(streams) = self.open.remove(window) {
             for at in streams.values() {
                 self.entries.remove(at);
@@ -879,6 +886,19 @@ impl Log {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Stamps the next live object in `window` with its transcript index.
+    pub fn set_row_index(&mut self, window: &str, index: i64) {
+        if index > 0 {
+            self.stamps.insert(Arc::from(window), index);
+        } else {
+            self.stamps.remove(window);
+        }
+    }
+
+    fn stamp(&self, window: &str) -> i64 {
+        self.stamps.get(window).copied().unwrap_or(0)
     }
 
     /// The position a block takes when it joins the end of a window's history.
@@ -1046,35 +1066,37 @@ impl Log {
 
     /// Puts a page of the past above what `window` holds, and answers its rows.
     pub fn prepend(&mut self, name: &str, rows: &[PastRow]) -> (usize, i64) {
-        self.insert_page(name, 0, rows)
+        let (added, top, _) = self.insert_page(name, 0, rows);
+        (added, top)
     }
 
-    /// Puts a newer page at its transcript anchor.
+    /// Puts a newer page at its transcript index, before newer live blocks.
     ///
     /// # Invariant
     ///
     /// Every transcript index owns one block and blocks strictly follow index
-    /// order. `at` is the number of older indexed blocks already held, so inserting
-    /// there places the page before live blocks drawn while the request was out.
+    /// order. The page's own indexes choose the insertion point; `at` is only the
+    /// fallback for a row that predates index metadata.
     pub fn append_page(&mut self, name: &str, rows: &[PastRow], at: usize) -> (usize, i64) {
-        self.insert_page(name, at, rows)
+        let (added, top, _) = self.insert_page(name, at, rows);
+        (added, top)
     }
 
-    /// Inserts finished blocks at a window-local position.
+    /// Inserts finished blocks in transcript order without duplicating an index.
     ///
     /// # Invariant
     ///
-    /// The suffix starting at `at` moves down by the page height, so no two blocks
-    /// overlap. The pane layer compensates a scrolled offset when that suffix is
-    /// what the reader sees, preserving its screen row.
-    pub(crate) fn insert_page(&mut self, name: &str, at: usize, rows: &[PastRow]) -> (usize, i64) {
+    /// The suffix starting at the returned position moves down by the page height,
+    /// so no two blocks overlap. The pane layer compensates a scrolled offset when
+    /// that suffix is what the reader sees, preserving its screen row.
+    pub(crate) fn insert_page(
+        &mut self,
+        name: &str,
+        at: usize,
+        rows: &[PastRow],
+    ) -> (usize, i64, usize) {
         if rows.is_empty() {
-            return (0, 0);
-        }
-        let width = self.width_of(name);
-        let mut ids = Vec::with_capacity(rows.len());
-        for row in rows {
-            ids.push(self.allocate(Self::page_entry(name, row, width)));
+            return (0, 0, 0);
         }
         for row in rows {
             let key = match row {
@@ -1085,13 +1107,47 @@ impl Log {
                 self.complete_key(name, key);
             }
         }
+        let existing: HashSet<i64> = self
+            .views
+            .get(name)
+            .map(|ledger| {
+                ledger
+                    .blocks
+                    .iter()
+                    .filter_map(|at| self.entries.get(at))
+                    .map(|entry| entry.index)
+                    .filter(|index| *index > 0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let page_rows: Vec<&PastRow> = rows
+            .iter()
+            .filter(|row| row.index() <= 0 || !existing.contains(&row.index()))
+            .collect();
+        if page_rows.is_empty() {
+            return (0, 0, 0);
+        }
+        let width = self.width_of(name);
+        let mut ids = Vec::with_capacity(page_rows.len());
+        for row in &page_rows {
+            ids.push(self.allocate(Self::page_entry(name, row, width)));
+        }
         let ledger = self.views.entry(Arc::from(name)).or_default();
-        let at = at.min(ledger.blocks.len());
-        // An unmeasured window has no width. Its first layout assigns every
-        // block's one position after wrapping.
+        let at = if page_rows.iter().all(|row| row.index() > 0) {
+            let last = page_rows.last().map(|row| row.index()).unwrap_or(0);
+            ledger
+                .blocks
+                .iter()
+                .position(|at| {
+                    let index = self.entries[at].index;
+                    index == 0 || index > last
+                })
+                .unwrap_or(ledger.blocks.len())
+        } else {
+            at.min(ledger.blocks.len())
+        };
         let mut top = 0;
         if width > 0 {
-            // Where the insertion starts, in the coordinates a pane's offset is in.
             top = ledger
                 .blocks
                 .get(at)
@@ -1128,7 +1184,7 @@ impl Log {
         }
         ledger.blocks.splice(at..at, ids.iter().copied());
         let added = ids.iter().map(|at| self.entries[at].rows()).sum();
-        (added, top)
+        (added, top, at)
     }
 
     /// One block of a page: finished, and stamped with the row it came from.
@@ -1173,6 +1229,7 @@ impl Log {
                 entry
             }
         };
+        entry.index = row.index();
         // A page is what already happened: nothing of it streams in later.
         entry.sealed = true;
         entry
@@ -1187,6 +1244,7 @@ impl Log {
     pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
         let width = self.width_of(name);
         let mut entry = Entry::new(name, kind, text.into(), width);
+        entry.index = self.stamp(name);
         entry.sealed = true;
         let at = self.allocate(entry);
         self.attach(at);
@@ -1765,6 +1823,7 @@ impl Log {
                     width,
                 );
                 entry.key = key.to_string();
+                entry.index = self.stamp(name);
                 entry.sealed = true;
                 let at = self.allocate(entry);
                 self.attach(at);
@@ -1777,10 +1836,14 @@ impl Log {
             .is_some_and(|streams| streams.get(key) == Some(&at));
         let before = self.entries[&at].rows();
         let width = self.width_of(&self.entries[&at].window);
+        let index = self.stamp(name);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
         entry.text = call_detail(head);
+        if index > 0 {
+            entry.index = index;
+        }
         entry.kind = crate::LineKind::from_head(head.kind);
         entry.call = Some(head.clone());
         // A call's structure is complete independently of its result stream.
@@ -1905,7 +1968,11 @@ impl Log {
             Some(at) => {
                 let before = self.entries[&at].rows();
                 let width = self.width_of(&self.entries[&at].window);
+                let index = self.stamp(name);
                 if let Some(entry) = self.entries.get_mut(&at) {
+                    if index > 0 {
+                        entry.index = index;
+                    }
                     entry.append(text, width);
                 }
                 self.remeasure(at, before);
@@ -1922,6 +1989,7 @@ impl Log {
                 let width = self.width_of(name);
                 let mut entry = Entry::with_tag(name, kind, tag, text.to_string(), width);
                 entry.key = key.to_string();
+                entry.index = self.stamp(name);
                 let at = self.allocate(entry);
                 self.attach_stream(at);
                 self.open
@@ -1992,6 +2060,7 @@ impl Log {
                     let width = self.width_of(name);
                     let mut entry = Entry::with_tag(name, kind, tag, String::new(), width);
                     entry.key = key.to_string();
+                    entry.index = self.stamp(name);
                     entry.document = true;
                     let at = self.allocate(entry);
                     self.attach_stream(at);
@@ -2002,9 +2071,13 @@ impl Log {
         let in_history = self.entries[&at].in_history;
         let before = self.entries[&at].rows();
         let was_sealed = self.entries[&at].sealed;
+        let index = self.stamp(name);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
+        if index > 0 {
+            entry.index = index;
+        }
         entry.kind = kind;
         entry.tag = tag.to_string();
         entry.document = true;

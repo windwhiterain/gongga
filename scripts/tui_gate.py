@@ -111,6 +111,10 @@ def older_page(window, rows):
     return json.dumps({"type": "older", "window": window, "rows": rows})
 
 
+def row_index(window, index):
+    return json.dumps({"type": "row", "window": window, "index": index})
+
+
 def frames(run_dir):
     out = []
     current = None
@@ -291,11 +295,11 @@ def case_replace_does_not_move_view():
     replaced = [
         '{"type":"replace","window":"main","rows":['
         + ",".join(
-            '{"row":"line","kind":"inject","text":"replacement row %02d"}' % i
+            '{"row":"line","index":%d,"kind":"inject","text":"replacement row %02d"}' % (i, i)
             for i in range(1, 61)
         )
         + ","
-        + '{"row":"line","kind":"inject","text":"newest replacement row"}]}'
+        + '{"row":"line","index":61,"kind":"inject","text":"newest replacement row"}]}'
     ]
     script = (
         GREETING + rows + ["#wait 4000"] + replaced
@@ -473,17 +477,17 @@ def case_tool_call_expands_once():
 def case_late_newer_page_keeps_transcript_order():
     """A late Below page is inserted before live rows already in history."""
 
-    def past(text):
-        return {"row": "line", "kind": "inject", "text": text}
+    def past(text, index):
+        return {"row": "line", "index": index, "kind": "inject", "text": text}
 
     script = GREETING + [
-        line("main", "inject", "IDX01"),
-        line("main", "inject", "IDX02"),
+        row_index("main", 1), line("main", "inject", "IDX01"),
+        row_index("main", 2), line("main", "inject", "IDX02"),
         "#wait 200",
         # This live row is already history when the older Below page lands.
-        line("main", "inject", "IDX04"),
+        row_index("main", 4), line("main", "inject", "IDX04"),
         "#wait 200",
-        newer_page("main", 2, [past("IDX03")]),
+        newer_page("main", 2, [past("IDX03", 3)]),
         "#wait 300",
     ]
 
@@ -503,15 +507,21 @@ def case_late_newer_page_keeps_transcript_order():
 def case_newer_page_above_scrolled_view_keeps_rows():
     """A page above a scrolled viewport moves top and offset together."""
 
-    def past(text):
-        return {"row": "line", "kind": "inject", "text": text}
+    def past(text, index):
+        return {"row": "line", "index": index, "kind": "inject", "text": text}
 
     script = GREETING + [
-        line("main", "inject", "ROW%02d" % index) for index in range(1, 31)
+        frame
+        for index in range(1, 31)
+        for frame in (
+            [row_index("main", index), line("main", "inject", "ROW%02d" % index)]
+            if index != 3
+            else []
+        )
     ] + [
         '{"type":"status","text":"PAGE_READY"}',
         "#wait 3000",
-        newer_page("main", 2, [past("ROW_INSERT")]),
+        newer_page("main", 2, [past("ROW_INSERT", 3)]),
         "#wait 200",
         '{"type":"status","text":"PAGE_LANDED"}',
         "#wait 300",
@@ -540,15 +550,20 @@ def case_newer_page_above_scrolled_view_keeps_rows():
 def case_older_page_above_scrolled_view_keeps_rows():
     """An Older page above a scrolled viewport also preserves screen rows."""
 
-    def past(text):
-        return {"row": "line", "kind": "inject", "text": text}
+    def past(text, index):
+        return {"row": "line", "index": index, "kind": "inject", "text": text}
 
     script = GREETING + [
-        line("main", "inject", "ROW%02d" % index) for index in range(1, 31)
+        frame
+        for index in range(2, 32)
+        for frame in (
+            row_index("main", index),
+            line("main", "inject", "ROW%02d" % (index - 1)),
+        )
     ] + [
         '{"type":"status","text":"PAGE_READY"}',
         "#wait 3000",
-        older_page("main", [past("ROW_OLDER")]),
+        older_page("main", [past("ROW_OLDER", 1)]),
         "#wait 200",
         '{"type":"status","text":"PAGE_LANDED"}',
         "#wait 300",

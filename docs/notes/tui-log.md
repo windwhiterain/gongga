@@ -20,9 +20,9 @@ insertion moves the suffix `top` by the page height and moves a scrolled pane's
 `offset` by the same amount, preserving `top - offset` for the row being read.
 
 * `attach` places a new finished block at the end of its window.
-* `insert_page` places `Older` above the first block and `Newer` at the client's
-  transcript anchor. The suffix moves down without overlap; `Panes::insert_page`
-  compensates the reader's offset when that suffix is visible.
+* `insert_page` merges `Older`/`Newer` rows by transcript index and drops a page
+  row whose index is already in history. The suffix moves down without overlap;
+  `Panes::insert_page` compensates the reader's offset when that suffix is visible.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
   captures the old visible object's ordinal and screen row first, then restores that
   row against the new run when the ordinal still exists. A following pane still
@@ -113,7 +113,8 @@ client. The log never reports a transcript row and never asks for a page. The
 streaming widget has its own viewport and is not part of this interval.
 
 Every transcript index owns exactly one render object, and object order strictly
-follows transcript index order. The old journal, row stamps, `held`, `mark`,
+follows transcript index order. `Row` stamps live objects; page rows carry their
+own index. The old journal, row stamps, `held`, `mark`,
 `rewind` and row-range trim paths are gone. The client's interval is the only
 statement of which rows a window has.
 

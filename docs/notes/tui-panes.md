@@ -7,14 +7,18 @@ says what a frame shows, never what the client holds.
 newest object, its scroll bound, the top of its interval, and the last measured
 height, row count and width.
 
-## Offset has two writers
+## Offset and bounds have explicit writers
 
 The operator's scroll gesture writes `offset`, and going to or keeping the bottom
 writes it. Page insertion also writes it when the inserted suffix is visible: the
 suffix `top` and `offset` move by the same page height, so `top - offset` stays
-fixed. A bound changing under the view does not: a page landing above, a row
-landing below or a block growing only changes the numbers around the row being
-read. A width change is the exception: after reflow, a scrolled pane adopts the
+fixed.
+
+Every history mutation refreshes `first` and `max_scroll` immediately, before the
+next wheel or page key. A bound changing under the view does not move the reader:
+a page landing above, a row landing below or a block growing only changes the
+numbers around the row being read. A width change is the exception: after reflow,
+a scrolled pane adopts the
 offset that keeps its middle visible user block on the same screen row. Every
 frame records that anchor from the viewport it actually drew; resize uses the last
 drawn anchor rather than coordinates already mutated by an asynchronous document
