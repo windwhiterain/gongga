@@ -303,14 +303,12 @@ impl Inner {
     }
 
     fn check_open(&self) -> anyhow::Result<()> {
-        match self
-            .closed
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
-        {
-            true => Err(self.lost()),
-            false => Ok(()),
+        // One acquisition: `lost` takes the same non-reentrant mutex, and a guard
+        // born in this scrutinee stays alive through the arm that calls it.
+        let closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        match closed.as_ref() {
+            Some(reason) => Err(anyhow::Error::new(Lost(reason.clone()))),
+            None => Ok(()),
         }
     }
 }

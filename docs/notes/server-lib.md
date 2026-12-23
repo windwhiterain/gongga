@@ -62,6 +62,16 @@ stopped`, then `main: dropping runtime`, and sat there for 33 hours. The fix is
 not a shorter deadline -- it is that `ship::update` and `agents::start` are
 start-of-run jobs, not requests, so they are not in the runtime the drop drains.
 
+It came back a third time through a remote transport (2026-12-23, found when an
+evolve handover waited forever on a pid that had already released its port): the
+main thread sat in `BlockingPool::shutdown` waiting for two blocking workers. One
+was inside `remote::transport::Inner::check_open`: the `closed` guard was born in
+the match scrutinee, so it was still held in the `true` arm, and that arm called
+`lost()`, which locks the same non-reentrant `std` mutex on the same thread. The
+call deadlocked itself; the other worker was queued behind the same lock in
+`close`. The fix is one acquisition -- clone the reason under the guard and build
+the `Lost` error there instead of re-entering the mutex through `lost()`.
+
 ## run (flag overrides)
 
 The simplest way to make the flags win without threading overrides through the
