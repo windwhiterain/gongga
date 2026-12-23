@@ -1890,6 +1890,21 @@ server / client / TUI / relay 复制到 `.dev/evolve-<stamp>/`，既避开 Windo
 旧 socket 释放前 bind 失败；少了前者，`server.lock` 会认出旧 pid 还活着而拒绝启动（这是
 `instance.rs` 的正确行为，不该为进化放宽）。
 
+**A healthy wait has no total deadline; exactly one hung shape is escalated.** A bound
+port means the old process may still be draining the cancelled turn, so elapsed time alone
+is never a kill condition. The trigger is `alive=1 && listening=0` held for one grace
+(default 60 seconds; `GONGGA_EVOLVE_HUNG_GRACE` shortens it only for the self-test): the
+port is free but the old pid is stuck in process teardown. The 2026-12-23 incident was a
+non-reentrant `std::sync::Mutex` in the remote transport being locked again by the same
+thread; two blocking workers deadlocked and the Tokio runtime drop never returned (see
+`docs/notes/server-lib.md`). Before killing, CIM must report the pid image as
+`gongga-server[.exe]`, preventing a recycled pid from killing an unrelated process. The
+launcher then reads the direct parent: if that parent is a same-image supervisor, it ends
+the supervisor first so it cannot restart the worker, and only then ends the worker. Every
+`taskkill` is pid-only and never uses `/T`, because detached relay children must survive
+and be inherited by the successor. A refused image check or failed kill rearms a full grace
+instead of retrying on every tick.
+
 **继任者的目录不是 home**：`--home` 说的是数据放哪，不是新会话从哪开始。服务端继承启动者
 的目录（`cli::server::command` 不传 `current_dir`），而一个新会话的默认 cwd 就是它 —— 换到
 `cd <home>` 之后，继任者起来后新建的会话全都落在 `~/.gongga`。Windows 没有任何办法读别的
@@ -1953,6 +1968,8 @@ server 二进制，不是 staged 副本。远程或无主 server 不被 UI 交�
    的**父进程**，`taskkill /T` 会把服务端连根拔掉。现在 `adopt()` 拒绝收养任何「自己或自己的
    祖先」，`stop()` 落刀前再挡一次。剩下的缺口是 **pid 复用**：行里的 pid 只验活性、不验
    「是不是当年那个进程」，被回收的 pid 仍可能被当成作业收养，代价由显式的 `del_bash` 兜底。
+   The hung-handover escalation in §10 narrows this for its own kill path with an image-name
+   check, but the generic adoption/`del_bash` path described here still has the recycled-pid gap.
 2. **没有回滚**：新二进制起来了但行为是坏的（比如 LLM 配置读错），`swap` 无从知道。
    要不要让 `swap` 等新服务端 hello 之后再删旧 launcher，或保留「上一版 exe」一个指针，
    让下一回合的 agent 能一键退回？

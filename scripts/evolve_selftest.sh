@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The handover's one destructive verb: `clean` ends the successors nobody will swap,
-# and must never end anything a `taskkill /T` from the server would take with it.
+# The handover's destructive paths: `clean` ends the successors nobody will swap,
+# and must never end anything a `taskkill /T` from the server would take with it;
+# the generated launcher's hung-stop escalation force-ends one exact stuck shape.
 #
-# Three shapes, measured on this machine rather than imagined -- and the measurement
-# is why the third one is what it is:
+# Four shapes, measured on this machine rather than imagined -- and the measurement
+# is why each one is what it is:
 #
 #   1. the ordinary Windows handover. `exec` of a native exe leaves the launcher bash
 #      *dead*, so `launch.pid` names a pid that is gone and the server records it only
@@ -12,10 +13,13 @@
 #      it as the server's own pid and `clean` must keep it -- that is the shape that
 #      made `clean` dangerous before this test existed.
 #   3. a superseded waiter that serves nothing. That one is ended.
+#   4. the hung stop (2026-12-23): the old server released its port but its pid never
+#      exits. The launcher force-ends that shape after a grace, behind an image-name
+#      guard that refuses a recycled foreign pid, and without /T so relays survive.
 #
-# A walk up the process tree is *not* tested, because it cannot be answered here: MSYS
-# records `ParentProcessId` values that are not the visible processes' Windows pids.
-# The code says so too, and only claims the two facts it can check.
+# Shape 4b starts its worker directly from bash, so its parent is not a same-image
+# supervisor. The launcher consults only the direct CIM ParentProcessId for that branch;
+# it never walks an ancestor chain and never uses taskkill /T.
 #
 # Every process is a stand-in started here, and every pid is read from the process
 # table by program name plus a marker in its arguments -- never `$!`, which is an
@@ -186,6 +190,147 @@ alive "$child_pid"
 ok "the server is still running after it" $?
 grep -q "1 killed, 0 left running, 1 kept" <<<"$out"
 ok "and the summary counts what it kept" $?
+
+# ---- shape 4: a hung stop frees the port but leaves the server pid alive.
+#
+# The wait keeps no time budget while the port stays bound; once it is free, a
+# pid that lingers past the grace is the runtime-drop hang (2026-12-23), and
+# the generated launcher force-ends it -- behind the image-name guard and
+# without /T, so detached relays survive. The grace is shortened through the
+# GONGGA_EVOLVE_HUNG_GRACE seam the generated launcher documents.
+# Bind a throwaway UDP socket to an ephemeral port and report it. The obvious
+# `New-Object UdpClient([IPAddress]::Loopback, 0)` does not bind the local port
+# it suggests under Windows PowerShell 5.1: overload resolution leaves a
+# connected ephemeral socket instead, so netstat never sees the chosen port as
+# a local address. Bind an explicit IPEndPoint.
+free_port() {
+  powershell -NoProfile -Command \
+    '$u = New-Object System.Net.Sockets.UdpClient; $u.Client.Bind((New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Loopback, 0))); $u.Client.LocalEndPoint.Port' \
+    2>/dev/null | tr -d '\r' | grep -E '^[0-9]+$' | head -n 1
+}
+
+# Render one launcher through the real write_launcher without paying for a
+# stage build: source evolve.sh in a subshell (its dispatch is direct-exec
+# guarded) and call the writer. Args: stamp old_pid bind old_dir exe.
+render_launcher() {
+  GONGGA_EVOLVE_RUN="$run" GONGGA_HOME="$home" GONGGA_SERVER="$3" bash -c '
+    source "$1"
+    write_launcher "$2" "$6" "$3" 0 "" "$5"
+  ' _ "$evolve" "$1" "$2" "$3" "$4" "$5"
+}
+
+# -- shape 4a: a recycled pid whose image is not the server is never killed.
+guard_stamp="20200101-000004"
+guard_port="$(free_port)"
+[[ -n "$guard_port" ]]
+ok "a free port is selected for the image-guard case" $?
+guard_victim="$run/guard-victim-$tag.exe"
+cp "$(command -v sleep).exe" "$guard_victim" 2>/dev/null || cp "$(command -v sleep)" "$guard_victim"
+"$guard_victim" 300 >/dev/null 2>&1 </dev/null &
+guard_pid=$(wait_pid "guard-victim-$tag.exe" "guard-victim-$tag.exe")
+[[ -n "${guard_pid:-}" ]]
+ok "a recycled-pid stand-in is running (pid ${guard_pid:-none})" $?
+pids+=("$guard_pid")
+echo "$guard_stamp" > "$run/evolve-current"
+mkdir -p "$run/evolve-lease"
+guard_launcher="$(render_launcher "$guard_stamp" "$guard_pid" "127.0.0.1:$guard_port" "$run" "$guard_victim")"
+[[ -s "$guard_launcher" ]]
+ok "the guard-case launcher was generated and parses" $?
+GONGGA_EVOLVE_HUNG_GRACE=1 bash "$guard_launcher" >"$run/guard-out.log" 2>&1 &
+guard_launcher_pid=$(wait_pid bash.exe "evolve-$guard_stamp-launch.sh")
+[[ -n "${guard_launcher_pid:-}" ]]
+pids+=("$guard_launcher_pid")
+sleep 4
+alive "$guard_pid"
+ok "the image-name guard refuses to kill a non-server pid" $?
+grep -q "is not gongga-server" "$run/guard-out.log"
+ok "and the refusal is logged" $?
+taskkill //PID "$guard_launcher_pid" //T //F >/dev/null 2>&1 || true
+taskkill //PID "$guard_pid" //T //F >/dev/null 2>&1 || true
+
+# -- shape 4b: port stays bound -> no kill; port released and pid lingers ->
+# -- the launcher force-ends it and takes the home.
+hung_stamp="20200101-000005"
+hung_port="$(free_port)"
+[[ -n "$hung_port" && "$hung_port" != "$guard_port" ]]
+ok "a second free port is selected for the hung-stop case" $?
+hung_server="$run/gongga-server.exe"
+cp "$(command -v sleep).exe" "$hung_server" 2>/dev/null || cp "$(command -v sleep)" "$hung_server"
+# The holder records its own Windows pid: wait_pid for a powershell marker can
+# match the query process itself (its command line carries the same marker).
+cat > "$run/hold-$tag.ps1" <<PS
+param([int]\$Port)
+Set-Content -Path (Join-Path \$PSScriptRoot 'holder.pid') -Value \$PID -Encoding ascii
+\$ep = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Loopback, \$Port)
+\$u = New-Object System.Net.Sockets.UdpClient
+\$u.Client.Bind(\$ep)
+Start-Sleep -Seconds 300
+PS
+rm -f "$run/holder.pid"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$run/hold-$tag.ps1" -Port "$hung_port" \
+  >/dev/null 2>&1 </dev/null &
+holder_pid=""
+for _ in $(seq 1 50); do
+  if [ -s "$run/holder.pid" ]; then holder_pid="$(tr -d '\r ' < "$run/holder.pid")"; break; fi
+  sleep 0.2
+done
+[[ "$holder_pid" =~ ^[0-9]+$ ]]
+ok "the socket holder started (pid ${holder_pid:-none})" $?
+pids+=("$holder_pid")
+# Cold PowerShell plus a loaded machine can take several seconds to bind; the
+# readiness budget is time-based, not a fixed small number of fast ticks.
+bound=0
+for _ in $(seq 1 80); do
+  bound=$(netstat -ano 2>/dev/null | awk -v port=":$hung_port" '$2 ~ (port "$") { n++ } END { print n + 0 }')
+  [ "$bound" -ge 1 ] && break
+  sleep 0.25
+done
+[ "$bound" -ge 1 ]
+ok "a stand-in socket holds port $hung_port while the shutdown is healthy" $?
+"$hung_server" 300 >/dev/null 2>&1 </dev/null &
+# The marker is this run's unique tag, never the bare image name: a real
+# gongga-server.exe can be live on this machine from another worktree, and a
+# bare-name lookup could resolve to it.
+hung_pid=$(wait_pid gongga-server.exe "$tag")
+[[ -n "${hung_pid:-}" ]]
+ok "a hung old server stand-in is running (pid ${hung_pid:-none})" $?
+hung_cmd=$(powershell -NoProfile -Command \
+  "(Get-CimInstance Win32_Process -Filter 'ProcessId=$hung_pid').CommandLine" \
+  2>/dev/null | tr -d '\r')
+if [[ "$hung_cmd" != *"$tag"* ]]; then
+  # Hard stop before any generated launcher holds this pid: its escalation
+  # force-ends a gongga-server image, so a wrong resolution could kill the real one.
+  printf 'refusing: resolved pid %s command line is not this stand-in:\n%s\n' "$hung_pid" "$hung_cmd" >&2
+  exit 1
+fi
+pids+=("$hung_pid")
+echo "$hung_stamp" > "$run/evolve-current"
+hung_launcher="$(render_launcher "$hung_stamp" "$hung_pid" "127.0.0.1:$hung_port" "$run" "$hung_server")"
+[[ -s "$hung_launcher" ]]
+ok "the hung-stop launcher was generated and parses" $?
+GONGGA_EVOLVE_HUNG_GRACE=2 bash "$hung_launcher" >"$run/hung-out.log" 2>&1 &
+hung_launcher_pid=$(wait_pid bash.exe "evolve-$hung_stamp-launch.sh")
+[[ -n "${hung_launcher_pid:-}" ]]
+pids+=("$hung_launcher_pid")
+sleep 4
+alive "$hung_pid"
+ok "the server is not force-ended while its port stays bound" $?
+# The release: the socket is gone but the frozen pid remains, the incident shape.
+taskkill //PID "$holder_pid" //F >/dev/null 2>&1 || true
+served="$run/evolve-$hung_stamp-launch.served"
+for _ in $(seq 1 30); do
+  [ -f "$served" ] && break
+  sleep 1
+done
+[ -f "$served" ]
+ok "the successor takes the home after the hung pid is force-ended" $?
+sleep 1
+! alive "$hung_pid"
+ok "the hung server pid is gone" $?
+grep -q "stayed alive for 2s" "$run/hung-out.log"
+ok "the escalation logs the hung shape and its grace" $?
+grep -q "force-ended hung old server pid $hung_pid" "$run/hung-out.log"
+ok "and the launcher force-ended that worker" $?
 
 elapsed=$(( $(date +%s) - started ))
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)

@@ -63,6 +63,14 @@ swap → 确认 launcher 心跳新鲜 + --check-config 成功
 程序不在本回合的 job 里，因此能活过 `cancel`。`swap` 仍必须看到
 `evolve-<stamp>-launch.outside`，不能手起一个继任者就绕过守卫。
 
+The launcher still has no total wait deadline while the old pid is alive or its port is
+bound. It escalates only when `alive=1 && listening=0` stays true past the grace: the
+port is gone but the old process is stuck in teardown. The log lines are
+`released port ... but stayed alive` and `force-ended hung old server pid ...`. Before
+that kill, the launcher verifies that the pid image is `gongga-server`; if the direct
+parent is the same-image supervisor, it ends that supervisor first. Kills are pid-only
+and never use `taskkill /T`, so detached relay children survive.
+
 `--check-config` 现在直接运行 staged `gongga-server`，不再经过 bundle；它只读配置，
 不 lock、不建 db、不 bind。输出写文件再看退出码，不用命令替换，避免 provider 发现
 脚本继承 stdout 后把等待卡住。
@@ -160,11 +168,15 @@ client/UI 替换看真实进程和锁：
 
 - **Windows `exec` 不保留 pid。** bash launcher exec 原生 exe 后，launcher 可能消失，
   `server.lock` 的 pid 与 `launch.pid` 不同是正常的。
-- **MSYS 的 ParentProcessId 不可靠。** 不要沿父进程链猜 server 属于谁；只断言 pid
-  相等或直接父进程关系。
+- **MSYS pid numbers are not Windows pids.** Use `tasklist`/CIM for Windows process
+  identity and CIM for the direct `ParentProcessId`; do not infer ownership by walking an
+  ancestor chain from MSYS output.
 - **等待者会耗尽 MSYS fork。** launcher 前 5 秒每 200ms 检查，之后降到 1s； abandoned
   waiter 仍可能无限轮询，所以要用 `clean` 收掉。
 - **cancel 期间 waker 必须停手。** 否则 pending 行被提前拾起，server 会一直退不掉。
+- **Do not add a total launcher wait timeout.** A bound port can be a healthy draining
+  shutdown. Force-end only the port-free/pid-alive shape after its grace, after the image
+  guard, supervisor-first and with pid-only `taskkill`; `/T` would kill live relays.
 - **先确认谁在服务。** `server.lock` 可能属于手动启动的 server，不一定是 evolve 暂存件。
 - **client-only 不能重跑 server 启动逻辑。** 否则它会先 cancel 当前 server，再起一个新
   server，window 没换却把 server 换了。

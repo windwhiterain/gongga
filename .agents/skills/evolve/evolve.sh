@@ -248,10 +248,76 @@ if [ -n "$NEW_PARENT" ] && ! tasklist //FI "PID eq $NEW_PARENT" //NH 2>/dev/null
   echo "evolve: start a window to get a server again, then stage a handover for it"
   exit 0
 fi
-# Wait for as long as it takes. A cap here would mean "the handover failed
-# because the old server was slow", and AGENTS.md forbids turning a wait into a
-# budget; the successor is detached, so waiting costs nobody anything. It says
-# what it is waiting for instead, so a stuck handover is diagnosable.
+# The wait itself has no time cap. A cap on the wait would mean "the handover
+# failed because the old server was slow", and AGENTS.md forbids turning a wait
+# into a budget: a healthy shutdown may still be draining the cancelled turn,
+# and the successor is detached, so waiting costs nobody anything. The loop
+# says what it is waiting for, so a stuck handover stays diagnosable.
+#
+# The one shape that is never healthy is the home's port already released while
+# the old pid lingers: the stop path has hung (2026-12-23, a non-reentrant mutex
+# re-locked from the same thread froze the runtime drop, and the launcher
+# waited forever on a pid whose port was gone). Only that shape, held for a
+# grace the port stays free, gets force-ended below. The grace is an env seam
+# for the self-test; a real handover leaves it at the default.
+HUNG_GRACE="${GONGGA_EVOLVE_HUNG_GRACE:-60}"
+port_free_since=0
+last_escalation=0
+
+# Image file name of a Windows pid, lower-cased; empty when it is gone or the
+# query is blocked. The name is the pid-reuse guard: OLD_PID was read from
+# server.lock at stage time, and a recycled pid must not be killed as if it
+# were still the server.
+image_of() { # pid
+  powershell -NoProfile -Command \
+    "(Get-CimInstance Win32_Process -Filter 'ProcessId=$1').Name" \
+    2>/dev/null | tr -d '\r' | head -n 1 | tr '[:upper:]' '[:lower:]'
+}
+
+# Force-end a hung old server in the order its supervised tree needs.
+#
+# Invariant: never taskkill /T here. /T takes the detached relays that cancel
+# with keep_alive left alive and that this handover is about to inherit. The
+# supervisor is ended first because it restarts a worker that dies on a signal;
+# terminating the supervisor first makes that restart impossible.
+force_end_hung_server() { # worker_pid
+  local worker="$1" worker_image parent parent_image
+  worker_image="$(image_of "$worker")"
+  case "$worker_image" in
+    gongga-server.exe|gongga-server) ;;
+    *)
+      echo "evolve: refusing to force-end pid $worker: image '${worker_image:-gone}' is not gongga-server"
+      return 1
+      ;;
+  esac
+  parent="$(powershell -NoProfile -Command \
+    "(Get-CimInstance Win32_Process -Filter 'ProcessId=$worker').ParentProcessId" \
+    2>/dev/null | tr -d '\r' | grep -E '^[0-9]+$' | head -n 1 || true)"
+  if [ -n "$parent" ] && [ "$parent" != "$worker" ]; then
+    parent_image="$(image_of "$parent")"
+    case "$parent_image" in
+      gongga-server.exe|gongga-server)
+        if taskkill //PID "$parent" //F >/dev/null 2>&1; then
+          echo "evolve: force-ended hung supervisor pid $parent (parent of worker $worker)"
+        else
+          echo "evolve: could not force-end supervisor pid $parent; ending the worker anyway"
+        fi
+        ;;
+      *)
+        # An old launcher bash or another parent: it exits on its own once the
+        # worker is gone, and it is not this verb's to kill.
+        echo "evolve: parent pid $parent is '${parent_image:-gone}', not a gongga-server supervisor; leaving it"
+        ;;
+    esac
+  fi
+  if taskkill //PID "$worker" //F >/dev/null 2>&1; then
+    echo "evolve: force-ended hung old server pid $worker; the successor takes the home now"
+  else
+    echo "evolve: could not force-end hung old server pid $worker"
+    return 1
+  fi
+}
+
 tick=0
 while :; do
   # Only the newest stage may take the home. A waiter whose attempt was
@@ -276,6 +342,24 @@ while :; do
   # forever and never take the home it was waiting for. The second column is the
   # local address, and a bound socket is the one that ends with the port there.
   listening=$(netstat -ano 2>/dev/null | awk -v port=":$PORT" '$2 ~ (port "$") { n++ } END { print n + 0 }')
+  now_secs="$(date +%s)"
+  # Escalate only in the exact hung shape: port released but the pid alive.
+  # Any other combination resets the grace -- a bound port still has a live
+  # socket owner, and a dead pid is the ordinary handover condition below.
+  if [ "$alive" = 1 ] && [ "$listening" = 0 ]; then
+    if [ "$port_free_since" = 0 ]; then
+      port_free_since="$now_secs"
+    elif [ $((now_secs - port_free_since)) -ge "$HUNG_GRACE" ] \
+      && [ $((now_secs - last_escalation)) -ge "$HUNG_GRACE" ]; then
+      echo "evolve: old pid $OLD_PID released port $PORT but stayed alive for ${HUNG_GRACE}s; the stop path is hung; force-ending it"
+      force_end_hung_server "$OLD_PID" || true
+      # A fresh grace before any retry, so a denied taskkill is not retried every tick.
+      last_escalation="$now_secs"
+      port_free_since="$now_secs"
+    fi
+  else
+    port_free_since=0
+  fi
   if [ "$alive" = 0 ] && [ "$listening" = 0 ]; then
     cd '@@ROOT@@'
     # `--clean` wipes the build tree, and the old server is still holding pieces
@@ -304,10 +388,10 @@ while :; do
     # pid down the tree and take the server with it. The heartbeat goes too: it
     # is the one thing `swap` reads as "somebody is ready to take the home".
     rm -f '@@PIDFILE@@' '@@BEATFILE@@'
-    printf '%s\n' "$(date +%s)" > '@@SERVEDFILE@@'
+    printf '%s\n' "$now_secs" > '@@SERVEDFILE@@'
     exec "$NEW" "${ARGS[@]}"
   fi
-  date +%s > '@@BEATFILE@@'
+  printf '%s\n' "$now_secs" > '@@BEATFILE@@'
   if [ $((tick % 60)) = 0 ]; then
     echo "evolve: waiting for the home (old pid ${OLD_PID:-none} alive=$alive, port $PORT still bound=$listening)"
   fi
@@ -1049,12 +1133,16 @@ cmd_clean() {
   echo "artifacts: $removed file(s) removed; $removed_dirs stage directory/directories removed"
 }
 
-case "${1:-help}" in
-  stage)  shift; cmd_stage "$@" ;;
-  launch) shift; cmd_launch "$@" ;;
-  swap)   shift; cmd_swap "$@" ;;
-  status) cmd_status ;;
-  clean)  shift; cmd_clean "$@" ;;
-  *)      awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
-          exit 1 ;;
-esac
+# Direct execution only: the self-test sources this file to reach write_launcher
+# for a generated launcher without paying for a full stage build.
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+  case "${1:-help}" in
+    stage)  shift; cmd_stage "$@" ;;
+    launch) shift; cmd_launch "$@" ;;
+    swap)   shift; cmd_swap "$@" ;;
+    status) cmd_status ;;
+    clean)  shift; cmd_clean "$@" ;;
+    *)      awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+            exit 1 ;;
+  esac
+fi
