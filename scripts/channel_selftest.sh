@@ -125,6 +125,8 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u G
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 server_pid=$(child_pid)
 wait_listening "$port" || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
+for _ in $(seq 1 50); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+[[ -s "$home/server.http" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
 export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
 
 cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
