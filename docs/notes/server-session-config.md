@@ -39,6 +39,19 @@ considers dreaming when its cached context is near expiry. Server-created monito
 sessions override that default to `true`; dream clones explicitly turn it off.
 Existing rows keep the value they already stored.
 
+`harness_control` is a plain `bool` leaf, default `true`. When `false`, harness
+commands may only address the caller session itself or its descendants: another
+session, channel, goal, schedule, instance-wide state, or a server-wide command
+is refused before its handler runs. Ordinary workspace tools (`exec`, `read`,
+`write`) are not harness-control commands and still run in the session's normal
+workspace. Skill functions declare their own requirement in `schema.json`; functions
+marked `harness_control=true` are refused, while safe functions marked `false` remain
+callable. A function that declares a `session` parameter is instead governed by the
+namespace path: its target must be the caller itself or a descendant, otherwise it is
+refused. A safe function that names another session outside the caller namespace is
+still refused. A restricted session cannot grant itself `harness_control=true`; only
+an operator call with no restricted caller can widen it.
+
 `live_compact` and `prefix_cache_plan` sit under `model_config`, not beside it, because
 they describe how one model is asked rather than what the session is for: a checkpoint's
 projection and a head's shape both belong to the model that carries them.
@@ -94,7 +107,7 @@ under `session_config` (`ship/skills/harness-python/schemas.py`), the owner's sc
 machine layers -- the layers `skill::Roots::all` reads, not a project layer, because a
 session setting does not come from one checkout. The first skill to declare a name
 owns it; a second is refused a warning, and a name the server gives a session
-(`model_config`, `workspace`, `dream`) is no skill's to add.
+(`model_config`, `workspace`, `dream`, `harness_control`) is no skill's to add.
 
 A declared value is validated **deep** against the declaring skill's schema
 (`json_schema.rs`): `type`, `properties`, `required`, `additionalProperties`, `items`,

@@ -217,7 +217,7 @@ pub struct MoveReport {
 }
 
 /// What a session was told to use, as `set_session` left it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tuning {
     /// The model this session runs on, `provider/model_name`. `None` means "the
     /// server's own".
@@ -231,6 +231,8 @@ pub struct Tuning {
     pub cache_tier: Option<String>,
     /// Whether this session periodically considers dreaming near cache expiry.
     pub dream: bool,
+    /// Whether this session may control harness resources outside its own namespace.
+    pub harness_control: bool,
     /// Whether the server asks for checkpoint summaries; `None` follows `[agent]`.
     pub live_compact_enabled: Option<bool>,
     /// Input-token growth between checkpoints; `None` follows `[agent]`.
@@ -240,6 +242,23 @@ pub struct Tuning {
     /// Whether the head carries the one-shot meta plan; `None` follows `[agent]`.
     /// Read at stamping, never re-rendered.
     pub prefix_cache_plan: Option<bool>,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            model: None,
+            context_limit: None,
+            thinking_effort: None,
+            cache_tier: None,
+            dream: false,
+            harness_control: true,
+            live_compact_enabled: None,
+            live_compact_interval_tokens: None,
+            live_compact_mode: None,
+            prefix_cache_plan: None,
+        }
+    }
 }
 
 /// The tuning in force, and the count of how often its model changed.
@@ -1513,6 +1532,7 @@ impl SessionManager {
                 remote: recorded.clone(),
                 cache_tier: None,
                 cache_keepalive: false,
+                harness_control: true,
                 // A session that stated nothing reads the home's `[agent]` setting,
                 // which is what the NULL columns mean.
                 live_compact_enabled: None,
@@ -1840,6 +1860,7 @@ impl SessionManager {
                         thinking_effort: row.thinking_effort,
                         cache_tier: row.cache_tier,
                         dream: row.cache_keepalive,
+                        harness_control: row.harness_control,
                         live_compact_enabled: row.live_compact_enabled,
                         live_compact_interval_tokens: row.live_compact_interval_tokens,
                         live_compact_mode: row.live_compact_mode,

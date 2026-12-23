@@ -80,6 +80,15 @@ checks with `--check` before it publishes. Every reader trusts the file: the cat
 skill's own prose. So one API has one document, and a signature that moved without the file
 regenerated is caught by `--check`, not by a disagreement between two readings.
 
+Each function also states `harness_control`, default `true`. A package declares exceptions
+with a module global mapping, for example `HARNESS_CONTROL = {"read": False}`. The publisher
+writes the resolved boolean beside every function. A restricted session
+(`harness_control=false`) may call a function marked `false`; a function marked `true` is
+refused before the package starts. If a safe function names another `session` outside the
+caller namespace, the namespace guard still refuses it. A function with a `session` parameter uses that
+namespace path as its permission boundary: a target inside the caller namespace is
+allowed even when the function's static default is `true`; a target outside is refused.
+
 # Invariant
 
 Read, never re-derived. Nothing in this crate runs a package to learn its arguments: a second

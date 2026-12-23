@@ -651,7 +651,7 @@ impl Store {
                     s.live_compact_mode,
                     s.prefix_cache_plan, s.tape_tokens,
                     (SELECT g.state FROM goals g WHERE g.session_id = s.id) AS goal,
-                    s.extensions, s.skills
+                    s.extensions, s.skills, s.harness_control
              FROM sessions s";
 
     /// Every session in `error` because of a provider, with what a monitor turn
@@ -870,6 +870,7 @@ impl Store {
                 .map(|word| crate::goal::State::of(Some(&word))),
             extensions: r.get(31)?,
             skills: r.get(32)?,
+            harness_control: r.get::<_, i64>(33)? != 0,
         })
     }
 
@@ -928,6 +929,15 @@ impl Store {
                     updated_at = ?3
               WHERE id = ?4",
             params![tier, i64::from(keepalive), now_millis(), id],
+        )?;
+        Ok(())
+    }
+
+    /// The session's harness-control permission, written apart from model tuning.
+    pub fn set_session_harness_control(&self, id: i64, allowed: bool) -> anyhow::Result<()> {
+        self.lock().execute(
+            "UPDATE sessions SET harness_control = ?1, updated_at = ?2 WHERE id = ?3",
+            params![i64::from(allowed), now_millis(), id],
         )?;
         Ok(())
     }
@@ -4366,6 +4376,8 @@ pub struct SessionRow {
     pub cache_tier: Option<String>,
     /// Whether a periodic time notice keeps this session's prefix warm.
     pub cache_keepalive: bool,
+    /// Whether this session may control harness resources outside its namespace.
+    pub harness_control: bool,
     /// What this session is for: a read, or the work it may change.
     pub mode: crate::explore::Mode,
     /// The session's own live compact switch; `None` follows the home's `[agent]`.
