@@ -57,9 +57,21 @@ impl Repository {
     ///
     /// Git is asked on the machine that owns the directory, standing in that directory:
     /// the answer is that machine's, never this one's, and a refusal is read as "no
-    /// repository here" rather than as a failure to ask.
+    /// repository here" rather than as a failure to ask. A `start` the machine answers
+    /// is gone is that same "none": git cannot be started standing in a deleted
+    /// directory, so its spawn failure is not allowed to refuse the delete.
     async fn of(space: &Space, start: &Path) -> Result<Option<Self>, String> {
-        let run = git(space, start, &["worktree", "list", "--porcelain"]).await?;
+        let run = match git(space, start, &["worktree", "list", "--porcelain"]).await {
+            Ok(run) => run,
+            Err(error) => match space.directory_exists(start).await {
+                // The directory went away: the worktree went without git, which is the
+                // `None` answer the caller's "already gone" branch reads.
+                Ok(false) => return Ok(None),
+                // Still there but git would not start, or the owning machine could not be
+                // asked: the original refusal stands, never a quiet skip.
+                Ok(true) | Err(_) => return Err(error),
+            },
+        };
         if !run.succeeded() {
             return Ok(None);
         }

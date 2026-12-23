@@ -465,6 +465,29 @@ impl Space {
         }
     }
 
+    /// Whether the machine that owns `path` answers that it is a directory still there.
+    ///
+    /// # Invariant
+    ///
+    /// The answer is three-valued because two different "no"s must not merge:
+    /// `Ok(false)` is the owning machine saying the directory is gone, while `Err` is the
+    /// machine itself not answering (a dead peer). A caller that skips cleanup for a
+    /// deleted directory must keep refusing when the peer cannot be asked: that refusal
+    /// is what leaves a session whole while its worktree may still exist.
+    pub async fn directory_exists(&self, path: &Path) -> Result<bool, String> {
+        match self.is_local() {
+            true => Ok(std::fs::metadata(path).is_ok_and(|meta| meta.is_dir())),
+            false => {
+                let runner = self.link().await.map_err(|e| e.to_string())?;
+                let file = runner
+                    .stat(&path.to_string_lossy())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(file.exists && file.is_dir)
+            }
+        }
+    }
+
     /// Runs one program to its end, standing in `cwd`, and answers what it printed.
     ///
     /// # Invariant

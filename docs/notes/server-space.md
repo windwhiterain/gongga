@@ -50,9 +50,9 @@ listing -- belongs here, next to `run`, never inside the caller.
 ## One space, one connection
 
 A `Space` holds the peer's connection inside itself (`Arc<Mutex<Option<Runner>>>`), and
-`Clone` shares it rather than copying it. So `read_bytes`, `list`, `stat`, `free_space`
-and `run` all ride one dialled runner: a message naming twelve files costs one
-dial, and the disk report after a tool call costs none.
+`Clone` shares it rather than copying it. So `read_bytes`, `list`, `stat`,
+`directory_exists`, `free_space` and `run` all ride one dialled runner: a message naming
+twelve files costs one dial, and the disk report after a tool call costs none.
 
 Before this, a peer was reached two ways: `Space::run` dialled through `pick::runner` on
 every call, while `remote::Reader` kept its own connection for file reads. `meta` used the
@@ -75,6 +75,18 @@ program with arguments, its output streamed as events, and its `End` carrying th
 status. No op was added for this: `Open` already means "start this program here", and a
 second way to run one would be a second way to get it wrong. The shell is closed when
 its output ends, so the peer reaps it.
+
+## Whether a directory is still there
+
+`directory_exists` is the one existence question, and it answers three ways on purpose:
+`Ok(true)` and `Ok(false)` are the owning machine's own answer (local `metadata`, a
+peer's `Stat`), while `Err` is that machine not answering at all. The two "no"s must
+stay apart for delete: a directory the machine says is gone lets worktree cleanup skip
+without an error, but a peer that will not answer keeps the delete refused -- its
+worktree may still be there. The question exists because a missing `cwd` makes `run`
+fail at spawn (on Windows, the child's working directory is invalid) before the program
+can refuse itself; a caller reading that spawn error alone cannot tell "deleted" from
+"cannot ask".
 
 ## No clock
 
