@@ -183,12 +183,15 @@ conflicting skills reported unavailable.
   pid-only / exact-home / no `/T` (checked in code and in the re-run: it killed only the lock
   pid 55252 and its watchdog 63252, then removed the home). No stray temp servers. The
   feature (cmd RPC + PTC) is built and verified on `feature/ptc`.
-- INTEGRATION (deferred, coordinated): protocol bump 36->37 DONE on the unpublished branch —
-  content `ship` `09ef125`, harness `fb0b6382`; `ptc_selftest.py` re-run PASS at 37
-  (`PASS · 33.22s · build fb0b6382`). Remaining: publish the content, merge `feature/ptc` to
-  main, deploy the new build to the live home. Blockers: (1) the main checkout holds another
-  session's uncommitted WIP, so a merge would disturb it; (2) publishing protocol-37 content
-  before the live home runs the new build would break the live home (it refuses 37). Order:
-  merge when main is clean -> deploy the build -> publish. Publish only when the user asks.
-  (The live home is meanwhile being repeatedly evolved/restarted by another session — expected,
-  not a defect; it is why TUI operations drop during a swap.)
+- INTEGRATION — DONE (user: "发布"). Protocol collided: main had taken 37 for the other
+  session's `unescape`, so PTC renumbered to **38**. Content rebased onto `unescape` (the two
+  subagent changes — their `new_configured_subagent` config-fallback and our `_published` DB
+  read — auto-merged, different functions), published to content `origin/main` `d4adab7`
+  (protocol 38) via `scripts/ship.sh -m`; the temporary `local` branch was removed and the
+  content checkout left on `main`. Harness: `feature/ptc` merged into main as `3d758651`
+  (protocol 38), reconciling the other session's concurrent `8006ceb5` mentor-notice fix; the
+  main-checkout WIP was stashed across the merge and popped back intact. Verified: `mbx build`
+  exit 0 and `ptc_selftest.py` PASS on the merged build (`PASS · 38.22s · build 3d758651`).
+  Remaining: deploy the new build to the live home (it installs content 38 at its next
+  start/evolve; until its build reads 38 it keeps 37 — no break). The live home is being
+  repeatedly evolved/restarted by another session — expected, not a defect.
