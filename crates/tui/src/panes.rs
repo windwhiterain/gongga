@@ -579,9 +579,14 @@ impl Panes {
         self.log.prepend(window, rows).0
     }
 
-    /// Puts a page of what comes after below what its window holds.
-    pub fn append(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        let (added, _top) = self.log.append_page(window, rows);
+    /// Puts a page of what comes after at its window-local transcript anchor.
+    pub fn append(
+        &mut self,
+        window: &str,
+        rows: &[client::render_wire::PastRow],
+        at: usize,
+    ) -> usize {
+        let (added, _top) = self.log.append_page(window, rows, at);
         added
     }
 

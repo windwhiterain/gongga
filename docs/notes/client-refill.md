@@ -12,7 +12,9 @@ a row number.
 A request in flight belongs to its window. Row events published meanwhile wait in
 `Window::pending` or `Fill::buffered`; non-row news passes through. When the answer
 lands, `Client::settle_fill` takes exactly the rows adjacent to the interval and
-hands the front-end one `Replace`, `Older` or `Newer` change.
+hands the front-end one `Replace`, `Older` or `Newer` change. `Newer` carries the
+number of older objects already held, so a late page is inserted before live rows
+drawn while the request was in flight.
 
 A `Transcript` range write records `Window::owed` when its rows are not held. The
 next update fetches that range before the ordinary viewport target: an empty run

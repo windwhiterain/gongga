@@ -639,10 +639,10 @@ impl Sink for PipeSink<'_> {
         self.wire.prepend(window, &rows);
     }
 
-    fn newer_page(&mut self, window: &str, rows: &[PastRow]) {
-        // The mirror of `older_page`: the rows go below what the window holds.
+    fn newer_page(&mut self, window: &str, rows: &[PastRow], at: usize) {
+        // The mirror of `older_page`: the rows go at the client's transcript anchor.
         let rows = self.front.page_rows(window, rows);
-        self.wire.append_page(window, &rows);
+        self.wire.append_page(window, &rows, at);
     }
 
     fn replace(&mut self, window: &str, rows: &[PastRow]) {

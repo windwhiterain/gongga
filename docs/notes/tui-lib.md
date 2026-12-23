@@ -16,8 +16,8 @@ viewport with its interval and asks for the one change it needs.
 
 `Replace`, `Older`, `Newer` and `Drop` are control frames, not sequences of live
 events. They hand over finished objects in order. `Older` prepends, `Newer`
-appends, `Replace` builds a new run, and `Drop` removes whole objects from the ends.
-Every old object keeps its integer position.
+inserts at the client's transcript anchor, `Replace` builds a new run, and `Drop`
+removes whole objects from the ends. Every old object keeps its integer position.
 
 Live `Line`, `Stream`, `ToolCall`, `Relabel` and `Document` frames draw or grow one
 object. A structured `ToolCall` ends argument streaming and opens its result with

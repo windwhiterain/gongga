@@ -666,15 +666,15 @@ pub trait Sink {
             }
         }
     }
-    /// A page of newer rows landed, whole: the rows go below what `window` holds.
+    /// A page of newer rows landed, whole, at its transcript anchor.
     ///
     /// # Invariant
     ///
     /// One call for one page, for the same reason [`Sink::older_page`] is: the rows
-    /// are finished and their order is the transcript's, so a front-end that took
-    /// them one at a time would draw the present before the past. The default
-    /// replays them for a front-end that has no place for a page of its own.
-    fn newer_page(&mut self, window: &str, rows: &[PastRow]) {
+    /// are finished and their order is the transcript's. `at` is the number of
+    /// older objects already held, so a front-end inserts before live rows drawn
+    /// while the request was in flight instead of appending after them.
+    fn newer_page(&mut self, window: &str, rows: &[PastRow], _at: usize) {
         for row in rows {
             match row {
                 PastRow::Call { key, head, .. } => {
@@ -1018,11 +1018,9 @@ pub struct Client {
 ///
 /// # Invariant
 ///
-/// Two numbers and nothing else, and `lo == 0` is the empty one. It is the whole
-/// statement of what a window's run holds: a row is in the run exactly when it is in
-/// here, so a row can enter it once -- above, below, or with a run that replaces the
-/// last -- and there is no second place that says what the window has. See
-/// `docs/notes/client-lib.md`.
+/// Two numbers, with `lo == 0` empty, are the whole statement of what a run holds.
+/// A row enters once, above, below or by replacement. Every index owns one render
+/// object, in strictly increasing index order. See `docs/notes/client-lib.md`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Interval {
     lo: i64,
@@ -2725,7 +2723,12 @@ impl Client {
                 }
                 FillKind::Below => {
                     if !joined.is_empty() {
-                        sink.newer_page(&name, &page.rows);
+                        // Held objects precede the page; newer live rows stay after its anchor.
+                        let at = match held.is_empty() {
+                            true => 0,
+                            false => (held.hi - held.lo + 1) as usize,
+                        };
+                        sink.newer_page(&name, &page.rows, at);
                         window.held.hi = joined.hi;
                     }
                 }

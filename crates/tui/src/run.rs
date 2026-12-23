@@ -149,10 +149,9 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             tui.prepend_rows(&window, &rows);
             None
         }
-        // A page of what comes after: newer than every row the window has, so it
-        // goes below them instead of at their front.
-        RenderMessage::Newer { window, rows } => {
-            tui.append_rows(&window, &rows);
+        // Insert at the transcript anchor, before live rows from the request.
+        RenderMessage::Newer { window, rows, at } => {
+            tui.append_rows(&window, &rows, at);
             None
         }
         drawing => {
