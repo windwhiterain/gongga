@@ -27,7 +27,7 @@ compatibility fallback.
 - [x] Run schema, contract, syntax, build, and real-process verification.
 - [x] Publish content as `608b8d3` on `ship/main` at protocol 43.
 - [x] Commit the source change with hooks enabled.
-- [ ] Merge to main and remove the feature branch/worktree.
+- [x] Merge to main and remove the feature branch/worktree.
 
 ## Verification
 
