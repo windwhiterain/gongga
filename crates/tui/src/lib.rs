@@ -1008,6 +1008,19 @@ impl Tui {
         }
     }
 
+    /// Makes a new client connection report the pane geometry again.
+    ///
+    /// # Invariant
+    ///
+    /// Viewport, room, and column facts belong to one client process. A reconnect
+    /// or client evolve starts with none of them, so the front-end must not dedupe
+    /// the new client's first report against the previous connection's cache.
+    pub(crate) fn reset_client_geometry(&mut self) {
+        self.viewed.clear();
+        self.rooms.clear();
+        self.columns.clear();
+    }
+
     /// Candidates the client computed from its own catalog.
     ///
     /// # Invariant
@@ -2409,7 +2422,8 @@ fn edit_input(input: &mut InputLine, completion: &mut CompletionSession, key: Ke
 ///
 /// Objects are compared a page at a time, while `follows` is exact: turning away
 /// from the newest object is news at once, and half a page inside one band asks the
-/// client for the same nothing.
+/// client for the same nothing. Window identity is exact: a different session at the
+/// same ordinals is a different viewport and must be reported.
 fn same_view(
     before: &[(String, usize, usize, bool)],
     now: &[(String, usize, usize, bool)],
@@ -2421,13 +2435,13 @@ fn same_view(
     before
         .iter()
         .zip(now)
-        .all(|((name, first, last, follows), (_, f, l, s))| {
+        .all(|((name, first, last, follows), (now_name, f, l, s))| {
             let room = rooms
                 .iter()
                 .find(|(window, _)| window == name)
                 .map(|(_, height)| (*height).max(1))
                 .unwrap_or(1);
-            follows == s && first / room == f / room && last / room == l / room
+            name == now_name && follows == s && first / room == f / room && last / room == l / room
         })
 }
 

@@ -34,7 +34,9 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   caret is shown. `poll` syncs an external `Draft` frame only into an empty local
   draft, and reports an initial `Viewport` for every shown window not yet in
   `views` — including a window with zero entries, which has no virtual rows to fire
-  `on_visible_rows`.
+  `on_visible_rows`. Client evolution clears `views`, `ranges`, `measurements`,
+  and `follows` with the old model, so the successor client receives fresh geometry
+  without a scroll.
 - `session_list.rs`: sidebar over `client::tree` rows — hierarchy indent, group fold,
   status dots, sticky and status marks, selection gestures (`Plain`, Ctrl/Cmd
   `Toggle`, Shift/Alt `Range`) and Enter/Delete keys. Right-click opens a menu with

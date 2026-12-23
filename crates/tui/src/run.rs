@@ -98,6 +98,7 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             None
         }
         RenderMessage::Server { label, .. } => {
+            tui.reset_client_geometry();
             tui.set_server_text(label);
             None
         }

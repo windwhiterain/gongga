@@ -532,6 +532,10 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                         if restarted {
                             state.model.windows.clear();
                             state.model.clocks.clear();
+                            state.views.clear();
+                            state.ranges.clear();
+                            state.measurements.borrow_mut().clear();
+                            state.follows.clear();
                             state.model.ended = None;
                             state.model.note(
                                 LineKind::System,

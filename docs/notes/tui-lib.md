@@ -10,7 +10,11 @@ never transcript row numbers.
 
 `next_event` paints before waiting and takes each intent once. There is no
 per-frame `Insert` request and no latch for a page: the client compares the reported
-viewport with its interval and asks for the one change it needs.
+viewport with its interval and asks for the one change it needs. Viewport dedupe
+compares window identity exactly as well as page-banded ordinals. Every `Server`
+frame clears the cached room, column, and viewport reports because those facts
+belong to the previous client process; the next loop reports them to the new
+connection without waiting for a scroll.
 
 ## Interval deltas from the pipe
 
