@@ -64,11 +64,9 @@ impl Repository {
         let run = match git(space, start, &["worktree", "list", "--porcelain"]).await {
             Ok(run) => run,
             Err(error) => match space.directory_exists(start).await {
-                // The directory went away: the worktree went without git, which is the
-                // `None` answer the caller's "already gone" branch reads.
+                // The directory is gone: report the caller's "already gone" None.
                 Ok(false) => return Ok(None),
-                // Still there but git would not start, or the owning machine could not be
-                // asked: the original refusal stands, never a quiet skip.
+                // The directory remains but git or its owning machine failed: keep the refusal.
                 Ok(true) | Err(_) => return Err(error),
             },
         };
