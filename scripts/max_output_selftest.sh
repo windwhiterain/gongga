@@ -116,6 +116,7 @@ key_env = "CAP_SELFTEST_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0, cache_read = 0, output = 0 }
 TOML
 
 export GONGGA_HOME="$home"
@@ -174,7 +175,8 @@ done
 server_pid=$(child_pid)
 for _ in $(seq 1 50); do [[ -x "$home/bin/gongga-cli" ]] && break; sleep 0.2; done
 [[ -x "$home/bin/gongga-cli" ]] || { echo "the server wrote no bin/gongga-cli" >&2; tail -20 "$log"; exit 1; }
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
+cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 # A turn is counted, not timed: the stand-in answers in milliseconds, so a count taken
 # after `send_message` returns can already include the turn it is waiting for.
@@ -214,19 +216,26 @@ if row is not None:
     for (display,) in c.execute(
             "select display from messages where session_id=? and kind='tool_result' "
             "order by [index] desc limit 1", (row[0],)):
-        text = json.loads(display).get("output", "")
+        raw = json.loads(display).get("output", "")
+        if isinstance(raw, dict):
+            output = raw.get("output", "")
+            text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
+        else:
+            text = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
         # An over-cap answer is not the envelope any more: the cap replaces it with the
         # head, a notice, and the tail. The notice names the file; nothing else does.
-        named = re.search(r"written to (\S+)", text)
-        omitted = re.search(r"\[(?:\.\.\.|…) ?(\d+) characters omitted", text)
-        claimed = re.search(r"full output \((\d+) characters\)", text)
-        out["notice"] = "omitted" in text
+        named = re.search(r"the whole output is in (\S+)", text)
+        claimed = re.search(r"output: (\d+) characters", text)
+        cap = re.search(r"cap of (\d+)", text)
+        out["notice"] = "over this call's cap" in text
         out["path"] = named.group(1) if named else None
-        out["omitted"] = int(omitted.group(1)) if omitted else None
         out["claimed_total"] = int(claimed.group(1)) if claimed else None
+        out["cap"] = int(cap.group(1)) if cap else None
         try:
-            envelope = json.loads(text)
+            envelope = raw if isinstance(raw, dict) else json.loads(text)
             window = envelope.get("output", "")
+            if not isinstance(window, str):
+                window = json.dumps(window, ensure_ascii=False)
             out["chars"] = len(window)
         except Exception:
             # Over the cap the envelope is replaced by the head, the notice and the tail:
@@ -245,11 +254,11 @@ run_turn() { # tool session-name call-args
     wait_turn "$name"
 }
 
-created=$("${cli[@]}" '{"name":"set_session","args":{"id":"cap","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"}}' 2>&1)
+created=$("${cli[@]}" '{"name":"set_session","args":{"id":"cap","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]]; ok "a session to call from" $?
 
 # The channel one program, reused by every scenario: the cap is what varies.
-started=$("${cli[@]}" '{"name":"exec","args":{"session":"cap","bin":"bash","id":"cap/shell","wait":15000}}' 2>&1)
+started=$("${cli[@]}" '{"name":"exec","args":{"session":"cap","bin":"bash","id":"cap/shell","persistent":true,"wait":15000}}' 2>&1)
 [[ "$started" == *'"ok":true'* ]]; ok "a shell channel" $?
 
 chars_of() { "$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1])["chars"])' "$1" 2>/dev/null || echo 0; }
@@ -280,15 +289,12 @@ say "$saw"
 chars=$(chars_of "$saw")
 path=$("$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1]).get("path") or "")' "$saw" 2>/dev/null || echo "")
 ok "an over-cap answer is cut to its stated length ($chars characters)" "$([[ $chars -gt 0 && $chars -le 1600 ]] && echo 0 || echo 1)"
-omitted=$("$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1]).get("omitted") or 0)' "$saw" 2>/dev/null || echo 0)
-claimed=$("$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1]).get("claimed_total") or 0)' "$saw" 2>/dev/null || echo 0)
-# The defect this pins: the notice used to describe a file that was itself cut, so its
-# own numbers were of the truncated text. `claimed - omitted` is how much of the real
-# answer survived, and with a cap of 1000 that has to BE 1000. The rest of `chars` is
-# the notice's own prose, which is why the raw length is not the thing to assert.
-kept=$((claimed - omitted))
-ok "the cap governs what survives, and the notice says so (${claimed} - ${omitted} = ${kept}, cap 1000)" \
-    "$([[ $kept -eq 1000 ]] && echo 0 || echo 1)"
+total=$("$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1]).get("claimed_total") or 0)' "$saw" 2>/dev/null || echo 0)
+cap=$("$root/scripts/uv-python.sh" -c 'import json,sys;print(json.loads(sys.argv[1]).get("cap") or 0)' "$saw" 2>/dev/null || echo 0)
+# The notice states the real output length and the cap it broke; the file it names
+# carries the whole payload rather than the notice.
+ok "the notice states the whole output and the cap (${total} characters, cap ${cap})" \
+    "$([[ $total -ge 12000 && $cap -eq 1000 ]] && echo 0 || echo 1)"
 if [[ -n "$path" ]]; then
     held=$("$root/scripts/uv-python.sh" - "$path" <<'PY'
 import sys

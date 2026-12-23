@@ -274,7 +274,7 @@ ok "exec on $peer_name runs the program there" "$([[ -n "$ran" ]] && echo 0 || e
 #    the cursor is this server's, so each call answers only what it said.
 # `--wait 0`: a shell that has been opened has said nothing yet, and waiting for a
 # window that cannot arrive is what the caller's own clock is for.
-shell=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"'"$peer_name-shell"'","cwd":"remote://'"$peer_name"'//'"$peer_cwd"'","wait":0}}' 2>&1)
+shell=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"'"$peer_name-shell"'","cwd":"remote://'"$peer_name"'//'"$peer_cwd"'","persistent":true,"wait":0}}' 2>&1)
 say "$shell"
 shell_id=$(field "$shell" id)
 ok "a channel on $peer_name opens" "$([[ -n "$shell_id" ]] && echo 0 || echo 1)"

@@ -1478,6 +1478,20 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                     Some("path"),
                     CompletionSource::Paths,
                 ),
+                arg(
+                    "persistent",
+                    "`true` keeps the channel after its first successful `until` match; \
+                     without it the first match ends the channel. Timeout and interruption \
+                     never end it. Read only at startup; later calls inherit it.",
+                    false,
+                    Some("true|false"),
+                    CompletionSource::Static(
+                        protocol::SHOW_VALUES
+                            .iter()
+                            .map(|v| v.to_string())
+                            .collect(),
+                    ),
+                ),
                 kind_arg(
                     "session",
                     "Session that owns it. Omitted is the caller's own session.",
@@ -1522,7 +1536,9 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             target: CommandTarget::Server,
             name: "input_channel".into(),
             description: "Write a line into a channel and answer with the part of what it \
-                      said that nobody had read."
+                      said that nobody had read. A non-persistent channel ends after its \
+                      first successful `until` match; timeout and interruption leave it \
+                      running."
                 .into(),
             args: vec![
                 pos(
@@ -4020,6 +4036,11 @@ async fn new_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
     };
     let id = path_of(args.word("id").unwrap_or_default());
     let name = args.word("name").unwrap_or_default().to_string();
+    let persistent = match flag_of(args, "persistent") {
+        Ok(Some(persistent)) => persistent,
+        Ok(None) => false,
+        Err(why) => return Outcome::err(format!("--persistent: {why}")),
+    };
     let handle = match d.sessions.get(&session) {
         Ok(handle) => handle,
         Err(e) => return Outcome::err(e.to_string()),
@@ -4044,6 +4065,7 @@ async fn new_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             remote.as_deref(),
             &cwd,
             &handle.env(),
+            persistent,
             &id,
         )
         .await
@@ -4124,7 +4146,14 @@ async fn input_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outco
         .await
     {
         // One `Result`, built by the one builder: `time`, `waited` and the rest.
-        Ok(outcome) => Outcome::ok_with(outcome.output.clone(), outcome.to_json()),
+        Ok(outcome) => {
+            if outcome.matched
+                && let Err(why) = d.agent.channels.stop_after_match(&session, &id).await
+            {
+                return Outcome::err(why);
+            }
+            Outcome::ok_with(outcome.output.clone(), outcome.to_json())
+        }
         Err(why) => Outcome::err(why),
     }
 }

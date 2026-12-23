@@ -81,13 +81,12 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf "$home"; mkdir -p "$work" "$home"
-# This machine's own content: a home with none reaches for the network.
-cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
-
+# This machine's own content: a fresh test home clones the source checkout under test.
+export GONGGA_SHIP_URL="${GONGGA_SHIP_URL:-$root/ship}"
+[[ -d "$home/ship/.git" ]] || git clone -q "$GONGGA_SHIP_URL" "$home/ship"
 # A skill of this run's own: a package that says where it stands, so the answer is the
 # directory rather than a shape. A home reads its skills out of its content checkout, so
 # this is written there -- `skills/echo`, not an installed copy beside the checkout.
-[[ -d "$home/ship/.git" ]] || git clone -q "${GONGGA_SHIP_URL:-$root/ship}" "$home/ship"
 mkdir -p "$home/ship/skills/echo"
 cat > "$home/ship/skills/echo/SKILL.md" <<'MD'
 ---
@@ -158,6 +157,7 @@ key_env = "SPAWN_DIR_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0, cache_read = 0, output = 0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/roster.toml"
 export SPAWN_DIR_KEY=sk-fake
@@ -192,7 +192,8 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u G
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 server_pid=$(child_pid)
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
+cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
 call() { "${cli[@]}" "$1" 2>&1; }
 
 # A turn is counted, not timed: the stand-in answers in milliseconds.
@@ -250,7 +251,7 @@ ok "a gone directory is not a failed skill" "$(kind "$out" '[exit status 0]')"
 ok "and the package still stands in this server's directory" "$(kind "$out" "dir=$(native "$root")")"
 
 # 4. A channel on this machine: `new_channel` uses the session's directory directly.
-out=$(call '{"name":"new_channel","args":{"id":"/bash/c","name":"bash","session":"stale"}}')
+out=$(call '{"name":"new_channel","args":{"id":"/bash/c","name":"bash","session":"stale","persistent":true}}')
 say "new_channel on stale: $out"
 ok "a channel starts for a session whose directory is gone" "$(kind "$out" 'pid')"
 out=$(call '{"name":"input_channel","args":{"id":"/bash/c","input":"pwd -W","session":"stale","wait":8000}}')

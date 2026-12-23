@@ -318,9 +318,10 @@ fn expand_exec_schema(
         if !summary.contains("Persistent shell:") {
             summary.push_str(
                 " Persistent shell: start an interactive configured channel (for example `bash`) \
-                 with no `args`, then send later commands with the same `id` and `input`; omit \
-                 `bin` on later calls. The process, cwd and environment persist until `del_channel` \
-                 or the server ends it.",
+                 with no `args` and `persistent = true`, then send later commands with the \
+                 same `id` and `input`; omit `bin` on later calls. The process, cwd and \
+                 environment persist until `del_channel` or the server ends it. Without \
+                 `persistent = true`, the first successful `until` match ends it.",
             );
         }
     }

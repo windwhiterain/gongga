@@ -32,12 +32,15 @@ child_pid() { [[ -f "$home/server.lock" ]] && tr -d '\r\n' < "$home/server.lock"
 dial_ready() {
   # The harness speaks UDP: readiness is a hello and one harmless command, not a
   # TCP port probe. The first hello also builds the greeting's catalog once.
-  "$root/scripts/uv-python.sh" -c 'import sys
+  [[ -s "$home/server.http" ]] || return 1
+  local endpoint
+  endpoint=$(tr -d '\r\n' < "$home/server.http")
+  GONGGA_HTTP="$endpoint" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import gongga
-c = gongga.connect(home=sys.argv[2], port=int(sys.argv[3]), timeout=1.0)
+c = gongga.connect(timeout=1.0)
 c.call("ls_session")
-c.close()' "$home/ship/skills/harness-python" "$home" "$1" >/dev/null 2>&1
+c.close()' "$home/ship/python" >/dev/null 2>&1
 }
 
 verbose="${1:-}"
@@ -99,9 +102,9 @@ mkdir -p "$home" "$content/python" "$content/config" "$content/skills" "$work"
 # The content under test is the working tree's bytes, committed into this run's own
 # repository so the home can install them. A clone of a checkout would carry only
 # committed state, which is not what an edit being checked is.
-cp "$from"/python/*.py "$content/python/"
-cp "$from"/python/pyproject.toml "$content/python/"
-cp "$from"/python/uv.lock "$content/python/" 2>/dev/null || true
+cp "$from"/skills/harness-python/*.py "$content/python/"
+cp "$from"/skills/harness-python/pyproject.toml "$content/python/"
+cp "$from"/skills/harness-python/uv.lock "$content/python/" 2>/dev/null || true
 cp "$from/config/config.toml" "$content/config/config.toml"
 mkdir -p "$content/skills/placeholder"
 cat > "$content/skills/placeholder/SKILL.md" <<'MD'
@@ -120,6 +123,7 @@ protocol = $protocol
 config = "config/config.toml"
 
 python = "python"
+ptc = "python"
 
 [skills]
 harness = "skills"
@@ -235,10 +239,14 @@ try:
     outer = json.loads(row[0]) if row else {}
 except (TypeError, ValueError):
     outer = {"output": row[0] if row else ""}
-try:
-    result = json.loads(outer.get("output", ""))
-except (TypeError, ValueError):
-    result = outer
+output = outer.get("output", "")
+if isinstance(output, str):
+    try:
+        result = json.loads(output)
+    except (TypeError, ValueError):
+        result = outer
+else:
+    result = output
 print(result.get("output", ""))
 print("exit=" + str(result.get("exit")))
 INNER
@@ -260,7 +268,8 @@ if ! dial_ready "$port"; then
   sed -n '1,30p' "$log" >&2
   exit 1
 fi
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
+cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 created=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$checkout")"'"}}}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]]
@@ -275,7 +284,7 @@ c = gongga.connect()
 r = c.call("slow", skill="asink", text="refused", seconds=0)
 print("ok=" + str(r.ok))
 print(r.message)
-c.close()' "$home/ship/skills/harness-python" 2>&1)
+c.close()' "$home/ship/python" 2>&1)
 say "$out"
 [[ "$out" == *"ok=False"* && "$out" == *"asink.slow is async"* && "$out" == *'bin="gongga_cli"'* ]]
 ok "the command layer refuses an async function and names the exec door" $?
@@ -298,27 +307,15 @@ quick_commands=$(grep -c 'command=quick' "$log" 2>/dev/null || true)
 [[ "$slow_commands" == 1 && "$quick_commands" == 1 ]]
 ok "only the refused slow call reached the command layer; quick was forwarded" $?
 
-# The model's own door: exec starts the CLI as a channel with wait=0, then a second
-# call on the same id waits for its answer. The wait is the channel's, not the
-# server's, and the answer is the Result that comes back through the trajectory.
-fake_up "exec" '{"bin":"gongga_cli","args":["{\"name\":\"slow\",\"skill\":\"asink\",\"args\":{\"text\":\"via-channel\",\"seconds\":1}}"],"id":"/asink/1","wait":0}'
+# The model's own door: exec starts the CLI as a channel and owns its wait. The
+# async function answers in that process, so one call observes both the output and
+# the process's exit code.
+fake_up "exec" '{"bin":"gongga_cli","args":["{\"name\":\"slow\",\"skill\":\"asink\",\"args\":{\"text\":\"via-channel\",\"seconds\":1}}"],"id":"/asink/1","persistent":true,"wait":30000}'
 "${cli[@]}" '{"name":"send_message","args":{"session":"reader","message":"start the async channel"}}' >/dev/null 2>&1
-wait_turn reader || { say "the channel-start turn never ended"; fails=$((fails + 1)); }
-fake_up "exec" '{"id":"/asink/1","wait":30000}'
-"${cli[@]}" '{"name":"send_message","args":{"session":"reader","message":"read the async channel"}}' >/dev/null 2>&1
-wait_turn reader || { say "the channel-read turn never ended"; fails=$((fails + 1)); }
+wait_turn reader || { say "the channel turn never ended"; fails=$((fails + 1)); }
 answer=$(channel_result)
 final=$answer
-# A read that finds stdout may precede the relay's exit row. The channel is still
-# there in that case, so one more read is the observation that the process ended.
-if [[ "$answer" != *"exit=0"* ]]; then
-  fake_up "exec" '{"id":"/asink/1","wait":30000}'
-  "${cli[@]}" '{"name":"send_message","args":{"session":"reader","message":"read the async channel exit"}}' >/dev/null 2>&1
-  wait_turn reader || { say "the channel-exit turn never ended"; fails=$((fails + 1)); }
-  final=$(channel_result)
-fi
 say "$answer"
-say "$final"
 [[ "$answer" == *"ASYNC_ANSWER:via-channel"* && "$final" == *"exit=0"* ]]
 ok "an exec channel holds the CLI wait and reads its answer back" $?
 

@@ -144,7 +144,8 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u G
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 server_pid=$(child_pid)
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
+cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 # A turn is counted, not timed: the stand-in answers in milliseconds, so a count
 # taken after `send_message` returns can already include the turn it is waiting for.
@@ -188,10 +189,8 @@ for line in sys.stdin:
         row = json.loads(line)
     except json.JSONDecodeError:
         continue
-    if row.get("t") != "row":
-        continue
-    event = row.get("v", {}).get("event", {})
-    if event.get("t") == "tool_answer":
+    event = row.get("event")
+    if isinstance(event, dict) and event.get("t") == "tool_answer":
         answer = event
 print(json.dumps(answer or {}))
 '
@@ -221,7 +220,7 @@ ok "the old shell tools are not offered to the model" \
 # 2. `exec`: the model runs a program and is answered with the channel it opened.
 #    Persistent on purpose -- the next scenario has to talk to it -- and `wait 0`,
 #    because a shell that has just been opened has said nothing yet.
-fake_up exec '{"bin":"bash","wait":0}' || exit 1
+fake_up exec '{"bin":"bash","persistent":true,"wait":0}' || exit 1
 "${cli[@]}" '{"name":"send_message","args":{"message":"start a channel","session":"main"}}' >/dev/null 2>&1
 wait_turn main
 started=$(last_tool main)

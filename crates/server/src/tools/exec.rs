@@ -40,6 +40,12 @@ impl Cmd for ExecTool {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ToolOutcome> + Send + 'a>> {
         Box::pin(async move {
             let bin = text(&args, "bin");
+            // SPEC: persistence is read only when a channel starts; an existing row
+            // keeps the value it was created with.
+            let persistent = args
+                .get("persistent")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             // SPEC: `gongga_cli` selects the command route; `exec` owns its wait.
             let command_route = bin == Some("gongga_cli");
             // A stateless row names its channel after the call, so no earlier program is
@@ -202,6 +208,7 @@ impl Cmd for ExecTool {
                         remote.as_deref(),
                         &cwd,
                         &env,
+                        persistent,
                         &id,
                     )
                     .await
@@ -242,6 +249,19 @@ impl Cmd for ExecTool {
                     tail.as_ref(),
                 )
                 .await;
+            let outcome = match outcome {
+                Ok(outcome) => {
+                    // Only a successful marker match ends a non-persistent channel.
+                    // Timeout and interruption return without touching it.
+                    if outcome.matched
+                        && let Err(why) = ctx.channels.stop_after_match(&ctx.session, &id).await
+                    {
+                        return ToolOutcome::err(why);
+                    }
+                    Ok(outcome)
+                }
+                Err(why) => Err(why),
+            };
             answer(outcome)
         })
     }

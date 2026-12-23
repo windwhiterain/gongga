@@ -109,4 +109,6 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 40: `modality_refusal` replaces `image_refusal`, and attachment rows carry an
 # explicit modality under `attachments`. A protocol-39 build requires the old prompt
 # and reads `images`, so it must keep the last content that speaks 39.
-protocol = 40
+# 41: `exec` publishes startup-only `persistent`; a non-persistent channel ends on
+# its first successful `until` match. Content 40 does not teach the option.
+protocol = 41
