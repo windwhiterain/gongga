@@ -110,9 +110,9 @@ seed_content() {
   cp "$reference/config/config.toml" "$repo/config/config.toml"
   # The declaration below names a Python surface, and a home refuses a checkout that
   # declares one and has none. The current content keeps that surface under
-  # `skills/harness-python`; the scratch declaration flattens it to `python`.
-  if [[ -d "$reference/skills/harness-python" ]]; then
-    cp "$reference"/skills/harness-python/*.py "$repo/python/"
+  # `skills/gongga`; the scratch declaration flattens it to `python`.
+  if [[ -d "$reference/skills/gongga" ]]; then
+    cp "$reference"/skills/gongga/*.py "$repo/python/"
   else
     printf '%s\n' '# scratch Python surface' >"$repo/python/gongga_skill.py"
   fi

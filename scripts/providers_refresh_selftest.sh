@@ -56,7 +56,7 @@ wait_server() {
     env GONGGA_SERVER="127.0.0.1:$1" GONGGA_HOME="$home" GONGGA_KEY="$key" \
       "$root/scripts/uv-python.sh" - "$root" >/dev/null 2>&1 <<'PY'
 import os, sys
-sys.path.insert(0, os.path.join(sys.argv[1], "ship", "skills", "harness-python"))
+sys.path.insert(0, os.path.join(sys.argv[1], "ship", "skills", "gongga"))
 import gongga
 try:
     client = gongga.connect(timeout=0.5)
@@ -150,7 +150,7 @@ import sys
 import time
 
 root, native_root, roster_path, keys_path = sys.argv[1:]
-sys.path.insert(0, os.path.join(root, "ship", "skills", "harness-python"))
+sys.path.insert(0, os.path.join(root, "ship", "skills", "gongga"))
 import gongga
 
 client = gongga.connect()

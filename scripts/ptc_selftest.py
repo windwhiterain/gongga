@@ -12,7 +12,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "ship/skills/harness-python"))
+sys.path.insert(0, str(ROOT / "ship/skills/gongga"))
 import gongga
 
 

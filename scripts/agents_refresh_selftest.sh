@@ -122,7 +122,7 @@ grep -q 'community content' "$log" || hard "startup never finished the community
 [[ -f "$community/providers.toml" ]] || hard "startup did not clone the community checkout"
 
 export GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$(native "$home")" GONGGA_KEY="$key"
-client="$root/ship/skills/harness-python"
+client="$root/ship/skills/gongga"
 a_result=$(env GONGGA_SERVER="$GONGGA_SERVER" GONGGA_HOME="$GONGGA_HOME" GONGGA_KEY="$GONGGA_KEY" \
   "$root/scripts/uv-python.sh" - "$client" <<'PY'
 import sys

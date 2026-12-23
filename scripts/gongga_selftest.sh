@@ -122,7 +122,12 @@ protocol=$(sed -n 's/^protocol = "\{0,1\}\([0-9][0-9]*\)"\{0,1\}$/\1/p' "$root/c
 [[ -n "$protocol" ]] || hard "this build publishes no content protocol"
 sed -i "s/^protocol = .*/protocol = $protocol/" "$home/ship/ship.toml"
 mkdir -p "$home/ship/skills"
+cp "$root/ship/ship.toml" "$home/ship/ship.toml"
+rm -rf "$home/ship/skills/gongga" "$home/ship/skills/harness-python"
+cp -r "$skill" "$home/ship/skills/gongga"
 cp -r "$root/ship/config/config.toml" "$home/config.toml" 2>/dev/null
+[[ -f "$home/ship/skills/gongga/gongga_skill.py" && -f "$home/ship/skills/gongga/gongga.py" && ! -e "$home/ship/skills/harness-python" ]]
+ok "the Gongga skill is the only Python runtime directory" $?
 
 port=$(free_port); fake_port=$(free_port)
 # What the skill's commands must find: this server, this home, this key.
@@ -193,7 +198,7 @@ server_pid=$(tr -d '\r\n' < "$home/server.lock")
 for _ in $(seq 1 150); do grep -q 'content: this home reads the checkout in place' "$log" && break; sleep 0.2; done
 rm -rf "$home/ship/skills/gongga" "$home/ship/skills/self-control"
 cp -r "$skill" "$home/ship/skills/gongga"
-cp "$root/ship/skills/harness-python/"*.py "$home/ship/skills/harness-python/"
+cp "$root/ship/skills/gongga/"*.py "$home/ship/skills/gongga/"
 cp "$root/ship/config/config.toml" "$home/ship/config/config.toml"
 cli=("$home/bin/gongga-cli.cmd" --home "$home" --server "$http_endpoint")
 "${cli[@]}" '{"name":"update_skills","args":{}}' >/dev/null 2>&1 || hard "the overlaid skill catalog was not republished"
@@ -260,11 +265,11 @@ ok "the mentor's answer reaches the caller through the subscription: $delivered"
 # --- H: the contract as a process runs the same call ----------------------------
 # One JSON request on stdin, the same two names: the skill has no argv form, so this
 # is the whole of "run it without the command layer". The contract is the content's
-# own `skills/harness-python/gongga_skill.py`, which is what `GONGGA_SKILL_LIB` names: the home
+# own `skills/gongga/gongga_skill.py`, which is what `GONGGA_SKILL_LIB` names: the home
 # reads the contract in place, and the runner points that variable at it. A bare
 # process has to be told, or the skill's client has nowhere to look for `gongga.py`.
 answer=$(printf '{"skill": "%s", "function": "ask", "args": {"target": "mentor", "question": "What did I ask?"}}\n' "$(native "$home/ship/skills/gongga")" \
-  | GONGGA_SESSION=source GONGGA_SKILL_LIB="$(native "$home/ship/skills/harness-python")" timeout -k 5 120 "$root/scripts/uv-python.sh" "$home/ship/skills/harness-python/gongga_skill.py" 2>"$work/ask-h.err")
+  | GONGGA_SESSION=source GONGGA_SKILL_LIB="$(native "$home/ship/skills/gongga")" timeout -k 5 120 "$root/scripts/uv-python.sh" "$home/ship/skills/gongga/gongga_skill.py" 2>"$work/ask-h.err")
 h=$?
 printf '%s' "$answer" > "$work/ask-h.out"
 h_label="the contract as a process runs the same nonblocking ask: exit $h, $(first_line "$work/ask-h.out" "$work/ask-h.err")"
