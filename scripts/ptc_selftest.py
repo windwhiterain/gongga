@@ -13,7 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ship/skills/gongga"))
-import gongga
+import gongga  # noqa: E402
 
 
 def free_port():
