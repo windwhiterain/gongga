@@ -174,18 +174,19 @@ The stream is a **view, never a read**: publishing a chunk moves no cursor, so t
 window the call answers with is the one it would have answered without a watcher. Each
 poll shows the newly-arrived whole lines (`sayable`), holding back a partial line and a
 line break that ends the window -- a split marker is never drawn, and the cut at the
-marker cannot retract what was already shown. When the call answers, the remainder (its
-last, partial line) goes out before the verdict, so the streamed body and the answer are
-the same bytes. A call whose stop, arriving message, or wait clock ends the wait answers
-with the whole lines it already streamed and advances the cursor past them; the model
-therefore receives the same bytes the window saw. A call that ran out of waiting also
-leaves the wait flag, so the watcher later delivers only the unread remainder.
+marker cannot retract what was already shown. `Tail` counts characters against the
+call's one `max_output` budget; zero leaves the stream uncapped, and an exhausted budget
+publishes no more chunks. When the call answers, the remainder (its last, partial line)
+goes out before the verdict only while budget remains. A call whose stop, arriving
+message, or wait clock ends the wait answers with the whole lines it already streamed
+and advances the cursor past them; the model therefore receives the same bytes the
+window saw. A call that ran out of waiting also leaves the wait flag, so the watcher
+later delivers only the unread remainder.
 
-The agent's forwarder counts what it published, and a count above zero is why the
-verdict chunk carries no body ("a result's body arrives once" in
-`docs/notes/server-agent.md`). The client draws the chunks into the one `t:<call_id>`
-block and the verdict relabels and seals it -- the same path an assistant answer streams
-by.
+The agent's forwarder counts what it published. An uncapped verdict carries no body,
+so the stream is the one displayed result. A capped verdict carries the spill notice
+instead, and the client replaces the streamed block with that notice; the complete
+output is already on disk. Neither path appends a second copy.
 
 ## `[channel.<name>]`: what a name is
 

@@ -219,6 +219,8 @@ impl Cmd for ExecTool {
             let tail = ctx.events.as_ref().map(|sink| crate::tools::channel::Tail {
                 sink,
                 call_id: &ctx.call_id,
+                max_chars: ctx.output_cap,
+                streamed_chars: std::sync::atomic::AtomicUsize::new(0),
             });
             if self.stateless {
                 return read_to_end(ctx, &id, tail.as_ref()).await;

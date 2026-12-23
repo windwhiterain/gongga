@@ -2169,6 +2169,7 @@ impl Agent {
             machine,
             remote: session.remote_name(),
             events: Some(tx),
+            output_cap: 0,
             cancel: cancel.clone(),
             store: self.store.clone(),
             cwd: session.cwd(),
@@ -2206,12 +2207,13 @@ impl Agent {
         // cap is a second answer.
         let capped = outcome.output.clone();
         let wire_output = outcome.wire_output.clone();
-        // A final projected answer is the whole body, replacing any streamed chunks.
-        let mut tail = if sent.load(Ordering::Relaxed) == 0 || wire_output.is_some() {
-            wire_output.as_deref().unwrap_or(&said).to_string()
-        } else {
-            String::new()
-        };
+        // A final projected or capped answer replaces any streamed chunks.
+        let mut tail =
+            if sent.load(Ordering::Relaxed) == 0 || wire_output.is_some() || outcome.capped {
+                wire_output.as_deref().unwrap_or(&said).to_string()
+            } else {
+                String::new()
+            };
         // What the tool said: the duration rides the head, not the text. `server-agent.md`.
         let mut output = capped;
         drop(ctx);

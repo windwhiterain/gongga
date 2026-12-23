@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use protocol::{ToolAnswerEvent, ToolStream};
@@ -82,28 +83,52 @@ impl Outcome {
 pub struct Tail<'a> {
     pub sink: &'a mpsc::Sender<ToolAnswerEvent>,
     pub call_id: &'a str,
+    /// The call's one output budget; zero leaves the stream uncapped.
+    pub max_chars: usize,
+    /// Characters already published, so the stream and its verdict share one budget.
+    pub streamed_chars: AtomicUsize,
 }
 
 impl Tail<'_> {
-    /// One chunk of what arrived. An empty piece is not sent; a receiver that is gone
-    /// stops the stream.
-    async fn say(&self, session: &str, text: &str) -> bool {
+    /// One chunk, cut at the call's remaining character budget.
+    /// Returns bytes sent; zero stops the stream.
+    async fn say(&self, session: &str, text: &str) -> usize {
         if text.is_empty() {
-            return false;
+            return 0;
         }
-        self.sink
+        let remaining = if self.max_chars == 0 {
+            usize::MAX
+        } else {
+            self.max_chars
+                .saturating_sub(self.streamed_chars.load(Ordering::Relaxed))
+        };
+        if remaining == 0 {
+            return 0;
+        }
+        let sent: String = text.chars().take(remaining).collect();
+        if sent.is_empty() {
+            return 0;
+        }
+        let published = self
+            .sink
             .send(ToolAnswerEvent {
                 session: session.to_string(),
                 call_id: self.call_id.to_string(),
                 index: 0,
                 tool: String::new(),
                 stream: ToolStream::Stdout,
-                text: text.to_string(),
+                text: sent.clone(),
                 done: false,
                 head: None,
             })
             .await
-            .is_ok()
+            .is_ok();
+        if !published {
+            return 0;
+        }
+        self.streamed_chars
+            .fetch_add(sent.chars().count(), Ordering::Relaxed);
+        sent.len()
     }
 }
 
@@ -1086,8 +1111,9 @@ impl Channels {
                 let end = sayable(&looked.window);
                 if end > shown {
                     let chunk = looked.window.get(shown..end).unwrap_or("");
-                    if tail.say(session, chunk).await {
-                        streamed.push_str(chunk);
+                    let sent = tail.say(session, chunk).await;
+                    if sent > 0 {
+                        streamed.push_str(&chunk[..sent]);
                     }
                     shown = end;
                 }

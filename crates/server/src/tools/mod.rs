@@ -84,6 +84,8 @@ pub struct ToolContext {
     pub remote: Option<String>,
     /// Streaming sink for `tool_answer` events.
     pub events: Option<mpsc::Sender<ToolAnswerEvent>>,
+    /// The call's one output budget, shared by streamed chunks and the final result.
+    pub output_cap: usize,
     pub cancel: CancellationToken,
     /// Where a command that outlived its deadline reports back: an inbox row, not a result.
     pub store: Store,
@@ -277,6 +279,8 @@ pub struct ToolOutcome {
     pub output: Value,
     /// The provider-only projection when a command named one result path to unescape.
     pub wire_output: Option<String>,
+    /// Whether the call layer replaced this answer with a cap notice and spilled it.
+    pub capped: bool,
     pub ok: bool,
     /// Whether this call ends the turn: no further request follows it.
     pub end_turn: bool,
@@ -298,6 +302,7 @@ impl ToolOutcome {
         Self {
             output,
             wire_output: None,
+            capped: false,
             ok,
             end_turn: false,
             result_index: None,
@@ -1023,6 +1028,7 @@ impl ToolRegistry {
         // The name this call was made under, as the row spells it now.
         let mut named = ctx.clone();
         named.tool = name.to_string();
+        named.output_cap = cap;
         let ctx = &named;
         // Refuse before reading arguments: no refused call reaches the tool or spawns, and its words never run.
         if tool.writes() && ctx.mode == crate::explore::Mode::Read {
@@ -1449,9 +1455,11 @@ pub(crate) fn capped(
     } else {
         None
     };
+    let capped = output != outcome.output;
     ToolOutcome {
         output,
         wire_output,
+        capped: outcome.capped || capped,
         ..outcome
     }
 }

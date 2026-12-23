@@ -72,6 +72,7 @@ pub fn context(
         machine: handle.owner(),
         remote: handle.remote_name(),
         events: None,
+        output_cap: 0,
         cancel: CancellationToken::new(),
         store: store.clone(),
         cwd: handle.cwd(),
