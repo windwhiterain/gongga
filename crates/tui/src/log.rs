@@ -4,9 +4,8 @@
 //!
 //! A frame touches only the visible rows, and an append lands on exactly the
 //! rows a reflow of the whole line would. A drawn row is `top - offset`. Page
-//! insertion moves the suffix `top`; when that suffix is visible, the pane moves
-//! `offset` by the same delta, so the reader's screen row is invariant. See
-//! `docs/notes/tui-log.md`.
+//! insertion preserves visible rows through block placement and never writes the
+//! pane's `offset`. See `docs/notes/tui-log.md`.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -45,10 +44,10 @@ struct Entry {
     ///
     /// # Invariant
     ///
-    /// Assigned when the block enters history. A page inserted before it moves its
-    /// `top` by the page height, and the pane moves `offset` by the same amount, so
-    /// `top - offset` stays fixed. Width changes re-place the run and restore the
-    /// reader through the resize anchor.
+    /// Assigned when the block enters history. Page insertion may move hidden
+    /// blocks to make room, but a visible block keeps its `top` and the pane keeps
+    /// its `offset`. Width changes re-place the run and restore the reader through
+    /// the resize anchor.
     top: i64,
     /// The window this block belongs to, as the line said.
     ///
@@ -821,7 +820,7 @@ impl Log {
     /// its own scroll, which the frame settles against the new bounds.
     pub fn replace(&mut self, window: &str, rows: &[PastRow]) -> usize {
         self.drop_window(window);
-        self.insert_page(window, 0, rows).0
+        self.insert_page(window, 0, rows, None).0
     }
 
     /// Drops whole objects from either end, leaving every other position alone.
@@ -906,8 +905,9 @@ impl Log {
     /// # Invariant
     ///
     /// A screen row is `top - offset`. Appends and seals leave existing tops alone;
-    /// page insertion moves the suffix top and compensates the pane offset, and a
-    /// width change restores the reader through the resize anchor.
+    /// page insertion moves only hidden blocks around unchanged visible tops, and
+    /// a width change restores the reader through the resize anchor. None of these
+    /// ordinary mutations writes the pane's `offset`.
     fn end_top(&self, window: &str) -> i64 {
         self.views
             .get(window)
@@ -1066,7 +1066,7 @@ impl Log {
 
     /// Puts a page of the past above what `window` holds, and answers its rows.
     pub fn prepend(&mut self, name: &str, rows: &[PastRow]) -> (usize, i64) {
-        let (added, top, _) = self.insert_page(name, 0, rows);
+        let (added, top, _) = self.insert_page(name, 0, rows, None);
         (added, top)
     }
 
@@ -1078,7 +1078,7 @@ impl Log {
     /// order. The page's own indexes choose the insertion point; `at` is only the
     /// fallback for a row that predates index metadata.
     pub fn append_page(&mut self, name: &str, rows: &[PastRow], at: usize) -> (usize, i64) {
-        let (added, top, _) = self.insert_page(name, at, rows);
+        let (added, top, _) = self.insert_page(name, at, rows, None);
         (added, top)
     }
 
@@ -1086,14 +1086,16 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// The suffix starting at the returned position moves down by the page height,
-    /// so no two blocks overlap. The pane layer compensates a scrolled offset when
-    /// that suffix is what the reader sees, preserving its screen row.
+    /// The page is placed without overlapping its neighbors. Visible blocks keep
+    /// their `top`; hidden blocks on the other side move to make room. The pane
+    /// layer must not write `offset` for this insertion. See
+    /// `.agents/notes/2026-12-23-offset-invariant.md`.
     pub(crate) fn insert_page(
         &mut self,
         name: &str,
         at: usize,
         rows: &[PastRow],
+        visible_from: Option<usize>,
     ) -> (usize, i64, usize) {
         if rows.is_empty() {
             return (0, 0, 0);
@@ -1164,18 +1166,36 @@ impl Log {
                 .map(|at| self.entries[at].rows() as i64)
                 .collect();
             let total: i64 = widths.iter().sum();
-            let mut cursor = top - total;
+            let preserve_suffix =
+                !ledger.blocks.is_empty() && visible_from.is_some_and(|visible| visible >= at);
+            let page_top = match preserve_suffix {
+                true => top - total,
+                false => top,
+            };
+            let mut cursor = page_top;
             for (id, width) in ids.iter().zip(widths) {
                 if let Some(entry) = self.entries.get_mut(id) {
                     entry.top = cursor;
                 }
                 cursor += width;
             }
-            for block in ledger.blocks[at..].iter().copied() {
-                if let Some(entry) = self.entries.get_mut(&block) {
-                    entry.top += total;
+            match preserve_suffix {
+                true => {
+                    for block in ledger.blocks[..at].iter().copied() {
+                        if let Some(entry) = self.entries.get_mut(&block) {
+                            entry.top -= total;
+                        }
+                    }
+                }
+                false => {
+                    for block in ledger.blocks[at..].iter().copied() {
+                        if let Some(entry) = self.entries.get_mut(&block) {
+                            entry.top += total;
+                        }
+                    }
                 }
             }
+            top = page_top;
         }
         for at in &ids {
             if let Some(entry) = self.entries.get_mut(at) {

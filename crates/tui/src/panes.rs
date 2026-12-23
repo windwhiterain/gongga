@@ -4,8 +4,8 @@
 //!
 //! A line names the window it belongs to, and every view reads the same blocks: the
 //! layout says what a frame shows, never what the client holds. A drawn row is
-//! `top - offset`; page insertion preserves it by moving a visible suffix's `top`
-//! and the pane `offset` by the same delta. See `docs/notes/tui-panes.md`.
+//! `top - offset`; an interval change preserves it through block placement and
+//! never writes `offset`. See `docs/notes/tui-panes.md`.
 
 use crate::log::{BlockId, Log, Split, Viewport};
 use crate::tree::{self, Row};
@@ -24,10 +24,16 @@ pub struct Pane {
     /// An absolute row of the scrollback, never a distance from its newest one: a row
     /// arriving below cannot move what the operator is reading.
     ///
+    /// A drawn row is `top - offset`.
+    ///
     /// # Invariant
     ///
-    /// A drawn row is `top - offset`. When a page inserts before the visible
-    /// suffix, this offset and the suffix tops move by the same page height.
+    /// Only an operator scroll or a bottom/follow action writes `offset`.
+    /// `Older`, `Newer`, `Drop`, appends, growth, and bound changes leave it
+    /// untouched; they preserve `top - offset` by placing blocks around the
+    /// unchanged viewport. Width reflow and whole-run replacement may restore a
+    /// captured anchor. See `docs/notes/tui-panes.md` and
+    /// `.agents/notes/2026-12-23-offset-invariant.md`.
     pub offset: i64,
     /// Whether this view was at its newest row when it was last drawn.
     pub follow: bool,
@@ -111,13 +117,11 @@ impl Pane {
     pub fn settle(&mut self, first: i64, rows: usize, height: usize, width: usize) {
         // The bound is in the interval's space, so newest stays reachable when a past page puts the first row below zero.
         let max = first + (rows as i64 - height as i64).max(0);
-        let resized = self.last_width != 0 && self.last_width != width;
         self.first = first;
         self.max_scroll = max;
         self.offset = match self.follow {
             true => max,
-            false if resized || self.resize_anchor.is_some() => self.offset,
-            false => self.offset.clamp(first, max),
+            false => self.offset,
         };
         self.last_height = height;
         self.last_rows = rows;
@@ -164,10 +168,10 @@ impl Pane {
     ///
     /// # Invariant
     ///
-    /// Only a frame knows the view's height, so it supplies the bound. `keep bottom`
-    /// and page-insertion compensation write the offset: a following window is newest
-    /// by definition, and a scrolled window keeps `top - offset` fixed. See
-    /// `docs/notes/tui-log.md`.
+    /// Only a frame knows the view's height, so it supplies the bound. A scrolled
+    /// pane's `offset` is not written here: a changed bound is not a scroll. A
+    /// following pane is newest by definition and is placed at the new bound. See
+    /// `docs/notes/tui-panes.md` and `.agents/notes/2026-12-23-offset-invariant.md`.
     pub fn bound(&mut self, first: i64, rows: usize, height: usize) {
         let max = first + (rows as i64 - height as i64).max(0);
         self.max_scroll = max;
@@ -605,12 +609,14 @@ impl Panes {
         self.insert_page(window, at, rows)
     }
 
-    /// Inserts a page and keeps a scrolled reader on the same screen row.
+    /// Inserts a page without moving the reader's viewport.
     ///
     /// # Invariant
     ///
-    /// When the insertion is at or above the first visible object, `Δtop` and
-    /// `Δoffset` both equal the page height, so `top - offset` is unchanged.
+    /// `offset` has no writer here. The log places the page around unchanged
+    /// visible tops: a page above the visible suffix moves the hidden prefix, and
+    /// a page below the visible prefix moves the hidden suffix. See
+    /// `.agents/notes/2026-12-23-offset-invariant.md`.
     fn insert_page(
         &mut self,
         window: &str,
@@ -623,13 +629,7 @@ impl Panes {
             }
             Some(self.log.visible(window, pane.last_height, pane.offset).0)
         });
-        let (added, _top, actual_at) = self.log.insert_page(window, at, rows);
-        if let Some(first_visible) = first_visible
-            && first_visible >= actual_at
-            && let Some(pane) = self.get_mut(window)
-        {
-            pane.offset += added as i64;
-        }
+        let (added, _top, actual_at) = self.log.insert_page(window, at, rows, first_visible);
         self.refresh_bounds(window);
         added
     }

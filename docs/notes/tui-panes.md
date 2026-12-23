@@ -10,23 +10,26 @@ height, row count and width.
 ## Offset and bounds have explicit writers
 
 The operator's scroll gesture writes `offset`, and going to or keeping the bottom
-writes it. Page insertion also writes it when the inserted suffix is visible: the
-suffix `top` and `offset` move by the same page height, so `top - offset` stays
-fixed.
+writes it. A history interval change is not a scroll: `Older`, `Newer`, `Drop`,
+live appends, block growth, and bound changes must not write `offset`. They keep
+the reader by placing blocks around the unchanged viewport. A page above the
+visible suffix moves the hidden prefix; a page below the visible prefix moves the
+hidden suffix. Visible blocks keep their `top`, and `top - offset` stays fixed.
 
-Every history mutation refreshes `first` and `max_scroll` immediately, before the
-next wheel or page key. A bound changing under the view does not move the reader:
-a page landing above, a row landing below or a block growing only changes the
-numbers around the row being read. A width change is the exception: after reflow,
-a scrolled pane adopts the
-offset that keeps its middle visible user block on the same screen row. Every
-frame records that anchor from the viewport it actually drew; resize uses the last
+Width reflow and whole-run replacement may reconstruct `offset` from an anchor
+captured from the last drawn frame. That restores a coordinate after block
+identities or widths change; it is not an ordinary history mutation. Every frame
+records the anchor from the viewport it actually drew, and resize uses that last
 drawn anchor rather than coordinates already mutated by an asynchronous document
-refit. The offset also compensates for a width-dependent change in the history
-viewport's screen origin. That offset may lie outside the run's normal scroll
-bounds; the viewport pads the exposed side so the anchor does not move. The anchor
-survives the client's asynchronous document refits and is reapplied after each one.
-The next scroll gesture clamps back into the run and clears it.
+refit. The offset also restores a width-dependent change in the history viewport's
+screen origin. That restored offset may lie outside the run's normal scroll
+bounds; the viewport pads the exposed side so the anchor does not move. The next
+scroll gesture clamps back into the run and clears the anchor.
+
+The implementation removes the `fb61c552` compensation write: page insertion
+moves hidden blocks and leaves `offset` untouched. `Pane::settle` likewise leaves
+a scrolled offset unchanged when ordinary bounds change; the next scroll gesture
+clamps it. See `.agents/notes/2026-12-23-offset-invariant.md`.
 
 `scroll_by` clamps within the pane's signed interval. Its lower bound is `first`,
 not zero, because an older page can place objects at negative positions. Every

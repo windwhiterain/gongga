@@ -2,6 +2,8 @@
 
 Date: 2026-12-23
 Branch: `fix/tui-scroll-bounds`
+Status: superseded by `.agents/notes/2026-12-23-offset-invariant.md`; the offset
+compensation described below was an invariant violation, not an approved rule.
 
 ## Invariants
 

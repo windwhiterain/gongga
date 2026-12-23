@@ -6,23 +6,23 @@ objects, in the same order, with no row numbers attached.
 
 ## Stable screen position
 
-A drawn row is `top - offset`. Page insertion may move a suffix block's `top`,
-but when that suffix is visible the pane moves `offset` by the same delta:
-`Δtop == Δoffset`, so `top - offset` is invariant. This is the hard contract the
-order fix must preserve.
+A drawn row is `top - offset`. An interval change preserves that row without
+writing `offset`: visible blocks keep their `top`, and hidden blocks move to make
+room for the inserted page. The pane's viewport is not a hidden scroll operation.
+See `.agents/notes/2026-12-23-offset-invariant.md`.
 
 ## One integer position per block
 
 A block's `top` is assigned when it enters the history. A frame draws
 `top - offset`. Ordinary appends, seals and labels leave every existing `top`
-alone, so a growing block cannot move the row an operator is reading. A page
-insertion moves the suffix `top` by the page height and moves a scrolled pane's
-`offset` by the same amount, preserving `top - offset` for the row being read.
+alone, so a growing block cannot move the row an operator is reading. Page
+insertion moves only hidden blocks around unchanged visible tops; it never moves
+a visible suffix together with the pane's `offset`.
 
 * `attach` places a new finished block at the end of its window.
 * `insert_page` merges `Older`/`Newer` rows by transcript index and drops a page
-  row whose index is already in history. The suffix moves down without overlap;
-  `Panes::insert_page` compensates the reader's offset when that suffix is visible.
+  row whose index is already in history. Visible blocks keep their positions;
+  hidden blocks on the other side of the insertion move to avoid overlap.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
   captures the old visible object's ordinal and screen row first, then restores that
   row against the new run when the ordinal still exists. A following pane still
