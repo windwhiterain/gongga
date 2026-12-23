@@ -7,8 +7,8 @@ content a home reads, and the community roster. Two of them are kept the `fork` 
 | checkout | where | branches | publishes by | protocol |
 | --- | --- | --- | --- | --- |
 | source | `C:/resource/gongga`, origin `gongga.git` | `main`, and `<prefix>/<name>` inside a worktree | nothing (`publishes=0`) | reads `crates/server/ship.toml` |
-| content | `ship/`, the submodule of this repository, and a checkout of its own in every home, origin `gongga-ship.git` | `main` + `local` | `scripts/publish.sh content -m` | says `ship/ship.toml` |
-| agents | `C:/Users/17124/.agents/gongga-agents`, origin `C:/resource/gongga/gongga-agents` (the source checkout's submodule) | `main` + `local` | `scripts/publish.sh agents -m` | none |
+| content | `ship/`, the submodule of this repository, and a checkout of its own in every home, origin `gongga-ship.git` | `main` | `scripts/publish.sh content -m` | says `ship/ship.toml` |
+| agents | `C:/Users/17124/.agents/gongga-agents`, origin `C:/resource/gongga/gongga-agents` (the source checkout's submodule) | `main` | `scripts/publish.sh agents -m` | none |
 
 The three names, and everything that differs between them -- where the checkout is,
 which remote it goes to, whether it declares a protocol, whether it may be published at

@@ -3,17 +3,14 @@
 ## module doc
 
 Two repositories are read this way: the community roster (`agents`) and the shipped
-content (`ship`). Both are official-upstream plus a machine's own commits, so the rule
-is one file: fetch, fast-forward the official branch, rebase the personal branch onto
-it, and never leave a half-finished rebase behind.
+content (`ship`). Both are official-upstream checkouts on `main`, so the rule is one
+file: fetch, fast-forward `main`, and never leave a half-finished rebase behind.
 
-## OFFICIAL, PERSONAL
+## OFFICIAL
 
-The branch names are defined here rather than in each caller, because two names for
-one branch is how a pin drifts: `scripts/ship.sh` reads them out of this file, so the
-publisher and the reader cannot disagree about which branch is. `local` has no
-upstream by design — its commits are not meant to be pushed anywhere, and upstream
-lands on it only by rebase.
+The branch name is defined here rather than in each caller, because two names for
+one branch is how a pin drifts: `scripts/ship.sh` reads it out of this file, so the
+publisher and the reader cannot disagree about which branch is.
 
 ## The rule: git is given its directories, never asked to find them
 
@@ -66,26 +63,17 @@ move what a window is showing. A worktree already on that branch needs the ordin
 non-fast-forward means somebody committed to the local official branch, and that is a
 refusal rather than a stale branch: the mirror feeds every read below it, so leaving it
 behind serves content nobody published while every publish check still passes. The
-error names `reset --hard origin/main`; a machine's own commits belong on `local`,
-which is rebased onto this branch and never the other way round.
+error names `reset --hard origin/main`.
 
 The same refusal is made before any read, from `origin/main..main` alone
 (`refuse_ahead`), because the refresh that would notice it runs in the background and
 nothing reads its answer. A mirror merely behind the remote stays silent there: only a
 commit the remote does not have is a refusal.
 
-## rebase_personal
-
-Only when the personal branch is the one checked out, for the same reason. A conflict
-is undone, not left behind: a half-finished rebase blocks the next refresh and
-confuses anyone typing `git status`. The branch keeps the commits it had, the conflict
-is reported, and the next refresh tries again — a person resolves it when they are
-ready, never the server.
-
 ## Fork::content, Fork::blob
 
-`content` is the commit a root's content *is*: the personal branch when there is one,
-the official branch otherwise, and HEAD as the last answer. `blob` reads one file at
+`content` is the commit a root's content *is*: the official branch, and HEAD as the last
+answer. `blob` reads one file at
 one commit through `git show`, which is how content that is not checked out is read —
 and it is what makes the protocol walk (`ship`) possible without a worktree.
 

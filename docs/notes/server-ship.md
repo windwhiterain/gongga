@@ -43,8 +43,7 @@ checkout in the home (`<home>/ship`). The machine's skills -- `proxy`, `remote`,
 `~/.agents/skills`. Installing those into a home would give one machine five copies of the
 same procedure, so they are not here at all.
 
-The checkout is kept the way the community roster is (`fork`): official `main`, personal
-`local`, rebased. A legacy `ship.git` bare cache is not adopted; a missing checkout is
+The checkout is kept the way the community roster is (`fork`): on `main`, fast-forwarded. A legacy `ship.git` bare cache is not adopted; a missing checkout is
 cloned from the configured URL.
 
 ## Declared, declared_at
@@ -80,7 +79,7 @@ the wrong ref is `update`'s concern. Validation leaves the commit identity empty
 clones, fetches, checks out or tidies anything.
 
 `update` is the only writing path. It clones a missing checkout, points `origin` at the URL
-the config names, fetches, fast-forwards `main`, rebases `local`, settles the exact-protocol
+the config names, fetches, fast-forwards `main`, settles the exact-protocol
 commit, tidies old copies, and replaces the live answer. Every call fetches again: callers
 share an in-flight fetch, and a finished one is never a reason to skip the next update --
 `update_ship` on demand is how content arrives (SPEC `## Filesystem Refresh`). Normal

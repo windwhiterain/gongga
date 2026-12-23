@@ -22,7 +22,7 @@ pub enum Sync {
     Current,
     /// The directory exists and is not a clone: left exactly as it is.
     Foreign,
-    /// `local` conflicts with upstream: the rebase was undone and `local` kept.
+    /// A personal branch conflicts with upstream: the rebase was undone and the branch kept.
     Conflicted,
 }
 
@@ -150,8 +150,7 @@ impl Fork {
         anyhow::bail!(
             "{}: `{OFFICIAL}` is {ahead} commit(s) ahead of `origin/{OFFICIAL}`, so it is \
              no longer a mirror; it feeds every read below it -- `git -C {} reset --hard \
-             origin/{OFFICIAL}` returns it, and `{PERSONAL}` is where this machine's own \
-             commits go",
+             origin/{OFFICIAL}` returns it",
             self.dir.display(),
             self.dir.display(),
         )
@@ -260,8 +259,7 @@ impl Fork {
         anyhow::anyhow!(
             "{}: `{OFFICIAL}` has commits the remote does not, so it cannot fast-forward \
              ({}); it is a mirror and takes none of its own -- `git -C {} reset --hard \
-             origin/{OFFICIAL}` returns it, and `{PERSONAL}` is where this machine's own \
-             commits go",
+             origin/{OFFICIAL}` returns it",
             self.dir.display(),
             String::from_utf8_lossy(&out.stderr).trim(),
             self.dir.display(),

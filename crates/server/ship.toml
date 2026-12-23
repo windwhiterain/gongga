@@ -1,9 +1,9 @@
 # Where this build's content comes from, and which content protocol it speaks.
 #
 # Nothing here names a commit, and nothing in this repository names one either: a
-# home keeps the content as a checkout of this URL, personal commits (`local`) on
-# top of official ones (`main`), and installs the newest commit at the exact
-# `protocol`. A content change -- a skill's prose, a new skill, a path retired --
+# home keeps the content as a checkout of this URL on `main`, and installs the
+# newest commit at the exact `protocol`. A content change -- a skill's prose, a new
+# skill, a path retired --
 # reaches a machine by a restart, with no edit here and no rebuild.
 #
 # `protocol` is the one thing a content change can require here, and only when the

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publish a source checkout: official commits on `main`, a rebase before the push.
-# The personal `local` branch belongs only to a user's home checkout, never here.
+# The source checkout only ever publishes `main`.
 #
 #   scripts/publish.sh <repo> -m "..."         # commit, rebase onto origin/<official>, push
 #   scripts/publish.sh <repo> --check          # agreement, and publication

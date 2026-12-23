@@ -478,9 +478,7 @@ impl Catalog {
     ///
     /// # Invariant
     ///
-    /// One file, not a stack of overlays: a machine's own entries are a branch of
-    /// the repository the file lives in (`local`), so an upstream change is a
-    /// rebase and there is nothing here to merge. See
+    /// One file, not a stack of overlays: there is nothing here to merge. See
     /// `docs/notes/server-providers.md`.
     ///
     /// A missing file is not a problem worth a line; an unreadable one is, and it

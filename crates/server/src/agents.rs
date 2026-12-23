@@ -50,9 +50,8 @@ impl Roots {
     ///
     /// # Invariant
     ///
-    /// One file, not two. A machine's own entries live on its own branch of that
-    /// checkout (`local`), so an upstream change is a rebase rather than an overlay
-    /// this server would have to merge -- and a merge is the thing that drifts.
+    /// One file, not two: there is no overlay to merge -- and a merge is the thing
+    /// that drifts.
     pub fn roster(&self) -> PathBuf {
         self.community.join(ROSTER)
     }
