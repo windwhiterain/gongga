@@ -148,13 +148,22 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     // Close stdin to end the child's loop while draining stdout. Dropping the writer's queue closes the pipe.
     drop(out);
     drop(rx);
-    let restored = tui.restore();
+    if handover.is_some() {
+        // Invariant: the successor inherits the live alternate screen; restoring
+        // here would expose the shell buffer.
+        tui.stop_input();
+        tui.set_status("evolving".to_string());
+        tui.draw()?;
+    }
+    let restored = handover.is_none().then(|| tui.restore());
     let _ = writer.await;
     let waited = process.wait().await.context("waiting for gongga-client");
     reader.abort();
     let read = reader.await;
     result?;
-    restored?;
+    if let Some(restored) = restored {
+        restored?;
+    }
     waited?;
     match read {
         Ok(result) => result?,

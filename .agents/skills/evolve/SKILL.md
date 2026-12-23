@@ -105,13 +105,14 @@ record。wire protocol 不变；只有 owner pid 匹配的 client 会执行。
 UI 替换通过本地 `RenderMessage::Evolve` 控制帧触发：
 
 ```text
-client 通知 TUI → TUI 恢复终端 → 旧 client 正常退出
-  → TUI 启动 staged gongga-tui（同目录有 staged client）
+client 通知 TUI → TUI 停止输入并保留 alternate screen → 旧 client 正常退出
+  → staged gongga-tui 附着到同一 alternate screen（同目录有 staged client）
   → 旧 TUI 作为 supervisor 等新 TUI 退出
 ```
 
-草稿和光标通过环境变量交给继任 TUI。旧 TUI 不立即退出，避免 shell/console 提前
-收回；新 TUI 的 client 获得新的 `--parent`。
+草稿和光标通过环境变量交给继任 TUI；可见封面的协议与单元格测量也一起继承，避免继任者
+再次查询终端时抢走第一个按键。旧 TUI 不恢复终端、不立即退出，避免 shell 缓冲区闪现或
+shell/console 提前收回；新 TUI 的 client 获得新的 `--parent`。
 
 如果旧 server 归该 TUI 所有，旧 client 会按现有 `cancel` 路径停服，pending turn
 保留；新 TUI 用同一 server 二进制重新拉起并 resume。**未选 `server` 时**，旧 server

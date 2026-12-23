@@ -610,6 +610,8 @@ pub struct Tui {
     input: vt_input::Input,
     /// Whether mouse capture is on, so the toggle knows what to flip.
     restored: bool,
+    /// The terminal geometry a cover successor inherits instead of querying again.
+    cover_picker: Option<Picker>,
     /// Whether anything changed since the last frame. Every mutation sets it.
     dirty: bool,
     /// The console's own paste gesture, off for this window's life. Held, never
@@ -890,26 +892,42 @@ impl Tui {
             let mut out = stdout();
             // Capture makes the wheel a scroll key; Alt+M gives it back. Bracketed
             // paste makes a paste arrive as one string.
-            execute!(
-                out,
-                EnterAlternateScreen,
-                EnableMouseCapture,
-                EnableBracketedPaste
-            )
-            .context("entering alternate screen")?;
+            if crate::handoff::attached() {
+                execute!(out, EnableMouseCapture, EnableBracketedPaste)
+                    .context("attaching to alternate screen")?;
+            } else {
+                execute!(
+                    out,
+                    EnterAlternateScreen,
+                    EnableMouseCapture,
+                    EnableBracketedPaste
+                )
+                .context("entering alternate screen")?;
+            }
             // Keys from here on carry their modifiers. See `docs/notes/tui-paste.md`.
             vt_input::request_win32_input(&mut out)?;
             let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
             // A blank cell is never written to, so a dead process's last frame stays.
             terminal.clear().context("clearing the alternate screen")?;
             // Asked once, before the event stream takes the stdin the answer arrives on.
-            let cover = match cover {
-                true => Some(cover::Cover::new(picker()).context("decoding the embedded cover")?),
-                false => None,
+            let cover_picker = if cover {
+                Some(if crate::handoff::attached() {
+                    crate::handoff::terminal_picker()?
+                } else {
+                    picker()
+                })
+            } else {
+                None
             };
-            anyhow::Ok((terminal, cover))
+            let cover = cover_picker
+                .as_ref()
+                .map(|picker| {
+                    cover::Cover::new(picker.clone()).context("decoding the embedded cover")
+                })
+                .transpose()?;
+            anyhow::Ok((terminal, cover, cover_picker))
         })();
-        let (terminal, cover) = match initialized {
+        let (terminal, cover, cover_picker) = match initialized {
             Ok(initialized) => initialized,
             Err(error) => {
                 let _ = restore_terminal(&mut stdout());
@@ -947,6 +965,7 @@ impl Tui {
             running: HashMap::new(),
             input: vt_input::Input::open()?,
             restored: false,
+            cover_picker,
             // The first frame has to happen even though nothing has changed.
             dirty: true,
             key_log: std::env::var("GONGGA_TUI_DEBUG_KEYS")
@@ -1051,6 +1070,20 @@ impl Tui {
     /// blocking stdin read that can steal the successor's events.
     pub(crate) fn stop_input(&mut self) {
         self.input.close();
+    }
+
+    /// The terminal measurement a cover successor inherits.
+    pub(crate) fn handoff_picker(&self) -> Option<String> {
+        self.cover_picker.as_ref().map(|picker| {
+            let protocol = match picker.protocol_type() {
+                ProtocolType::Halfblocks => "halfblocks",
+                ProtocolType::Sixel => "sixel",
+                ProtocolType::Kitty => "kitty",
+                ProtocolType::Iterm2 => "iterm2",
+            };
+            let size = picker.font_size();
+            format!("{protocol}:{}:{}", size.width, size.height)
+        })
     }
 
     /// Drops the rows on screen when the client moved to another endpoint.

@@ -1946,9 +1946,10 @@ pid 后等待它退出。继任者保留原 `--parent`，并跳过 server 启动
 cancel 当前 server，违背“只换 client”。旧 client 不再读写管道，只维持 UI 正在等待的
 进程生命周期。
 
-**UI** 交接由 client 的本地控制帧触发。TUI 先恢复终端，旧 client 正常退出并按 ownership
-取消它拥有的 server；随后 TUI 启动同目录的 staged TUI，自己作为 supervisor 等继任者
-退出，避免 shell/console 提前返回。草稿与光标随环境变量交给继任者。
+**UI** 交接由 client 的本地控制帧触发。TUI 先停止输入并保留 alternate screen，旧 client
+正常退出并按 ownership 取消它拥有的 server；随后 staged TUI 附着到同一个 alternate screen，
+自己作为 supervisor 等继任者退出，避免 shell/console 提前返回。草稿、光标与可见封面的
+终端测量随环境变量交给继任者，继任者不再发起一次竞争输入的能力查询。
 
 未选 `server` 时，旧 server 路径通过 `GONGGA_SERVER_BIN` 逐层保留；新 TUI 重启的是旧
 server 二进制，不是 staged 副本。远程或无主 server 不被 UI 交接停止。

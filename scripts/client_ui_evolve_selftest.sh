@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Selective client/UI evolution on real processes and a real pseudo-console.
 #
-# One temporary home, one TUI lifecycle, two scenarios: client-only keeps the
-# TUI and server pids; UI-only replaces the window and restarts the server binary
-# it already owned. One verdict line at the end.
+# One temporary home, one TUI lifecycle: client-only keeps the TUI and server
+# pids; UI-only replaces the window and restarts the server binary it already
+# owned, once with the cover visible and once with it dismissed. One verdict line
+# at the end.
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-bin="$root/target/debug"
+bin=${GONGGA_EVOLVE_SELFTEST_BIN:-"$root/target/debug"}
 work="$root/.dev/selftest/client-ui-evolve-$$"
 mkdir -p "$work"
 
@@ -176,7 +177,8 @@ def wait_child(parent, name, timeout=20.0, different=None):
 def cli(payload):
     return subprocess.run(
         ["bash", os.path.join(home, "bin", "gongga-cli"), "--home", home,
-         "--server", addr, "--key", key, json.dumps(payload)],
+         "--server", read_pid(os.path.join(home, "server.http")),
+         "--key", key, json.dumps(payload)],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -187,7 +189,7 @@ def cli(payload):
 def wait_cli(timeout=20.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if os.path.exists(os.path.join(home, "bin", "gongga-cli")):
+        if os.path.exists(os.path.join(home, "bin", "gongga-cli")) and read_pid(os.path.join(home, "server.http")):
             answer = cli({"name": "ls_session", "args": {"path": "/"}})
             if answer.returncode == 0:
                 return True
@@ -272,8 +274,6 @@ try:
         raise RuntimeError("the TUI did not start")
     recorded.append(tui_pid)
     ok("the startup cover asked for a key", wait_output("press any key"))
-    conpty.write(b"x")
-    ok("the first key dismissed the cover", wait_output("Ctrl+Q"))
     ok("the temporary server answers a real dial", wait_cli())
     server_pid = wait_pid(os.path.join(home, "server.lock"))
     client_pid = wait_pid(os.path.join(client_home, "client.lock"))
@@ -325,42 +325,60 @@ try:
             ),
         )
 
+    def ui_handoff(label, cover_visible):
+        global tui_pid, client_pid, server_pid
+        with output_lock:
+            ui_output = len(output)
+        predecessor = tui_pid
+        request("ui")
+        next_tui = wait_child(predecessor, "gongga-tui.exe", different=predecessor)
+        ok("%s started a successor TUI" % label, bool(next_tui))
+        next_client = wait_pid(os.path.join(client_home, "client.lock"), different=client_pid)
+        ok("%s changed the client lock pid" % label, bool(next_client))
+        next_server = wait_pid(os.path.join(home, "server.lock"), different=server_pid)
+        ok("%s restarted the server it owned" % label, bool(next_server))
+        ok("%s kept the old TUI as supervisor" % label, alive(predecessor))
+        if next_tui:
+            recorded.append(next_tui)
+            line = command_line(next_tui)
+            if cover_visible:
+                ok("%s kept the cover visible" % label, "--no_cover" not in line and "--no-cover" not in line, line)
+                ok("%s redrew the cover without a key" % label, wait_output_after(ui_output, b"press any key"))
+            else:
+                ok("%s kept the dismissed cover closed" % label, "--no_cover" in line or "--no-cover" in line, line)
+                ok("%s drew its first frame without a key" % label, wait_output_after(ui_output, b"gongga \xc2\xb7 connecting"))
+            with output_lock:
+                handoff_output = bytes(output[ui_output:])
+            ok(
+                "%s never restored the shell buffer" % label,
+                b"\x1b[?1049l" not in handoff_output
+                and b"\x1b[?47l" not in handoff_output,
+            )
+        if next_client:
+            recorded.append(next_client)
+            client_pid = next_client
+        if next_server:
+            recorded.append(next_server)
+            server_pid = next_server
+            line = command_line(next_server)
+            ok(
+                "%s kept the old server binary" % label,
+                server_bin.lower().replace("\\", "/") in line.lower().replace("\\", "/"),
+                line,
+            )
+            ok("%s follows the new TUI" % label, ("--parent %s" % next_tui) in line, line)
+        if next_tui:
+            tui_pid = next_tui
+
+    ui_handoff("UI with cover", True)
     with output_lock:
-        ui_output = len(output)
-    request("ui")
-    next_tui = wait_child(tui_pid, "gongga-tui.exe", different=tui_pid)
-    ok("UI-only started a successor TUI", bool(next_tui))
-    next_client = wait_pid(os.path.join(client_home, "client.lock"), different=client_pid)
-    ok("UI-only changed the client lock pid", bool(next_client))
-    next_server = wait_pid(os.path.join(home, "server.lock"), different=server_pid)
-    ok("UI-only restarted the server it owned", bool(next_server))
-    ok("the old TUI supervises its successor", alive(tui_pid))
-    if next_tui:
-        recorded.append(next_tui)
-        line = command_line(next_tui)
-        ok(
-            "the successor keeps the dismissed cover closed",
-            "--no_cover" in line or "--no-cover" in line,
-            line,
-        )
-        ok(
-            "the successor drew its first frame",
-            wait_output_after(ui_output, b"gongga \xc2\xb7 connecting"),
-        )
-    if next_client:
-        recorded.append(next_client)
-    if next_server:
-        recorded.append(next_server)
-        line = command_line(next_server)
-        ok(
-            "the successor server keeps the old binary",
-            server_bin.lower().replace("\\", "/") in line.lower().replace("\\", "/"),
-            line,
-        )
-        ok("the successor server follows the new TUI", ("--parent %s" % next_tui) in line, line)
-    if next_tui:
+        cover_output = len(output)
+    conpty.write(b"x")
+    ok("a key dismisses the inherited cover", wait_output_after(cover_output, b"Ctrl+Q"))
+    ui_handoff("UI without cover", False)
+    if tui_pid:
         conpty.write(b"\x11")
-        ok("the successor TUI reads terminal input", wait_exit(next_tui))
+        ok("the successor TUI reads terminal input", wait_exit(tui_pid))
 except Exception:
     traceback.print_exc()
     ok("the scenarios completed without an exception", False)

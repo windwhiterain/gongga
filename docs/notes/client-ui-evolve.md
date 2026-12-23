@@ -40,14 +40,17 @@ cannot accidentally start the staged server binary.
 ## UI handoff
 
 For a UI request the client sends the local `RenderMessage::Evolve` control frame.
-The TUI restores the terminal, lets the old client exit normally, and starts the
-staged TUI with the same connection flags. Before the successor starts, the
-predecessor stops its input reader: on Windows the reader owns a non-inherited
+The TUI keeps the alternate screen and raw terminal, stops its input reader, and
+lets the old client exit normally. On Windows the reader owns a non-inherited
 duplicate of stdin and waits on that handle, so it can be stopped and joined
-without touching the original handle the successor will inherit. The old process
-remains alive only as the console supervisor until the successor exits, so the shell
-and console host keep waiting on the original process without a second reader
-stealing keys, mouse events or terminal capability replies.
+without touching the original handle the successor will inherit. The staged TUI
+then attaches to the existing alternate screen instead of entering a new one or
+restoring the shell buffer. A visible cover's protocol and cell measurement travel
+with the handoff, so the successor does not start a second terminal capability
+query that could compete for input. The old process remains alive only as the
+console supervisor until the successor exits, so the shell and console host keep
+waiting on the original process without a second reader stealing keys, mouse
+events or terminal capability replies.
 
 The draft and byte cursor travel in `GONGGA_TUI_DRAFT` and `GONGGA_TUI_CURSOR`. The
 successor restores them before its first event wait. Cover visibility travels with
@@ -64,8 +67,9 @@ successor may use the staged server; otherwise `GONGGA_SERVER_BIN` pins the old 
 - Missing paths, mismatched builds, or a different owner leave the old processes up.
 - A client lock handoff failure kills the just-started successor before the old
   client exits.
-- A UI successor that cannot start leaves the terminal restored; it never runs two
-  renderers over the same raw-mode console.
+- A UI successor that cannot start leaves the terminal restored by the failed
+  process or its supervisor; it never runs two renderers over the same raw-mode
+  console.
 - `evolve.sh` still requires the server successor to be launched, heartbeat-fresh,
   outside the cancelled job, and able to run `--dry-run` on a SQLite-consistent copy
   of the home before server cancel.
@@ -78,6 +82,8 @@ home and kernel-assigned UDP port. It then runs two scenarios in that lifecycle:
 1. `client`: client lock pid changes; TUI and server pids stay the same.
 2. `ui`: a successor TUI appears, the client lock changes again, and the owned server
    restarts with the old binary and `--parent` set to the new TUI.
+   The captured handoff output must not contain `LeaveAlternateScreen` before the
+   successor's first frame.
 
 `scripts/server_dry_run_selftest.sh` covers the server preflight: it keeps a source
 SQLite connection open in WAL mode, snapshots the home with `copy_home.py`, runs the

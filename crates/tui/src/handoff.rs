@@ -7,11 +7,50 @@ use std::process::Stdio;
 use anyhow::{Context, ensure};
 
 use client::{Args, evolve::UiEvolve};
+use ratatui_image::FontSize;
+use ratatui_image::picker::{Picker, ProtocolType};
 
 use crate::Tui;
 
 const DRAFT: &str = "GONGGA_TUI_DRAFT";
 const CURSOR: &str = "GONGGA_TUI_CURSOR";
+pub(crate) const ATTACHED: &str = "GONGGA_TUI_ATTACHED";
+pub(crate) const PICKER: &str = "GONGGA_TUI_PICKER";
+
+pub(crate) fn attached() -> bool {
+    std::env::var_os(ATTACHED).is_some()
+}
+
+/// Inherits the predecessor's terminal geometry.
+pub(crate) fn terminal_picker() -> anyhow::Result<Picker> {
+    let stated = std::env::var(PICKER).context("a successor TUI has no terminal geometry")?;
+    let mut fields = stated.split(':');
+    let protocol = match fields.next() {
+        Some("halfblocks") => ProtocolType::Halfblocks,
+        Some("sixel") => ProtocolType::Sixel,
+        Some("kitty") => ProtocolType::Kitty,
+        Some("iterm2") => ProtocolType::Iterm2,
+        _ => anyhow::bail!("invalid successor terminal protocol"),
+    };
+    let width = fields
+        .next()
+        .context("successor terminal geometry has no cell width")?
+        .parse::<u16>()
+        .context("invalid successor terminal cell width")?;
+    let height = fields
+        .next()
+        .context("successor terminal geometry has no cell height")?
+        .parse::<u16>()
+        .context("invalid successor terminal cell height")?;
+    ensure!(fields.next().is_none(), "extra successor terminal geometry");
+    ensure!(width != 0 && height != 0, "empty successor terminal cell");
+    // Invariant: the same console was already measured; a second query would
+    // compete with the successor's input reader.
+    #[allow(deprecated)]
+    let mut picker = Picker::from_fontsize(FontSize::new(width, height));
+    picker.set_protocol_type(protocol);
+    Ok(picker)
+}
 
 /// Restores the draft carried by a predecessor window, if this is a successor.
 pub fn restore_input(tui: &mut Tui) {
@@ -60,6 +99,14 @@ pub async fn run(
         .kill_on_drop(false);
     if let Some(server) = &request.server_bin {
         command.env("GONGGA_SERVER_BIN", server);
+    }
+    // Invariant: the successor attaches before restore, so a successful handoff
+    // never exposes the shell buffer.
+    command.env(ATTACHED, "1");
+    if let Some(picker) = tui.handoff_picker() {
+        command.env(PICKER, picker);
+    } else {
+        command.env_remove(PICKER);
     }
     // Invariant: the reader owns a private stdin duplicate and stops before spawn.
     tui.stop_input();

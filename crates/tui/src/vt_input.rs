@@ -4,8 +4,7 @@
 //!
 //! One reader owns the input queue. On Windows, VT input supplies terminal escape
 //! sequences; elsewhere crossterm reports paste as one string. A handoff stops the
-//! predecessor's reader only after the successor inherits the console. See
-//! `docs/notes/tui-paste.md`.
+//! predecessor's reader before the successor starts. See `docs/notes/tui-paste.md`.
 
 use crossterm::event::Event;
 
