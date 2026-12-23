@@ -343,6 +343,17 @@ say "$projected"
 [[ "$projected" == *'"output":"<unescape>"'* && "$projected" == *'SYNC_ANSWER:via-model'* ]]
 ok "a skill's top-level string answer is projected below its JSON" $?
 
+# A cap that replaces the answer projects the notice it wrote, never the discarded
+# long text: the notice is readable and the old string cannot leak past max_output.
+capped_args=$("$root/scripts/uv-python.sh" -c 'import json; print(json.dumps({"cmd":{"name":"quick","skill":"asink","args":{"text":"x"*500}},"max_output":80,"description":"cap the skill answer"}))')
+fake_up "gongga_cli" "$capped_args"
+"${cli[@]}" '{"name":"send_message","args":{"session":"reader","message":"ask for a capped skill"}}' >/dev/null 2>&1
+wait_turn reader || { say "the capped skill turn never ended"; fails=$((fails + 1)); }
+capped=$(last_projected_tool reader)
+say "$capped"
+[[ "$capped" == *'"output":"<unescape>"'* && "$capped" == *"over this call's cap of 80"* ]]
+ok "a capped skill answer projects the cap notice below its JSON" $?
+
 # The model's own door: exec starts the CLI as a channel and owns its wait. The
 # async function answers in that process, so one call observes both the output and
 # the process's exit code.

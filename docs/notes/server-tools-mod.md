@@ -111,8 +111,8 @@ projection, so the front-end shows the same body the agent receives. If output
 streamed, the client replaces those chunks with the final projected body. Old
 transcript rows stay byte-for-byte intact, and the projection remains part of the
 write-time request shape rather than a request-time rewrite. A cap that replaces the
-answer also removes its old projection, so projected text can never bypass
-`max_output`.
+answer recomputes the projection from the capped answer, never from the discarded old
+text, so the notice is readable while old text cannot bypass `max_output`.
 
 Native tools declare the same optional path through `Cmd::unescape`. `exec` uses
 `/output` relative to its own result object, and the registry applies that projection
