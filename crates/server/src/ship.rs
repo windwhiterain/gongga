@@ -223,9 +223,23 @@ fn machine_root() -> PathBuf {
 /// The live answer; `None` until the first resolve.
 static CONTENT: RwLock<Option<Result<Content, String>>> = RwLock::new(None);
 
-/// The one fetch `update` makes, and its answer.
-static FETCH: OnceLock<Mutex<Option<mpsc::Receiver<Result<Sync, String>>>>> = OnceLock::new();
-static FETCHED: OnceLock<Result<Sync, String>> = OnceLock::new();
+/// The fetch `update` is making or has made.
+///
+/// # Invariant
+///
+/// One round trip at a time, shared: a caller that arrives mid-fetch waits on that
+/// one. A finished fetch never blocks the next update -- SPEC's `## Filesystem
+/// Refresh` says content arrives when `update_ship` is called, so an update after
+/// newer content was published must reach the network again, not settle the
+/// checkout the process started with.
+static FETCH: OnceLock<Mutex<Fetch>> = OnceLock::new();
+
+/// One process's fetch state: nothing yet, one in flight, or the last answer.
+enum Fetch {
+    Idle,
+    Running(mpsc::Receiver<Result<Sync, String>>),
+    Done(Result<Sync, String>),
+}
 /// The content this process reads, re-resolved when the checkout moves.
 ///
 /// # Invariant
@@ -361,9 +375,7 @@ pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
         }
     }
     start_fetch(home, fork.clone(), &url);
-    let state = fetched()
-        .clone()
-        .map_err(|why| anyhow::anyhow!("the content fetch failed: {why}"))?;
+    let state = fetched().map_err(|why| anyhow::anyhow!("the content fetch failed: {why}"))?;
     if state == Sync::Conflicted {
         tracing::error!(
             fork = %fork.dir().display(),
@@ -385,49 +397,59 @@ pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
     Ok(paths)
 }
 
-/// Starts the one fetch this process makes, unless one has already started.
+/// Starts a fetch unless one is in flight; a finished one is replaced.
 ///
 /// # Invariant
 ///
-/// One round trip per process, shared through `fetched`. The caller decides whether to
-/// wait: normal startup does not, while a failed validation awaits the update it needs.
+/// Callers share the in-flight round trip through `fetched`. The caller decides
+/// whether to wait: normal startup does not, while a failed validation awaits the
+/// update it needs.
 fn start_fetch(home: &Path, fork: Fork, url: &str) {
-    let slot = FETCH.get_or_init(|| Mutex::new(None));
+    let slot = FETCH.get_or_init(|| Mutex::new(Fetch::Idle));
     let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if held.is_some() || FETCHED.get().is_some() {
+    if matches!(*held, Fetch::Running(_)) {
         return;
     }
     if point(home, &fork, url).is_err() || !fork.exists() {
         // Nothing to fetch: the answer is given, so nobody waits for one.
-        drop(held);
-        let _ = FETCHED.set(Ok(Sync::Current));
+        *held = Fetch::Done(Ok(Sync::Current));
         return;
     }
     let (tx, rx) = mpsc::sync_channel(1);
-    *held = Some(rx);
+    *held = Fetch::Running(rx);
     let started = std::thread::Builder::new()
         .name("ship-fetch".to_string())
         .spawn(move || {
             let _ = tx.send(fork.sync().map_err(|e| format!("{e:#}")));
         });
     if let Err(e) = started {
-        let _ = FETCHED.set(Err(format!("the content fetch could not start: {e}")));
+        *held = Fetch::Done(Err(format!("the content fetch could not start: {e}")));
     }
 }
 
-/// The answer of that fetch, waiting for it if it has not finished.
-fn fetched() -> &'static Result<Sync, String> {
-    FETCHED.get_or_init(|| {
-        let Some(slot) = FETCH.get() else {
-            return Err("the content fetch was never started".to_string());
-        };
-        let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(rx) = held.take() else {
-            return Err("the content fetch was already taken".to_string());
-        };
-        rx.recv()
-            .unwrap_or_else(|_| Err("the content fetch ended without an answer".to_string()))
-    })
+/// The answer of the fetch this update shares, waiting for it if it is in flight.
+///
+/// # Invariant
+///
+/// The lock is held across the wait, so a second caller blocks here and then reads
+/// the same answer instead of starting a second round trip for one update.
+fn fetched() -> Result<Sync, String> {
+    let slot = FETCH.get_or_init(|| Mutex::new(Fetch::Idle));
+    let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
+    match std::mem::replace(&mut *held, Fetch::Idle) {
+        Fetch::Done(answer) => {
+            *held = Fetch::Done(answer.clone());
+            answer
+        }
+        Fetch::Running(rx) => {
+            let answer = rx
+                .recv()
+                .unwrap_or_else(|_| Err("the content fetch ended without an answer".to_string()));
+            *held = Fetch::Done(answer.clone());
+            answer
+        }
+        Fetch::Idle => Err("the content fetch was never started".to_string()),
+    }
 }
 
 /// Reads only the working tree's declaration; commit identity belongs to `update`.
