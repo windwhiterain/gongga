@@ -579,7 +579,8 @@ impl Completer for Catalog {
     }
 }
 
-/// Completes a message's `@multimodal(...)`, `@skill(...)` and `@file(...)` references.
+/// Completes a message's `@multimodal(...)`, `@skill(...)`, `@file(...)` and
+/// `@session(...)` references.
 ///
 /// # Invariant
 ///
@@ -628,6 +629,7 @@ fn reference_detail(kind: Reference) -> &'static str {
         Reference::Multimodal => "attach image, video or audio",
         Reference::Skill => "fetch a skill's metadata",
         Reference::File => "mention a file",
+        Reference::Session => "mention a session",
     }
 }
 
@@ -674,6 +676,7 @@ fn value(kind: Reference, typed: &str, ctx: &Ctx) -> Vec<Item> {
     match kind {
         Reference::Skill => narrowed(&ctx.catalog.skills(&ctx.place), typed),
         Reference::Multimodal | Reference::File => path_value(ctx, typed),
+        Reference::Session => session_paths(ctx.sessions, typed),
     }
 }
 

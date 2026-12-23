@@ -267,9 +267,14 @@ test that would have caught it.
 ## reference — a message's `@` references
 
 A line that does not start with `/` is a message, and the only thing worth
-completing in one is an `@` reference: `@multimodal(...)`, `@skill(...)`, `@file(...)` first, then
-the value each one names -- a path for a picture or a file, a skill's name for a
-skill. Two steps, because the prefix is a decision and the value is a lookup.
+completing in one is an `@` reference: `@multimodal(...)`, `@skill(...)`, `@file(...)`
+or `@session(...)` first, then the value each one names -- a path for a picture or a
+file, a skill's name for a skill, a session's path for a session. Two steps, because
+the prefix is a decision and the value is a lookup.
+
+Session values use the same next-component candidates as `--session`: a parent keeps
+its trailing `/` so the next Tab descends, and a complete session closes the group.
+The reference stays literal when sent; it does not inline another session's history.
 
 The `@` need not open the word. The server reads `看下@file(src/meta.rs)` as a
 reference (`docs/notes/server-meta.md`), so the popup asks from the `@` rather than

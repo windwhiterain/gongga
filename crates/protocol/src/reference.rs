@@ -9,16 +9,23 @@ pub enum Reference {
     Skill,
     /// A file, left exactly as written.
     File,
+    /// A session, left exactly as written.
+    Session,
 }
 
 impl Reference {
-    /// The three spellings, in the order a reader meets them.
+    /// The four spellings, in the order a reader meets them.
     ///
     /// # Invariant
     ///
     /// The server parses these and the client completes them, so one list is what
     /// keeps a completed reference parseable.
-    pub const ALL: [Reference; 3] = [Reference::Multimodal, Reference::Skill, Reference::File];
+    pub const ALL: [Reference; 4] = [
+        Reference::Multimodal,
+        Reference::Skill,
+        Reference::File,
+        Reference::Session,
+    ];
 
     /// What one reference is called, between its `@` and its `(`.
     pub fn name(self) -> &'static str {
@@ -26,6 +33,7 @@ impl Reference {
             Reference::Multimodal => "multimodal",
             Reference::Skill => "skill",
             Reference::File => "file",
+            Reference::Session => "session",
         }
     }
 
@@ -41,6 +49,7 @@ impl Reference {
             Reference::Multimodal => "@multimodal(",
             Reference::Skill => "@skill(",
             Reference::File => "@file(",
+            Reference::Session => "@session(",
         }
     }
 

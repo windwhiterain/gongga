@@ -321,6 +321,7 @@ async fn content(
     match kind {
         Reference::Multimodal => None,
         Reference::File => read_text(&space, &space.spell(home, value), max_chars).await,
+        Reference::Session => None,
         Reference::Skill => {
             let imports = crate::tools::skill::imported(machines.sessions, machines.name).await;
             skill_body(&space, home, value, max_chars, &imports).await
@@ -572,6 +573,8 @@ pub async fn expand(
             continue;
         }
         let (replacement, media) = match mention.kind {
+            // A session mention is a literal pointer, not content this message inlines.
+            Reference::Session => continue,
             // A file the plan carries stays as written; one it does not, this message carries.
             Reference::File => {
                 if rooted.is_none_or(|keys| keys.iter().any(|key| *key == spelling(&mention))) {

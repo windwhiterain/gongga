@@ -8,6 +8,7 @@ something different:
 | `@multimodal(<path>)` | the mention plus the id of its copy: `@multimodal(<path>) (id)`, with the picture on the row |
 | `@skill(<name>)` | its spelling kept, with the `SKILL.md` it names: `@skill(<name>) (<path>)` |
 | `@file(<path>)` | nothing: a mention, left exactly as written |
+| `@session(<name>)` | nothing: a literal session pointer, left exactly as written |
 
 Keeping the spelling is what makes the plan work, and it is why `@file(...)` is left
 alone entirely: without a spelling to match on, `@file(x)` would have to be guessed
