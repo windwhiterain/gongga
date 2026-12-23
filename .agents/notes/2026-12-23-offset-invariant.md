@@ -2,7 +2,7 @@
 
 Date: 2026-12-23
 Branch: `fix/offset-invariant`
-Status: runtime fix implemented; verification pending.
+Status: implemented, verified, merged, and evolved live.
 
 ## Contract
 
@@ -40,3 +40,16 @@ next scroll gesture performs that clamp, so a changed bound cannot move the read
 `0733a3a4` retained it. That made page insertion a third offset writer and caused
 the live scroll jump. The fix removes that write and places the page by moving
 hidden blocks instead.
+
+## Evidence
+
+- `mbx build`: exit 0.
+- `mbx test -p gongga-tui --lib`: exit 0.
+- `mbx test -p gongga-client render_wire::tests`: exit 0.
+- Full real TUI gate: 17 cases, 0 failures.
+- Real `keep_rows=20` client/TUI run: scroll up, deliver `TURN07` while scrolled,
+  scroll back down, `expect TURN07` passed; exit 0.
+- `mbx fmt --check`, `comments-check`, `test-layout-check`, and
+  `submodule_clean_check`: exit 0.
+- Live UI evolve: build `dfb29ac65c8b`, TUI `65412`, client `68988`,
+  `client.lock=68988`, server parent `65412`; server replayed and resumed 5 turns.
