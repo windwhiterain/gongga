@@ -552,9 +552,9 @@ those chunks with the final projected body rather than appending a second copy.
 `tools::answer_text` remains the conversion for an answer that has no separate
 projection: a string stays itself, any other non-null value keeps its JSON spelling,
 and a missing or null output is empty. A finished channel's late notice keeps its
-canonical message text unchanged. Its optional render metadata preserves the original
-tool-result UI path for live and replayed rows; older raw channel envelopes are
-recognized when read, without changing the stored text.
+canonical message text unchanged. Its render metadata supplies the same projected
+wire item and tool-result UI event for live and replayed rows; older raw channel
+envelopes are recognized when read, without changing the stored text.
 
 The verdict and the duration have carriers of their own now: the head the front-end
 draws, and the row's `elapsed_ms`, which `tool_timing` reports against `attach_ms`. A

@@ -215,21 +215,44 @@ impl Transcript {
             ])?;
             while let Some(row) = found.next()? {
                 let index: i64 = row.get(0)?;
-                let item: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
+                let mut item: String = row.get::<_, Option<String>>(1)?.unwrap_or_default();
                 let kind: String = row.get(2)?;
                 let display: String = row.get(3)?;
                 let turn: Option<i64> = row.get(4)?;
                 let step: Option<i64> = row.get(5)?;
-                bytes += item.len();
+                let display_value: serde_json::Value =
+                    serde_json::from_str(&display).unwrap_or_default();
                 // The pictures ride in `display`, what the row recorded: a copy is read
                 // when a request is built.
                 let pictures = match Kind::parse(&kind) {
                     Some(Kind::Text | Kind::Inject | Kind::ToolResult) => {
-                        let value = serde_json::from_str(&display).unwrap_or_default();
-                        crate::store::images_of(&value)
+                        crate::store::images_of(&display_value)
                     }
                     _ => Vec::new(),
                 };
+                // Invariant: injection wire items use the UI projection; display text stays raw.
+                if Kind::parse(&kind) == Some(Kind::Inject) {
+                    let mut value = display_value.clone();
+                    if value.get("render").is_none() {
+                        let render = value
+                            .get("text")
+                            .and_then(serde_json::Value::as_str)
+                            .and_then(|text| {
+                                crate::store::injected_tool_result(text, &format!("row:{index}"))
+                            });
+                        if let Some(render) = render
+                            && let Some(object) = value.as_object_mut()
+                        {
+                            object.insert("render".to_string(), serde_json::json!(render));
+                        }
+                    }
+                    if value.get("render").is_some()
+                        && let Some(wire) = crate::store::wire_item(Kind::Inject, &value)
+                    {
+                        item = wire.to_string();
+                    }
+                }
+                bytes += item.len();
                 queued.push_back(Row {
                     index,
                     stored: crate::body::Stored {

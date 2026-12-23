@@ -2740,7 +2740,8 @@ pub(crate) async fn deliver_injected(
 /// # Invariant
 ///
 /// The message text is expanded, queued and delivered exactly like `send_message`.
-/// The optional render metadata changes only the UI event, never the provider text.
+/// The optional render metadata changes the provider wire item and UI event, never the
+/// canonical display text.
 pub(crate) async fn deliver_injected_with_render(
     d: &Dispatch,
     session: &str,
@@ -2889,7 +2890,7 @@ pub(crate) async fn deliver(
 /// # Invariant
 ///
 /// Render metadata is optional and lives beside the unchanged message text. It is
-/// consumed only by UI publication and never becomes provider content.
+/// consumed by the provider wire item and UI publication, never by canonical display.
 fn pending_payload(
     message: &crate::meta::Expanded,
     session: &str,

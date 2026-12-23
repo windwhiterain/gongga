@@ -4216,9 +4216,9 @@ pub struct OperatorLine {
 ///
 /// # Invariant
 ///
-/// The provider still receives the injection's user-role text. This metadata changes
-/// only how live and replayed rows are drawn, so a late result keeps its original
-/// tool-result rendering without changing the canonical message.
+/// The provider still receives the injection's user-role message, but a rendered tool
+/// result uses this projection for both the wire item and the UI. The canonical
+/// display text stays unchanged.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolResultRender {
     pub call_id: String,
@@ -4749,7 +4749,7 @@ impl MessageRow {
 /// A channel notice is a late `exec` result. Its envelope is recognized by the fields
 /// every channel result carries, and the returned description uses the ordinary
 /// tool-result `/output` projection and verdict head.
-fn injected_tool_result(text: &str, identity: &str) -> Option<ToolResultRender> {
+pub(crate) fn injected_tool_result(text: &str, identity: &str) -> Option<ToolResultRender> {
     let (envelope, _) = text.split_once('\n').unwrap_or((text, ""));
     let value: serde_json::Value = serde_json::from_str(envelope).ok()?;
     if !["id", "time", "waited", "matched", "exit"]
@@ -5035,7 +5035,7 @@ fn display_content(value: &serde_json::Value) -> std::borrow::Cow<'_, serde_json
     std::borrow::Cow::Owned(display)
 }
 
-fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value> {
     let text_of = |key: &str| {
         value
             .get(key)
@@ -5056,11 +5056,22 @@ fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_json::Value>
         // An injection is a user turn to the model: the kind names the reader's block.
         Kind::Text | Kind::Inject => {
             let role = text_of("role");
+            // Injected tool results send the UI projection; display text stays raw.
+            let text = if kind == Kind::Inject {
+                value
+                    .get("render")
+                    .and_then(|render| render.get("text"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| text_of("text"))
+            } else {
+                text_of("text")
+            };
             // Input messages spell text `input_text` (docs/notes/server-store.md).
             Some(if role == "assistant" {
-                json!({"role": "assistant", "content": [{"type": "input_text", "text": text_of("text")}]})
+                json!({"role": "assistant", "content": [{"type": "input_text", "text": text}]})
             } else {
-                json!({"role": role, "content": text_of("text")})
+                json!({"role": role, "content": text})
             })
         }
         Kind::Reasoning => {
