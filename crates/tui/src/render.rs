@@ -96,11 +96,19 @@ pub fn draw(f: &mut Frame, s: &mut Screen) -> Rect {
     draw_panes(f, s, panes);
     draw_quota(f, s, chunks[2]);
     draw_command(f, s, chunks[3]);
-    draw_input(f, s, chunks[4]);
-    if s.completion.is_open() {
-        draw_completion(f, s, chunks[4]);
+    // Overlays paint over already-drawn windows and never resize their rectangles.
+    if let Some(rect) = command_stream_overlay(&s.panes, chunks[1].y, chunks[3])
+        && let Some(name) = s.panes.command().map(|pane| pane.name.clone())
+    {
+        draw_stream_overlay(f, s, &name, rect);
     }
+    draw_input(f, s, chunks[4]);
     draw_help(f, chunks[5]);
+    if s.completion.is_open()
+        && let Some(rect) = completion_rect(s, area, chunks[4])
+    {
+        draw_completion(f, s, rect);
+    }
     // The input area this frame laid out: the caret asks here, not a second
     // computation of the box.
     chunks[4]
@@ -214,7 +222,11 @@ pub struct Slot {
     /// SPEC: the one row between the header and the events.
     pub rule: Option<Rect>,
     pub body: Rect,
-    /// What the header says beside the name, and how many rows it needed.
+    /// The opened header drawn over the top of `body`, when expanded.
+    pub header_overlay: Option<Rect>,
+    /// The expanded streaming widget drawn over the bottom of `body`, when open.
+    pub stream_overlay: Option<Rect>,
+    /// What the header says beside the name.
     pub note: Option<String>,
 }
 
@@ -228,8 +240,8 @@ pub fn bracketed(name: &str) -> String {
 /// # Invariant
 ///
 /// A column that cannot get a cell is not drawn, and `hidden` counts them: a window
-/// nobody can read is worse than one that says it is not on screen. A header takes
-/// the rows its text wraps to, but never the column's last one.
+/// nobody can read is worse than one that says it is not on screen. The base header
+/// is always one row; an opened header overlays its body and never changes `body`.
 pub fn pane_slots(area: Rect, panes: &Panes, sticky: Option<&str>) -> (Vec<Slot>, usize) {
     // Only the sessions drawn beside the list: the command line has its own row.
     let events: Vec<&Pane> = panes.of_kind(crate::panes::Kind::Shown).collect();
@@ -287,13 +299,10 @@ fn slot_of(panes: &Panes, name: &str, column: Rect, sticky: Option<&str>) -> Slo
         },
         None => column,
     };
-    // A header's own height needs the width it will be drawn at, so it comes after.
-    let expanded = panes.header_expanded(name);
+    // Base geometry is measured folded: expansion is an overlay, never a resize.
     let rows = match inner.height {
         0 | 1 => 0,
-        height => (pane_header_rows(name, note.as_deref(), inner.width, expanded).len() as u16)
-            .min(height - 1)
-            .max(1),
+        _ => 1,
     };
     let rule = (rows > 0 && inner.height > rows).then_some(Rect {
         y: inner.y + rows,
@@ -301,6 +310,18 @@ fn slot_of(panes: &Panes, name: &str, column: Rect, sticky: Option<&str>) -> Slo
         ..inner
     });
     let used = rows + u16::from(rule.is_some());
+    let body = Rect {
+        y: inner.y + used,
+        height: inner.height.saturating_sub(used),
+        ..inner
+    };
+    let header_overlay = (panes.header_expanded(name) && inner.height > rows).then(|| {
+        let wanted = pane_header_rows(name, note.as_deref(), inner.width, true).len() as u16;
+        let height = wanted.min(inner.height - rows).max(1);
+        Rect { height, ..inner }
+    });
+    let overlay_rows = panes.streaming_overlay_height(name, body.height as usize);
+    let stream_overlay = bottom_overlay(body, overlay_rows, body.y);
     Slot {
         name: name.to_string(),
         frame,
@@ -309,13 +330,37 @@ fn slot_of(panes: &Panes, name: &str, column: Rect, sticky: Option<&str>) -> Slo
             ..inner
         }),
         rule,
-        body: Rect {
-            y: inner.y + used,
-            height: inner.height.saturating_sub(used),
-            ..inner
-        },
+        body,
+        header_overlay,
+        stream_overlay,
         note,
     }
+}
+
+/// A rectangle of `height` rows ending at `anchor`'s bottom and never above `min_y`.
+///
+/// # Invariant
+///
+/// One rect for drawing and hit-testing: `None` when no row is available, and the
+/// returned rect always lies inside `anchor`'s columns.
+pub fn bottom_overlay(anchor: Rect, height: usize, min_y: u16) -> Option<Rect> {
+    let bottom = anchor.bottom();
+    let available = bottom.saturating_sub(min_y) as usize;
+    let height = height.min(available);
+    (height > 0).then(|| Rect {
+        x: anchor.x,
+        y: bottom - height as u16,
+        width: anchor.width,
+        height: height as u16,
+    })
+}
+
+/// The command pane's expanded streaming overlay, extending over the body above.
+pub fn command_stream_overlay(panes: &Panes, body_top: u16, command_area: Rect) -> Option<Rect> {
+    let name = &panes.command()?.name;
+    let available = command_area.bottom().saturating_sub(body_top) as usize;
+    let rows = panes.streaming_overlay_height(name, available);
+    bottom_overlay(command_area, rows, body_top)
 }
 
 /// What a pane's title says beside the name, as the command layer spelled it.
@@ -482,7 +527,9 @@ pub fn header_at(slots: &[Slot], column: u16, row: u16) -> Option<&str> {
     slots
         .iter()
         .find(|slot| {
-            slot.header.is_some_and(|head| covers(&head, column, row))
+            slot.header_overlay
+                .is_some_and(|overlay| covers(&overlay, column, row))
+                || slot.header.is_some_and(|head| covers(&head, column, row))
                 || slot.rule.is_some_and(|rule| covers(&rule, column, row))
         })
         .map(|slot| slot.name.as_str())
@@ -495,6 +542,12 @@ pub fn pane_at(slots: &[Slot], column: u16, row: u16) -> Option<&str> {
         .find(|slot| {
             slot.frame.is_some_and(|frame| covers(&frame, column, row))
                 || covers(&slot.body, column, row)
+                || slot
+                    .header_overlay
+                    .is_some_and(|rect| covers(&rect, column, row))
+                || slot
+                    .stream_overlay
+                    .is_some_and(|rect| covers(&rect, column, row))
                 || slot.header.is_some_and(|head| covers(&head, column, row))
                 || slot.rule.is_some_and(|rule| covers(&rule, column, row))
         })
@@ -810,9 +863,10 @@ pub fn bottom_at(
         let width = slot.body.width.saturating_sub(1).max(1) as usize;
         let height = slot.body.height as usize;
         let scroll = panes.get(&slot.name).map(|pane| pane.offset).unwrap_or(0);
-        let history_height = panes
-            .split(&slot.name, width, height, scroll)
-            .history_height;
+        let (history_height, tail_height) = {
+            let split = panes.split(&slot.name, width, height, scroll);
+            (split.history_height, split.tail_height)
+        };
         let history = Rect {
             height: history_height as u16,
             ..slot.body
@@ -822,7 +876,7 @@ pub fn bottom_at(
                 return Some(BottomTarget::History(slot.name.clone()));
             }
         }
-        if panes.streaming_scrolled(&slot.name, width, height) {
+        if panes.streaming_scrolled(&slot.name, width, tail_height) {
             let tail = Rect {
                 y: slot.body.y + history_height as u16,
                 height: (height - history_height) as u16,
@@ -1057,14 +1111,7 @@ fn draw_panes(f: &mut Frame, s: &mut Screen, area: Rect) {
             let note = slot.note.as_deref();
             // A framed pane is marked by its box; the fill is the fallback.
             let filled = slot.frame.is_none() && Some(slot.name.as_str()) == sticky.as_deref();
-            draw_pane_header(
-                f,
-                &slot.name,
-                header,
-                filled,
-                note,
-                s.panes.header_expanded(&slot.name),
-            );
+            draw_pane_header(f, &slot.name, header, filled, note, false);
         }
         if let Some(rule) = slot.rule {
             // SPEC: a header and the events are two areas, and this row is the seam.
@@ -1072,6 +1119,42 @@ fn draw_panes(f: &mut Frame, s: &mut Screen, area: Rect) {
             f.render_widget(Paragraph::new(Line::from(Span::styled(line, dim()))), rule);
         }
         draw_rows(f, s, &slot.name, slot.body);
+        if let Some(rect) = slot.stream_overlay {
+            draw_stream_overlay(f, s, &slot.name, rect);
+        }
+        if let Some(rect) = slot.header_overlay {
+            f.render_widget(Clear, rect);
+            draw_pane_header(
+                f,
+                &slot.name,
+                rect,
+                slot.frame.is_none() && Some(slot.name.as_str()) == sticky.as_deref(),
+                slot.note.as_deref(),
+                true,
+            );
+        }
+    }
+}
+
+/// Draws the expanded streaming widget over `rect` without touching base geometry.
+fn draw_stream_overlay(f: &mut Frame, s: &mut Screen, name: &str, rect: Rect) {
+    if rect.height == 0 {
+        return;
+    }
+    let width = rect.width.saturating_sub(1).max(1) as usize;
+    let content_height = (rect.height - 1) as usize;
+    let tail = s.panes.streaming_overlay_frame(name, width, content_height);
+    let lines: Vec<Line> = tail
+        .rows
+        .iter()
+        .map(|(kind, shown, rule)| shown_row(*kind, shown, *rule, width as u16))
+        .collect();
+    drop(tail);
+    let tail_scrolled = s.panes.streaming_scrolled(name, width, content_height);
+    f.render_widget(Clear, rect);
+    f.render_widget(Paragraph::new(lines), rect);
+    if tail_scrolled {
+        draw_bottom(f, rect);
     }
 }
 
@@ -1109,10 +1192,6 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect) {
     let Some(pane) = s.panes.get_mut(name) else {
         return;
     };
-    if history_height == 0 {
-        // A full-pane stream must not leave an invisible history offset behind.
-        pane.to_bottom();
-    }
     pane.settle(first, rows, history_height, width);
     let scroll = pane.offset;
     let scrolled = pane.from_bottom();
@@ -1120,6 +1199,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect) {
     s.panes
         .remember_anchor(&name, history_height, scroll, i64::from(area.y));
     let split = s.panes.split(&name, width, area.height as usize, scroll);
+    let tail_content_height = split.tail_height;
     let history_lines: Vec<Line> = split
         .history
         .rows
@@ -1135,7 +1215,7 @@ fn draw_rows(f: &mut Frame, s: &mut Screen, name: &str, area: Rect) {
     drop(split);
     let tail_scrolled = s
         .panes
-        .streaming_scrolled(&name, width, area.height as usize);
+        .streaming_scrolled(&name, width, tail_content_height);
     f.render_widget(Paragraph::new(history_lines), history_area);
     if widget_area.height > 0 {
         f.render_widget(Paragraph::new(tail_lines), widget_area);
@@ -1370,7 +1450,35 @@ pub fn input_ends(s: &Screen, area: Rect) -> Vec<(u16, u16)> {
         .collect()
 }
 
-fn draw_completion(f: &mut Frame, s: &Screen, input_area: Rect) {
+/// The completion popup's rectangle, entirely above `input_area`.
+///
+/// # Invariant
+///
+/// One rect for drawing and hit-testing: it never covers the prompt, the help row,
+/// or anything above `frame`, and never enters the layout `areas` returns.
+pub fn completion_rect(s: &Screen, frame: Rect, input_area: Rect) -> Option<Rect> {
+    if !s.completion.is_open() {
+        return None;
+    }
+    let completion = s.completion.popup()?;
+    let shown = completion.items.len().min(8);
+    let height = (shown + 2).min(input_area.y.saturating_sub(frame.y) as usize);
+    let width = 60.min(frame.width);
+    if height == 0 || width == 0 {
+        return None;
+    }
+    let x = input_area
+        .x
+        .min(frame.right().saturating_sub(width).max(frame.x));
+    Some(Rect {
+        x,
+        y: input_area.y - height as u16,
+        width,
+        height: height as u16,
+    })
+}
+
+fn draw_completion(f: &mut Frame, s: &Screen, area: Rect) {
     let Some(completion) = s.completion.popup() else {
         return;
     };
@@ -1380,15 +1488,6 @@ fn draw_completion(f: &mut Frame, s: &Screen, input_area: Rect) {
         0
     } else {
         completion.selected.saturating_sub(shown - 1)
-    };
-    let height = shown + 2; // borders
-    let y = input_area.y.saturating_sub(height as u16);
-    let width = 60.min(f.area().width);
-    let area = Rect {
-        x: input_area.x,
-        y,
-        width,
-        height: height as u16,
     };
     f.render_widget(Clear, area);
 

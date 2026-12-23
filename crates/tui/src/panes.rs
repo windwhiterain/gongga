@@ -935,7 +935,11 @@ impl Panes {
         self.log.window(window, width, height, scroll)
     }
 
-    /// Fixed rows reserved for streaming in a shown or command pane.
+    /// Base rows reserved for streaming in a shown or command pane.
+    ///
+    /// # Invariant
+    ///
+    /// Independent of streaming expansion; expanded content draws in an overlay.
     pub fn streaming_rows(&mut self, window: &str, width: usize, height: usize) -> usize {
         self.resize(window, width);
         let Some((kind, scroll)) = self.get(window).map(|pane| (pane.kind, pane.offset)) else {
@@ -974,6 +978,8 @@ impl Panes {
                             max_scroll: 0,
                         },
                         history_height: height,
+                        tail_height: 0,
+                        separator: false,
                     };
                 }
                 let history = self.rows(window, width).max(1);
@@ -989,9 +995,28 @@ impl Panes {
                         max_scroll: 0,
                     },
                     history_height: height,
+                    tail_height: 0,
+                    separator: false,
                 }
             }
         }
+    }
+
+    /// Expanded overlay height (top rule included), or zero when folded.
+    pub fn streaming_overlay_height(&self, window: &str, available: usize) -> usize {
+        self.log.streaming_overlay_height(window, available)
+    }
+
+    /// Draws the expanded streaming overlay into its own content rectangle.
+    pub fn streaming_overlay_frame(
+        &mut self,
+        window: &str,
+        width: usize,
+        content_height: usize,
+    ) -> Viewport<'_> {
+        self.resize(window, width);
+        self.log
+            .streaming_overlay_frame(window, width, content_height)
     }
 
     /// Scrolls the streaming widget without moving the history viewport.
@@ -1000,27 +1025,27 @@ impl Panes {
         window: &str,
         width: usize,
         rows: i64,
-        height: usize,
+        tail_height: usize,
     ) -> bool {
         self.resize(window, width);
         if self
             .get(window)
             .is_some_and(|pane| matches!(pane.kind, Kind::Shown | Kind::Command))
         {
-            self.log.scroll_streaming(window, width, rows, height)
+            self.log.scroll_streaming(window, width, rows, tail_height)
         } else {
             false
         }
     }
 
-    /// Toggles the fixed streaming region, including when it is empty.
+    /// Toggles the streaming overlay, including when it is empty.
     pub fn toggle_streaming(&mut self, window: &str) -> bool {
         self.log.toggle_streaming(window)
     }
 
-    /// Whether the streaming reservation is showing a row before its newest.
-    pub fn streaming_scrolled(&mut self, window: &str, width: usize, height: usize) -> bool {
-        self.log.streaming_scrolled(window, width, height)
+    /// Whether the streaming tail is showing a row before its newest.
+    pub fn streaming_scrolled(&mut self, window: &str, width: usize, tail_height: usize) -> bool {
+        self.log.streaming_scrolled(window, width, tail_height)
     }
 
     /// Returns the streaming reservation to its newest row.
@@ -1028,42 +1053,42 @@ impl Panes {
         self.log.pin_streaming(window);
     }
 
-    /// The active block under a cell of the streaming tail.
+    /// The active block under a content row of the streaming tail.
     pub fn streaming_block_at(
         &mut self,
         window: &str,
         width: usize,
-        height: usize,
+        tail_height: usize,
         row: usize,
         column: usize,
     ) -> Option<BlockId> {
         self.log
-            .streaming_block_at(window, width, height, row, column)
+            .streaming_block_at(window, width, tail_height, row, column)
     }
 
-    /// The code block whose copy button covers this streaming-tail cell.
+    /// The code block whose copy button covers this streaming content row.
     pub fn streaming_code_block_at(
         &mut self,
         window: &str,
         width: usize,
-        height: usize,
+        tail_height: usize,
         row: usize,
         column: usize,
     ) -> Option<String> {
         self.log
-            .streaming_code_block_at(window, width, height, row, column)
+            .streaming_code_block_at(window, width, tail_height, row, column)
     }
 
-    /// The opened active block under a cell of the streaming tail.
+    /// The opened active block under a content cell of the streaming tail.
     pub fn streaming_box_at(
         &mut self,
         window: &str,
         width: usize,
-        height: usize,
+        tail_height: usize,
         row: usize,
         column: usize,
     ) -> Option<(BlockId, usize)> {
         self.log
-            .streaming_box_at(window, width, height, row, column)
+            .streaming_box_at(window, width, tail_height, row, column)
     }
 }

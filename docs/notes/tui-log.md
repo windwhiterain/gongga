@@ -58,18 +58,23 @@ change. That refit replaces its styled rows and re-places the window's blocks.
 At that same
 structured completion the client opens the call's result with
 a spinner and elapsed clock on the result row; the call row never carries them.
-The reservation's height is its own expanded or folded state,
-not a cap that reflows history. An opened summary is an overlay over that
-reservation: a new stream stays underneath it until the overlay closes. Collapsing
-the reservation clears the overlay and reveals the stream again. The shown
+The base reservation's height is always the folded one content row plus its
+separator; `streaming_expanded` never enters `split` or `chrome`, so expansion
+cannot reflow history or resize command chrome. Expanded content is drawn as an
+overlay (`streaming_overlay_height` + `streaming_overlay_frame`) over its pane's
+base rectangle. An opened summary lives in that overlay: a new stream stays
+underneath it until the overlay closes. Collapsing the overlay clears `viewed`
+and reveals the stream again. The shown
 `OpenView` keeps its own `inner` row across later deltas; only a newly opened block
 starts in follow-newest mode. A wheel scroll stores a concrete row in the ledger,
 so streaming no longer pulls the operator back to the bottom on the next token.
 `Ctrl+Down` and the reservation's own bottom hint restore follow-newest mode.
 
-History and streaming are independent widgets. Their rectangles are disjoint and
-include the separator in the streaming rectangle; hit-testing, copy and drawing use
-the same split. Session and command panes use the same split. A command pane keeps
+History and the base streaming tail are independent widgets with disjoint base
+rectangles (`Split::tail_height` and `Split::separator` describe that base frame).
+While expanded, the overlay's own rectangle is hit-tested first and its cells
+pass explicit content heights to `streaming_*_at` and `scroll_streaming`, so a
+wheel or click inside the overlay never touches the history hidden underneath. Session and command panes use the same split. A command pane keeps
 its `cmd | result` history rows above the reservation, so opening a command never
 hides the pair it belongs to. A wheel over streaming changes only the shown `OpenView`'s
 `inner` row, including on its separator, margins and rules, and reaching either
