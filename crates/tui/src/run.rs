@@ -109,12 +109,8 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             tui.replace_rows(&window, &rows);
             None
         }
-        RenderMessage::Drop {
-            window,
-            first,
-            last,
-        } => {
-            tui.drop_ends(&window, first, last);
+        RenderMessage::Trim { window, lo, hi } => {
+            tui.trim_rows(&window, lo, hi);
             None
         }
         // The words changed: ask again for the line the operator is on.
@@ -147,15 +143,12 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             tui.set_row_index(&window, index);
             None
         }
-        // A page of the past: newer than nothing, so it goes above what the
-        // window holds instead of at its end.
-        RenderMessage::Older { window, rows } => {
-            tui.prepend_rows(&window, &rows);
-            None
-        }
-        // Insert at the transcript anchor, before live rows from the request.
-        RenderMessage::Newer { window, rows, at } => {
-            tui.append_rows(&window, &rows, at);
+        RenderMessage::Insert {
+            window,
+            rows,
+            before,
+        } => {
+            tui.insert_rows(&window, &rows, before);
             None
         }
         drawing => {
@@ -226,11 +219,10 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
         | RenderMessage::Repoint { .. }
         | RenderMessage::Vocabulary { .. }
         | RenderMessage::Completion { .. }
-        | RenderMessage::Older { .. }
-        | RenderMessage::Newer { .. }
+        | RenderMessage::Insert { .. }
+        | RenderMessage::Trim { .. }
         | RenderMessage::Row { .. }
         | RenderMessage::Replace { .. }
-        | RenderMessage::Drop { .. }
         | RenderMessage::StickySession { .. }
         | RenderMessage::Evolve { .. } => {}
     }

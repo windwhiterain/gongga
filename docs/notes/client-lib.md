@@ -16,8 +16,8 @@ A row enters the run once:
 * a row joining `hi + 1` extends the end, and the interval moves only when that row
   is complete;
 * an answer above `lo` extends the front;
-* `Sink::drop_ends` removes whole objects from the ends when `keep_rows` requires
-  a shorter run.
+* `Sink::trim` removes indexed objects outside the client's new closed
+  interval when `keep_rows` requires a shorter run.
 
 `Client::show_row` records every row in the copy, then draws it only if it is the
 interval's next row. A row already inside the interval is a second copy and is
@@ -90,9 +90,11 @@ same entry. It asks for one missing range at a time and sends exactly one interv
 change:
 
 * `Replace` starts an empty run;
-* `Older` prepends the rows above it;
-* `Newer` merges the rows below the held interval by transcript index;
-* `Drop` removes whole objects from either end.
+* `Insert` places a client-ordered page before its canonical transcript index;
+* `Trim` keeps only the client's new closed interval.
+
+The client orders and deduplicates every page. Front-ends apply the operation;
+they never merge by index or count objects from an end.
 
 A window that leaves the shown set is invalidated. Its hidden events still reach
 the client copy, but a front-end that filters them must ask for the whole run again

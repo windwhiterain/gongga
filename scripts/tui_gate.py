@@ -102,13 +102,13 @@ def document(key, rows, done):
 
 
 def newer_page(window, at, rows):
-    return json.dumps(
-        {"type": "newer", "window": window, "rows": rows, "at": at}
-    )
+    before = rows[0]["index"] if rows else at + 1
+    return json.dumps({"type": "insert", "window": window, "rows": rows, "before": before})
 
 
 def older_page(window, rows):
-    return json.dumps({"type": "older", "window": window, "rows": rows})
+    before = rows[-1]["index"] + 1 if rows else 1
+    return json.dumps({"type": "insert", "window": window, "rows": rows, "before": before})
 
 
 def row_index(window, index):
@@ -505,7 +505,7 @@ def case_late_newer_page_keeps_transcript_order():
 
 
 def case_newer_page_above_scrolled_view_keeps_rows():
-    """A page above a scrolled viewport moves top and offset together."""
+    """A page above a scrolled viewport keeps visible tops and offset unchanged."""
 
     def past(text, index):
         return {"row": "line", "index": index, "kind": "inject", "text": text}

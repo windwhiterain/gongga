@@ -637,47 +637,15 @@ pub trait Sink {
     /// and that entry is the front-end's to keep.
     fn settled(&mut self, _id: u64, _ok: bool) {}
 
-    /// A page of the past, whole: the rows go above what `window` holds.
+    /// Finished rows inserted at the client's canonical transcript anchor.
     ///
     /// # Invariant
     ///
-    /// One call for one page, and its rows are finished. A front-end that takes
-    /// its rows one at a time appends them, and the past is then drawn where the
-    /// present is -- which is why the page is an order rather than a stream of
-    /// calls. The default replays it for a front-end that has no place for a page
-    /// of its own, and appends too. See `docs/notes/client-render-wire.md`.
-    fn older_page(&mut self, window: &str, rows: &[PastRow]) {
-        for row in rows {
-            match row {
-                PastRow::Call { key, head, .. } => {
-                    self.stream(
-                        window,
-                        key,
-                        LineKind::from_head(head.kind),
-                        &head_label(head),
-                        &head.detail(),
-                        true,
-                    );
-                }
-                PastRow::Line { kind, text, .. } => self.line(window, *kind, text),
-                PastRow::Block {
-                    key,
-                    kind,
-                    tag,
-                    text,
-                    ..
-                } => self.stream(window, key, *kind, tag, text, true),
-            }
-        }
-    }
-    /// A page of newer rows landed, whole, at its transcript anchor.
-    ///
-    /// # Invariant
-    ///
-    /// One call for one page, for the same reason [`Sink::older_page`] is: the rows
-    /// are finished and their order is the transcript's. Indexed rows choose the
-    /// insertion point; `at` is the secondary anchor for rows without an index.
-    fn newer_page(&mut self, window: &str, rows: &[PastRow], _at: usize) {
+    /// The client has already ordered and deduplicated the page. `before` is the
+    /// transcript index that must follow it. The default replays the rows for a
+    /// front-end with no interval of its own; a stateful front-end overrides this
+    /// with one insert. See `docs/notes/client-render-wire.md`.
+    fn insert_page(&mut self, window: &str, rows: &[PastRow], _before: i64) {
         for row in rows {
             match row {
                 PastRow::Call { key, head, .. } => {
@@ -710,17 +678,16 @@ pub trait Sink {
     /// nothing beside it, so a line the client drew itself is not kept across this.
     fn replace(&mut self, window: &str, rows: &[PastRow]) {
         self.clear(window);
-        self.older_page(window, rows);
+        self.insert_page(window, rows, 1);
     }
 
-    /// Objects leave the run: `first` of them from its front, `last` from its back.
+    /// The run keeps only the closed transcript interval `[lo, hi]`.
     ///
     /// # Invariant
     ///
-    /// Whole objects, counted from the ends, and every object that stays keeps the
-    /// place it had: the row the operator is reading does not move. The object still
-    /// being written is not in the run's history yet and is never one of them.
-    fn drop_ends(&mut self, _window: &str, _first: usize, _last: usize) {}
+    /// Indexed objects outside the interval leave; index-zero live objects stay.
+    /// The client owns the bound, so a front-end never counts objects from an end.
+    fn trim(&mut self, _window: &str, _lo: i64, _hi: i64) {}
 
     /// A session stopped: its turn ended, and it waits for the operator.
     ///
@@ -2732,18 +2699,15 @@ impl Client {
                 }
                 FillKind::Above => {
                     if !joined.is_empty() {
-                        sink.older_page(&name, &page.rows);
+                        sink.insert_page(&name, &page.rows, held.lo);
                         window.held.lo = joined.lo;
                     }
                 }
                 FillKind::Below => {
                     if !joined.is_empty() {
-                        // Held objects precede the page; newer live rows stay after its anchor.
-                        let at = match held.is_empty() {
-                            true => 0,
-                            false => (held.hi - held.lo + 1) as usize,
-                        };
-                        sink.newer_page(&name, &page.rows, at);
+                        // The next transcript index follows the page; index-zero
+                        // live objects stay after it.
+                        sink.insert_page(&name, &page.rows, joined.hi + 1);
                         window.held.hi = joined.hi;
                     }
                 }
@@ -2993,8 +2957,10 @@ impl Client {
                 held.hi.saturating_sub(target.hi).max(0) as usize
             };
             if above > 0 || below > 0 {
-                sink.drop_ends(name, above, below);
-                window.held = Interval::span(held.lo + above as i64, held.hi - below as i64);
+                let lo = held.lo + above as i64;
+                let hi = held.hi - below as i64;
+                sink.trim(name, lo, hi);
+                window.held = Interval::span(lo, hi);
             }
         }
         let held = window.held;

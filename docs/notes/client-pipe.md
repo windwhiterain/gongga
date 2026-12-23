@@ -68,7 +68,7 @@ still cross the pipe.
 
 The filter is after `WireSink` has updated the front-end's own stream and document
 state, so no text is lost from the client. When a session is shown again, the
-normal interval refill sends its stored rows as `Replace`/`Older`/`Newer` frames.
+normal interval refill sends its stored rows as `Replace`/`Insert` frames.
 This keeps a TUI with hundreds of sessions from serializing and painting events
 nobody has asked to see.
 
@@ -165,7 +165,7 @@ no answer" to `total = 17, blocks = 6` -- every row of the turn, in row order.
 
 ## Rows stay on the client side
 
-The front-end receives finished render objects, never transcript numbers. Interval
-changes cross as `Replace`, `Older`, `Newer` and `Drop`; the front-end answers with
-viewport ordinals in its own run. `RenderMessage::Row` and the cursor ledger are
-gone. See `client-render-wire.md`.
+The front-end receives finished render objects and canonical interval operations.
+Changes cross as `Replace`, `Insert` and `Trim`; the front-end answers with viewport
+ordinals in its own run. `RenderMessage::Row` remains only a live-object stamp. See
+`client-render-wire.md`.

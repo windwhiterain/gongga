@@ -12,14 +12,14 @@ a row number.
 A request in flight belongs to its window. Row events published meanwhile wait in
 `Window::pending` or `Fill::buffered`; non-row news passes through. When the answer
 lands, `Client::settle_fill` takes exactly the rows adjacent to the interval and
-hands the front-end one `Replace`, `Older` or `Newer` change. Every page row
-carries its transcript index; the front-end merges by index and never duplicates an
-index already in history. `Newer.at` is only a secondary ordinal anchor.
+hands the front-end one `Replace` or `Insert` change. Every page row carries its
+transcript index; the client orders and deduplicates the page and supplies the
+canonical `before` index. The front-end only inserts.
 
 A `Transcript` range write records `Window::owed` when its rows are not held. The
 next update fetches that range before the ordinary viewport target: an empty run
-uses `Replace`, a range below the run uses `Older`, and a range above it uses
-`Newer`. The requested span includes any gap, preserving one contiguous interval.
+uses `Replace`, and a non-empty run uses `Insert` with the adjacent interval edge
+as its anchor. The requested span includes any gap, preserving one contiguous interval.
 The owed range clears only after a successful fill actually holds it. Sparse
 answers keep only the contiguous edge that can join the current interval; their
 other returned rows stay in the client copy and suppress duplicate stream events,

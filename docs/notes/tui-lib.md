@@ -9,15 +9,16 @@ only report about what a pane reads. It carries object ordinals inside the run,
 never transcript row numbers.
 
 `next_event` paints before waiting and takes each intent once. There is no
-per-frame `Older` request and no latch for a page: the client compares the reported
+per-frame `Insert` request and no latch for a page: the client compares the reported
 viewport with its interval and asks for the one change it needs.
 
 ## Interval deltas from the pipe
 
-`Replace`, `Older`, `Newer` and `Drop` are control frames, not sequences of live
-events. They hand over finished objects in order. `Older` prepends, `Newer`
-inserts at the client's transcript anchor, `Replace` builds a new run, and `Drop`
-removes whole objects from the ends. Every old object keeps its integer position.
+`Replace`, `Insert` and `Trim` are control frames, not sequences of live events.
+They hand over finished objects or a closed interval in canonical transcript
+coordinates. `Insert` places the client-ordered page before `before`; `Trim`
+removes indexed objects outside `[lo, hi]` and keeps index-zero live objects.
+Every old object keeps its integer position.
 
 Live `Line`, `Stream`, `ToolCall`, `Relabel` and `Document` frames draw or grow one
 object. A structured `ToolCall` ends argument streaming and opens its result with

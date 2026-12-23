@@ -645,17 +645,9 @@ impl Sink for PipeSink<'_> {
     fn settled(&mut self, id: u64, ok: bool) {
         self.wire.settled(id, ok);
     }
-    fn older_page(&mut self, window: &str, rows: &[PastRow]) {
-        // What only the pipe can say: the rows go above what the window holds. See
-        // `docs/notes/client-render-wire.md`.
+    fn insert_page(&mut self, window: &str, rows: &[PastRow], before: i64) {
         let rows = self.front.page_rows(window, rows);
-        self.wire.prepend(window, &rows);
-    }
-
-    fn newer_page(&mut self, window: &str, rows: &[PastRow], at: usize) {
-        // The mirror of `older_page`: the rows go at the client's transcript anchor.
-        let rows = self.front.page_rows(window, rows);
-        self.wire.append_page(window, &rows, at);
+        self.wire.insert_page(window, &rows, before);
     }
 
     fn replace(&mut self, window: &str, rows: &[PastRow]) {
@@ -663,7 +655,7 @@ impl Sink for PipeSink<'_> {
         self.wire.replace(window, &rows);
     }
 
-    fn drop_ends(&mut self, window: &str, first: usize, last: usize) {
-        self.wire.drop_ends(window, first, last);
+    fn trim(&mut self, window: &str, lo: i64, hi: i64) {
+        self.wire.trim(window, lo, hi);
     }
 }

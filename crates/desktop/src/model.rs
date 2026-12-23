@@ -39,6 +39,7 @@ pub struct RunClock {
 #[derive(Clone)]
 pub struct Entry {
     pub key: String,
+    pub index: i64,
     pub kind: LineKind,
     pub tag: String,
     pub text: String,
@@ -56,6 +57,7 @@ impl Entry {
     fn line(kind: LineKind, text: String) -> Self {
         Self {
             key: String::new(),
+            index: 0,
             kind,
             tag: String::new(),
             text,
@@ -207,6 +209,7 @@ pub struct Model {
     pub now_ms: i64,
     clock_bucket: i64,
     next_line_id: u64,
+    stamps: HashMap<String, i64>,
 }
 
 impl Default for Model {
@@ -230,6 +233,7 @@ impl Default for Model {
             now_ms: wall_millis(),
             clock_bucket: -1,
             next_line_id: 0,
+            stamps: HashMap::new(),
         }
     }
 }
@@ -294,6 +298,9 @@ impl Model {
 
     fn push_entry(&mut self, window: &str, mut entry: Entry) -> usize {
         self.stamp(&mut entry);
+        if entry.index == 0 {
+            entry.index = self.stamps.remove(window).unwrap_or(0);
+        }
         let run = self.window_mut(window);
         let position = run.entries.len();
         run.index.insert(entry.key.clone(), position);
@@ -350,34 +357,53 @@ impl Model {
 
     fn drop_window(&mut self, window: &str) {
         self.windows.remove(window);
+        self.stamps.remove(window);
         self.stop_window_clocks(window);
     }
 
-    /// The insertion index before the `at`-th sealed history entry.
+    /// The insertion index before the client's canonical transcript anchor.
     ///
     /// # Invariant
     ///
-    /// `Newer.at` counts older history objects already held, excluding live streams.
-    fn anchor_position(&self, window: &str, at: usize) -> usize {
+    /// Index-zero live entries are newer than every finished page. The client
+    /// supplies `before`; the Desktop never counts history objects to guess it.
+    fn position_before(&self, window: &str, before: i64) -> usize {
         let Some(run) = self.windows.get(window) else {
             return 0;
         };
-        let mut seen = 0usize;
-        let mut last_done = 0usize;
-        for (position, entry) in run.entries.iter().enumerate() {
-            if entry.done {
-                if seen == at {
-                    return position;
-                }
-                seen += 1;
-                last_done = position + 1;
-            }
-        }
-        last_done.min(run.entries.len())
+        run.entries
+            .iter()
+            .position(|entry| entry.index == 0 || entry.index >= before)
+            .unwrap_or(run.entries.len())
     }
 
-    fn insert_page(&mut self, window: &str, rows: &[PastRow], at: usize) {
-        let position = self.anchor_position(window, at);
+    fn insert_page(&mut self, window: &str, rows: &[PastRow], before: i64) {
+        for row in rows {
+            let key = match row {
+                PastRow::Call { key, .. } | PastRow::Block { key, .. } => Some(key),
+                PastRow::Line { .. } => None,
+            };
+            if let Some(key) = key
+                && let Some(run) = self.windows.get(window)
+                && let Some(at) = run.position(key)
+                && !run.entries[at].done
+            {
+                self.windows
+                    .get_mut(window)
+                    .and_then(|run| run.remove_at(at));
+            }
+        }
+        let existing: HashSet<i64> = self
+            .windows
+            .get(window)
+            .map(|run| {
+                run.entries
+                    .iter()
+                    .map(|entry| entry.index)
+                    .filter(|index| *index > 0)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut fresh: Vec<Entry> = Vec::new();
         let mut keys = Vec::new();
         for row in rows {
@@ -386,21 +412,45 @@ impl Model {
                 entry.key = format!("past-{}", self.next_line_id);
                 self.next_line_id = self.next_line_id.saturating_add(1);
             }
-            let duplicate = self
-                .windows
-                .get(window)
-                .is_some_and(|run| run.index.contains_key(&entry.key) || keys.contains(&entry.key));
+            let duplicate = (entry.index > 0 && existing.contains(&entry.index))
+                || self
+                    .windows
+                    .get(window)
+                    .is_some_and(|run| run.index.contains_key(&entry.key))
+                || keys.contains(&entry.key);
             if !duplicate {
                 keys.push(entry.key.clone());
                 fresh.push(entry);
             }
         }
+        if fresh.is_empty() {
+            return;
+        }
+        let position = self.position_before(window, before);
         let run = self.window_mut(window);
         let insert_at = position.min(run.entries.len());
         run.entries.splice(insert_at..insert_at, fresh);
         run.reindex();
         for key in keys {
             run.completed.insert(key);
+        }
+    }
+
+    fn trim(&mut self, window: &str, lo: i64, hi: i64) {
+        let mut gone: Vec<String> = Vec::new();
+        if let Some(run) = self.windows.get_mut(window) {
+            run.entries.retain(|entry| {
+                if entry.index > 0 && (entry.index < lo || entry.index > hi) {
+                    gone.push(entry.key.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            run.reindex();
+        }
+        for key in gone {
+            self.clocks.remove(&key);
         }
     }
 
@@ -500,42 +550,35 @@ impl Model {
                     entry.bump();
                 }
             }
-            RenderMessage::Older { window, rows } => self.insert_page(&window, &rows, 0),
-            RenderMessage::Newer { window, rows, at } => self.insert_page(&window, &rows, at),
+            RenderMessage::Insert {
+                window,
+                rows,
+                before,
+            } => {
+                self.insert_page(&window, &rows, before);
+            }
             RenderMessage::Replace { window, rows } => {
                 self.windows.remove(&window);
+                self.stamps.remove(&window);
                 self.stop_window_clocks(&window);
-                self.insert_page(&window, &rows, 0);
+                self.insert_page(&window, &rows, 1);
             }
-            RenderMessage::Drop {
-                window,
-                first,
-                last,
-            } => {
-                let mut gone: Vec<String> = Vec::new();
-                if let Some(run) = self.windows.get_mut(&window) {
-                    let front = first.min(run.entries.len());
-                    let back = last.min(run.entries.len() - front);
-                    let back_start = run.entries.len() - back;
-                    let mut removed: Vec<Entry> = run.entries.drain(0..front).collect();
-                    removed.extend(run.entries.drain((back_start - front)..));
-                    for entry in removed {
-                        gone.push(entry.key);
-                    }
-                    run.reindex();
-                }
-                for key in gone {
-                    self.clocks.remove(&key);
-                }
-            }
+            RenderMessage::Trim { window, lo, hi } => self.trim(&window, lo, hi),
             RenderMessage::Forget { window } | RenderMessage::Clear { window } => {
                 self.drop_window(&window);
             }
-            RenderMessage::Row { .. } => {}
+            RenderMessage::Row { window, index } => {
+                if index > 0 {
+                    self.stamps.insert(window, index);
+                } else {
+                    self.stamps.remove(&window);
+                }
+            }
             RenderMessage::StickySession { name } => self.sticky = name,
             RenderMessage::Draft { text } => return Effect::Draft(text),
             RenderMessage::Repoint { .. } => {
                 self.windows.clear();
+                self.stamps.clear();
                 self.clocks.clear();
             }
             RenderMessage::Vocabulary { .. } => return Effect::RefreshCompletion,
@@ -829,7 +872,7 @@ fn call_detail(call: &Head) -> String {
 }
 
 fn past_entry(row: &PastRow) -> Entry {
-    match row {
+    let mut entry = match row {
         PastRow::Line { kind, text, .. } => Entry::line(*kind, text.clone()),
         PastRow::Call {
             key,
@@ -863,5 +906,7 @@ fn past_entry(row: &PastRow) -> Entry {
             entry.done = true;
             entry
         }
-    }
+    };
+    entry.index = row.index();
+    entry
 }

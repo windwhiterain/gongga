@@ -116,8 +116,9 @@ pub enum RenderMessage {
     ///
     /// # Invariant
     ///
-    /// Every history object carries one transcript index. A late page uses those
-    /// indexes to merge in transcript order instead of guessing a ledger ordinal.
+    /// Every history object carries one transcript index. The client orders and
+    /// anchors pages; the stamp lets a front-end keep live objects in that same
+    /// transcript order.
     Row {
         window: String,
         index: i64,
@@ -138,11 +139,29 @@ pub enum RenderMessage {
         window: String,
         rows: Vec<PastRow>,
     },
-    /// Whole objects leave the run: `first` from its front and `last` from its back.
-    Drop {
+    /// Finished rows inserted at a canonical transcript anchor.
+    ///
+    /// # Invariant
+    ///
+    /// The client has already ordered and deduplicated the page. `before` is the
+    /// transcript index that must follow the page; an index-zero live object is
+    /// always newer than the page. Front-ends insert, never merge or guess an
+    /// ordinal anchor. See `docs/notes/client-render-wire.md`.
+    Insert {
         window: String,
-        first: usize,
-        last: usize,
+        rows: Vec<PastRow>,
+        before: i64,
+    },
+    /// The run keeps only the closed transcript interval `[lo, hi]`.
+    ///
+    /// # Invariant
+    ///
+    /// Indexed objects outside the interval leave; index-zero live objects stay.
+    /// The client owns the bound, so front-ends never count objects from an end.
+    Trim {
+        window: String,
+        lo: i64,
+        hi: i64,
     },
     /// A body as finished rows: SPEC's `output`, already parsed and already fitted to
     /// the width the front-end stated.
@@ -236,31 +255,6 @@ pub enum RenderMessage {
         subject: Option<String>,
         items: Vec<Item>,
     },
-    /// A page of the past, to be drawn *above* what the window already holds.
-    ///
-    /// # Invariant
-    ///
-    /// One frame, finished rows: a page is older than every row the window has, so
-    /// a front-end that appends it draws the past as the newest thing on screen.
-    /// It carries the page as an order instead of a stream of calls, because a
-    /// page has already happened: nothing of it will be rewritten. See
-    /// `docs/notes/client-render-wire.md`.
-    Older {
-        window: String,
-        rows: Vec<PastRow>,
-    },
-    /// A page of what comes after, inserted at its transcript anchor.
-    ///
-    /// # Invariant
-    ///
-    /// Indexed rows determine the insertion point, before any newer live objects.
-    /// `at` is the secondary ordinal anchor for a row without index metadata. See
-    /// `docs/notes/client-render-wire.md`.
-    Newer {
-        window: String,
-        rows: Vec<PastRow>,
-        at: usize,
-    },
 }
 
 impl RenderMessage {
@@ -275,15 +269,14 @@ impl RenderMessage {
             Self::Line { window, .. }
             | Self::Stream { window, .. }
             | Self::Replace { window, .. }
-            | Self::Drop { window, .. }
+            | Self::Insert { window, .. }
+            | Self::Trim { window, .. }
             | Self::Document { window, .. }
             | Self::Rewrite { window, .. }
             | Self::ToolCall { window, .. }
             | Self::Relabel { window, .. }
             | Self::Forget { window, .. }
             | Self::Clear { window, .. }
-            | Self::Older { window, .. }
-            | Self::Newer { window, .. }
             | Self::Row { window, .. } => Some(window),
             _ => None,
         }
@@ -417,17 +410,18 @@ pub struct WireSink {
 }
 
 impl WireSink {
-    /// A page of the past, drawn above what the window holds.
+    /// Finished rows inserted at the client's canonical transcript anchor.
     ///
     /// # Invariant
     ///
-    /// A frame, not a cursor message: where the page goes is the front-end's to
-    /// decide, and the daemon's own record of it is `landed`. See
+    /// The client has already ordered and deduplicated the page. The front-end
+    /// inserts before `before` and never guesses a ledger ordinal. See
     /// `docs/notes/client-render-wire.md`.
-    pub fn prepend(&mut self, window: &str, rows: &[PastRow]) {
-        self.render.push(RenderMessage::Older {
+    pub fn insert_page(&mut self, window: &str, rows: &[PastRow], before: i64) {
+        self.render.push(RenderMessage::Insert {
             window: window.to_string(),
             rows: rows.to_vec(),
+            before,
         });
     }
 
@@ -439,21 +433,6 @@ impl WireSink {
     /// There is one queue per sink call: a frame sent around it can arrive before
     /// the `Clear` that was meant to precede it, which is a row drawn into a
     /// window that then empties. See `docs/notes/client-pipe.md`.
-    /// A page of what comes after, drawn at its transcript anchor.
-    ///
-    /// # Invariant
-    ///
-    /// The client supplies the number of older objects already held, so the
-    /// front-end inserts before live rows that arrived during the request. See
-    /// `docs/notes/client-render-wire.md`.
-    pub fn append_page(&mut self, window: &str, rows: &[PastRow], at: usize) {
-        self.render.push(RenderMessage::Newer {
-            window: window.to_string(),
-            rows: rows.to_vec(),
-            at,
-        });
-    }
-
     pub fn replace(&mut self, window: &str, rows: &[PastRow]) {
         self.render.push(RenderMessage::Replace {
             window: window.to_string(),
@@ -461,12 +440,12 @@ impl WireSink {
         });
     }
 
-    /// The objects taken from either end of a run.
-    pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) {
-        self.render.push(RenderMessage::Drop {
+    /// The run keeps only the closed transcript interval `[lo, hi]`.
+    pub fn trim(&mut self, window: &str, lo: i64, hi: i64) {
+        self.render.push(RenderMessage::Trim {
             window: window.to_string(),
-            first,
-            last,
+            lo,
+            hi,
         });
     }
 
@@ -580,6 +559,18 @@ impl Sink for WireSink {
         self.render.push(RenderMessage::Forget {
             window: window.to_string(),
         });
+    }
+
+    fn insert_page(&mut self, window: &str, rows: &[PastRow], before: i64) {
+        self.insert_page(window, rows, before);
+    }
+
+    fn trim(&mut self, window: &str, lo: i64, hi: i64) {
+        self.trim(window, lo, hi);
+    }
+
+    fn replace(&mut self, window: &str, rows: &[PastRow]) {
+        self.replace(window, rows);
     }
 
     fn clear(&mut self, window: &str) {

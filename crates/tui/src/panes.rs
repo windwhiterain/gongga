@@ -29,7 +29,7 @@ pub struct Pane {
     /// # Invariant
     ///
     /// Only an operator scroll or a bottom/follow action writes `offset`.
-    /// `Older`, `Newer`, `Drop`, appends, growth, and bound changes leave it
+    /// `Insert`, `Trim`, appends, growth, and bound changes leave it
     /// untouched; they preserve `top - offset` by placing blocks around the
     /// unchanged viewport. Width reflow and whole-run replacement may restore a
     /// captured anchor. See `docs/notes/tui-panes.md` and
@@ -575,9 +575,9 @@ impl Panes {
         added
     }
 
-    /// Whole objects leave either end; every other object keeps its position.
-    pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) -> usize {
-        let dropped = self.log.drop_ends(window, first, last);
+    /// Keeps only indexed objects in the client's closed transcript interval.
+    pub fn trim(&mut self, window: &str, lo: i64, hi: i64) -> usize {
+        let dropped = self.log.trim(window, lo, hi);
         self.refresh_bounds(window);
         dropped
     }
@@ -599,19 +599,14 @@ impl Panes {
         self.log.progress(window, key, elapsed);
     }
 
-    /// Puts a page of the past above what `window` holds, and answers its rows.
-    pub fn prepend(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        self.insert_page(window, 0, rows)
-    }
-
-    /// Puts a page of what comes after at its window-local transcript anchor.
-    pub fn append(
+    /// Inserts a client-ordered page at its canonical transcript anchor.
+    pub fn insert(
         &mut self,
         window: &str,
         rows: &[client::render_wire::PastRow],
-        at: usize,
+        before: i64,
     ) -> usize {
-        self.insert_page(window, at, rows)
+        self.insert_page(window, rows, before)
     }
 
     /// Inserts a page without moving the reader's viewport.
@@ -625,8 +620,8 @@ impl Panes {
     fn insert_page(
         &mut self,
         window: &str,
-        at: usize,
         rows: &[client::render_wire::PastRow],
+        before: i64,
     ) -> usize {
         let first_visible = self.get(window).and_then(|pane| {
             if pane.follow || pane.last_height == 0 {
@@ -634,7 +629,7 @@ impl Panes {
             }
             Some(self.log.visible(window, pane.last_height, pane.offset).0)
         });
-        let (added, _top, _actual_at) = self.log.insert_page(window, at, rows, first_visible);
+        let (added, _top) = self.log.insert_page(window, rows, before, first_visible);
         self.refresh_bounds(window);
         added
     }

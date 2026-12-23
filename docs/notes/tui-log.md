@@ -20,15 +20,15 @@ insertion moves only hidden blocks around unchanged visible tops; it never moves
 a visible suffix together with the pane's `offset`.
 
 * `attach` places a new finished block at the end of its window.
-* `insert_page` merges `Older`/`Newer` rows by transcript index and drops a page
-  row whose index is already in history. Visible blocks keep their positions;
-  hidden blocks on the other side of the insertion move to avoid overlap.
+* `insert_page` applies the client's ordered page before its canonical
+  transcript index and skips a duplicate index already in history. Visible blocks
+  keep their positions; hidden blocks on the other side move to avoid overlap.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
   captures the old visible object's ordinal and screen row first, then restores that
   row against the new run when the ordinal still exists. A following pane still
   follows the newest row.
-* `drop_ends` removes whole objects from the front or back. Every object that
-  stays keeps its position, so the row under the reader does not move.
+* `trim` removes indexed objects outside the client's closed interval. Index-zero
+  live objects stay, and every object that stays keeps its position.
 
 A run assembled before the first frame has no pane width yet. Its blocks are
 wrapped and given their one positions by that first layout; a page inserted at

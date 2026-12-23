@@ -820,20 +820,28 @@ impl Log {
     /// its own scroll, which the frame settles against the new bounds.
     pub fn replace(&mut self, window: &str, rows: &[PastRow]) -> usize {
         self.drop_window(window);
-        self.insert_page(window, 0, rows, None).0
+        self.insert_page(window, rows, 1, None).0
     }
 
-    /// Drops whole objects from either end, leaving every other position alone.
-    pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) -> usize {
+    /// Keeps only indexed objects in the closed transcript interval `[lo, hi]`.
+    ///
+    /// # Invariant
+    ///
+    /// Index-zero live objects stay. Every indexed object that stays keeps its
+    /// position, so trimming the client's interval is not a scroll.
+    pub fn trim(&mut self, window: &str, lo: i64, hi: i64) -> usize {
         let Some(ledger) = self.views.get(window) else {
             return 0;
         };
-        let first = first.min(ledger.blocks.len());
-        let last = last.min(ledger.blocks.len() - first);
-        let dropping: Vec<BlockId> = ledger.blocks[..first]
+        let dropping: Vec<BlockId> = ledger
+            .blocks
             .iter()
-            .chain(ledger.blocks[ledger.blocks.len() - last..].iter())
             .copied()
+            .filter(|at| {
+                self.entries
+                    .get(at)
+                    .is_some_and(|entry| entry.index > 0 && (entry.index < lo || entry.index > hi))
+            })
             .collect();
         self.drop_blocks(dropping)
     }
@@ -1064,41 +1072,24 @@ impl Log {
         at
     }
 
-    /// Puts a page of the past above what `window` holds, and answers its rows.
-    pub fn prepend(&mut self, name: &str, rows: &[PastRow]) -> (usize, i64) {
-        let (added, top, _) = self.insert_page(name, 0, rows, None);
-        (added, top)
-    }
-
-    /// Puts a newer page at its transcript index, before newer live blocks.
+    /// Inserts finished blocks at the client's canonical transcript anchor.
     ///
     /// # Invariant
     ///
-    /// Every transcript index owns one block and blocks strictly follow index
-    /// order. The page's own indexes choose the insertion point; `at` is only the
-    /// fallback for a row that predates index metadata.
-    pub fn append_page(&mut self, name: &str, rows: &[PastRow], at: usize) -> (usize, i64) {
-        let (added, top, _) = self.insert_page(name, at, rows, None);
-        (added, top)
-    }
-
-    /// Inserts finished blocks in transcript order without duplicating an index.
-    ///
-    /// # Invariant
-    ///
-    /// The page is placed without overlapping its neighbors. Visible blocks keep
-    /// their `top`; hidden blocks on the other side move to make room. The pane
-    /// layer must not write `offset` for this insertion. See
+    /// The client has already ordered and deduplicated the page. `before` is the
+    /// transcript index that must follow it; index-zero live blocks are newer.
+    /// Visible blocks keep their `top`; hidden blocks on the other side move to
+    /// make room. The pane layer must not write `offset` for this insertion. See
     /// `.agents/notes/2026-12-23-offset-invariant.md`.
     pub(crate) fn insert_page(
         &mut self,
         name: &str,
-        at: usize,
         rows: &[PastRow],
+        before: i64,
         visible_from: Option<usize>,
-    ) -> (usize, i64, usize) {
+    ) -> (usize, i64) {
         if rows.is_empty() {
-            return (0, 0, 0);
+            return (0, 0);
         }
         for row in rows {
             let key = match row {
@@ -1127,7 +1118,7 @@ impl Log {
             .filter(|row| row.index() <= 0 || !existing.contains(&row.index()))
             .collect();
         if page_rows.is_empty() {
-            return (0, 0, 0);
+            return (0, 0);
         }
         let width = self.width_of(name);
         let mut ids = Vec::with_capacity(page_rows.len());
@@ -1135,19 +1126,14 @@ impl Log {
             ids.push(self.allocate(Self::page_entry(name, row, width)));
         }
         let ledger = self.views.entry(Arc::from(name)).or_default();
-        let at = if page_rows.iter().all(|row| row.index() > 0) {
-            let last = page_rows.last().map(|row| row.index()).unwrap_or(0);
-            ledger
-                .blocks
-                .iter()
-                .position(|at| {
-                    let index = self.entries[at].index;
-                    index == 0 || index > last
-                })
-                .unwrap_or(ledger.blocks.len())
-        } else {
-            at.min(ledger.blocks.len())
-        };
+        let at = ledger
+            .blocks
+            .iter()
+            .position(|at| {
+                let index = self.entries[at].index;
+                index == 0 || index >= before
+            })
+            .unwrap_or(ledger.blocks.len());
         let mut top = 0;
         if width > 0 {
             top = ledger
@@ -1204,7 +1190,7 @@ impl Log {
         }
         ledger.blocks.splice(at..at, ids.iter().copied());
         let added = ids.iter().map(|at| self.entries[at].rows()).sum();
-        (added, top, at)
+        (added, top)
     }
 
     /// One block of a page: finished, and stamped with the row it came from.

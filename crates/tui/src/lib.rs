@@ -1098,10 +1098,11 @@ impl Tui {
         self.dirty = true;
     }
 
-    /// Whole objects leave the run: the client changed its interval.
-    pub fn drop_ends(&mut self, window: &str, first: usize, last: usize) {
-        self.screen.panes.drop_ends(window, first, last);
-        self.dirty = true;
+    /// Keeps only the client's closed transcript interval.
+    pub fn trim_rows(&mut self, window: &str, lo: i64, hi: i64) {
+        if self.screen.panes.trim(window, lo, hi) > 0 {
+            self.dirty = true;
+        }
     }
 
     /// A session stopped: its turn ended, and the window marks it unseen.
@@ -1160,30 +1161,15 @@ impl Tui {
         self.dirty = true;
     }
 
-    /// Draws a page of the past above what its window holds.
+    /// Inserts a client-ordered page at its canonical transcript anchor.
     ///
     /// # Invariant
     ///
-    /// One gesture, one order: the page goes in above, and the rows already there
-    /// stay where the reader left them. A manually requested page preserves that
-    /// viewport; an automatic page filling a short, bottom-pinned pane leaves it at
-    /// the newest row. See `docs/notes/tui-log.md`.
-    pub fn prepend_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
-        // The log moves the view's offset itself, by the rows it put above it.
-        self.screen.panes.prepend(name, rows);
-        self.dirty = true;
-    }
-
-    /// Draws a page of what comes after at its transcript anchor.
-    ///
-    /// # Invariant
-    ///
-    /// `at` is the number of older transcript objects already held. The page is
-    /// inserted there, before live rows drawn while its request was in flight,
-    /// so every index keeps one object in strict transcript order.
-    pub fn append_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow], at: usize) {
+    /// The client supplies `before`; the pane only places blocks around unchanged
+    /// visible tops and never writes `offset`. See `docs/notes/tui-log.md`.
+    pub fn insert_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow], before: i64) {
         self.finish_page_clocks(rows);
-        if self.screen.panes.append(name, rows, at) > 0 {
+        if self.screen.panes.insert(name, rows, before) > 0 {
             self.dirty = true;
         }
     }

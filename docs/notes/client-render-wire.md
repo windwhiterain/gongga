@@ -15,15 +15,14 @@ A finished run changes as whole objects:
 | Message | Interval change |
 | --- | --- |
 | `Replace { rows }` | the run is exactly these objects, oldest first |
-| `Older { rows }` | prepend objects above the run |
-| `Newer { rows, at }` | merge objects by transcript index; `at` is the secondary anchor |
-| `Drop { first, last }` | remove whole objects from the run's front and back |
+| `Insert { rows, before }` | insert a client-ordered page before transcript index `before` |
+| `Trim { lo, hi }` | keep only indexed objects in the closed interval `[lo, hi]` |
 
 `PastRow` is one finished render object: a structured call, a line, or a block.
 Every variant carries its transcript `index`. Live objects receive the same index
-from a `Row { window, index }` stamp before their first frame. `Newer` merges by
-index and never duplicates an index already in history; `at` is only the secondary
-anchor for a row without index metadata. A markdown block carries the same `code_blocks` metadata
+from a `Row { window, index }` stamp before their first frame. The client orders,
+deduplicates, and anchors every page; the front-end only inserts before `before`.
+Index-zero live objects are newer than a finished page and stay after it. A markdown block carries the same `code_blocks` metadata
 as a live `Document`, refitted with its rows when the pane width changes. The
 client owns the index interval; the front-end owns only the object's integer
 drawing position and its order in the run.
@@ -37,7 +36,7 @@ never per frame. The client maps ordinals to indices by adding the interval's
 first row.
 
 `Room` and `Columns` report the pane's shape. `Submit`, `Operate`, `Complete` and
-`Quit` are gestures. There is no `Landed`, `Older` or `Newer` intent: the drawing
+`Quit` are gestures. There is no `Landed`, `Insert` or `Trim` intent: the drawing
 does not know a row number and does not decide what to fetch.
 
 `CursorMessage` has only `Settled`: an accepted command is the one cursor answer

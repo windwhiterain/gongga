@@ -77,7 +77,7 @@ Two scripts write `.dev/verify/<sha>-desktop-*.json` and end with one PASS/FAIL 
   checks: SPEC vertical chrome order, marks/results/quota/hotkeys, code card clean
   source and syntax spans, inline caret, ticking tool clock, click-to-unfold call
   fields and result body, group fold and PageUp bottom button, bottom-button return,
-  physical Tab completion and follow-up popup, `Older`/`Newer at`/`Drop` anchor
+  physical Tab completion and follow-up popup, `Insert`/`Trim` canonical anchor
   order, `Draft` not overwriting non-empty composer, Shift+Up recall, Ctrl+V real
   clipboard paste once, and light theme toggle.
 - `scripts/desktop_live_selftest.sh` (Python driver `desktop_live_selftest.py`):

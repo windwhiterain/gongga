@@ -24,10 +24,11 @@ A `Relabel` replaces `tag` and `kind` without touching `text`; `Rewrite` replace
 `text` of an unsealed entry. `seal_entry` removes ghost tool results (a `t:` result
 that never became `ToolOutput`/`ToolError` and is not a `cmd-row:` command result).
 
-`Older` inserts a page at position 0 and `Newer` inserts at transcript anchor `at`
-counting only already-sealed history objects, so live rows arriving while a request
-was in flight stay below the inserted page. `Replace`, `Drop`, `Forget`, `Clear` and
-`Repoint` remove or replace the run they name.
+`Insert` places a client-ordered page before the canonical transcript index
+`before`; index-zero live entries stay after it. `Trim` keeps only indexed entries
+in the client's closed interval `[lo, hi]`. `Replace`, `Forget`, `Clear` and `Repoint`
+remove or replace the run they name. The Desktop never counts history objects to
+choose an anchor.
 
 The model does not dial, persist, paginate or decide command meaning. Those remain
 with `gongga-client`, as they are for the TUI. A native control sends a `UiIntent` and

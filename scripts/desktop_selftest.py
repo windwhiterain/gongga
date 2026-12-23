@@ -307,16 +307,19 @@ def main() -> int:
     )
     # Capture completion pictures separately below.
 
-    # 5. Older prepend, Newer at anchor before live tail, Drop counts and Draft guard.
+    # 5. Canonical Insert/Trim order before the live tail, plus the Draft guard.
     wire_mock = "\n".join([
         '{"type":"layout","layout":{"listed":[{"id":1,"name":"w","status":"idle","title":"ctx"}],"shown":["w"],"command":"cmd","quota":[]}}',
+        '{"type":"row","window":"w","index":3}',
         '{"type":"line","window":"w","kind":"system","text":"ROW_A"}',
+        '{"type":"row","window":"w","index":5}',
         '{"type":"line","window":"w","kind":"system","text":"ROW_B"}',
+        '{"type":"row","window":"w","index":0}',
         '{"type":"stream","window":"w","key":"live1","kind":"system","prefix":"","text":"LIVE_TAIL","done":false}',
         "#wait 1500",
-        '{"type":"older","window":"w","rows":[{"row":"line","kind":"system","text":"OLD_1"},{"row":"line","kind":"system","text":"OLD_2"}]}',
-        '{"type":"newer","window":"w","at":3,"rows":[{"row":"line","kind":"system","text":"NEW_AT"}]}',
-        '{"type":"drop","window":"w","first":1,"last":0}',
+        '{"type":"insert","window":"w","before":3,"rows":[{"row":"line","index":1,"kind":"system","text":"OLD_1"},{"row":"line","index":2,"kind":"system","text":"OLD_2"}]}',
+        '{"type":"insert","window":"w","before":5,"rows":[{"row":"line","index":4,"kind":"system","text":"NEW_AT"}]}',
+        '{"type":"trim","window":"w","lo":2,"hi":5}',
         '{"type":"draft","text":"SHOULD_NOT_APPLY"}',
     ])
     wire_script = [
@@ -337,7 +340,7 @@ def main() -> int:
     ys = [y_of(k) for k in ("OLD_2", "ROW_A", "NEW_AT", "ROW_B", "LIVE_TAIL")]
     ordered = all(y >= 0 for y in ys) and all(a < b for a, b in zip(ys, ys[1:]))
     check(
-        "Older prepends, Newer inserts at anchor before live row, Drop removes counts",
+        "Canonical Insert/Trim keeps Older/Newer order before the live row",
         code == 0 and "OLD_1" not in tt and ordered,
         f"exit={code} ys={ys}",
         elapsed,

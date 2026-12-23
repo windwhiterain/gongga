@@ -10,7 +10,7 @@ height, row count and width.
 ## Offset and bounds have explicit writers
 
 The operator's scroll gesture writes `offset`, and going to or keeping the bottom
-writes it. A history interval change is not a scroll: `Older`, `Newer`, `Drop`,
+writes it. A history interval change is not a scroll: `Insert`, `Trim`,
 live appends, block growth, and bound changes must not write `offset`. They keep
 the reader by placing blocks around the unchanged viewport. A page above the
 visible suffix moves the hidden prefix; a page below the visible prefix moves the
@@ -47,8 +47,8 @@ run's end. A pane that has not been drawn reports nothing. The report changes by
 page or when `follows` turns, never per wheel notch.
 
 The pane does not know a transcript index, does not hold an `actual` range and
-does not request `Older` or `Newer`. The client maps the ordinals onto its interval
-and sends one whole-object delta.
+does not request `Insert` or `Trim`. The client maps the ordinals onto its interval
+and sends one canonical interval operation.
 
 The list is drawn from the announced roster as a tree. Folding and expanded headers
 are view state only. Hiding a session removes its pane from the split but keeps its
