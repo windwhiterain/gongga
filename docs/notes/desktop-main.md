@@ -43,11 +43,17 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   or reaches live index-zero entries. Client evolution clears `views`, `ranges`,
   `measurements`, and `follows` with the old model, so the successor client
   receives fresh geometry without a scroll.
-- `session_list.rs`: sidebar over `client::tree` rows — hierarchy indent, group fold,
-  one status glyph per row, sticky rows on a `layer_01` highlight (no status words),
-  selection gestures (`Plain`, Ctrl/Cmd `Toggle`, Shift/Alt `Range`) and Enter/Delete
-  keys. Right-click opens a menu with sticky, toggle window, scroll to bottom, copy
-  session name and delete session.
+- `session_list.rs`: sidebar over `client::tree` rows — 30px virtual row stride
+  holding a 26px rounded pill inset by 6px on each side; each row puts a chevron
+  (groups) or status glyph (plain sessions) in one shared 16px leading slot so
+  depth-0 labels align, with `depth * 14` indent. Group labels are compact muted
+  `small_medium`; non-session groups carry no status dot (dual group+session rows
+  put their status glyph at the trailing edge). Shown session names use `text_base`;
+  sticky rows use the `pressed` pill fill and `focus_selected`. Status marks keep
+  TUI's shapes (`●` running, `…` wait, `○` stopped/idle, `✕` error) with colour only
+  on running/wait/error. Selection gestures (`Plain`, Ctrl/Cmd `Toggle`, Shift/Alt
+  `Range`), Enter/Delete keys, and right-click menus (sticky, toggle window, scroll
+  to bottom, copy session name, delete session) stay on `session-{name}`.
 - `transcript.rs`: one card per `Layout.shown` pane, laid out horizontally side by
   side. Foldable entries draw `Model` summary rows (TUI `summary_rows` shapes:
   reasoning first + last line, inject first line, tool tag, call summary, result
