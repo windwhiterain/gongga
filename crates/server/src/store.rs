@@ -169,7 +169,7 @@ fn interrupted_result(call_id: &str, call: &serde_json::Value) -> serde_json::Va
     let mut payload = json!({
         "call_id": call_id,
         "output": interrupted_call(),
-        "images": [],
+        "attachments": [],
         "step": call.get("step").cloned().unwrap_or_default(),
         "ok": false,
         "elapsed_ms": 0,
@@ -189,8 +189,8 @@ impl Store {
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(parent)?;
                 // Beside the database, because that is the one place that knows
-                // where it is. See `docs/notes/server-pictures.md`.
-                crate::image::pictures::install(&parent.join("pictures"));
+                // where it is. See `docs/notes/server-multimodal.md`.
+                crate::multimodal::pictures::install(&parent.join("pictures"));
             }
         }
         let conn = Connection::open(path)?;
@@ -214,11 +214,11 @@ impl Store {
         })
     }
 
-    /// The connection every picture and upload row is read and written through.
+    /// The connection every attachment and upload row is read and written through.
     ///
     /// # Invariant
     ///
-    /// One handle, because `image::uploads` writes the table `pictures` rows are keyed
+    /// One handle, because `multimodal::uploads` writes the table `pictures` rows are keyed
     /// by and the two have to agree about a copy that was just made.
     pub fn picture_conn(&self) -> Arc<Mutex<Connection>> {
         self.conn.clone()
@@ -2978,7 +2978,7 @@ impl Store {
     /// # Invariant
     ///
     /// The newest row answers, not the oldest: a rewritten file mints a new copy, so a
-    /// lookup that walked back would offer a picture nothing was sent with.
+    /// lookup that walked back would offer an attachment nothing was sent with.
     pub fn picture_of(&self, path: &str) -> Option<(i64, String)> {
         let conn = self.lock();
         conn.query_row(
@@ -2990,7 +2990,7 @@ impl Store {
         .ok()?
     }
 
-    /// Records one picture copy, returning the id a message names it by.
+    /// Records one attachment copy, returning the id a message names it by.
     pub fn add_picture(&self, path: &str, media_type: &str) -> anyhow::Result<i64> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
@@ -3015,11 +3015,11 @@ impl Store {
         .ok()?
     }
 
-    /// Forgets a copy that could not be written, so no row names a missing picture.
+    /// Forgets a copy that could not be written, so no row names a missing attachment.
     pub fn drop_picture(&self, id: i64) {
         let conn = self.lock();
         if let Err(e) = conn.execute("DELETE FROM pictures WHERE id = ?1", params![id]) {
-            tracing::warn!(id, error = %e, "cannot drop a picture copy that was never written");
+            tracing::warn!(id, error = %e, "cannot drop an attachment copy that was never written");
         }
     }
 
@@ -4879,12 +4879,12 @@ fn tools_text(value: &serde_json::Value) -> String {
     }
 }
 
-/// The pictures a stored `tool_result` row recorded, by path.
-pub(crate) fn images_of(value: &serde_json::Value) -> Vec<ImageRef> {
+/// The attachments a stored `tool_result` row recorded, by path.
+pub(crate) fn attachments_of(value: &serde_json::Value) -> Vec<MediaRef> {
     value
-        .get("images")
+        .get("attachments")
         .and_then(|v| v.as_array())
-        .map(|list| list.iter().filter_map(ImageRef::from_json).collect())
+        .map(|list| list.iter().filter_map(MediaRef::from_json).collect())
         .unwrap_or_default()
 }
 
@@ -4969,16 +4969,16 @@ pub(crate) fn reasoning_item(
     Some(item)
 }
 
-/// The stored row of a user message: its text, and the pictures it named.
+/// The stored row of a user message: its text, and the attachments it named.
 fn user_row(
     expanded: &crate::meta::Expanded,
     render: Option<&ToolResultRender>,
 ) -> serde_json::Value {
     let mut row = json!({"role": "user", "text": expanded.text});
-    if !expanded.images.is_empty() {
-        row["images"] = json!(
+    if !expanded.attachments.is_empty() {
+        row["attachments"] = json!(
             expanded
-                .images
+                .attachments
                 .iter()
                 .map(|i| i.to_json())
                 .collect::<Vec<_>>()
@@ -5043,7 +5043,7 @@ pub(crate) fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_j
             .unwrap_or_default()
             .to_string()
     };
-    // Pictures stay in `display` and resolve per request.
+    // Attachments stay in `display` and resolve per request.
     match kind {
         // Records a request reads, not messages it sends: `prompt`/`tool_set` rebuild the
         // wire head.
@@ -5205,7 +5205,7 @@ pub(crate) fn activity_brief(item: &serde_json::Value) -> String {
 }
 
 // One shape for every reader: the scan, the store and the request all agree.
-pub use crate::image::ImageRef;
+pub use crate::multimodal::MediaRef;
 
 pub fn status_name(status: SessionStatus) -> &'static str {
     match status {

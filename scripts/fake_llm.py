@@ -200,6 +200,7 @@ _requests = 0
 # How many requests this endpoint has refused with `STATUS`.
 _refusals = 0
 _uploads = 0
+_forgot_files = False
 # The file ids this fake is holding. `FAKE_LLM_FORGET_FILES_AFTER=n` drops all of them
 # after the n-th /responses request, which is how a provider expiring a file is modeled.
 UPLOADED: set[str] = set()
@@ -353,10 +354,69 @@ class Handler(BaseHTTPRequestHandler):
             chunks.append(self.rfile.read(size))
             self.rfile.read(2)
 
+    def record(self, raw):
+        """Record one model request and return whether it is the first."""
+        global _requests
+        if DUMP:
+            with _lock:
+                with open(DUMP, "a", encoding="utf-8") as f:
+                    f.write(raw.decode("utf-8", "replace").replace("\n", " ") + "\n")
+        if HEADERS_DUMP:
+            with _lock:
+                with open(HEADERS_DUMP, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(dict(self.headers)) + "\n")
+        with _lock:
+            _requests += 1
+            return _requests == 1
+
+    def chat(self, raw):
+        """A minimal Chat Completions stream, for request-shape checks."""
+        self.record(raw)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        chunks = [
+            {"id": "chatcmpl-fake", "object": "chat.completion.chunk",
+             "choices": [{"index": 0, "delta": {"role": "assistant", "content": "hello from the fake model"}, "finish_reason": None}]},
+            {"id": "chatcmpl-fake", "object": "chat.completion.chunk",
+             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+            {"id": "chatcmpl-fake", "object": "chat.completion.chunk", "choices": [],
+             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}},
+        ]
+        for chunk in chunks:
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+    def anthropic(self, raw):
+        """A minimal Anthropic Messages stream, for request-shape checks."""
+        self.record(raw)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        events = [
+            ("message_start", {"message": {"id": "msg_fake", "type": "message", "role": "assistant",
+                "content": [], "model": "fake", "stop_reason": None, "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 0}}}),
+            ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
+            ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": "hello from the fake model"}}),
+            ("content_block_stop", {"index": 0}),
+            ("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                "usage": {"output_tokens": 1}}),
+            ("message_stop", {}),
+        ]
+        for name, data in events:
+            self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+            self.wfile.flush()
+
     def do_POST(self):  # noqa: N802
-        global _requests, _refusals
-        if FORGET_AFTER and _requests == FORGET_AFTER:
+        global _requests, _refusals, _forgot_files
+        if FORGET_AFTER and _requests == FORGET_AFTER and not _forgot_files:
             UPLOADED.clear()
+            _forgot_files = True
         raw = self.request_body()
         # The Files API is a different shape from the Responses stream: one JSON
         # id back, nothing to stream. Without this the harness's upload would be
@@ -456,17 +516,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if DUMP:
-            with _lock:
-                with open(DUMP, "a", encoding="utf-8") as f:
-                    f.write(raw.decode("utf-8", "replace").replace("\n", " ") + "\n")
-        if HEADERS_DUMP:
-            with _lock:
-                with open(HEADERS_DUMP, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(dict(self.headers)) + "\n")
-        with _lock:
-            _requests += 1
-            first = _requests == 1
+        if self.path.rstrip("/").endswith("/chat/completions"):
+            self.chat(raw)
+            return
+        if self.path.rstrip("/").endswith("/messages"):
+            self.anthropic(raw)
+            return
+        first = self.record(raw)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")

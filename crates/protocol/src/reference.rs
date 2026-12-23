@@ -3,8 +3,8 @@
 /// What a reference names, and the one spelling that names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Reference {
-    /// A picture, attached rather than described.
-    Image,
+    /// A picture, audio or video file, attached rather than described.
+    Multimodal,
     /// A skill, replaced by its metadata.
     Skill,
     /// A file, left exactly as written.
@@ -18,12 +18,12 @@ impl Reference {
     ///
     /// The server parses these and the client completes them, so one list is what
     /// keeps a completed reference parseable.
-    pub const ALL: [Reference; 3] = [Reference::Image, Reference::Skill, Reference::File];
+    pub const ALL: [Reference; 3] = [Reference::Multimodal, Reference::Skill, Reference::File];
 
     /// What one reference is called, between its `@` and its `(`.
     pub fn name(self) -> &'static str {
         match self {
-            Reference::Image => "image",
+            Reference::Multimodal => "multimodal",
             Reference::Skill => "skill",
             Reference::File => "file",
         }
@@ -38,7 +38,7 @@ impl Reference {
     /// sentence and not a reference to a file called nothing.
     pub fn prefix(self) -> &'static str {
         match self {
-            Reference::Image => "@image(",
+            Reference::Multimodal => "@multimodal(",
             Reference::Skill => "@skill(",
             Reference::File => "@file(",
         }
@@ -69,8 +69,8 @@ pub fn meta_prefix() -> &'static str {
 /// # Invariant
 ///
 /// A bare value is the session's machine, so a caller holding a file of *this* machine's
-/// has to say so: `@image(remote://local/C:\x.png)` is the clipboard's own picture. One
-/// name for it, shared by the parser that reads it and the window that writes it.
+/// has to say so: `@multimodal(remote://local/C:\x.png)` is the clipboard's own picture.
+/// One name for it, shared by the parser that reads it and the window that writes it.
 pub fn local_machine() -> &'static str {
     "local"
 }

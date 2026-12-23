@@ -2637,7 +2637,7 @@ async fn send_message(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     deliver(d, &name, message, first_prompt, continue_turn, None).await
 }
 
-/// Resolves a message's `@image(...)`, `@skill(...)` and `@file(...)` references before it
+/// Resolves a message's `@multimodal(...)`, `@skill(...)` and `@file(...)` references before it
 /// is stored.
 ///
 /// # Invariant

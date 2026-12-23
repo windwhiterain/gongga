@@ -4,8 +4,8 @@ use std::path::Path;
 
 use protocol::Reference;
 
-use crate::image::{self, ImageRef};
 use crate::llm::LlmClient;
+use crate::multimodal::{self, MediaRef};
 
 /// One reference: where it sits in the text, what it is, what it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,7 +319,7 @@ async fn content(
     let kind = Reference::of_prefix(spelling)?;
     let space = machines.in_space(remote);
     match kind {
-        Reference::Image => None,
+        Reference::Multimodal => None,
         Reference::File => read_text(&space, &space.spell(home, value), max_chars).await,
         Reference::Skill => {
             let imports = crate::tools::skill::imported(machines.sessions, machines.name).await;
@@ -449,22 +449,22 @@ impl<'a> Machines<'a> {
     }
 }
 
-/// A message with its references resolved, and the pictures they named.
+/// A message with its references resolved, and the attachments they named.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Expanded {
     pub text: String,
-    pub images: Vec<ImageRef>,
+    pub attachments: Vec<MediaRef>,
 }
 
 impl Expanded {
     /// The json a pending message keeps: its text, and what it pointed at.
     pub fn to_json(&self) -> serde_json::Value {
         let mut row = serde_json::json!({"message": self.text});
-        if !self.images.is_empty() {
-            row["images"] = serde_json::json!(
-                self.images
+        if !self.attachments.is_empty() {
+            row["attachments"] = serde_json::json!(
+                self.attachments
                     .iter()
-                    .map(ImageRef::to_json)
+                    .map(MediaRef::to_json)
                     .collect::<Vec<_>>()
             );
         }
@@ -475,10 +475,10 @@ impl Expanded {
     pub fn from_json(value: &serde_json::Value) -> Option<Self> {
         Some(Self {
             text: value.get("message")?.as_str()?.to_string(),
-            images: value
-                .get("images")
-                .and_then(|images| images.as_array())
-                .map(|images| images.iter().filter_map(ImageRef::from_json).collect())
+            attachments: value
+                .get("attachments")
+                .and_then(|attachments| attachments.as_array())
+                .map(|attachments| attachments.iter().filter_map(MediaRef::from_json).collect())
                 .unwrap_or_default(),
         })
     }
@@ -543,7 +543,7 @@ pub async fn expand(
         if mention.start < cursor {
             continue;
         }
-        let (replacement, image) = match mention.kind {
+        let (replacement, media) = match mention.kind {
             // A file the plan carries stays as written; one it does not, this message carries.
             Reference::File => {
                 if rooted.is_none_or(|keys| keys.iter().any(|key| *key == spelling(&mention))) {
@@ -598,7 +598,7 @@ pub async fn expand(
                 }
                 None => continue,
             },
-            Reference::Image => {
+            Reference::Multimodal => {
                 // Idempotent, the same rule by the copy's id: text already
                 // carrying ` (id)` is not copied to or appended again.
                 let space = machines.in_space(mention.remote.as_deref());
@@ -610,16 +610,16 @@ pub async fn expand(
                 if kept_copy.is_some() {
                     continue;
                 }
-                match picture(store, &space, home, &mention.value, llm).await {
-                    Some(image) => {
+                match attachment(store, &space, home, &mention.value, llm).await {
+                    Some(media) => {
                         // SPEC keeps the mention and appends the copy it stands for, so
-                        // the row still says which picture it was sent with.
+                        // the row still says which attachment it was sent with.
                         let spelled = &text[mention.start..mention.end];
-                        let kept = match image.copy {
+                        let kept = match media.copy {
                             Some(copy) => format!("{spelled} ({copy})"),
                             None => spelled.to_string(),
                         };
-                        (kept, Some(image))
+                        (kept, Some(media))
                     }
                     None => continue,
                 }
@@ -628,9 +628,9 @@ pub async fn expand(
         out.text.push_str(&text[cursor..mention.start]);
         out.text.push_str(&replacement);
         cursor = mention.end;
-        if let Some(image) = image {
-            if !out.images.contains(&image) {
-                out.images.push(image);
+        if let Some(media) = media {
+            if !out.attachments.contains(&media) {
+                out.attachments.push(media);
             }
         }
     }
@@ -639,41 +639,47 @@ pub async fn expand(
     out
 }
 
-/// The picture `@image(<path>)` names, copied into this home.
+/// The attachment `@multimodal(<path>)` names, copied into this home.
 ///
 /// # Invariant
 ///
 /// The copy is the whole record, and the upload happens later: a request resolves the
 /// copy to whatever file the provider holds then, and inlines the bytes when it holds
-/// none. A picture named here is therefore never lost to a Files API that is down.
-async fn picture(
+/// none. An attachment named here is therefore never lost to a Files API that is down.
+async fn attachment(
     store: &crate::store::Store,
     space: &crate::space::Space,
     home: &Path,
     given: &str,
     llm: Option<&LlmClient>,
-) -> Option<ImageRef> {
+) -> Option<MediaRef> {
     let path = space.spell(home, given);
     // Said, not swallowed: a silent `?` made one bug look like "nothing happened".
     let Some(bytes) = space.read_bytes(&path).await else {
-        tracing::warn!(path = %path, space = %space.describe(), "a picture was named and nothing could be read there");
+        tracing::warn!(path = %path, space = %space.describe(), "an attachment was named and nothing could be read there");
         return None;
     };
-    let Some(media) = image::media_type(&bytes) else {
-        tracing::warn!(path = %path, bytes = bytes.len(), "a picture was named and the bytes are not one it takes");
+    let Some(media_type) = multimodal::media_type(&bytes) else {
+        tracing::warn!(path = %path, bytes = bytes.len(), "an attachment was named and its bytes are not a supported media type");
         return None;
     };
+    let mut reference = MediaRef::new(&path, media_type)?;
     let Some(llm) = llm else {
-        tracing::warn!(path = %path, "a picture was named with no model client to send it to");
+        tracing::warn!(path = %path, "an attachment was named with no model client to send it to");
         return None;
     };
-    if !llm.accepts_image() {
-        tracing::warn!(path = %path, "a picture was named for a model that cannot see one");
+    if !llm.accepts(reference.modality) {
+        tracing::warn!(path = %path, modality = reference.modality.as_str(), "an attachment was named for a model that cannot take its modality");
         return None;
     }
-    let mut reference = ImageRef::new(path, media);
     // The copy is the whole record: no upload happens here. The provider's file
     // is resolved when the request is written.
-    reference.copy = crate::image::pictures::remember(store, &reference.path, media, &bytes).ok();
+    reference.copy = crate::multimodal::pictures::remember(
+        store,
+        &reference.path,
+        &reference.media_type,
+        &bytes,
+    )
+    .ok();
     Some(reference)
 }

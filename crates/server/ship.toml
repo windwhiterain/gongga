@@ -106,4 +106,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 39: `import_skill` and `del_skill` are server commands this build dispatches, and
 # the session layer of the skill walk reads the `skills` column the 20-to-21 migrator
 # adds. Content 38 teaches neither command, so this build requires content 39.
-protocol = 39
+# 40: `modality_refusal` replaces `image_refusal`, and attachment rows carry an
+# explicit modality under `attachments`. A protocol-39 build requires the old prompt
+# and reads `images`, so it must keep the last content that speaks 39.
+protocol = 40

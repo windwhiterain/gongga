@@ -59,7 +59,7 @@ fn content(
     Ok(json!({
         "call_id": call_id,
         "output": output,
-        "images": [],
+        "attachments": [],
         "turn": call.turn,
         "step": call.step,
         "ok": true,

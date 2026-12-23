@@ -36,7 +36,7 @@ save a copy of the server states.
 
 ## LLM API
 standard OpenAI Response API/Anthropic API.
-- images: File API.
+- image, video and audio attachments: File API where the provider face accepts a file id; otherwise the modality's inline API part.
 - auto validate and fix the latest saved step that counld be a half step that been interrupted.
 - a refusal for a spent allowance is neither a bad minute nor a refusal to retry: the roster's quota reader is asked, the reset instant it states for the spent window is waited for, and a reading stating none is re-read once an hour until it shows allowance. A provider whose roster entry publishes no quota reader ends the turn instead of waiting.
 
@@ -295,15 +295,19 @@ after the system prompt, before the first user message, inject two messages: one
 
 ## Meta
 preprocess before saving to transcripts.
-- `@image(<path>)` , append id to it `@image(<path>) (id)`.
-  - copy the image to transcript, dedup by path.
+- `@multimodal(<path>)`, append id to it `@multimodal(<path>) (id)`.
+  - copy the media file to the transcript, dedup by path.
 - `@skill(<name>)` append path metadata to it `@skill(<name>) (path)`.
 - `@file(<path>)` no replace.
 in cmd_input, those three should be auto complete.
 
-upload referencing image to provider in advance to get id => OpenAI API File ID mapping.
+Detect the modality from the bytes and the model's accepted modalities from the roster.
+Project each attachment into the selected provider face's image, video or audio part;
+use an explicit text notice when that face has no part for the modality.
 
-replace `id` with mapped File ID before sending for request.
+Where the face accepts a provider file id, upload the saved copy in advance and replace
+its transcript copy id with the mapped File ID for that request. Never store the
+provider file id in the transcript.
 
 ### Meta Prefix Cache Planning
 a cache tree is simulated for each model or (model, some config) that shares prefix cache.

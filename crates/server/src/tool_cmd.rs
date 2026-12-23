@@ -76,10 +76,7 @@ pub fn context(
         store: store.clone(),
         cwd: handle.cwd(),
         env: handle.env(),
-        vision: crate::llm::Vision {
-            accepts_image: false,
-            refusal: String::new(),
-        },
+        capabilities: crate::llm::Capabilities::denied(),
         wait_limit: (wait_limit_ms > 0).then(|| std::time::Duration::from_millis(wait_limit_ms)),
         inbox: handle.inbox_signal(),
         stop: handle.stop_signal(),

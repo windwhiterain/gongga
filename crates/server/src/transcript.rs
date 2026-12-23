@@ -222,11 +222,11 @@ impl Transcript {
                 let step: Option<i64> = row.get(5)?;
                 let display_value: serde_json::Value =
                     serde_json::from_str(&display).unwrap_or_default();
-                // The pictures ride in `display`, what the row recorded: a copy is read
+                // The attachments ride in `display`, what the row recorded: a copy is read
                 // when a request is built.
-                let pictures = match Kind::parse(&kind) {
+                let attachments = match Kind::parse(&kind) {
                     Some(Kind::Text | Kind::Inject | Kind::ToolResult) => {
-                        crate::store::images_of(&display_value)
+                        crate::store::attachments_of(&display_value)
                     }
                     _ => Vec::new(),
                 };
@@ -258,7 +258,7 @@ impl Transcript {
                     stored: crate::body::Stored {
                         index,
                         item,
-                        pictures,
+                        attachments,
                     },
                     kind: Kind::parse(&kind),
                     step: turn.zip(step),

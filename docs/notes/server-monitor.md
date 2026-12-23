@@ -90,7 +90,7 @@ and the namespace itself belongs to the operator.
 
 `@` rather than `#` because a `#` that opens a word is a comment to
 `shell_words::split`, so `--session=@monitor/disk` is what a hand types and nothing
-needs quoting. The references a message carries are `@image(...)`, `@skill(...)` and
+needs quoting. The references a message carries are `@multimodal(...)`, `@skill(...)` and
 `@file(...)` -- prefixes with an opening parenthesis -- so a bare
 `@monitor/providers` is never read as one (`meta::mentions`).
 

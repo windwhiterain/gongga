@@ -418,7 +418,7 @@ a name and find it on whichever machine holds it, and say which one that was.
 
 The session's directory belongs to one machine: the remote's when it names one, and
 this machine's otherwise. That single fact answers "whose file is this" for the
-prompt's index, for `@file(...)`, and for `@image(...)` -- nothing infers a machine from how
+prompt's index, for `@file(...)`, and for `@multimodal(...)` -- nothing infers a machine from how
 a path is spelled. A reference in a tool's output is read on the machine that ran the
 tool; a reference in a user's message, on the machine the session stands on.
 See `.agents/notes/2026-11-02-a-session-has-two-machines.md`.

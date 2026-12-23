@@ -298,7 +298,7 @@ trusted by the time the first request is built.
 
 ## Prompts::of, and who takes a `&Prompts`
 
-`cap_output`, `image_refusal`, `vision`, `with_size_hint`, `context_notice`, and
+`cap_output`, `modality_refusal`, `vision`, `with_size_hint`, `context_notice`, and
 explore's three -- `mode_notice`, `changed_notice`, `refusal` -- all take the templates
 as an argument. Not for tidiness: each of them
 used to read prose off a compiled-in file inside a unit test, which stopped being

@@ -2,7 +2,7 @@
 //!
 //! # Invariant
 //!
-//! A row is copied as stored; the values resolved while writing are a picture's provider
+//! A row is copied as stored; the values resolved while writing are a attachment's provider
 //! file id and, after an explicit provider refusal, encrypted reasoning that this
 //! endpoint cannot accept. See `docs/notes/server-body.md`.
 
@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
-use crate::image::{ImageRef, files::Files};
 use crate::llm::Face;
+use crate::multimodal::{MediaRef, files::Files};
 use crate::transcript::Transcript;
 
 /// A model request's body, assembled once from the stored rows.
@@ -28,7 +28,7 @@ pub struct RequestBody {
     /// The object up to and including `"input":[`.
     head: Option<Vec<u8>>,
     rows: Option<Transcript>,
-    /// What this request knows about the files behind its pictures.
+    /// What this request knows about the files behind its attachments.
     files: Files,
     /// Encoded items queued by the last row read.
     ready: VecDeque<Vec<u8>>,
@@ -288,16 +288,16 @@ impl RequestBody {
                 Some(Ok(Stored {
                     index,
                     item,
-                    pictures,
+                    attachments,
                 })) => {
-                    if pictures.is_empty() {
+                    if attachments.is_empty() {
                         if let Err(e) = self.push(item, index) {
                             return Step::Failed(e);
                         }
                         return Step::Ready(true);
                     }
-                    // The one value resolved while writing: the provider's file per picture.
-                    return Step::Resolving((index, item, pictures));
+                    // The one value resolved while writing: the provider's file per attachment.
+                    return Step::Resolving((index, item, attachments));
                 }
                 None => {
                     self.rows = None;
@@ -350,8 +350,8 @@ impl RequestBody {
                 }
                 Step::Ready(false) => break,
                 Step::Failed(e) => return Err(e),
-                Step::Resolving((index, item, pictures)) => {
-                    let text = resolved(self.files.clone(), self.face, item, pictures).await;
+                Step::Resolving((index, item, attachments)) => {
+                    let text = resolved(self.files.clone(), self.face, item, attachments).await;
                     self.push(text, index).map_err(IoError::other)?;
                     self.drain(&mut body);
                 }
@@ -395,8 +395,8 @@ impl Body {
 enum Step {
     /// A chunk was queued, or the body is over.
     Ready(bool),
-    /// This row carries pictures, and the files behind them have to be found first.
-    Resolving((i64, String, Vec<ImageRef>)),
+    /// This row carries attachments, and the files behind them have to be found first.
+    Resolving((i64, String, Vec<MediaRef>)),
     Failed(IoError),
 }
 
@@ -435,22 +435,27 @@ fn finish_assistant(mut message: Value) -> Value {
     message
 }
 
-/// One stored row as a request reads it: the item, and the pictures it named.
+/// One stored row as a request reads it: the item, and the attachments it named.
 pub struct Stored {
     pub index: i64,
     pub item: String,
-    pub pictures: Vec<ImageRef>,
+    pub attachments: Vec<MediaRef>,
 }
 
-/// The stored item, with its pictures named as the files the provider holds.
+/// The stored item, with its attachments named as the files the provider holds.
 ///
 /// # Invariant
 ///
-/// The field a picture rides in is the one its kind keeps text in -- `content` for a
+/// The field an attachment rides in is the one its kind keeps text in -- `content` for a
 /// message, `output` for a result -- and the text is what the reader wrote. A row whose
 /// stored item does not parse is sent as stored: a broken row is not this module's to
 /// fix, and least of all on the way to a cache.
-async fn resolved(mut files: Files, face: Face, item: String, pictures: Vec<ImageRef>) -> String {
+async fn resolved(
+    mut files: Files,
+    face: Face,
+    item: String,
+    attachments: Vec<MediaRef>,
+) -> String {
     let Ok(mut value) = serde_json::from_str::<Value>(&item) else {
         return item;
     };
@@ -461,18 +466,18 @@ async fn resolved(mut files: Files, face: Face, item: String, pictures: Vec<Imag
     let Some(text) = value.get(field).and_then(Value::as_str).map(str::to_string) else {
         return item;
     };
-    // One text block either way; the pictures differ by face.
+    // One text block either way; the attachments differ by face.
     let (kind, mut parts) = match face {
         Face::Responses => ("input_text", Vec::new()),
         Face::ChatCompletions => ("text", Vec::new()),
         Face::Anthropic => ("text", Vec::new()),
     };
     parts.insert(0, serde_json::json!({"type": kind, "text": text}));
-    for picture in &pictures {
+    for attachment in &attachments {
         parts.push(match face {
-            Face::Responses => files.part(picture).await,
-            Face::ChatCompletions => files.chat_part(picture),
-            Face::Anthropic => files.base64_part(picture),
+            Face::Responses => files.part(attachment).await,
+            Face::ChatCompletions => files.chat_part(attachment),
+            Face::Anthropic => files.base64_part(attachment),
         });
     }
     value[field] = Value::Array(parts);

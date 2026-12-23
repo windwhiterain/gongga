@@ -579,7 +579,7 @@ impl Completer for Catalog {
     }
 }
 
-/// Completes a message's `@image(...)`, `@skill(...)` and `@file(...)` references.
+/// Completes a message's `@multimodal(...)`, `@skill(...)` and `@file(...)` references.
 ///
 /// # Invariant
 ///
@@ -625,7 +625,7 @@ fn reference(ctx: &Ctx, line: &str, cursor: usize, token: &str) -> Offered {
 /// What a reference is for, said in the popup's right-hand column.
 fn reference_detail(kind: Reference) -> &'static str {
     match kind {
-        Reference::Image => "attach a picture",
+        Reference::Multimodal => "attach image, video or audio",
         Reference::Skill => "fetch a skill's metadata",
         Reference::File => "mention a file",
     }
@@ -673,7 +673,7 @@ fn opening(word: &str) -> Option<(usize, Reference, &str)> {
 fn value(kind: Reference, typed: &str, ctx: &Ctx) -> Vec<Item> {
     match kind {
         Reference::Skill => narrowed(&ctx.catalog.skills(&ctx.place), typed),
-        Reference::Image | Reference::File => path_value(ctx, typed),
+        Reference::Multimodal | Reference::File => path_value(ctx, typed),
     }
 }
 

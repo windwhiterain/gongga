@@ -1,14 +1,15 @@
-//! What a picture's bytes must be, by format.
+//! What an attachment's bytes must be, by format.
 //!
-//! See `docs/notes/server-pictures.md`.
+//! See `docs/notes/server-multimodal.md`.
 
-/// The media type these bytes are, when they are the whole of one.
+use super::Modality;
+
+/// The media type these bytes are, when they are a supported attachment.
 ///
 /// # Invariant
 ///
-/// Only the bytes answer, from a format's own signature to its own end marker: a
-/// name saying `png` over bytes that stop after the signature is a picture every
-/// provider refuses, and the request carrying it can never be sent again.
+/// Only the bytes answer. Images retain their structural checks; audio and video
+/// use their container signature, never the name a file happens to carry.
 pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(PNG_SIGNATURE) {
         return png(bytes).then_some("image/png");
@@ -25,7 +26,10 @@ pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"BM") {
         return bmp(bytes).then_some("image/bmp");
     }
-    None
+    let guessed = infer::get(bytes)?;
+    let media_type = guessed.mime_type();
+    Modality::of(media_type)?;
+    Some(media_type)
 }
 
 /// The eight bytes every PNG opens with; the rest of the file is chunks.

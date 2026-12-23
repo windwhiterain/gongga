@@ -123,7 +123,7 @@ A provider payload is spent here: a `builtin_call`'s payload is read back from i
 and one that cannot be read makes the item non-replayable now, at the insert, not at the
 tenth replay. A picture is not: its text is stored exactly as the reader wrote it, and the
 file the provider holds is resolved when a request is written, because that file expires
-(`docs/notes/server-pictures.md`).
+(`docs/notes/server-multimodal.md`).
 
 Providers reject a `function_call` with no `function_call_output`, and a transcript
 that reaches a request that way fails the same way on every later turn. Two places close
@@ -363,7 +363,7 @@ of a UNIQUE constraint, which SQLite cannot drop in place.
 
 ## pictures in a row
 
-A tool result, and a message written with `@image(...)`, carry the text they always
+A tool result, and a message written with `@multimodal(...)`, carry the text they always
 carried plus `images`: a path, a media type and the id of the copy this home keeps
 per picture, never the bytes themselves.
 
@@ -379,10 +379,10 @@ and lets the same picture be looked at again only when a request actually needs
 it.
 
 The file is no longer the state, and that changed on 2026-11-03: the bytes are
-copied into `<home>/pictures` when the row is written, and `image::files`
+copied into `<home>/pictures` when the row is written, and `multimodal::files`
 reads that copy. A working directory that is cleaned or a branch that is switched
 now costs nothing, and a file rewritten at the same path does not turn an old
-message into a new picture. `docs/notes/server-pictures.md` has the reasoning;
+message into a new picture. `docs/notes/server-multimodal.md` has the reasoning;
 the `pictures` table holds the copy's ids and the path it was deduped on.
 
 ## MessageRow::parse — builtin_call

@@ -1,6 +1,6 @@
 //! The provider file a copy was uploaded as, and when it stops being usable.
 //!
-//! See `docs/notes/server-pictures.md`.
+//! See `docs/notes/server-multimodal.md`.
 //!
 //! # Invariant
 //!
@@ -119,8 +119,8 @@ pub fn forget(store: &Store, file_id: &str) -> anyhow::Result<usize> {
 /// # Invariant
 ///
 /// The hammer for a refusal that did not name a file: the request is rebuilt and every
-/// picture is uploaded again. It costs one round of uploads, and the alternative is a
-/// session whose pictures are all dead and nothing that says which.
+/// attachment is uploaded again. It costs one round of uploads, and the alternative is a
+/// session whose attachments are all dead and nothing that says which.
 pub fn forget_scope(store: &Store, scope: &str) -> anyhow::Result<usize> {
     let conn = store.picture_conn();
     let guard = conn.lock().unwrap_or_else(|e| e.into_inner());

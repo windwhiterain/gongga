@@ -139,8 +139,11 @@ pub struct Model {
     pub reasoning_default: Option<String>,
     /// How a level spelled by a caller maps onto one this model accepts.
     pub reasoning_mapping: HashMap<String, String>,
-    /// What this model can take in and give back: `text`, `image`, ...
-    pub modalities: Vec<String>,
+    /// Non-text modalities: `image`, `video`, `audio`.
+    ///
+    /// `None` is unstated; `Some([])` is text only.
+    #[serde(default)]
+    pub modalities: Option<Vec<String>>,
     /// Tools the provider runs on its own side, in the provider's own spelling.
     pub builtin_tools: Vec<String>,
     /// The roster's model price. A bare row may inherit one; a resolved session entry must state it. See [`Price`].
@@ -236,7 +239,7 @@ impl Model {
             self.reasoning_mapping = found.reasoning_mapping.clone();
             filled = true;
         }
-        if self.modalities.is_empty() && !found.modalities.is_empty() {
+        if self.modalities.is_none() && found.modalities.is_some() {
             self.modalities = found.modalities.clone();
             filled = true;
         }
@@ -339,8 +342,8 @@ pub struct Entry {
     pub reasoning_levels: Vec<String>,
     pub reasoning_default: Option<String>,
     pub reasoning_mapping: HashMap<String, String>,
-    /// What this model can take in and give back: `text`, `image`, ...
-    pub modalities: Vec<String>,
+    /// Non-text modalities this model takes in and gives back; `None` is unstated.
+    pub modalities: Option<Vec<String>>,
     /// Tools the provider runs on its own side, in the provider's own spelling.
     pub builtin_tools: Vec<String>,
     /// The model's price in the roster's unit. Always stated: refuse an unpriced entry rather than guess. See [`Price`].
@@ -939,9 +942,9 @@ struct FileModel {
     /// (`medium` -> `high`, `minimal` -> `low`, ...).
     #[serde(default)]
     reasoning_mapping: HashMap<String, String>,
-    /// Input/output kinds the roster says this model handles; unstated is no opinion.
+    /// Non-text input/output kinds the roster says this model handles; `None` is no opinion.
     #[serde(default)]
-    modalities: Vec<String>,
+    modalities: Option<Vec<String>>,
     /// Provider-side tools, spelled that provider's way, sent verbatim; absent none.
     #[serde(default)]
     builtin_tools: Vec<String>,

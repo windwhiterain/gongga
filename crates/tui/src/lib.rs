@@ -2518,7 +2518,7 @@ impl Completer for NoCompleter {
     }
 }
 
-/// The reference the prompt shows for a pasted picture: `@image(remote://local/<path>)`.
+/// The reference the prompt shows for a pasted picture: `@multimodal(remote://local/<path>)`.
 ///
 /// # Invariant
 ///
@@ -2528,7 +2528,7 @@ impl Completer for NoCompleter {
 fn image_reference(path: &Path) -> String {
     format!(
         "@{}({}{}/{})",
-        client::protocol::Reference::Image.name(),
+        client::protocol::Reference::Multimodal.name(),
         client::protocol::meta_prefix(),
         client::protocol::local_machine(),
         path.display()

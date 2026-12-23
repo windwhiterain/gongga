@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::multimodal::Modality;
 use crate::transport::TransportConfig;
 
 pub const DEFAULT_BIND: &str = "127.0.0.1:9700";
@@ -201,34 +202,50 @@ pub struct ModelConfig {
     pub retry_base: Duration,
     /// Provider-side tools, in the provider's spelling; sent verbatim. Empty is none.
     pub builtin_tools: Vec<String>,
-    /// What the roster says this model takes in; empty means unstated.
-    pub modalities: Vec<String>,
+    /// Non-text modalities the roster says this model takes in; `None` means unstated.
+    pub modalities: Option<Vec<String>>,
 }
 
-/// Whether a roster `modalities` list admits pictures.
+/// Whether a roster `modalities` list admits one attachment modality.
 ///
 /// # Invariant
 ///
-/// Unstated (`[]`) admits everything: the roster having no opinion is not the
-/// roster saying no. See `docs/notes/server-providers.md`.
-pub fn accepts_image(modalities: &[String]) -> bool {
-    modalities.is_empty() || modalities.iter().any(|m| m == "image")
+/// Unstated (`None`) admits every modality: the roster having no opinion is not the
+/// roster saying no. An explicit empty list means text only. See
+/// `docs/notes/server-providers.md`.
+pub fn accepts_modality(modalities: Option<&[String]>, modality: Modality) -> bool {
+    match modalities {
+        None => true,
+        Some(modalities) => modalities.iter().any(|m| m == modality.as_str()),
+    }
 }
 
-/// Why an image cannot be sent to `model`: the `image_refusal` template, with the
-/// roster's own list spelt out for it.
-pub fn image_refusal(
+/// The refusal for an attachment the model cannot take.
+///
+/// The template quotes the roster's list and names the model.
+pub fn modality_refusal(
     prompts: &crate::prompts::Prompts,
     model: &str,
-    modalities: &[String],
+    modalities: Option<&[String]>,
 ) -> String {
     let listed = modalities
-        .iter()
-        .map(|m| format!("\"{m}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .map(|modalities| {
+            let mut shown = vec!["text".to_string()];
+            shown.extend(
+                modalities
+                    .iter()
+                    .filter(|modality| modality.as_str() != "text")
+                    .cloned(),
+            );
+            shown
+                .iter()
+                .map(|m| format!("\"{m}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
     prompts.render(
-        "image_refusal",
+        "modality_refusal",
         &[("model", model), ("modalities", listed.as_str())],
     )
 }

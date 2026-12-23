@@ -201,12 +201,12 @@ paste is not a second-class paste.
 
 ## The picture is a reference, not a picture
 
-What goes into the prompt is the text `@image(<path>)`, and only that. The path
+What goes into the prompt is the text `@multimodal(<path>)`, and only that. The path
 is where the clipboard module wrote the image; it is absolute, and the server
 resolves an absolute path as it stands.
 
 This is SPEC's Meta mechanism, and it was already there: a message carrying
-`@image(<path>)` has the reference replaced by a file id when the message is
+`@multimodal(<path>)` has the reference replaced by a file id when the message is
 sent, the picture uploaded through the File API in advance of the request. The
 TUI's whole part in this is to write the spelling the server's parser reads.
 `image_reference` in `tui/lib.rs` is that spelling and nothing more: it prints
@@ -230,7 +230,7 @@ Through the same insertion a text paste uses, and not through `Tui::paste`.
 
 `Tui::paste` runs `clipboard::paste_text` over what it is given, which normalizes
 line endings and strips terminal controls before insertion — harmless for an
-`@image(...)` reference, but the semantics
+`@multimodal(...)` reference, but the semantics
 of "paste" are "text the terminal sent", and a reference is not that. So the
 shared part is factored out into `Screen::insert_paste`: it closes the
 completion popup (the popup was about the token before the paste, not about what

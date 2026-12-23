@@ -2008,32 +2008,32 @@ impl Agent {
         Ok(StepResult::RanTools)
     }
 
-    /// Turns the `@image(...)` references in a tool's output into attachments.
+    /// Turns the `@multimodal(...)` references in a tool's output into attachments.
     ///
     /// # Invariant
     ///
-    /// A reference that names no picture -- nothing readable there, or bytes that are
-    /// not one -- is left as text, so a command printing one cannot fail the turn; a
-    /// model that cannot take images is told so once, in the output, rather than having
-    /// them silently dropped.
+    /// A reference that names no supported media -- nothing readable there, or bytes
+    /// that are not one -- is left as text, so a command printing one cannot fail the
+    /// turn; a model that cannot take the modality is told rather than having the
+    /// attachment silently dropped.
     async fn attach_references(
         &self,
         ctx: &ToolContext,
         printed_on: crate::session::Machine,
         output: &str,
-    ) -> Vec<crate::image::ImageRef> {
+    ) -> Vec<crate::multimodal::MediaRef> {
         let mut out = Vec::new();
         // Read where printed, unless `remote://` names another. docs/notes/server-meta.md
         let printed_space = ctx.space_on(printed_on);
         let machines = crate::meta::Machines::of(&printed_space, &self.sessions, &ctx.session);
         let named: Vec<(String, Option<String>)> = crate::meta::mentions(output)
             .into_iter()
-            .filter(|m| m.kind == protocol::Reference::Image)
+            .filter(|m| m.kind == protocol::Reference::Multimodal)
             .map(|m| (m.value, m.remote))
             .collect();
         for (given, stated) in named {
-            // Read on the machine that printed it: a `bash` picture here, a `remote_bash`
-            // one there.
+            // Read on the machine that printed it: a `bash` attachment here, a
+            // `remote_bash` one there.
             let space = machines.in_space(stated.as_deref());
             let dir = match stated.as_deref() {
                 None | Some("none") => ctx.dir(printed_on),
@@ -2041,31 +2041,38 @@ impl Agent {
             };
             let path = space.spell(&dir, &given);
             let bytes = match space.read_bytes(&path).await {
-                Some(b) => b,
-                // Not a picture this harness can read: leave the text alone.
+                Some(bytes) => bytes,
+                // Not media this harness can read: leave the text alone.
                 None => continue,
             };
-            let Some(media) = crate::image::media_type(&bytes) else {
+            let Some(media_type) = crate::multimodal::media_type(&bytes) else {
                 continue;
             };
-            if !ctx.vision.accepts_image {
+            let Some(mut media) = crate::multimodal::MediaRef::new(path, media_type) else {
+                continue;
+            };
+            if !ctx.capabilities.accepts(media.modality) {
                 self.bus.publish(Event::Log {
                     index: None,
                     level: LogLevel::Warn,
                     message: format!(
                         "{}: {given} was referenced but not attached -- {}",
-                        ctx.session, ctx.vision.refusal
+                        ctx.session, ctx.capabilities.refusal
                     ),
                     session: None,
                 });
                 continue;
             }
-            let mut image = crate::image::ImageRef::new(path, media);
             // Stored too: nothing is uploaded here, the provider's file is resolved per
             // request.
-            image.copy =
-                crate::image::pictures::remember(&self.store, &image.path, media, &bytes).ok();
-            out.push(image);
+            media.copy = crate::multimodal::pictures::remember(
+                &self.store,
+                &media.path,
+                &media.media_type,
+                &bytes,
+            )
+            .ok();
+            out.push(media);
         }
         out
     }
@@ -2164,7 +2171,7 @@ impl Agent {
             store: self.store.clone(),
             cwd: session.cwd(),
             env: session.env(),
-            vision: llm.vision(crate::prompts::shared()),
+            capabilities: llm.capabilities(crate::prompts::shared()),
             wait_limit: (wait_limit_ms > 0)
                 .then(|| std::time::Duration::from_millis(wait_limit_ms)),
             inbox: session.inbox_signal(),
@@ -2210,13 +2217,13 @@ impl Agent {
         session.adopt_reported_cwd();
         let _ = forwarder.await;
         let mut status = if outcome.ok { "ok" } else { "error" };
-        // A command that printed `@image: <path>` names a picture: it becomes an
-        // attachment, uploaded once per file.
-        let images: Vec<_> = scanned
+        // A printed `@multimodal(...)` becomes a saved attachment, uploaded only
+        // when the selected provider face uses a file id.
+        let attachments: Vec<_> = scanned
             .iter()
-            .map(crate::image::ImageRef::to_json)
+            .map(crate::multimodal::MediaRef::to_json)
             .collect();
-        let mut content = json!({"call_id": call_id, "output": output, "images": images,
+        let mut content = json!({"call_id": call_id, "output": output, "attachments": attachments,
                     "turn": turn, "step": step, "ok": outcome.ok, "elapsed_ms": run_ms});
         if let Some(projected) = outcome.wire_output {
             content[crate::store::WIRE_OUTPUT] = Value::String(projected);
@@ -2334,7 +2341,7 @@ impl Agent {
             &json!({
                 "call_id": call_id,
                 "output": said,
-                "images": [],
+                "attachments": [],
                 "turn": turn,
                 "step": step,
                 "ok": false,

@@ -51,12 +51,11 @@ export GONGGA_AGENTS_HOME="$work/agents"
 cp /c/Users/17124/.agents/remotes.toml "$work/agents/remotes.toml"
 # The content this machine already has: cloning it from GitHub is not something a test
 # may depend on, and a home without one does not start.
-cp -r /c/Users/17124/.gongga/ship "$home/ship"
-# The image skill is what this branch is proving: its own copy is the one under test.
-cp /c/resource/gongga/ship/skills/image/__init__.py "$home/ship/skills/image/__init__.py"
-cp /c/resource/gongga/ship/skills/image/SKILL.md "$home/ship/skills/image/SKILL.md"
+git clone --quiet --shared "$root/ship" "$home/ship"
 
 fake_port=$("$root/scripts/uv-python.sh" -c 'import socket
+s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+http_port=$("$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 cat > "$work/roster.toml" <<TOML
 [[provider]]
@@ -75,6 +74,13 @@ key_env = "FAKE_API_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text", "image"]
+
+  [provider.model.price]
+  currency = "USD"
+  unit = "per_1m_tokens"
+  input = 0
+  output = 0
+  cache_read = 0
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/roster.toml"
 export FAKE_API_KEY=sk-fake
@@ -92,10 +98,12 @@ s=socket.socket();sys.exit(0 if s.connect_ex(('127.0.0.1',$fake_port))==0 else 1
 
 port=$("$root/scripts/uv-python.sh" -c 'import socket
 s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+http_port=$("$root/scripts/uv-python.sh" -c 'import socket
+s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV \
   -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION \
   -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
-  "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
+  GONGGA_HTTP_BIND="127.0.0.1:$http_port" "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 400); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 # This run's server must be this run's: a home whose lock names another process is a
 # home somebody else is serving, and a command sent there would be theirs to answer.
@@ -108,12 +116,14 @@ if [[ ! "$lock" =~ ^[0-9]+$ ]] || ! powershell -NoProfile -Command "(Get-CimInst
   exit 1
 fi
 for _ in $(seq 1 60); do [[ -x "$home/bin/gongga-cli" ]] && break; sleep 0.2; done
+export GONGGA_HTTP="127.0.0.1:$http_port"
+unset GONGGA_KEY GONGGA_SESSION GONGGA_REMOTE GONGGA_REMOTE_CWD
 # The CLI is the env-less one: `gongga_cli.py --home --server` beats an inherited
 # GONGGA_HOME, and this shell's may name somebody else's home.
 cli=("$root/scripts/uv-python.sh" "$home/ship/skills/harness-python/gongga_cli.py" --home "$home" --server "127.0.0.1:$port")
 
-created=$("${cli[@]}" '{"name":"set_session","args":{"id":"p","model":"fake/flash-fake","cwd":"remote://'"$peer_name"'//"}}' 2>&1)
-[[ "$created" == *'"ok":true'* ]]; ok "a session is created on $peer_name" $?
+created=$("${cli[@]}" '{"name":"set_session","args":{"id":"p","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"remote://'"$peer_name"'//"}}}}' 2>&1)
+[[ "$created" == *'"ok":true'* ]] || echo "$created" >&2; ok "a session is created on $peer_name" $?
 
 "${cli[@]}" '{"name":"send_message","args":{"message":"make the scratch","session":"p"}}' >/dev/null 2>&1
 for _ in $(seq 1 240); do grep -q 'turn end session=p' "$log" 2>/dev/null && break; sleep 0.5; done
@@ -169,7 +179,7 @@ fi
 ok "the peer's scratch is made ($scratch)" $([[ -n "$scratch" ]] && echo 0 || echo 1)
 
 move=$("$root/scripts/uv-python.sh" -c 'import json,sys
-print(json.dumps({"name":"set_session","args":{"id":"p","cwd":sys.argv[1]}}))' "$scratch")
+print(json.dumps({"name":"set_session","args":{"id":"p","config":{"workspace":{"cwd":sys.argv[1]}}}}))' "$scratch")
 moved=$("${cli[@]}" "$move" 2>&1)
 [[ "$moved" == *'"ok":true'* ]]; ok "the session stands on the peer's scratch" $?
 
@@ -216,10 +226,10 @@ grep -q 'named-remote-read True' "$work/c.txt"
 verdict=$?
 ok "an explicit remote:// reference is read there ($(cat "$work/c.txt"))" "$verdict"
 
-# 4: the image skill prints a peer reference.
+# 4: the multimodal skill prints a peer reference.
 img=$(GONGGA_SESSION=p "${cli[@]}" '{"name":"show","skill":"image","args":{"paths":["shot.png"]}}' 2>&1)
 printf '%s\n' "$img" > "$work/img.json"
-[[ "$img" == *"@image(remote://$peer_name/"* ]]; ok "the image skill prints a remote reference" $?
+[[ "$img" == *"@multimodal(remote://$peer_name/"* ]]; ok "the multimodal skill prints a remote reference" $?
 
 # 4b: a path this machine holds is named as this machine's, whatever session it is asked
 # in. Naming the peer for a clipboard's own file is a reference nothing can read there.
@@ -232,12 +242,12 @@ INNER
 )
 localref=$(GONGGA_SESSION=p "${cli[@]}" "$localmsg" 2>&1)
 printf '%s\n' "$localref" > "$work/skill-local.json"
-[[ "$localref" == *"@image(remote://local/"* ]]; ok "the image skill names this machine for the path it holds" $?
+[[ "$localref" == *"@multimodal(remote://local/"* ]]; ok "the multimodal skill names this machine for the path it holds" $?
 
 # 5: that reference, written into a message, is a picture the request carries: the
 # bytes came off the peer, and no local file of that name is involved.
 imgmsg=$("$root/scripts/uv-python.sh" -c 'import json,sys
-print(json.dumps({"name":"send_message","args":{"session":"p","message":"look at @image(remote://"+sys.argv[1]+"/"+sys.argv[2]+"/shot.png)"}}))' "$peer_name" "$scratch")
+print(json.dumps({"name":"send_message","args":{"session":"p","message":"look at @multimodal(remote://"+sys.argv[1]+"/"+sys.argv[2]+"/shot.png)"}}))' "$peer_name" "$scratch")
 imgsend=$("${cli[@]}" "$imgmsg" 2>&1)
 printf '%s\n' "$imgsend" > "$work/imgsend.txt"
 for _ in $(seq 1 240); do
@@ -253,26 +263,26 @@ c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
 kept = None
 for (d,) in c.execute("select display from messages order by [index] desc limit 12"):
     row = json.loads(d)
-    if row.get("role") == "user" and row.get("images"):
+    if row.get("role") == "user" and row.get("attachments"):
         kept = row
         break
-print("picture-copied", bool(kept and kept.get("images")))
-print("picture-path", (kept or {}).get("images", [{}])[0].get("path", ""))
+print("media-copied", bool(kept and kept.get("attachments")))
+print("media-path", (kept or {}).get("attachments", [{}])[0].get("path", ""))
 INNER
 both() { local a=1 b=1; grep -q "$1" "$3" && a=0; grep -q "$2" "$3" && b=0; [[ $a == 0 && $b == 0 ]]; }
-both 'image-part-in-request True' 'picture-copied True' "$work/d.txt"
+both 'image-part-in-request True' 'media-copied True' "$work/d.txt"
 verdict=$?
 ok "a peer picture is attached to the request ($(tr '\n' ' ' < "$work/d.txt"))" "$verdict"
 
 # 6: the clipboard's own picture, in a session working on a peer. The TUI writes it as
-# `@image(remote://local/<path>)` -- the machine stated -- and the server must read it
+# `@multimodal(remote://local/<path>)` -- the machine stated -- and the server must read it
 # here: a bare path would be read on the peer, where a clipboard file does not exist.
 printf %s "$png" | base64 -d > "$work/local-paste.png"
 pastemsg=$("$root/scripts/uv-python.sh" - "$work/local-paste.png" <<'INNER'
 import json, os, sys
 path = os.path.abspath(sys.argv[1])
 print(json.dumps({"name": "send_message", "args": {
-    "session": "p", "message": "look at @image(remote://local/" + path + ")"}}))
+    "session": "p", "message": "look at @multimodal(remote://local/" + path + ")"}}))
 INNER
 )
 printf '%s\n' "$pastemsg" > "$work/paste-cmd.txt"
@@ -290,13 +300,13 @@ c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
 kept = None
 for (d,) in c.execute("select display from messages order by [index] desc limit 12"):
     row = json.loads(d)
-    if row.get("role") == "user" and row.get("images"):
+    if row.get("role") == "user" and row.get("attachments"):
         kept = row
         break
-print("picture-copied", bool(kept and kept.get("images")))
-print("picture-path", (kept or {}).get("images", [{}])[0].get("path", ""))
+print("media-copied", bool(kept and kept.get("attachments")))
+print("media-path", (kept or {}).get("attachments", [{}])[0].get("path", ""))
 INNER
-both 'image-part-in-request True' 'picture-copied True' "$work/e.txt"
+both 'image-part-in-request True' 'media-copied True' "$work/e.txt"
 verdict=$?
 ok "a picture this machine holds reaches the request ($(tr '\n' ' ' < "$work/e.txt"))" "$verdict"
 "${cli[@]}" '{"name":"exec","args":{"session":"p","bin":"bash","id":"bash/clean","args":["-lc","rm -rf \"$HOME/'"$tag"'\""],"wait":20000}}' >/dev/null 2>&1

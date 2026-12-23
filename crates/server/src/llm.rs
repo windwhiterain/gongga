@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::multimodal::Modality;
 use crate::store::{activity_detail, activity_name};
 
 /// A connect this slow is a broken route, not a slow provider.
@@ -99,8 +100,8 @@ pub struct LlmClient {
     retry_base: Duration,
     /// Provider-side tools, in the provider's own spelling; sent verbatim.
     builtin_tools: Vec<String>,
-    /// What the roster says this model takes in; empty is "unstated".
-    modalities: Vec<String>,
+    /// Non-text modalities the roster says this model takes in; `None` is "unstated".
+    modalities: Option<Vec<String>>,
     /// The cache tier to ask for, already checked against the roster's tiers.
     ///
     /// # Invariant
@@ -225,7 +226,7 @@ impl RequestSource {
         let rows =
             crate::transcript::Transcript::open(&self.db_path, self.session_id, self.upto_index)?;
         let counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let files = crate::image::files::Files::new(self.store.clone(), uploader);
+        let files = crate::multimodal::files::Files::new(self.store.clone(), uploader);
         let body = crate::body::RequestBody::new(
             face,
             head.to_vec(),
@@ -378,9 +379,9 @@ impl LlmClient {
         self.provider.as_deref()
     }
 
-    /// Whether the roster says this model can look at a picture.
-    pub fn accepts_image(&self) -> bool {
-        crate::config::accepts_image(&self.modalities)
+    /// Whether the roster says this model accepts one attachment modality.
+    pub fn accepts(&self, modality: Modality) -> bool {
+        crate::config::accepts_modality(self.modalities.as_deref(), modality)
     }
 
     /// The cache tier this request will ask for, when one was configured and the
@@ -389,7 +390,7 @@ impl LlmClient {
         self.cache_tier.as_deref()
     }
 
-    /// The Files API for this connection: what a request body uploads its pictures to.
+    /// The Files API for this connection: what a request body uploads its images to.
     pub fn uploader(&self) -> std::sync::Arc<Uploader> {
         std::sync::Arc::new(Uploader {
             http: self.http.clone(),
@@ -398,11 +399,17 @@ impl LlmClient {
         })
     }
 
-    /// What this turn's model can see, with the refusal rendered from `prompts`.
-    pub fn vision(&self, prompts: &crate::prompts::Prompts) -> Vision {
-        Vision {
-            accepts_image: self.accepts_image(),
-            refusal: crate::config::image_refusal(prompts, &self.model, &self.modalities),
+    /// What this turn's model can accept, with the refusal rendered from `prompts`.
+    pub fn capabilities(&self, prompts: &crate::prompts::Prompts) -> Capabilities {
+        Capabilities {
+            image: self.accepts(Modality::Image),
+            video: self.accepts(Modality::Video),
+            audio: self.accepts(Modality::Audio),
+            refusal: crate::config::modality_refusal(
+                prompts,
+                &self.model,
+                self.modalities.as_deref(),
+            ),
         }
     }
 
@@ -691,7 +698,7 @@ impl LlmClient {
                 {
                     recovered_file = true;
                     let forgotten =
-                        crate::image::uploads::forget_scope(&source.store, &uploader.scope())
+                        crate::multimodal::uploads::forget_scope(&source.store, &uploader.scope())
                             .unwrap_or(0);
                     tracing::warn!(
                         forgotten,
@@ -1226,7 +1233,7 @@ pub struct Uploader {
 }
 
 impl Uploader {
-    /// Mints a provider-side id for one picture, so the request carries that instead
+    /// Mints a provider-side id for one image, so the request carries that instead
     /// of the bytes.
     ///
     /// # Invariant
@@ -1234,17 +1241,17 @@ impl Uploader {
     /// `path` only names the file the provider will see: what is sent is `bytes`, so a
     /// picture on a machine this server cannot read is uploaded exactly once. The
     /// lifetime is stated, because a provider that is not told keeps the file for ever,
-    /// and permanent files are what exhaust an account. See `image::uploads`.
+    /// and permanent files are what exhaust an account. See `multimodal::uploads`.
     pub async fn upload(
         &self,
         path: &str,
         media_type: &str,
         bytes: &[u8],
-    ) -> anyhow::Result<crate::image::Uploaded> {
+    ) -> anyhow::Result<crate::multimodal::Uploaded> {
         let name = std::path::Path::new(path)
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("image")
+            .unwrap_or("media")
             .to_string();
         let part = reqwest::multipart::Part::bytes(bytes.to_vec())
             .file_name(name)
@@ -1254,7 +1261,7 @@ impl Uploader {
             .text("expires_after[anchor]", "created_at")
             .text(
                 "expires_after[seconds]",
-                crate::image::uploads::EXPIRES_AFTER_SECS.to_string(),
+                crate::multimodal::uploads::EXPIRES_AFTER_SECS.to_string(),
             )
             .part("file", part);
         let url = format!("{}/files", self.base_url);
@@ -1278,13 +1285,15 @@ impl Uploader {
         let expires_at = value["expires_at"]
             .as_i64()
             .map(|secs| secs * 1000)
-            .unwrap_or_else(|| crate::image::uploads::expiry_assumed(crate::store::now_millis()));
-        Ok(crate::image::Uploaded { id, expires_at })
+            .unwrap_or_else(|| {
+                crate::multimodal::uploads::expiry_assumed(crate::store::now_millis())
+            });
+        Ok(crate::multimodal::Uploaded { id, expires_at })
     }
 
     /// Which provider namespace these files belong to: the endpoint, never the key.
     pub fn scope(&self) -> String {
-        crate::image::uploads::scope(&self.base_url)
+        crate::multimodal::uploads::scope(&self.base_url)
     }
 
     /// Deletes one provider file, so a copy that will never be sent again stops
@@ -1303,10 +1312,38 @@ impl Uploader {
 
 /// What the turn's model can take in, fixed when the turn starts.
 #[derive(Debug, Clone)]
-pub struct Vision {
-    pub accepts_image: bool,
-    /// Why not, in the roster's words; empty when it can.
+pub struct Capabilities {
+    image: bool,
+    video: bool,
+    audio: bool,
+    /// Why not, in the roster's words; empty when every modality is admitted.
     pub refusal: String,
+}
+
+impl Capabilities {
+    /// Whether one attachment modality may be copied and sent.
+    pub fn accepts(&self, modality: Modality) -> bool {
+        match modality {
+            Modality::Image => self.image,
+            Modality::Video => self.video,
+            Modality::Audio => self.audio,
+        }
+    }
+
+    /// The capability set used by a native command with no resolved model.
+    ///
+    /// # Invariant
+    ///
+    /// A command that never resolved a model cannot claim that model accepts an
+    /// attachment, so every modality is refused rather than guessed.
+    pub fn denied() -> Self {
+        Self {
+            image: false,
+            video: false,
+            audio: false,
+            refusal: String::new(),
+        }
+    }
 }
 
 /// A tool exposed to the model, in Responses-API shape.

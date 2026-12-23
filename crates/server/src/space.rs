@@ -308,7 +308,7 @@ impl Space {
     /// the directory the caller stated rather than wherever this process stands.
     pub fn spell(&self, cwd: &Path, named: &str) -> String {
         match self.is_local() {
-            true => crate::image::resolve(cwd, named)
+            true => crate::multimodal::resolve(cwd, named)
                 .to_string_lossy()
                 .into_owned(),
             false => {

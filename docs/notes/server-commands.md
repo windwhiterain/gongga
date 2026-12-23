@@ -761,7 +761,7 @@ it stopped being worth once it made a monitor's configuration unreachable.
 `#` was the first choice and lost on a detail: a word that *starts* with `#` opens a
 comment in `shell_words::split`, which is what splits the input line and a script's
 argv, so `--session '#monitor'` had to be quoted or written `--session=#monitor`.
-`@` needs neither. It costs nothing on the reference side either: `@image(...)`,
+`@` needs neither. It costs nothing on the reference side either: `@multimodal(...)`,
 `@skill(...)` and `@file(...)` match on an opening parenthesis, so a bare
 `@monitor/providers` is never read as one (`meta::mentions`).
 

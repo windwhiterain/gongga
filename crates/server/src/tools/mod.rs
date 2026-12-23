@@ -91,8 +91,8 @@ pub struct ToolContext {
     pub cwd: PathBuf,
     /// What a program this turn starts is given. See `SessionHandle::env`.
     pub env: Vec<(String, String)>,
-    /// What this turn's model can take in; a picture tool asks before sending one.
-    pub vision: crate::llm::Vision,
+    /// What this turn's model can take in; an attachment tool asks before sending one.
+    pub capabilities: crate::llm::Capabilities,
     /// The model cache window this call's wait may use, when the roster states one.
     ///
     /// # Invariant
@@ -186,7 +186,7 @@ impl ToolContext {
     /// # Invariant
     ///
     /// The one directory a reference that names a machine out loud is joined against:
-    /// a message's `@image(remote://p/x)` stands in the session's directory as the peer
+    /// a message's `@multimodal(remote://p/x)` stands in the session's directory as the peer
     /// spells it, never in whatever directory the tool that printed it ran in.
     pub(crate) fn session_dir(&self) -> PathBuf {
         self.cwd.clone()

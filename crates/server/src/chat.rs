@@ -230,7 +230,10 @@ fn output_text(output: &Value) -> String {
                 Some("text" | "input_text" | "output_text") => {
                     part["text"].as_str().map(str::to_string)
                 }
-                Some("image" | "input_image" | "image_url") => Some("[image]".to_string()),
+                Some(
+                    "image" | "input_image" | "image_url" | "input_audio" | "video_url"
+                    | "input_video",
+                ) => Some("[attachment]".to_string()),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -260,7 +263,7 @@ fn content_part(part: &Value) -> Value {
             "type": "text",
             "text": part["text"].as_str().unwrap_or_default(),
         }),
-        Some("image_url") => part.clone(),
+        Some("image_url" | "input_audio" | "video_url") => part.clone(),
         Some("input_image") => {
             if let Some(url) = part["image_url"].as_str() {
                 json!({"type": "image_url", "image_url": {"url": url}})

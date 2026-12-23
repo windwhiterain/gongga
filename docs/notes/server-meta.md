@@ -5,7 +5,7 @@ something different:
 
 | written | becomes |
 | --- | --- |
-| `@image(<path>)` | the mention plus the id of its copy: `@image(<path>) (id)`, with the picture on the row |
+| `@multimodal(<path>)` | the mention plus the id of its copy: `@multimodal(<path>) (id)`, with the picture on the row |
 | `@skill(<name>)` | its spelling kept, with the `SKILL.md` it names: `@skill(<name>) (<path>)` |
 | `@file(<path>)` | nothing: a mention, left exactly as written |
 
@@ -15,7 +15,7 @@ at, and a message about a picture would attach a picture the user only meant to 
 about. The prefix decides, not the file's extension.
 
 The `id` a picture carries is not the provider's: it is the copy this home keeps
-(`docs/notes/server-pictures.md`), which is what a row can still show years later. Nothing
+(`docs/notes/server-multimodal.md`), which is what a row can still show years later. Nothing
 replaces it in the text, because a provider's file is not something a row may record: it
 expires. A request resolves the copy to whatever file the provider holds *now*, and that
 is the only value in the body that is looked up rather than copied.
@@ -140,7 +140,7 @@ not text, or a skill this machine does not have -- is left out entirely rather t
 invented: its mention stays literal in the message, so the reader sees a name with
 nothing behind it, which is the truth.
 
-`@image(...)` is never planned (a picture is not text), so it is copied and attached
+`@multimodal(...)` is never planned (a picture is not text), so it is copied and attached
 wherever it is named, or a first message that pointed at a screenshot would lose it.
 An unknown skill is the same shape -- no text to plan, so it answers with its path
 instead of a hint about a file. `@skill(...)` is neither: what the plan holds is its
@@ -228,7 +228,7 @@ Both questions are gone with the `)`: the value ends where its group does.
 
 What the parser does with the group, in order:
 
-- a `(` after `@file`, `@skill` or `@image` opens it; `@file` with nothing after it is
+- a `(` after `@file`, `@skill` or `@multimodal` opens it; `@file` with nothing after it is
   prose, so a sentence about the spelling is a sentence;
 - nested parentheses count, and a quoted run carries its own, so `@file(a(b).md)` is
   `a(b).md` and `@file("a)b.md")` is `a)b.md`;
@@ -239,7 +239,7 @@ What the parser does with the group, in order:
   and prose is not a hole.
 
 Two things this buys beyond the parse. A picture pasted into the prompt is written as
-`@image(<path>)` with the path as it is, spaces and all. And the monitor's own session
+`@multimodal(<path>)` with the path as it is, spaces and all. And the monitor's own session
 name, `@monitor`, is not a reference and never was: it opens no group.
 
 The completion popup inserts what the parser reads (`client-catalog.md`): the prefix
@@ -312,7 +312,7 @@ by nothing, and the rule that closed the sentence up around that hole was applie
 every mention, which glued `and @skill(late)` into `andskill` until 2026-11-03.
 
 Expansion is idempotent, by the suffix each kind appends: a `@skill(...)` mention
-already followed by ` (its SKILL.md's path)`, or an `@image(...)` mention by
+already followed by ` (its SKILL.md's path)`, or an `@multimodal(...)` mention by
 ` (the stored copy's id)`, is left exactly as it stands. Stored rows are
 re-sent verbatim -- the monitor's retry carries the report it was given,
 unchanged -- and without the guard every such pass appended the pointer a
@@ -327,7 +327,7 @@ the model reads "there was supposed to be a picture here" instead of a hole in
 the sentence.
 
 An upload is not part of that list. It is the one step whose failure loses nothing:
-the copy is already in this home, the row keeps it, and `image::files` sends those bytes
+the copy is already in this home, the row keeps it, and `multimodal::files` sends those bytes
 when there is no file id. A File API that is down costs a bigger request.
 
 ## the upload, and what happens without it
@@ -339,5 +339,5 @@ stale one is replaced. Delivering no longer costs a round trip; the first reques
 needs a picture does, and every later one reuses the file while it has life left.
 
 It is an optimisation with a fallback, not a requirement: an upload that fails makes
-`image::files` inline the copy instead. An unreachable Files API costs a bigger request
+`multimodal::files` inline the copy instead. An unreachable Files API costs a bigger request
 and never the message.

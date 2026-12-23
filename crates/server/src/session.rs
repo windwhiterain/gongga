@@ -34,7 +34,7 @@ pub enum Machine {
 ///
 /// # Invariant
 ///
-/// One directory, one machine: the prompt's index, `@file(...)`, `@image(...)`,
+/// One directory, one machine: the prompt's index, `@file(...)`, `@multimodal(...)`,
 /// `@skill(...)` and a channel's default `cwd` all ask this, and nothing infers it
 /// from how a path is spelled. The directory is the session's own -- a `cd` typed in
 /// a channel belongs to that channel, and never moves the session.

@@ -401,8 +401,8 @@ CREATE TABLE IF NOT EXISTS channels (
     UNIQUE (session, path)
 );
 
--- The pictures a message named, copied into this home: the row names the copy by
--- id, and the bytes live beside the database. See `docs/notes/server-pictures.md`.
+-- The attachments a message named, copied into this home: the row names the copy by
+-- id, and the bytes live beside the database. See `docs/notes/server-multimodal.md`.
 CREATE TABLE IF NOT EXISTS pictures (
     id         INTEGER PRIMARY KEY,
     path       TEXT NOT NULL,
@@ -413,7 +413,7 @@ CREATE INDEX IF NOT EXISTS pictures_path ON pictures(path);
 -- The provider file a copy was uploaded as, and when that file expires. The row a
 -- request is built from never holds a provider id: it holds the copy, and the id is
 -- looked up here, because a provider deletes its files and a transcript may not.
--- See `docs/notes/server-pictures.md`.
+-- See `docs/notes/server-multimodal.md`.
 CREATE TABLE IF NOT EXISTS uploads (
     scope      TEXT NOT NULL,
     copy       INTEGER NOT NULL REFERENCES pictures(id) ON DELETE CASCADE,

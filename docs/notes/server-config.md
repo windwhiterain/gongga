@@ -248,9 +248,10 @@ capabilities of a *model*, not of the server: a session pointed at another
 `--model` must not inherit the default entry's web tools or its eyes, which is why
 `for_entry` copies them along with the base URL and the model name.
 
-`accepts_image` and `image_refusal` are the one reader of `modalities`, and
-`image_refusal` quotes the list back, so the refusal names the roster entry that
-said no. Empty is unstated and refuses nothing -- see
+`accepts_modality` and `modality_refusal` are the one reader of `modalities`, and
+`modality_refusal` quotes the list back, so the refusal names the roster entry that
+said no. An omitted list is unstated and refuses nothing; an explicit empty list is
+text-only and refuses every attachment -- see
 `docs/notes/server-providers.md`.
 
 Both fields are taught in the shipped config's comments, which is the file a home
@@ -278,7 +279,7 @@ Two tests used to read the system instructions out of a compiled-in file and
 complain about a stray escape or a missing space. The prose left the binary, so
 the tests left with it: a Rust test that asserts a sentence in another repository
 is a build-order dependency disguised as a test. What is still checked in Rust is
-the shape of the hand-over -- that `image_refusal` receives the roster's own
+the shape of the hand-over -- that `modality_refusal` receives the roster's own
 modality list and that an unstated list refuses nothing -- which is this module's
 claim, not the config's wording.
 

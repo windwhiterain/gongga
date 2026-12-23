@@ -413,20 +413,19 @@ send becomes `previous_response_id` plus only the new items, which is a change t
 `docs/notes/server-store.md` for why the item is stored verbatim in the first
 place.
 
-## the picture part: `image::files`
+## the attachment parts: `multimodal::files`
 
-The one place a copy becomes a request part, called from `body.rs` while the request is
-written. A row keeps a path, a media type and the id of the copy in this home; the file
-the provider holds *now* wins when one can be had, the copy is read (and uploaded once)
-when it cannot, and the path is the last resort for a row written before copies existed.
-When nothing can be read either, the part degrades to an `input_text` naming the path. A
-turn that has lost a screenshot is still a turn; failing the whole request over one
-deleted temp file would make the session unusable until someone recreated it.
+The one place a saved copy becomes a request content part, called from `body.rs` while
+the request is written. A row keeps a path, MIME type, modality and home copy id. Image
+file ids are resolved when the face accepts them; audio and video use the inline part
+their face defines. The path is the last resort for a row written before copies existed.
+When nothing can be read, the part becomes a text sentence naming the file. A turn that
+has lost an attachment is still a turn.
 
-The provider's id is looked up rather than stored because a provider deletes its files,
-and a row recording one would be a row that can never be sent again. `Files` memoises
-what it resolved for the request, so one picture named ten times is one upload.
-
+The provider's id is looked up rather than stored because a provider deletes its files.
+`Files` memoises image resolution for the request, so one copy named ten times is one
+upload. A face with no part for a modality says so in text instead of receiving an
+invented field.
 ## ItemMeta::text
 
 Text accumulated from deltas. Providers do not all return the finished text on

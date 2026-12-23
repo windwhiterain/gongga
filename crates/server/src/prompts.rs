@@ -179,7 +179,7 @@ pub const REQUIRED: &[&str] = &[
     CONTEXT_MEASURE,
     "interrupted_call",
     "size_hint",
-    "image_refusal",
+    "modality_refusal",
     "reference_index",
     "dynamic_tail",
     "dynamic_tail_remote",

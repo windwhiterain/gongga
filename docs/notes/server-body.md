@@ -106,16 +106,15 @@ unchanged; only this face's message grouping is decided while the body is writte
 
 ## the sent shape is decided once
 
-`store::wire_item` is the only place a row's request shape exists. It runs inside the
-insert, so the `content` column holds the exact bytes every later request carries:
-pictures already turned into a content array (with each `@image(...) (id)` replaced by the
-File ID the provider minted, while the `display` column keeps what the reader wrote),
-and a provider-side item's payload already read back from its blob. A blob that cannot
-be read makes the item non-replayable *then*, not at the tenth replay.
-
+`store::wire_item` is the only place a row's replayable request shape is decided. It
+runs inside the insert, so the `content` column holds the standard item every later
+request starts from. Attachment resolution happens while the body is written: the home
+copy id stays in `display`, and a provider file id is request-local. A provider-side
+item's payload is already read back from its blob. A blob that cannot be read makes the
+item non-replayable at insert time, not at the tenth replay.
 `Transcript` is the consequence: a walk that yields stored items plus their index.
 `body.rs` writes them between the head and `]}`, comma-separated. A row with
-pictures keeps its index beside the asynchronous resolution, so the memory
+attachments keep their index beside the asynchronous resolution, so the memory
 annotation cannot be lost on the slow path.
 
 ## RequestSource — what a retry replays
