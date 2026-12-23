@@ -227,7 +227,7 @@ verdict=$?
 ok "an explicit remote:// reference is read there ($(cat "$work/c.txt"))" "$verdict"
 
 # 4: the multimodal skill prints a peer reference.
-img=$(GONGGA_SESSION=p "${cli[@]}" '{"name":"show","skill":"image","args":{"paths":["shot.png"]}}' 2>&1)
+img=$(GONGGA_SESSION=p "${cli[@]}" '{"name":"show","skill":"multimodal","args":{"paths":["shot.png"]}}' 2>&1)
 printf '%s\n' "$img" > "$work/img.json"
 [[ "$img" == *"@multimodal(remote://$peer_name/"* ]]; ok "the multimodal skill prints a remote reference" $?
 
@@ -236,7 +236,7 @@ printf '%s\n' "$img" > "$work/img.json"
 printf %s "$png" | base64 -d > "$work/skill-local.png"
 localmsg=$("$root/scripts/uv-python.sh" - "$work/skill-local.png" <<'INNER'
 import json, os, sys
-print(json.dumps({"name": "show", "skill": "image",
+print(json.dumps({"name": "show", "skill": "multimodal",
     "args": {"paths": [os.path.abspath(sys.argv[1])]}}))
 INNER
 )
