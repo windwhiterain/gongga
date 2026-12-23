@@ -45,33 +45,24 @@ impl Ink {
     }
 }
 
-/// The kind's body ink: user and answer read bright; other bodies quiet like TUI.
+/// The kind's body ink, mirroring TUI `content_for`.
+///
+/// # Invariant
+///
+/// Only user and answer bodies read bright; every other body is quiet gray so
+/// the coloured mark (and span styling) is what carries kind colour.
 pub fn kind_ink(kind: LineKind, k: &Kit) -> Ink {
     match kind {
-        LineKind::System => Ink::plain(k.c.text_muted),
-        LineKind::Inject => Ink::plain(k.c.info.fg),
-        LineKind::Command => Ink::plain(oklch(0.78, 0.13, 330.0)),
-        LineKind::User => Ink::plain(k.c.text_base),
-        LineKind::Assistant => Ink::plain(k.c.text_base),
+        LineKind::User | LineKind::Assistant => Ink::plain(k.c.text_base),
         LineKind::Reasoning => Ink {
             italic: true,
             ..Ink::plain(k.c.text_muted)
         },
-        LineKind::ToolCall => Ink::plain(k.c.warning.fg),
-        LineKind::ToolOutput => Ink {
+        LineKind::ToolOutput | LineKind::ToolError => Ink {
             mono: true,
             ..Ink::plain(k.c.text_muted)
         },
-        LineKind::ToolError => Ink {
-            mono: true,
-            ..Ink::plain(k.c.danger.fg)
-        },
-        LineKind::Result => Ink::plain(k.c.success.fg),
-        LineKind::Warning => Ink::plain(k.c.warning.fg),
-        LineKind::Error => Ink {
-            bold: true,
-            ..Ink::plain(k.c.danger.fg)
-        },
+        _ => Ink::plain(k.c.text_muted),
     }
 }
 
@@ -195,7 +186,7 @@ pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
                     spans.push(
                         Span::new(start, end)
                             .mono()
-                            .color(k.c.warning.fg)
+                            .color(k.c.text_base)
                             .bg(k.c.layer_02, 3.0),
                     );
                 }
