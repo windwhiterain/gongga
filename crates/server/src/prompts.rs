@@ -224,6 +224,21 @@ pub fn harness_wrap(text: String) -> String {
     format!("<harness>{text}</harness>")
 }
 
+/// Removes a harness wrapper before canonical storage.
+///
+/// # Invariant
+///
+/// The marker belongs to provider projection, not canonical display text. A wrapper
+/// already present is removed exactly once; any other text is unchanged.
+pub fn harness_unwrap(text: String) -> String {
+    let open = "<harness>";
+    let close = "</harness>";
+    if text.len() >= open.len() + close.len() && text.starts_with(open) && text.ends_with(close) {
+        return text[open.len()..text.len() - close.len()].to_string();
+    }
+    text
+}
+
 /// The one file section this module reads.
 const TABLE: &str = "prompts";
 

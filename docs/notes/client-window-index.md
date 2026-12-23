@@ -15,8 +15,9 @@ integer `top` is assigned once when it enters the history. A frame draws
 `top - offset`; inserting a page, sealing a block or changing a width never
 rewrites another block's position.
 
-There is no row index or transcript number in this structure. The client's
-interval supplies the meaning of the run's order; the ledger supplies only the
-front-end's contiguous objects.
+Every transcript index owns exactly one block, and block order strictly follows
+transcript index order. There is no row index or transcript number in this
+structure. The client's interval and page anchor supply the meaning of the run's
+order; the ledger supplies only the front-end's contiguous objects.
 
 See `tui-log.md`.

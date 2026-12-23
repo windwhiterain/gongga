@@ -454,12 +454,38 @@ impl<'a> Machines<'a> {
 pub struct Expanded {
     pub text: String,
     pub attachments: Vec<MediaRef>,
+    /// Whether the harness wrote this message rather than a person.
+    ///
+    /// # Invariant
+    ///
+    /// Authorship is stated by the door that built the message and survives inbox
+    /// queuing, so projection never guesses who wrote a row from its words.
+    pub harness: bool,
 }
 
 impl Expanded {
-    /// The json a pending message keeps: its text, and what it pointed at.
+    /// The same words, said by the harness.
+    pub fn by_harness(self) -> Self {
+        self.saying(true)
+    }
+
+    /// Restates authorship after reference expansion.
+    ///
+    /// # Invariant
+    ///
+    /// Expansion resolves references and knows nothing about authorship, so the
+    /// answer travels with the message rather than being re-derived from its text.
+    pub fn saying(mut self, harness: bool) -> Self {
+        self.harness = harness;
+        self
+    }
+
+    /// The json a pending message keeps: its text, authorship, and what it pointed at.
     pub fn to_json(&self) -> serde_json::Value {
         let mut row = serde_json::json!({"message": self.text});
+        if self.harness {
+            row["by"] = serde_json::json!(crate::store::BY_HARNESS);
+        }
         if !self.attachments.is_empty() {
             row["attachments"] = serde_json::json!(
                 self.attachments
@@ -480,6 +506,8 @@ impl Expanded {
                 .and_then(|attachments| attachments.as_array())
                 .map(|attachments| attachments.iter().filter_map(MediaRef::from_json).collect())
                 .unwrap_or_default(),
+            harness: value.get("by").and_then(serde_json::Value::as_str)
+                == Some(crate::store::BY_HARNESS),
         })
     }
 }

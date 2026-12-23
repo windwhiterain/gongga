@@ -101,6 +101,12 @@ def document(key, rows, done):
     )
 
 
+def newer_page(window, at, rows):
+    return json.dumps(
+        {"type": "newer", "window": window, "rows": rows, "at": at}
+    )
+
+
 def frames(run_dir):
     out = []
     current = None
@@ -460,6 +466,36 @@ def case_tool_call_expands_once():
     return script, check, "Read the payload", "clickat:Read the payload"
 
 
+def case_late_newer_page_keeps_transcript_order():
+    """A late Below page is inserted before live rows already in history."""
+
+    def past(text):
+        return {"row": "line", "kind": "inject", "text": text}
+
+    script = GREETING + [
+        line("main", "inject", "IDX01"),
+        line("main", "inject", "IDX02"),
+        "#wait 200",
+        # This live row is already history when the older Below page lands.
+        line("main", "inject", "IDX04"),
+        "#wait 200",
+        newer_page("main", 2, [past("IDX03")]),
+        "#wait 300",
+    ]
+
+    def check(fs):
+        frame = fs[-1]
+        positions = []
+        for marker in ("IDX01", "IDX02", "IDX03", "IDX04"):
+            hits = [index for index, row in enumerate(frame) if marker in row]
+            if len(hits) != 1:
+                return False, "%s appears %d times" % (marker, len(hits))
+            positions.append(hits[0])
+        return positions == sorted(positions), "screen order %s" % positions
+
+    return script, check, "IDX03", ""
+
+
 def case_command_expands_in_reservation():
     """A command summary stays in history and opens its body in the reservation."""
     script = GREETING_COMMAND + [
@@ -518,6 +554,7 @@ BUILT = {
     "tool_result_expands_once": case_tool_result_expands_once,
     "tool_call_expands_once": case_tool_call_expands_once,
     "command_expands_in_reservation": case_command_expands_in_reservation,
+    "late_newer_page_keeps_transcript_order": case_late_newer_page_keeps_transcript_order,
 }
 
 

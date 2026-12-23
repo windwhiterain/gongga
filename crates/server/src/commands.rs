@@ -372,7 +372,7 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
             return;
         };
         let message = match expand_message(d.as_ref(), &session, notice).await {
-            Ok(message) => message,
+            Ok(message) => message.by_harness(),
             Err(e) => {
                 tracing::warn!(
                     session = %session.name(), error = %e,
@@ -389,7 +389,14 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
             "keepalive_notice",
             &json!({"generation": armed_generation}),
         );
-        let said = turn_under_gate(d.as_ref(), session.clone(), session.name(), &message, gate);
+        let said = turn_under_gate(
+            d.as_ref(),
+            session.clone(),
+            session.name(),
+            &message,
+            None,
+            gate,
+        );
         if !said.ok {
             tracing::warn!(
                 session = %session.name(), answer = %said.message,
@@ -1985,7 +1992,7 @@ fn config_arg(remotes: &[String], update: bool) -> protocol::ArgSpec {
     // The fields skills declare, named here so a call reading the catalog sees every key.
     let declared = crate::extensions::Registry::load().named();
     let mut description = String::from(
-        "The session's settings as SPEC's SessionConfig, one JSON object: model_config (model as {provider, model}, thinking, ctx_limit like 70%, cache_tier, and the live_compact and prefix_cache_plan that belong to a model), workspace (cwd, worktree), dream. ",
+        "The session's settings as SPEC's SessionConfig, one JSON object: model_config (model as {provider, model}, thinking, ctx_limit like 70%, cache_tier, and the live_compact and prefix_cache_plan that belong to a model), workspace (cwd, worktree), dream, harness_control. ",
     );
     if !declared.is_empty() {
         let listed: Vec<String> = declared
@@ -2120,8 +2127,8 @@ fn arg_spec(
 /// missed name publishes a type the command refuses.
 fn type_of(name: &str) -> &'static str {
     match name {
-        "dream" | "keep_alive" | "must_create" | "persistant" | "continue" | "replay"
-        | "enabled" | "instance" => "bool",
+        "dream" | "harness_control" | "keep_alive" | "must_create" | "persistant" | "continue"
+        | "replay" | "enabled" | "instance" => "bool",
         "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" | "rev" => "int",
         "value" => "string | number | boolean | array | object",
         "cmd" => "Cmd",
@@ -2286,6 +2293,11 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
             .with_unescape(spec.unescape.clone());
     }
     // Before the tool arm: a row forwarding to this name would hand it back for ever.
+    if let Some(caller) = origin.session()
+        && let Some(refusal) = guard_harness_control(d, name, args, caller)
+    {
+        return refusal;
+    }
     if let Some(route) = d.declared.route(name).await {
         return declared_command(d, &route, args, origin.session())
             .await
@@ -2558,6 +2570,77 @@ pub(crate) fn caller_session(
     }
 }
 
+/// Enforces `harness_control=false` as a namespace boundary, not a sandbox.
+pub(crate) fn guard_harness_control(
+    d: &Dispatch,
+    name: &str,
+    args: &Args,
+    caller: &str,
+) -> Option<Outcome> {
+    let Ok(handle) = d.sessions.get(caller) else {
+        return None;
+    };
+    if handle.tuning().harness_control {
+        return None;
+    }
+    let refusal = |what: &str| {
+        Some(Outcome::err(format!(
+            "harness_control=false confines {name} to the caller namespace {caller:?}; {what}"
+        )))
+    };
+    let named = args.word("session").map(path_of);
+    let target = match name {
+        "send_message" | "get_trajectory" | "mute_keepalive" | "new_channel" | "new_channel_id"
+        | "input_channel" | "rename_channel" | "ls_channel" | "del_channel" | "subscribe"
+        | "del_subscription" | "ls_subscription" | "set_goal" | "del_goal" | "import_skill"
+        | "del_skill" | "ls_skill" => session_of(args, Some(caller)),
+        "set_session" | "new_session" | "interrupt_session" | "sync_session" => {
+            args.word("id").map(path_of)
+        }
+        "del_session" | "ls_session" | "ls_goal" => {
+            let path = path_of(args.word("path").unwrap_or_default());
+            if path.is_empty() {
+                return refusal("an unfiltered server-wide path is not allowed");
+            }
+            Some(path)
+        }
+        "clone_session" => {
+            for key in ["source", "new_id"] {
+                if let Some(target) = args.word(key).map(path_of)
+                    && !under(&target, caller)
+                {
+                    return refusal(&format!("{key}={target:?} is outside the namespace"));
+                }
+            }
+            return None;
+        }
+        "events" => {
+            if named.is_none() {
+                return refusal("server-wide events are not allowed");
+            }
+            named
+        }
+        "set_state" | "get_state" | "ls_state" | "del_state" => {
+            if matches!(crate::commands::flag_of(args, "instance"), Ok(Some(true))) {
+                return refusal("instance-wide state is not allowed");
+            }
+            session_of(args, Some(caller))
+        }
+        "set_schedule" | "ls_schedule" | "del_schedule" | "trigger_event" | "request_evolve"
+        | "update_providers" | "update_skills" | "update_config" | "update_remotes"
+        | "update_ship" | "update_agents" | "cancel" | "set_raw_sse" => {
+            return refusal("the command controls the whole harness");
+        }
+        _ => return None,
+    };
+    if let Some(target) = target
+        && !under(&target, caller)
+    {
+        return refusal(&format!("target {target:?} is outside the namespace"));
+    }
+    None
+}
+
 /// Enables or disables raw SSE recording for every later model attempt.
 async fn set_raw_sse(d: &Dispatch, args: &Args) -> Outcome {
     let enabled = match flag_of(args, "enabled") {
@@ -2634,7 +2717,7 @@ async fn send_message(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         .get(&name)
         .map(|session| first_prompt_for(&d.store, session.id()))
         .unwrap_or(false);
-    deliver(d, &name, message, first_prompt, continue_turn, None).await
+    deliver(d, &name, message, first_prompt, continue_turn, false, None).await
 }
 
 /// Resolves a message's `@multimodal(...)`, `@skill(...)` and `@file(...)` references before it
@@ -2690,10 +2773,11 @@ fn turn_under_gate(
     session: SessionHandle,
     name: &str,
     message: &crate::meta::Expanded,
+    render: Option<&ToolResultRender>,
     gate: tokio::sync::OwnedMutexGuard<()>,
 ) -> Outcome {
     let epoch = session.cancel_epoch();
-    match d.store.begin_turn(session.id(), name, message) {
+    match d.store.begin_turn(session.id(), name, message, render) {
         Ok((task, rows)) => {
             // Both rows are published before their position: the operator's line
             // and the plan notice behind it, if one landed.
@@ -2757,6 +2841,7 @@ pub(crate) async fn deliver_injected_with_render(
         message,
         first_prompt,
         continue_turn,
+        true,
         render.as_ref(),
     )
     .await;
@@ -2774,13 +2859,16 @@ pub(crate) async fn deliver_injected_with_render(
 /// # Invariant
 ///
 /// The gate is claimed before the durable write, so a second sender can only
-/// inject, never spawn a competing turn.
+/// inject, never spawn a competing turn. Authorship and render metadata follow every
+/// branch: a harness message stays harness-authored, and a late tool result stays a
+/// rendered tool result whether it starts a turn, writes context, or queues.
 pub(crate) async fn deliver(
     d: &Dispatch,
     name: &str,
     message: String,
     first_prompt: bool,
     continue_turn: bool,
+    harness: bool,
     render: Option<&ToolResultRender>,
 ) -> Outcome {
     let session = match d.sessions.get(name) {
@@ -2791,7 +2879,7 @@ pub(crate) async fn deliver(
         return Outcome::err(format!("session {name:?} is being deleted"));
     }
     let message = match expand_message(d, &session, message).await {
-        Ok(message) => message,
+        Ok(message) => message.saying(harness),
         Err(e) => return Outcome::err(e),
     };
     // SPEC's `cancel` queues notices: a turn started in the stop window is cut by it.
@@ -2836,7 +2924,10 @@ pub(crate) async fn deliver(
                 Err(e) => Outcome::err(format!("could not record the pending context: {e}")),
             };
         }
-        return match d.store.append_context(session.id(), &message, first_prompt) {
+        return match d
+            .store
+            .append_context(session.id(), &message, first_prompt, render)
+        {
             Ok(rows) => {
                 d.agent.announce_operator_rows(name, rows);
                 tracing::info!(session = %name, "context written: no turn was started");
@@ -2846,11 +2937,11 @@ pub(crate) async fn deliver(
         };
     }
     if let Some(gate) = session.try_claim() {
-        turn_under_gate(d, session, name, &message, gate)
+        turn_under_gate(d, session, name, &message, render, gate)
     } else {
         // A first prompt into an emptied transcript is written now, not queued.
         if first_prompt && d.store.last_index(session.id()).unwrap_or_default() == 0 {
-            return match d.store.write_first_prompt(session.id(), &message) {
+            return match d.store.write_first_prompt(session.id(), &message, render) {
                 Ok(rows) => {
                     d.agent.announce_operator_rows(name, rows);
                     tracing::info!(
@@ -3111,6 +3202,20 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         Ok(value) => value,
         Err(e) => return Outcome::err(format!("config.dream: {e}")),
     };
+    let harness_control = match flag_of(args, "harness_control") {
+        Ok(value) => value,
+        Err(e) => return Outcome::err(format!("config.harness_control: {e}")),
+    };
+    if harness_control == Some(true)
+        && let Some(caller) = caller
+        && let Ok(handle) = d.sessions.get(caller)
+        && !handle.tuning().harness_control
+    {
+        return Outcome::err(
+            "a session with harness_control=false cannot grant itself harness_control=true"
+                .to_string(),
+        );
+    }
     // What this session may do to the workspace. Absent keeps what it had.
     let mode = match args.word("mode") {
         None => None,
@@ -3369,6 +3474,10 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
     if let Some(value) = dream {
         tuning.dream = value;
     }
+    let control_changed = harness_control.is_some();
+    if let Some(value) = harness_control {
+        tuning.harness_control = value;
+    }
     if let Some(tier) = cache_tier {
         tuning.cache_tier = tier;
     }
@@ -3414,7 +3523,7 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             crate::llm::MEMORY_MASK_API
         ));
     }
-    if changed || cache_changed || live_changed || plan_changed {
+    if changed || cache_changed || live_changed || plan_changed || control_changed {
         // Persist before applying: a restart must restore what turns here read.
         if let Err(e) = d.store.set_session_tuning(
             session.id(),
@@ -3424,6 +3533,14 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             &entry.model,
         ) {
             return Outcome::err(format!("could not save the session settings: {e}"));
+        }
+        if control_changed {
+            if let Err(e) = d
+                .store
+                .set_session_harness_control(session.id(), tuning.harness_control)
+            {
+                return Outcome::err(format!("could not save harness_control: {e}"));
+            }
         }
         if model_changed && let Err(e) = d.store.invalidate_memory_tokens(session.id()) {
             return Outcome::err(format!(
@@ -3523,6 +3640,7 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             &json!({
                 "session": name,
                 "message": crate::explore::mode_notice(crate::prompts::shared(), mode),
+                "by": crate::store::BY_HARNESS,
                 "notice": "explore",
             }),
         ) {
@@ -4583,6 +4701,31 @@ async fn skill_command(
         .and_then(|schema| schema.get("unescape"))
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
+    let required = function_schema
+        .and_then(|schema| schema.get("harness_control"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    if let Some(caller) = caller
+        && let Ok(caller_handle) = d.sessions.get(caller)
+        && !caller_handle.tuning().harness_control
+    {
+        let has_session_parameter = args.contains_key("session")
+            || function_schema
+                .and_then(|schema| schema.get("properties"))
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|properties| properties.contains_key("session"));
+        if has_session_parameter {
+            if !under(&session, caller) {
+                return Outcome::err(format!(
+                    "harness_control=false confines {id}.{function} to the caller namespace {caller:?}; target {session:?} is outside the namespace"
+                ));
+            }
+        } else if required {
+            return Outcome::err(format!(
+                "{id}.{function} requires harness_control=true; caller {caller:?} is restricted"
+            ));
+        }
+    }
     if function_schema
         .and_then(|schema| schema.get("async"))
         .and_then(serde_json::Value::as_bool)
@@ -5555,7 +5698,7 @@ async fn turn_for_goal(d: &Dispatch, session: &SessionHandle, name: &str) -> boo
     }
     let text = goal_notice(&goal.prompt);
     let message = match expand_message(d, session, text).await {
-        Ok(message) => message,
+        Ok(message) => message.by_harness(),
         Err(e) => {
             tracing::warn!(session = %name, error = %e, "the goal notice was not expanded");
             return false;
@@ -5566,7 +5709,7 @@ async fn turn_for_goal(d: &Dispatch, session: &SessionHandle, name: &str) -> boo
         "goal_turn",
         &json!({"state": goal.state.as_str()}),
     );
-    let said = turn_under_gate(d, session.clone(), name, &message, gate);
+    let said = turn_under_gate(d, session.clone(), name, &message, None, gate);
     if !said.ok {
         tracing::warn!(session = %name, answer = %said.message, "the goal turn was not recorded");
     }
@@ -5777,6 +5920,20 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
             call_id,
         })
     };
+    // A rendered row is a tool answer to the UI. The provider alone receives
+    // the harness marker added by projection.
+    let rendered = |render: &ToolResultRender| {
+        Event::ToolAnswer(ToolAnswerEvent {
+            session: name.to_string(),
+            call_id: render.call_id.clone(),
+            index: row.index,
+            tool: render.tool.clone(),
+            stream: render.stream,
+            text: render.text.clone(),
+            done: true,
+            head: Some(render.head.clone()),
+        })
+    };
     Some(match Kind::parse(&row.kind) {
         // A failure: the session's own line, on the wire and on replay. `server-agent.md`.
         Some(Kind::Error) => Event::Log {
@@ -5843,20 +6000,16 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
                 protocol::Head::new(kind, row.text.clone())
             })),
         }),
-        Some(Kind::Text) if row.role.as_deref() == Some("user") => said(ResponsePart::Input, None),
+        Some(Kind::Text) if row.role.as_deref() == Some("user") => match &row.render {
+            Some(render) => rendered(render),
+            None if row.harness => said(ResponsePart::Inject, None),
+            None => said(ResponsePart::Input, None),
+        },
         Some(Kind::Text) => said(ResponsePart::Output, row.call_id.clone()),
         Some(Kind::Inject) => match &row.render {
-            Some(render) => Event::ToolAnswer(ToolAnswerEvent {
-                session: name.to_string(),
-                call_id: render.call_id.clone(),
-                index: row.index,
-                tool: render.tool.clone(),
-                stream: render.stream,
-                text: render.text.clone(),
-                done: true,
-                head: Some(render.head.clone()),
-            }),
-            None => said(ResponsePart::Inject, None),
+            Some(render) => rendered(render),
+            None if row.harness => said(ResponsePart::Inject, None),
+            None => said(ResponsePart::Input, None),
         },
         // The harness's own words, drawn as the harness, not as the operator.
         Some(
@@ -6757,6 +6910,7 @@ pub(crate) fn stated_tuning(
             thinking_effort: row.thinking_effort.clone(),
             cache_tier: row.cache_tier.clone(),
             dream: row.cache_keepalive,
+            harness_control: row.harness_control,
             live_compact_enabled: row.live_compact_enabled,
             live_compact_interval_tokens: row.live_compact_interval_tokens,
             live_compact_mode: row.live_compact_mode,
@@ -6848,6 +7002,10 @@ pub(crate) fn session_config(
         "dream".to_string(),
         serde_json::Value::Bool(row.cache_keepalive),
     );
+    config.insert(
+        "harness_control".to_string(),
+        serde_json::Value::Bool(tuning.harness_control),
+    );
     crate::extensions::spread(row.extensions.as_deref(), &mut config);
     serde_json::Value::Object(config)
 }
@@ -6926,6 +7084,14 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn namespace_containment_uses_components() {
+        assert!(under("work/run/model/topic", "work/run/model/topic"));
+        assert!(under("work/run/model/topic/child", "work/run/model/topic"));
+        assert!(!under("work/run/model/topic-other", "work/run/model/topic"));
+        assert!(!under("work/other", "work/run/model/topic"));
+    }
 
     fn prompt_row() -> crate::store::Prompt {
         crate::store::Prompt {

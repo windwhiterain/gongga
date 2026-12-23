@@ -1045,10 +1045,14 @@ impl Log {
         self.insert_page(name, 0, rows)
     }
 
-    /// Puts a newer page at its transcript position, before live blocks that
-    /// arrived while the request was in flight.
-    pub fn append_page(&mut self, name: &str, rows: &[PastRow]) -> (usize, i64) {
-        let at = self.views.get(name).map_or(0, |ledger| ledger.blocks.len());
+    /// Puts a newer page at its transcript anchor.
+    ///
+    /// # Invariant
+    ///
+    /// Every transcript index owns one block and blocks strictly follow index
+    /// order. `at` is the number of older indexed blocks already held, so inserting
+    /// there places the page before live blocks drawn while the request was out.
+    pub fn append_page(&mut self, name: &str, rows: &[PastRow], at: usize) -> (usize, i64) {
         self.insert_page(name, at, rows)
     }
 
@@ -1089,23 +1093,13 @@ impl Log {
                         .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
                 })
                 .unwrap_or(0);
-            // Place the page without moving drawn blocks: the past goes below the first block, the rest above the insertion.
+            // Anchor the page before the insertion point without moving live blocks.
             let widths: Vec<i64> = ids
                 .iter()
                 .map(|at| self.entries[at].rows() as i64)
                 .collect();
             let total: i64 = widths.iter().sum();
-            let mut cursor = match at {
-                0 => {
-                    ledger
-                        .blocks
-                        .first()
-                        .map(|at| self.entries[at].top)
-                        .unwrap_or(0)
-                        - total
-                }
-                _ => top,
-            };
+            let mut cursor = top - total;
             for (id, width) in ids.iter().zip(widths) {
                 if let Some(entry) = self.entries.get_mut(id) {
                     entry.top = cursor;

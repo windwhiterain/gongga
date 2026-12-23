@@ -102,11 +102,56 @@ pub struct ToolSet {
 /// What the model is told about a call that never returned: the
 /// `interrupted_call` template.
 pub fn interrupted_call() -> String {
-    crate::prompts::harness_wrap(
-        crate::prompts::shared()
-            .text("interrupted_call")
-            .unwrap_or_default(),
+    crate::prompts::shared()
+        .text("interrupted_call")
+        .unwrap_or_default()
+}
+
+/// The payload value that states the harness wrote a row.
+pub const BY_HARNESS: &str = "harness";
+
+/// The payload value that states a person wrote a row.
+pub const BY_OPERATOR: &str = "operator";
+
+/// Whether the harness, rather than a person, said this row's words.
+///
+/// # Invariant
+///
+/// Authorship is read here alone. New rows state `by`; a row that states nothing is
+/// read by its kind, because kind was the only authorship older rows carried.
+pub(crate) fn said_by_harness(kind: Kind, value: &serde_json::Value) -> bool {
+    if let Some(by) = value.get("by").and_then(serde_json::Value::as_str) {
+        return by == BY_HARNESS;
+    }
+    matches!(
+        kind,
+        Kind::Inject | Kind::Error | Kind::ThinkingMark | Kind::Notice | Kind::LiveCompactRequest
     )
+}
+
+/// Adds the provider-visible harness marker exactly once.
+///
+/// # Invariant
+///
+/// Canonical text stays unwrapped; projection adds the marker for harness rows. A
+/// text that already carries the marker is left alone rather than wrapped twice.
+fn harness_text(text: String, harness: bool) -> String {
+    let wrapped = text.starts_with("<harness>") && text.ends_with("</harness>");
+    if harness && !wrapped {
+        crate::prompts::harness_wrap(text)
+    } else {
+        text
+    }
+}
+
+/// One stored text as the provider reads it.
+fn sent_text(kind: Kind, value: &serde_json::Value) -> String {
+    let text = value
+        .get("text")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    harness_text(text, said_by_harness(kind, value))
 }
 
 /// Every table before `channels`: the schema is assembled around that one, which a
@@ -174,6 +219,7 @@ fn interrupted_result(call_id: &str, call: &serde_json::Value) -> serde_json::Va
         "ok": false,
         "elapsed_ms": 0,
         "tool": call.get("name").and_then(|v| v.as_str()).unwrap_or_default(),
+        "by": BY_HARNESS,
     });
     // The answer belongs to the step the call is in, not to one of its own.
     if let Some(turn) = call.get("turn") {
@@ -651,7 +697,7 @@ impl Store {
                     s.live_compact_mode,
                     s.prefix_cache_plan, s.tape_tokens,
                     (SELECT g.state FROM goals g WHERE g.session_id = s.id) AS goal,
-                    s.extensions, s.skills
+                    s.extensions, s.skills, s.harness_control
              FROM sessions s";
 
     /// Every session in `error` because of a provider, with what a monitor turn
@@ -870,6 +916,7 @@ impl Store {
                 .map(|word| crate::goal::State::of(Some(&word))),
             extensions: r.get(31)?,
             skills: r.get(32)?,
+            harness_control: r.get::<_, i64>(33)? != 0,
         })
     }
 
@@ -928,6 +975,15 @@ impl Store {
                     updated_at = ?3
               WHERE id = ?4",
             params![tier, i64::from(keepalive), now_millis(), id],
+        )?;
+        Ok(())
+    }
+
+    /// The session's harness-control permission, written apart from model tuning.
+    pub fn set_session_harness_control(&self, id: i64, allowed: bool) -> anyhow::Result<()> {
+        self.lock().execute(
+            "UPDATE sessions SET harness_control = ?1, updated_at = ?2 WHERE id = ?3",
+            params![i64::from(allowed), now_millis(), id],
         )?;
         Ok(())
     }
@@ -2306,6 +2362,7 @@ impl Store {
                 serde_json::to_string(&json!({
                     "session": session,
                     "message": message,
+                    "by": BY_HARNESS,
                     "live_compact": {
                         "generation": generation,
                         "next_interval": next_interval,
@@ -2884,6 +2941,7 @@ impl Store {
         session_id: i64,
         session: &str,
         expanded: &crate::meta::Expanded,
+        render: Option<&ToolResultRender>,
     ) -> anyhow::Result<(i64, OperatorRows)> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
@@ -2897,15 +2955,15 @@ impl Store {
             ],
         )?;
         let id = tx.last_insert_rowid();
-        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false, None)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false, render)?;
         tx.commit()?;
         Ok((
             id,
             OperatorRows {
                 lines: vec![OperatorLine {
                     text: expanded.text.clone(),
-                    injected: false,
-                    render: None,
+                    injected: expanded.harness,
+                    render: render.cloned(),
                 }],
                 index,
             },
@@ -2925,6 +2983,7 @@ impl Store {
         session_id: i64,
         expanded: &crate::meta::Expanded,
         first_prompt: bool,
+        render: Option<&ToolResultRender>,
     ) -> anyhow::Result<OperatorRows> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
@@ -2933,13 +2992,13 @@ impl Store {
         } else {
             Kind::Inject
         };
-        let index = self.append_user_conn(&tx, session_id, expanded, kind, first_prompt, None)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, kind, first_prompt, render)?;
         tx.commit()?;
         Ok(OperatorRows {
             lines: vec![OperatorLine {
                 text: expanded.text.clone(),
-                injected: !first_prompt,
-                render: None,
+                injected: expanded.harness,
+                render: render.cloned(),
             }],
             index,
         })
@@ -2957,17 +3016,18 @@ impl Store {
         &self,
         session_id: i64,
         expanded: &crate::meta::Expanded,
+        render: Option<&ToolResultRender>,
     ) -> anyhow::Result<OperatorRows> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         Self::reset_live_compact_lineage(&tx, session_id)?;
-        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false, None)?;
+        let index = self.append_user_conn(&tx, session_id, expanded, Kind::Text, false, render)?;
         tx.commit()?;
         Ok(OperatorRows {
             lines: vec![OperatorLine {
                 text: expanded.text.clone(),
-                injected: false,
-                render: None,
+                injected: expanded.harness,
+                render: render.cloned(),
             }],
             index,
         })
@@ -3205,7 +3265,7 @@ impl Store {
                 .cloned()
                 .and_then(|render| serde_json::from_value::<ToolResultRender>(render).ok())
                 .or_else(|| {
-                    (kind == Kind::Inject)
+                    (kind == Kind::Inject && expanded.harness)
                         .then(|| injected_tool_result(&expanded.text, &format!("pending:{id}")))
                         .flatten()
                 });
@@ -3219,7 +3279,7 @@ impl Store {
             )?;
             written.lines.push(OperatorLine {
                 text: expanded.text.clone(),
-                injected: !first_prompt,
+                injected: expanded.harness || render.is_some(),
                 render,
             });
             if let Some(next) = next_interval {
@@ -4208,7 +4268,7 @@ pub struct OperatorLine {
     pub text: String,
     /// The harness's own words: drawn as its own block, never as the operator's.
     pub injected: bool,
-    /// The original UI rendering, when an injected message is a late tool result.
+    /// The original UI rendering, when a message is a late tool result.
     pub render: Option<ToolResultRender>,
 }
 
@@ -4216,9 +4276,9 @@ pub struct OperatorLine {
 ///
 /// # Invariant
 ///
-/// The provider still receives the injection's user-role message, but a rendered tool
-/// result uses this projection for both the wire item and the UI. The canonical
-/// display text stays unchanged.
+/// The provider receives the row's user-role message with a harness wrapper added at
+/// projection time; the UI uses this projection directly. The canonical display text
+/// stays unchanged.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToolResultRender {
     pub call_id: String,
@@ -4366,6 +4426,8 @@ pub struct SessionRow {
     pub cache_tier: Option<String>,
     /// Whether a periodic time notice keeps this session's prefix warm.
     pub cache_keepalive: bool,
+    /// Whether this session may control harness resources outside its namespace.
+    pub harness_control: bool,
     /// What this session is for: a read, or the work it may change.
     pub mode: crate::explore::Mode,
     /// The session's own live compact switch; `None` follows the home's `[agent]`.
@@ -4477,6 +4539,8 @@ pub struct MessageRow {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// Whether the harness wrote this row's words.
+    pub harness: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4504,7 +4568,7 @@ pub struct MessageRow {
     /// The structured summary of a command or its result, when the row kept one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<protocol::Head>,
-    /// The original UI rendering of an injected tool result, when the row kept it.
+    /// The original UI rendering of a tool result, when the row kept it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render: Option<ToolResultRender>,
 }
@@ -4598,10 +4662,12 @@ impl MessageRow {
         let value: serde_json::Value =
             serde_json::from_str(content).unwrap_or(serde_json::Value::Null);
         let str_of = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_string);
+        let parsed_kind = Kind::parse(kind);
         let mut row = MessageRow {
             index,
             kind: kind.to_string(),
             role: None,
+            harness: parsed_kind.is_some_and(|kind| said_by_harness(kind, &value)),
             call_id: None,
             name: None,
             text: String::new(),
@@ -4735,7 +4801,7 @@ impl MessageRow {
                         .map(str::to_string)
                 })
                 .unwrap_or_default();
-        } else if row.kind == Kind::Inject.as_str() && row.render.is_none() {
+        } else if row.kind == Kind::Inject.as_str() && row.harness && row.render.is_none() {
             row.render = injected_tool_result(&row.text, &format!("row:{index}"));
         }
         row
@@ -4974,7 +5040,16 @@ fn user_row(
     expanded: &crate::meta::Expanded,
     render: Option<&ToolResultRender>,
 ) -> serde_json::Value {
-    let mut row = json!({"role": "user", "text": expanded.text});
+    let text = if expanded.harness {
+        crate::prompts::harness_unwrap(expanded.text.clone())
+    } else {
+        expanded.text.clone()
+    };
+    let mut row = json!({
+        "role": "user",
+        "text": text,
+        "by": if expanded.harness { BY_HARNESS } else { BY_OPERATOR },
+    });
     if !expanded.attachments.is_empty() {
         row["attachments"] = json!(
             expanded
@@ -5053,19 +5128,22 @@ pub(crate) fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_j
         | Kind::AgentsMd
         | Kind::PlanRow
         | Kind::Info => None,
-        // An injection is a user turn to the model: the kind names the reader's block.
+        // Text and injection rows are user turns. Authorship decides whether
+        // projection adds the harness marker.
         Kind::Text | Kind::Inject => {
             let role = text_of("role");
-            // Injected tool results send the UI projection; display text stays raw.
-            let text = if kind == Kind::Inject {
-                value
-                    .get("render")
-                    .and_then(|render| render.get("text"))
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| text_of("text"))
-            } else {
+            let rendered = value
+                .get("render")
+                .and_then(|render| render.get("text"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            // The provider projection adds the harness marker by message type; display
+            // text and the UI's tool-result body stay raw.
+            let text = if role == "assistant" {
                 text_of("text")
+            } else {
+                let harness = said_by_harness(kind, value) || rendered.is_some();
+                harness_text(rendered.unwrap_or_else(|| text_of("text")), harness)
             };
             // Input messages spell text `input_text` (docs/notes/server-store.md).
             Some(if role == "assistant" {
@@ -5105,20 +5183,23 @@ pub(crate) fn wire_item(kind: Kind, value: &serde_json::Value) -> Option<serde_j
         })),
         // A boundary the harness draws, not a thing the reader said: see
         // `docs/notes/server-store.md`.
-        Kind::ThinkingMark => Some(json!({"role": "user", "content": text_of("text")})),
+        Kind::ThinkingMark => Some(json!({"role": "user", "content": sent_text(kind, value)})),
         Kind::ToolResult => Some(json!({
             "type": "function_call_output",
             "call_id": text_of("call_id"),
             // Projection is provider-only; `display` keeps the original answer.
-            "output": value
-                .get(WIRE_OUTPUT)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| match value.get("output") {
-                    Some(serde_json::Value::String(text)) => text.clone(),
-                    Some(other) if !other.is_null() => other.to_string(),
-                    _ => String::new(),
-                }),
+            "output": harness_text(
+                value
+                    .get(WIRE_OUTPUT)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| match value.get("output") {
+                        Some(serde_json::Value::String(text)) => text.clone(),
+                        Some(other) if !other.is_null() => other.to_string(),
+                        _ => String::new(),
+                    }),
+                said_by_harness(kind, value),
+            ),
         })),
         Kind::BuiltinCall => {
             let item = value.get("item")?;

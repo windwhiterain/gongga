@@ -170,12 +170,15 @@ impl Model {
                     entry.text = text;
                 }
             }
-            RenderMessage::Older { rows, .. } => {
-                let past: Vec<Entry> = rows.iter().map(past_entry).collect();
-                self.entries.splice(0..0, past);
+            RenderMessage::Older { window, rows, .. } => {
+                let past = Self::past_entries(&window, &rows);
+                let position = self.window_anchor(&window, 0);
+                self.entries.splice(position..position, past);
             }
-            RenderMessage::Newer { rows, .. } => {
-                self.entries.extend(rows.iter().map(past_entry));
+            RenderMessage::Newer { window, rows, at } => {
+                let past = Self::past_entries(&window, &rows);
+                let position = self.window_anchor(&window, at);
+                self.entries.splice(position..position, past);
             }
             RenderMessage::Forget { window } | RenderMessage::Clear { window } => {
                 self.entries.retain(|entry| entry.window != window);
@@ -183,11 +186,7 @@ impl Model {
             RenderMessage::StickySession { name } => self.sticky = name,
             RenderMessage::Replace { window, rows } => {
                 self.entries.retain(|entry| entry.window != window);
-                self.entries
-                    .extend(rows.iter().map(|row| past_entry(row)).map(|mut entry| {
-                        entry.window = window.clone();
-                        entry
-                    }));
+                self.entries.extend(Self::past_entries(&window, &rows));
             }
             RenderMessage::Drop {
                 window,
@@ -242,6 +241,33 @@ impl Model {
 
     fn find(&mut self, key: &str) -> Option<&mut Entry> {
         self.entries.iter_mut().find(|entry| entry.key == key)
+    }
+
+    fn past_entries(window: &str, rows: &[PastRow]) -> Vec<Entry> {
+        rows.iter()
+            .map(|row| {
+                let mut entry = past_entry(row);
+                entry.window = window.to_string();
+                entry
+            })
+            .collect()
+    }
+
+    fn window_anchor(&self, window: &str, at: usize) -> usize {
+        let mut seen = 0;
+        self.entries
+            .iter()
+            .position(|entry| {
+                if entry.window != window {
+                    return false;
+                }
+                if seen == at {
+                    return true;
+                }
+                seen += 1;
+                false
+            })
+            .unwrap_or(self.entries.len())
     }
 }
 

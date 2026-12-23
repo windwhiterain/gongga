@@ -1169,16 +1169,16 @@ impl Tui {
         self.dirty = true;
     }
 
-    /// Draws a page of what comes after below what its window holds.
+    /// Draws a page of what comes after at its transcript anchor.
     ///
     /// # Invariant
     ///
-    /// The mirror of `prepend_rows`: the page is newer than every row the window
-    /// had, so a pane sitting at its newest row is still there -- the rows it asked
-    /// for are the newest ones it has now. See `docs/notes/tui-log.md`.
-    pub fn append_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow]) {
+    /// `at` is the number of older transcript objects already held. The page is
+    /// inserted there, before live rows drawn while its request was in flight,
+    /// so every index keeps one object in strict transcript order.
+    pub fn append_rows(&mut self, name: &str, rows: &[client::render_wire::PastRow], at: usize) {
         self.finish_page_clocks(rows);
-        if self.screen.panes.append(name, rows) > 0 {
+        if self.screen.panes.append(name, rows, at) > 0 {
             self.dirty = true;
         }
     }

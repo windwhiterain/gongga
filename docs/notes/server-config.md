@@ -251,8 +251,8 @@ capabilities of a *model*, not of the server: a session pointed at another
 `accepts_modality` and `modality_refusal` are the one reader of `modalities`, and
 `modality_refusal` quotes the list back, so the refusal names the roster entry that
 said no. An omitted list is unstated and refuses nothing; an explicit empty list is
-text-only and refuses every attachment -- see
-`docs/notes/server-providers.md`.
+text-only and refuses every attachment. Text is implicit for every chat model and is
+not repeated in the stored list. See `docs/notes/server-providers.md`.
 
 Both fields are taught in the shipped config's comments, which is the file a home
 actually receives -- see `docs/notes/server-ship.md`. Nothing here writes a config:

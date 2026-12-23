@@ -230,10 +230,25 @@ impl Transcript {
                     }
                     _ => Vec::new(),
                 };
-                // Invariant: injection wire items use the UI projection; display text stays raw.
-                if Kind::parse(&kind) == Some(Kind::Inject) {
+                // Invariant: display text stays raw.
+
+                // Projection adds the harness marker by authorship. Only harness
+                // rows infer render metadata from a channel envelope.
+                let parsed_kind = Kind::parse(&kind);
+                let harness_row = parsed_kind
+                    .is_some_and(|kind| crate::store::said_by_harness(kind, &display_value));
+                let rendered_text = parsed_kind == Some(Kind::Text)
+                    && display_value
+                        .get("role")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("user")
+                    && display_value.get("render").is_some();
+                if parsed_kind == Some(Kind::Inject) || rendered_text || harness_row {
                     let mut value = display_value.clone();
-                    if value.get("render").is_none() {
+                    if parsed_kind == Some(Kind::Inject)
+                        && value.get("render").is_none()
+                        && crate::store::said_by_harness(Kind::Inject, &value)
+                    {
                         let render = value
                             .get("text")
                             .and_then(serde_json::Value::as_str)
@@ -246,8 +261,9 @@ impl Transcript {
                             object.insert("render".to_string(), serde_json::json!(render));
                         }
                     }
-                    if value.get("render").is_some()
-                        && let Some(wire) = crate::store::wire_item(Kind::Inject, &value)
+                    if (value.get("render").is_some() || harness_row)
+                        && let Some(kind) = parsed_kind
+                        && let Some(wire) = crate::store::wire_item(kind, &value)
                     {
                         item = wire.to_string();
                     }

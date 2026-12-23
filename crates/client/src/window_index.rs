@@ -28,10 +28,11 @@ pub struct OpenView {
 ///
 /// # Invariant
 ///
-/// The order is the transcript's and nothing else. Where each block is drawn is
-/// the block's own `top`, assigned once when it enters the history, so this list
-/// answers *which* blocks a window holds and never *where* -- that is what keeps a
-/// block that grows, or a page that lands, from moving the ones after it.
+/// Every transcript index owns exactly one block, and block order strictly follows
+/// transcript index order. Where each block is drawn is the block's own `top`,
+/// assigned once when it enters the history, so this list answers *which* blocks a
+/// window holds and never *where* -- that is what keeps a block that grows, or a
+/// page that lands, from moving the ones after it.
 #[derive(Default)]
 pub struct Ledger {
     /// Stable identities of this window's blocks, in render order.

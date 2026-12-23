@@ -554,7 +554,11 @@ projection: a string stays itself, any other non-null value keeps its JSON spell
 and a missing or null output is empty. A finished channel's late notice keeps its
 canonical message text unchanged. Its render metadata supplies the same projected
 wire item and tool-result UI event for live and replayed rows; older raw channel
-envelopes are recognized when read, without changing the stored text.
+envelopes are recognized when read, without changing the stored text. Every immediate
+delivery branch preserves that metadata, including a notice that opens an idle
+session's turn. Authorship is separate payload metadata: the provider projection adds
+the `<harness>` wrapper for every harness-authored message, while the UI keeps the
+tool-result body unwrapped.
 
 The verdict and the duration have carriers of their own now: the head the front-end
 draws, and the row's `elapsed_ms`, which `tool_timing` reports against `attach_ms`. A

@@ -38,6 +38,7 @@
   bash scripts/skill_contract.sh
   bash scripts/handoff_selftest.sh                   # 动了 schema 或 handoff 时必跑
   bash scripts/ship.sh --check                       # 动了内容时必跑
+  bash scripts/migrate_chain_check.sh                # VERSION 上升时每一步 migrator 已在 ship HEAD 提交；无 bump 直接通过
   ```
   装这两个检查器：
   ```

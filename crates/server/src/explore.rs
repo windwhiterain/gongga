@@ -395,7 +395,12 @@ fn tell(store: &Store, session: &str, message: &str) -> anyhow::Result<i64> {
     store.add_pending_task(
         session,
         "inject",
-        &json!({"session": session, "message": message, "notice": "explore"}),
+        &json!({
+            "session": session,
+            "message": message,
+            "by": crate::store::BY_HARNESS,
+            "notice": "explore",
+        }),
     )
 }
 

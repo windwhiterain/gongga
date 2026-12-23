@@ -26,7 +26,8 @@ unstated and admits the attachment.
 `ship` protocol 40 replaces the required `image_refusal` prompt with
 `modality_refusal`. `22-to-23.py` rewrites `messages.display` and
 `pending_tasks.payload` from `images` to `attachments` and adds `modality`.
-Published ship commit: `6ec72de28a5ba031403035d8f69a9b2e0c91358a`.
+Published ship commit: `d64bfac9dc5cfd192cf4f79b34a11d7c9a88dc1e` (protocol 40,
+including the concurrent harness-control metadata changes).
 
 ## Verification evidence
 

@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- Whether a periodic time notice keeps this session's prefix warm. Off by
     -- default: a session that never asked starts no timer of its own.
     cache_keepalive INTEGER NOT NULL DEFAULT 0,
+    -- Whether this session may control harness resources outside its own namespace.
+    -- True preserves the operator default; false confines session/channel/goal control
+    -- to the session's own path and descendants.
+    harness_control INTEGER NOT NULL DEFAULT 1,
     -- Which permission mode this session's programs run under, in the mode's own spelling
     -- (`all`, `read`). NULL is `all`, so a row written before this column existed
     -- reads what a session that never asked reads.

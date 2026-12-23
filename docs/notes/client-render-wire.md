@@ -16,13 +16,15 @@ A finished run changes as whole objects:
 | --- | --- |
 | `Replace { rows }` | the run is exactly these objects, oldest first |
 | `Older { rows }` | prepend objects above the run |
-| `Newer { rows }` | append objects below the run |
+| `Newer { rows, at }` | insert objects at the window-local transcript anchor |
 | `Drop { first, last }` | remove whole objects from the run's front and back |
 
 `PastRow` is one finished render object: a structured call, a line, or a block. It
-carries no transcript number. A markdown block carries the same `code_blocks`
-metadata as a live `Document`, refitted with its rows when the pane width changes.
-The client owns the index interval; the front-end owns only the object's integer
+carries no transcript number. `Newer.at` counts the older transcript objects
+already held, so a late page is inserted before live objects drawn while its
+request was in flight. A markdown block carries the same `code_blocks` metadata
+as a live `Document`, refitted with its rows when the pane width changes. The
+client owns the index interval; the front-end owns only the object's integer
 drawing position and its order in the run.
 
 ## Front-end to client: geometry and gestures

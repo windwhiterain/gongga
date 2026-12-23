@@ -80,6 +80,12 @@ pub enum SpanClass {
 }
 
 /// What a front-end draws: semantic kinds and text, never colours or columns.
+///
+/// # Invariant
+///
+/// Every transcript index owns exactly one render object in its window, and those
+/// objects strictly follow transcript index order. Live frames append the next
+/// index; interval changes preserve the same one-object-per-index order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RenderMessage {
@@ -233,17 +239,18 @@ pub enum RenderMessage {
         window: String,
         rows: Vec<PastRow>,
     },
-    /// A page of what comes after, to be drawn *below* what the window holds.
+    /// A page of what comes after, inserted at its transcript anchor.
     ///
     /// # Invariant
     ///
-    /// One frame, finished rows, and newer than every row the window has: the same
-    /// order as `Older` at the other end. It carries the page as an order rather
-    /// than a stream of calls, because a page has already happened. See
+    /// `at` counts the older transcript objects already in the window. Insert
+    /// there, before any live objects drawn while the request was in flight;
+    /// appending would place older indexes after newer live rows. See
     /// `docs/notes/client-render-wire.md`.
     Newer {
         window: String,
         rows: Vec<PastRow>,
+        at: usize,
     },
 }
 
@@ -409,17 +416,18 @@ impl WireSink {
     /// There is one queue per sink call: a frame sent around it can arrive before
     /// the `Clear` that was meant to precede it, which is a row drawn into a
     /// window that then empties. See `docs/notes/client-pipe.md`.
-    /// A page of what comes after, drawn below what the window holds.
+    /// A page of what comes after, drawn at its transcript anchor.
     ///
     /// # Invariant
     ///
-    /// The mirror of [`WireSink::prepend`]: where the page goes is the front-end's
-    /// to decide, and the daemon's own record of it is `landed`. See
+    /// The client supplies the number of older objects already held, so the
+    /// front-end inserts before live rows that arrived during the request. See
     /// `docs/notes/client-render-wire.md`.
-    pub fn append_page(&mut self, window: &str, rows: &[PastRow]) {
+    pub fn append_page(&mut self, window: &str, rows: &[PastRow], at: usize) {
         self.render.push(RenderMessage::Newer {
             window: window.to_string(),
             rows: rows.to_vec(),
+            at,
         });
     }
 

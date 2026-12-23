@@ -718,6 +718,7 @@ impl Agent {
             &json!({
                 "session": name,
                 "message": repeated_tool_call_notice(tool),
+                "by": crate::store::BY_HARNESS,
                 "continue": false,
                 "notice": "repeated_tool_call",
             }),
@@ -784,6 +785,7 @@ impl Agent {
             &json!({
                 "session": name,
                 "message": message,
+                "by": crate::store::BY_HARNESS,
                 "continue": !mentor,
                 "context_notice": {"tokens": tokens, "limit": budget, "generation": generation},
             }),
@@ -2346,6 +2348,7 @@ impl Agent {
                 "step": step,
                 "ok": false,
                 "elapsed_ms": 0,
+                "by": crate::store::BY_HARNESS,
             }),
         );
         let result_index = written.as_ref().ok().copied();
@@ -2595,13 +2598,12 @@ impl Agent {
             );
             return;
         }
-        let wrapped = crate::prompts::harness_wrap(text);
         match self
             .store
-            .append_message(id, Kind::ThinkingMark, &json!({"text": wrapped.clone()}))
+            .append_message(id, Kind::ThinkingMark, &json!({"text": text.clone()}))
         {
             Ok(index) => {
-                self.announce_injected(session, wrapped, index);
+                self.announce_injected(session, text, index);
                 tracing::info!(
                     session = %session,
                     "filled a resume boundary: the request would have ended on the model's own words"
@@ -2620,15 +2622,13 @@ impl Agent {
     /// Called only after the provider refused, so a session the provider accepts never
     /// carries one; see `docs/notes/server-agent.md`.
     fn append_thinking_mark(&self, id: i64, session: &str) {
-        let wrapped = crate::prompts::harness_wrap(
-            crate::prompts::shared().render(crate::prompts::THINKING_MARK, &[]),
-        );
+        let text = crate::prompts::shared().render(crate::prompts::THINKING_MARK, &[]);
         match self
             .store
-            .append_message(id, Kind::ThinkingMark, &json!({"text": wrapped.clone()}))
+            .append_message(id, Kind::ThinkingMark, &json!({"text": text.clone()}))
         {
             Ok(index) => {
-                self.announce_injected(session, wrapped, index);
+                self.announce_injected(session, text, index);
                 tracing::info!(
                     session = %session,
                     "appended a turn boundary: the provider refused the transcript without one"

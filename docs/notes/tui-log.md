@@ -12,8 +12,8 @@ and labels leave every existing `top` alone, so a growing block cannot move the
 row an operator is reading.
 
 * `attach` places a new finished block at the end of its window.
-* `insert_page` places a finished page above the first block or at the end; every
-  old block keeps its position.
+* `insert_page` places `Older` above the first block and `Newer` at the client's
+  transcript anchor; every old block keeps its position.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
   captures the old visible object's ordinal and screen row first, then restores that
   row against the new run when the ordinal still exists. A following pane still
@@ -103,7 +103,9 @@ object ordinals it shows. `Panes` reports those ordinals and `follows` to the
 client. The log never reports a transcript row and never asks for a page. The
 streaming widget has its own viewport and is not part of this interval.
 
-The old journal, row stamps, `held`, `mark`, `rewind` and row-range trim paths are
-gone. The client's interval is the only statement of which rows a window has.
+Every transcript index owns exactly one render object, and object order strictly
+follows transcript index order. The old journal, row stamps, `held`, `mark`,
+`rewind` and row-range trim paths are gone. The client's interval is the only
+statement of which rows a window has.
 
 See `client-lib.md`, `client-render-wire.md` and `tui-panes.md`.

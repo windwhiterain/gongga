@@ -108,6 +108,8 @@ pub struct SessionConfig {
     pub workspace: Option<Workspace>,
     #[serde(default)]
     pub dream: Option<bool>,
+    #[serde(default)]
+    pub harness_control: Option<bool>,
 }
 
 /// Flatten a nested `SessionConfig` into the flat settings the handler reads.
@@ -227,6 +229,12 @@ pub fn flatten(
         args.insert(
             "dream".to_string(),
             if dream { "true" } else { "false" }.to_string(),
+        );
+    }
+    if let Some(allowed) = config.harness_control {
+        args.insert(
+            "harness_control".to_string(),
+            if allowed { "true" } else { "false" }.to_string(),
         );
     }
     // Declared fields: validated by their owner's schema; null clears what is held.
@@ -399,6 +407,17 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         default: Some("false"),
         ..Default::default()
     };
+    let harness_control = Field {
+        description: "Whether the session may control harness resources outside its own namespace. False confines session, channel, goal, and schedule operations to this session path and its descendants.",
+        spelling: "bool",
+        hint: Some("true|false"),
+        source: Some(CompletionSource::Static(vec![
+            "true".to_string(),
+            "false".to_string(),
+        ])),
+        default: Some("true"),
+        ..Default::default()
+    };
     let prefix_cache_plan = Field {
         description: "Whether the head carries the one-shot meta plan; false keeps a small-context session's head minimal.",
         spelling: "bool",
@@ -478,6 +497,7 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     );
     fields.push(("workspace", workspace.clone()));
     fields.push(("dream", dream.build()));
+    fields.push(("harness_control", harness_control.build()));
     // The fields skills declare, as each owner's schema.json states them.
     let registry = crate::extensions::Registry::load();
     for (field, declared) in registry.iter() {
@@ -511,4 +531,24 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         }
     }
     document
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn harness_control_is_a_builtin_boolean_defaulting_true() {
+        let schema = schema(&[]);
+        let field = &schema["properties"]["harness_control"];
+        assert_eq!(field["type"], "boolean");
+        assert_eq!(field["default"], "true");
+    }
+
+    #[test]
+    fn flatten_harness_control_false() {
+        let mut args = protocol::Args::new();
+        flatten(&serde_json::json!({"harness_control": false}), &mut args).unwrap();
+        assert_eq!(args.word("harness_control"), Some("false"));
+    }
 }
