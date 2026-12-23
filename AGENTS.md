@@ -86,7 +86,7 @@
 
 ## 发布（改过 `ship/` 内容之后）
 
-**内容没有 pin。** 到达一台机器的是那台 home 的 `[ship] url`（本机是 `C:/resource/gongga/ship`）；home 启动时和每小时 fetch 一次，把 `local` rebase 到那个 `main`。提交落到那个 `main` 就算发布。
+**内容没有 pin。** 到达一台机器的是那台 home 的 `[ship] url`（本机是 `C:/resource/gongga/ship`）；home 启动时 fetch 一次，此后每次 `update_ship` 再 fetch（无周期 fetch，SPEC `## Filesystem Refresh`），把 `local` rebase 到那个 `main`。提交落到那个 `main` 就算发布。
 
 **不许在 `<home>/ship` 里修内容。** 那是运行副本，不是开发位置；直接修改会留下未提交改动、挡住自动 rebase，并造成源仓与运行内容不一致。发现 home 安装副本有异常时，只记录并回源仓修复，除非用户明确要求恢复该 home。
 
@@ -141,7 +141,7 @@ mbx gc --dry-run    # 会删什么
 
 **不许直接修改 `~/.agents/gongga-agents` 或 `~/.agents/skills` 作为开发或修复手段。** 它们是安装/同步副本；社区内容只在社区源仓修改并提交，再通过正常同步流程更新。发现安装副本异常时只记录并回源仓修复，除非用户明确要求恢复该目录。
 
-主检出在 `local`，`main` 是上游；本机私有事实提交在 `local`，上游更新是 rebase。服务端启动时和每小时：`fetch origin` → 快进 `main` → `local` rebase 到 `main`（冲突整体 abort 并报告）。
+主检出在 `local`，`main` 是上游；本机私有事实提交在 `local`，上游更新是 rebase。服务端启动时和每次 `update_agents`：`fetch origin` → 快进 `main` → `local` rebase 到 `main`（冲突整体 abort 并报告）。
 
 - `providers.toml`：模型、上下文、模态、价格、端点；`quota_query.script` 的相对路径从 clone 根算。
 - `language-servers.toml`：语言 → 候选 server（按序）→ 启动命令；项目 `.agents/lsp.toml` 可点名一个，不向上找。
