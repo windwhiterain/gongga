@@ -250,8 +250,9 @@ capabilities of a *model*, not of the server: a session pointed at another
 
 `accepts_image` and `image_refusal` are the one reader of `modalities`, and
 `image_refusal` quotes the list back, so the refusal names the roster entry that
-said no. Empty is unstated and refuses nothing -- see
-`docs/notes/server-providers.md`.
+said no. An omitted field is unstated and refuses nothing; an explicit empty list
+means text-only and refuses images. Text is implicit for every chat model and is
+not repeated in the stored list. See `docs/notes/server-providers.md`.
 
 Both fields are taught in the shipped config's comments, which is the file a home
 actually receives -- see `docs/notes/server-ship.md`. Nothing here writes a config:

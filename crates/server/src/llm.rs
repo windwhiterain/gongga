@@ -99,8 +99,8 @@ pub struct LlmClient {
     retry_base: Duration,
     /// Provider-side tools, in the provider's own spelling; sent verbatim.
     builtin_tools: Vec<String>,
-    /// What the roster says this model takes in; empty is "unstated".
-    modalities: Vec<String>,
+    /// Non-text modalities the roster says this model takes in; `None` is "unstated".
+    modalities: Option<Vec<String>>,
     /// The cache tier to ask for, already checked against the roster's tiers.
     ///
     /// # Invariant
@@ -380,7 +380,7 @@ impl LlmClient {
 
     /// Whether the roster says this model can look at a picture.
     pub fn accepts_image(&self) -> bool {
-        crate::config::accepts_image(&self.modalities)
+        crate::config::accepts_image(self.modalities.as_deref())
     }
 
     /// The cache tier this request will ask for, when one was configured and the
@@ -402,7 +402,11 @@ impl LlmClient {
     pub fn vision(&self, prompts: &crate::prompts::Prompts) -> Vision {
         Vision {
             accepts_image: self.accepts_image(),
-            refusal: crate::config::image_refusal(prompts, &self.model, &self.modalities),
+            refusal: crate::config::image_refusal(
+                prompts,
+                &self.model,
+                self.modalities.as_deref(),
+            ),
         }
     }
 

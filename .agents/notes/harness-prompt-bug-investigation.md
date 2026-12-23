@@ -90,15 +90,68 @@ replayed in the request.
   621/627/657 came before that build); subscriptions; notifications.
 - No harness request body ever contained phantom text or duplicated user prompts.
 
+## Reproduction (qwen4-max, 2026-12-23)
+
+Rebuilt ptc's exact request for the step that produced phantom row 193 (turn 2 step 12,
+`upto_index` 192): head 55151 bytes + 179 stored wire items + separators = 336723 bytes,
+equal to `events.llm_attempt.request_bytes` (event 901385). Body and runs live in
+`.dev/verify/phantom-replay/` (`body-base.json`, `replay.py`, `SUMMARY.json`; the summary
+copy is `.dev/verify/f461a07a-phantom-replay.json`). Sent to qwen-token-plan/qwen4-max via
+POST `/responses` (stream true, store false, effort high, temperature unset; 83.6k input
+tokens per send; 12 full-size sends, 16 runs, 986,672 input tokens in total).
+
+| run | change to the exact body | result |
+| --- | --- | --- |
+| base x3 | none | 3/3 start `The user resent the same question/message: "ptc咋没设置unescape?"`; base1 cold (cached=0), base2/3 warm (cached 83456/83604) |
+| t1 | question text redacted inside reasoning items only (4 replacements; English paraphrase kept) | phantom present (not a clean negative) |
+| t2 | user inject row 103 dropped | phantom present; names the latest human line `加` |
+| b | the three channel-result inject rows 22,159,174 dropped | no phantom; normal poll reasoning |
+| c | last wait-timeout tool_result (192, exit:null) replaced by a completed exit-0 result | no phantom; normal Published reasoning |
+| d | entire input head (parameters/opening/separator/plan/card) dropped | phantom present |
+| e | inject rows 22,159,174 kept but role user -> assistant | phantom present (role not the mechanism) |
+| f1 | only inject 22 kept (159,174 dropped) | no phantom |
+| f2 | only inject 174 kept (22,159 dropped) | no phantom |
+| g | inject rows kept, contents replaced by `harness notice <index>` | no resent claim; instead "The user is saying that the main checkout's ship is already at ffc4210" |
+| synth2, mini1 | tiny synthetic mimics (wait-timeout + late-result user inject) | normal, no phantom |
+
+Conclusion: the harness sent exactly the stored transcript (no hidden text, no duplicate
+wire item, no cache dependence). On qwen4-max this prompt shape deterministically produces
+"The user resented <latest human-looking user message>" in the model's reasoning: it needs
+an unresolved wait-timeout at the transcript tail (c removes it) and the three late-result
+inject messages 22,159,174 present (b, f1, f2 remove it); the plan/card head and the inject
+role do not matter (d, e keep it). That is a model-side + prompt-shape effect, not a
+data-path bug.
+
+Cross-check of the other episodes (local, no provider cost):
+- ptc qwen-era phantoms 193/201/208/494/508: preceding sendable row is a wait-timeout
+  tool_result (exit:null) and inject rows 22,159,174 are present -> consistent.
+- ptc deepseek-era phantoms 621/627/657/787/877/897/920/959: preceding row is not a
+  wait-timeout (except 787, which is); many inject rows present -> not verified.
+- session_skill (751) 272/279: preceding row is a wait-timeout; no channel-result injects,
+  but two <harness>resume</harness> user-role marks (149,164) -> consistent-looking, not
+  reproduced.
+
 ## Next actions
 
-1. Compare 751 (qwen) with ptc: both show the model believing a user message repeated. Watch the
-   `<harness>resume</harness>` ThinkingMark (a user-role wire item) — 751 had 2 (after two
-   interrupts), 728 had 7. Does a resumed turn make the model treat the resume as a user nudge
-   (or duplicate 用户 message)?
-2. Check whether `Schedules::arm_all`/`set` can leave several tasks armed for one generation
-   (528: 6 fires in 50 ms), and whether `nudge_inboxes`/`deliver_pending` can duplicate injects
-   (438: 3 identical injects in one millisecond).
-3. If the hypothesis is provider KV cache, verify whether the cross-provider reasoning items
-   (`encrypted_content: null`, `rs_` ids) or the assistant `input_text` parts are the trigger;
-   design a provider-side test to confirm.
+1. Operator decision: whether late channel results should reach the provider in another shape
+   (e.g. harness-wrapped text, or a function_call_output/notice) instead of a plain user-role
+   message; check SPEC's "everything must store and send" before changing anything.
+2. The other episodes (751, ptc's deepseek era) still have no reproduction.
+3. Schedules/nudge duplicates (528, 438) are separate and unresolved.
+
+### Minimization attempts (2026-12-23, no stable small repro yet)
+
+Starting from the deterministic full prompt (9/9 full-size sends phantom-class), tried to
+shrink it; all bodies and runs are in `.dev/verify/phantom-replay/`:
+
+- Text caps on the headless transcript (reasoning/text/tool args/tool outputs): cap 800 ->
+  31.2k tokens no phantom; cap 300 -> 20.4k phantom once, same body re-sent -> no phantom;
+  cap 250/150/80 -> 18-20k, 0/8 sends phantom.
+- Padding the 250-cap 20k body to >20.6k tokens -> still no phantom (not pure token count).
+- Item deletion by step blocks (headless, full text): remove first half of removable steps
+  -> 31.7k no; remove second half -> 46.4k phantom once (names `继续`, not in any user row),
+  same body re-sent -> no; mandatory rows only (user rows + injects + last step) 6.2k -> no.
+- 60-step synthetic with 3 late-result injects and a wait-timeout tail (11.4k) -> no.
+
+So the effect is probabilistic and falls as the real context is shortened; no small
+reliable reproduction exists yet. Full-size sending remains ~deterministic.

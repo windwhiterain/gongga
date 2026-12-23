@@ -250,16 +250,21 @@ backwards.
 
 ## Model::modalities
 
-What the roster says this model takes in and gives back: `["text", "image"]`,
-`["text"]`, sometimes `["text", "image", "video", "audio"]`.
+Text is the baseline for every chat model and is not repeated in the roster.
+The field lists non-text modalities: `["image"]`, `["image", "video"]`, or
+`["image", "video", "audio"]`. A text-only model states an explicit empty list,
+`modalities = []`; an omitted field remains unstated.
 
-Treated as the whole of the image question. A model whose list is present and
-lacks `image` is refused an image **by us**, naming the roster entry and the
-missing modality -- the alternative is sending it and getting an opaque 400 from
-a provider that never says which field it disliked.
+Treated as the whole of the image question. A model whose explicit list lacks
+`image` is refused an image **by us**, naming the roster entry and the missing
+modality -- the alternative is sending it and getting an opaque 400 from a
+provider that never says which field it disliked.
 
-Empty is not "nothing": unstated means the roster has no opinion, and no opinion
-must not become a refusal. Roster files in the wild often omit the field.
+An omitted field is not an explicit empty list: unstated means the roster has no
+opinion, and no opinion must not become a refusal. Roster files in the wild
+often omit the field. The server therefore parses this field as
+`Option<Vec<String>>`: `None` admits image attachments, while `Some([])` is
+text-only and refuses them.
 
 ## Model::builtin_tools
 

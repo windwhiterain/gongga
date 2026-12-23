@@ -12,7 +12,7 @@ fn bare(id: &str) -> Model {
         reasoning_levels: Vec::new(),
         reasoning_default: None,
         reasoning_mapping: Default::default(),
-        modalities: Vec::new(),
+        modalities: None,
         builtin_tools: Vec::new(),
         price: None,
         tier: None,
@@ -29,7 +29,7 @@ fn discovered(id: &str) -> Model {
         max_output_tokens: Some(32_768),
         reasoning_levels: vec!["low".to_string(), "high".to_string()],
         reasoning_default: Some("high".to_string()),
-        modalities: vec!["text".to_string()],
+        modalities: Some(Vec::new()),
         price: Some(Price {
             input: 0.3,
             cache_read: 0.03,
@@ -45,14 +45,14 @@ fn a_stated_fact_survives_what_a_route_claims() {
     let mut shared = bare("qwen3.8-max");
     shared.name = "Qwen 3.8 Max".to_string();
     shared.context = Some(1_000_000);
-    shared.modalities = vec!["text".to_string(), "image".to_string()];
+    shared.modalities = Some(vec!["image".to_string()]);
 
     assert!(shared.fill_gaps_from(&discovered("qwen3.8-max")));
 
     // The roster's words, not the relay's: it sells the same model, not a smaller one.
     assert_eq!(shared.name, "Qwen 3.8 Max");
     assert_eq!(shared.context, Some(1_000_000));
-    assert_eq!(shared.modalities, vec!["text", "image"]);
+    assert_eq!(shared.modalities, Some(vec!["image".to_string()]));
     // What only the relay knew arrives, and it is the reason the row is shared at all.
     assert_eq!(shared.price.unwrap().output, 1.2);
     assert_eq!(shared.max_output_tokens, Some(32_768));
@@ -66,6 +66,18 @@ fn a_row_that_states_nothing_takes_everything() {
     assert_eq!(empty.name, "glm-5.3 (relay)");
     assert_eq!(empty.context, Some(262_144));
     assert_eq!(empty.tier.as_deref(), Some("pro"));
+}
+
+#[test]
+fn an_explicit_empty_modality_list_stays_text_only() {
+    let mut text_only = bare("deepseek-v4-pro");
+    text_only.modalities = Some(Vec::new());
+
+    text_only.fill_gaps_from(&discovered("deepseek-v4-pro"));
+
+    assert_eq!(text_only.modalities, Some(Vec::new()));
+    assert!(!crate::config::accepts_image(text_only.modalities.as_deref()));
+    assert!(crate::config::accepts_image(None::<&[String]>));
 }
 
 #[test]
