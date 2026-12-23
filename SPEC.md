@@ -491,8 +491,9 @@ session > project > harness > general; an import shadows an installed name in th
 session only. Imports are rows of the session, not files anywhere: nothing is copied,
 and the session's delete takes them along.
 
-## Skill: Self Control
-do whatever user can do to the server.
+## Skill: Gongga
+do whatever user can do to the server. The shipped `gongga` skill is the agent-facing
+reference for native commands, their tool / CLI / Python doors, and mode boundaries.
 
 ## Skill: Subagent
 - create a new session under caller session's name.

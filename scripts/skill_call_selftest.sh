@@ -44,7 +44,7 @@ dial_ready() {
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
-wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
+wait_http() { for _ in $(seq 1 150); do dial_ready "${1##*:}" && return 0; sleep 0.2; done; return 1; }
 # Every process serving THIS home, whatever a previous run remembers: the home has
 # several spellings, and the match is the home's own path, never the image name, which
 # every other server on this box shares.
@@ -153,12 +153,16 @@ export FAKE_API_KEY=sk-fake
 export GONGGA_HOME="$home"
 
 port=$(free_port)
-env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
+env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_HTTP -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
   "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
-wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; sed -n '1,20p' "$log" >&2; exit 1; }
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '\r\n' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
+export GONGGA_HTTP="$http_endpoint"
+wait_http "$http_endpoint" || { echo "the server never answered on $http_endpoint" >&2; sed -n '1,20p' "$log" >&2; exit 1; }
 say "server log: $log"
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+cli=("$home/bin/gongga-cli" --home "$home" --server "$http_endpoint")
 
 [[ -f "$home/ship/skills/harness-python/gongga_skill.py" && -f "$home/ship/skills/harness-python/gongga.py" ]]
 ok "the content installs the package contract and the client into harness-python/" $?

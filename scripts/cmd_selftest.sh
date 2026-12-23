@@ -43,7 +43,6 @@ s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
 wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; done; return 1; }
-wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
 wait_cli() { for _ in $(seq 1 150); do [[ -x "$cli_bin" ]] && return 0; sleep 0.2; done; return 1; }
 serving_home() {
   local win; win=$(cygpath -w "$home" 2>/dev/null || echo "$home")
@@ -95,12 +94,16 @@ key_env = "CMD_SELFTEST_KEY"
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/cmd-roster.toml"
 export CMD_SELFTEST_KEY=sk-fake
-env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$server_bin" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
+env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_HTTP -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$server_bin" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
-wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '\r\n' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
+export GONGGA_HTTP="$http_endpoint"
+wait_tcp "${http_endpoint##*:}" || { echo "the server never answered on $http_endpoint" >&2; exit 1; }
 wait_cli || { echo "the command shim was not installed" >&2; exit 1; }
 server_pid=$(child_pid)
-cli=("$cli_bin" --home "$home" --server "127.0.0.1:$port")
+cli=("$cli_bin" --home "$home" --server "$http_endpoint")
 
 # The model never runs: no turn is started, so no provider is needed.
 
@@ -256,13 +259,12 @@ ok "the contract is importable: no process, no command line" $?
 
 # The Python client: one function per command the server publishes, no process and
 # no command line. It is installed beside the home like the skill contract.
-client=$(GONGGA_SERVER="127.0.0.1:$port" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" -c "
+client=$(GONGGA_HTTP="$http_endpoint" GONGGA_HOME="$home" "$root/scripts/uv-python.sh" -c "
 import sys; sys.path.insert(0, r'$(cygpath -m "$home")/ship/skills/harness-python')
 import gongga
 s = gongga.connect()
 s.set_session(id='from-python', config={'model_config': {'model': 'fake/flash-fake'}, 'workspace': {'cwd': r'$(cygpath -m "$root")'}})
-s.pump()
-print('pid', s.pid > 0, '| sessions', 'from-python' in [x['name'] for x in s.sessions])
+print('catalog', bool(s.catalog), '| server', bool(s.server))
 try:
     s.no_such_command()
 except AttributeError:
@@ -272,7 +274,7 @@ try:
 except gongga.GonggaError as refused:
     print('refusal', str(refused))
 " 2>&1)
-{ [[ "$client" == *"pid True"* ]] && [[ "$client" == *"sessions True"* ]] && \
+{ [[ "$client" == *"catalog True"* ]] && [[ "$client" == *"server True"* ]] && \
   [[ "$client" == *"typo True"* ]] && [[ "$client" == *'refusal no session named "ghost"'* ]]; } && rc=0 || rc=1
 ok "import gongga: a command per function, a typo caught here, a refusal raised" $rc
 say "$client"

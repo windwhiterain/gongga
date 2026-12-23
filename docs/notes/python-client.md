@@ -1,105 +1,95 @@
 # `ship/skills/harness-python/gongga.py`
 
-This file lives in the content repository and is read at `<home>/ship/skills/harness-python/gongga.py` by the
-content step. The note stays in this repository because what the module implements is this
-server's wire, and because the lessons below are about the wire, not about git.
+`gongga.py` is the Python client for the server's command layer. It lives in the
+content repository and is installed at
+`<home>/ship/skills/harness-python/gongga.py`; the agent-facing manual is the
+`gongga` skill, while this note records the wire and lifetime rules the module
+implements.
 
-## module doc
+## Role
 
-The harness is a server that answers commands by name, so a Python program that wants to
-talk to it should say `server.set_session(name="main")` rather than build a command line and
-parse JSON off stdout. That is the whole module: a handshake, one dictionary in, one `Reply`
-out, and a `__getattr__` that puts every published command on the object.
+The harness answers commands by name. The Python client puts those names on a
+connected object so a script can say what it means instead of constructing a
+command line and parsing JSON from stdout:
 
-Which names exist is the server's answer. The greeting carries the catalog, and a name that
-is not in it raises `AttributeError` *here* -- the same rule the command line follows, where
-the client keeps no command list of its own. A typo then costs nothing and says what the
-server does publish.
+```python
+import gongga
 
-Two shapes, because two callers want different things: `server.call(...)` answers with a
-`Reply` whether it was refused or not (a loop that reports its own failures), and
-`server.set_session(...)` raises `GonggaError` carrying the server's own words (a script
-that stops at the first refusal). The same `Reply` is behind both.
+with gongga.connect() as server:
+    server.set_session(id="main", cwd="/tmp")
+    server.send_message(session="main", message="go")
+    reply = server.call("get_trajectory", session="main", range="-5:")
+```
 
-## What the wire actually says
+The module keeps no command list. The HTTP greeting carries the catalog, and a
+connected client exposes every published name through `__getattr__`. A skill
+function is the same call with `skill` set; when the catalog row already carries
+its skill, the method form needs no extra field.
 
-The probe in `scripts/operation_probe.py` got the framing right first, and this module
-started from it; four things it did not have to care about cost an hour each:
+## Wire
 
-- **Two envelopes.** A greeting names its kind outside (`{"t": "hello", "v": {...}}`); an
-  event names it inside (`{"v": {"t": "cmd_result", ...}}`). A reader that treats one as the
-  other sees an empty catalog and a `pid` of zero -- exactly what an unreachable server looks
-  like, wrongly.
-- **The tag is `command`, not `cmd`.** `cmd` is the *client-side echo* line, not the wire
-  variant. A wrong tag is not refused: the server logs `dropping unparsable message` and the
-  caller waits until it gives up.
-- **A frame carries an index and a message id, and a repeat of either is dropped.** Two
-  commands sent with the same pair are one command as far as the channel is concerned, so
-  both counters are per-send.
-- **`ack` is the next index expected**, not zero and not the highest number seen. The
-  handshake tolerates zero; a command after it does not, and an ack that skipped a gap
-  would retire a packet the peer never delivered.
+The client uses the server's HTTP door:
 
-## Acknowledgement, or the connection dies after a second
+- `GET /hello` authenticates with `Authorization: Bearer <key>` and returns the
+  greeting. `commands` is the catalog, `server` is server metadata, and `http`
+  describes the door that answered.
+- `POST /cmd` sends one `Cmd` object:
+  `{"name": "<command>", "args": {...}, "skill": null|"<skill>"}`.
+- Every request carries `X-Gongga-Session` and `X-Gongga-Label`. The session is
+  the caller's sticky identity unless the client was constructed with another
+  one; the label defaults to `<machine>/<pid>`.
 
-The channel retransmits what the peer has not acknowledged and gives up on the connection
-when it has retransmitted enough -- about a second and a half at loopback timings. A client
-that only ever *sends* frames therefore dies exactly when it is waiting: one command in
-flight, no reply yet, nothing to piggyback an ack on.
+A command answer is one JSON object. `ok` and `message` say whether it ran and
+what the server said; `data` is its structured answer, and `rows` is exposed as
+`Reply.events`. A command answer has no stream position: it belongs to this HTTP
+request, not to the server's delta stream.
 
-Measured: `check --input 'sleep 3; echo slow'` answered nothing and the caller gave up after
-its own 30 s, while the server logged the program's output and `client disconnected` 1.6 s
-after the connection opened. `gongga-cli` showed it as `check was sent and never answered`.
+## Connection and caller
 
-So `_whole` acknowledges every data frame it accepts (`_acknowledge`), whether or not the
-message it belongs to is complete yet: the indexes are the frame's, not the
-message's, and the sender retires a frame, not a message. `_expected` is the next index
-expected and `_ahead` holds what arrived past a gap, so the ack stays cumulative -- the same
-rule `crates/protocol`'s receiver applies when it answers the peer.
+`gongga.connect()` reads `GONGGA_HTTP` for a `host:port` endpoint. It takes the
+key from `GONGGA_KEY` when set, otherwise from `<home>/server.key`, where
+`GONGGA_HOME` defaults to `~/.gongga`. `Client` takes its session from
+`GONGGA_SESSION` unless `session=` names one.
 
-## `_event` — three envelopes, not two
+A `Client` is stateful: it owns the greeting, catalog and HTTP connection. Use
+it as a context manager or call `close()`. A transport failure closes the
+connection and raises `Unreachable`; the next explicit `connect()` starts a new
+greeting.
 
-An event carries one more layer than the section below describes: the server now
-sends `{"t": "event", "v": {"index": n, "event": {...}}}`, where `index` is the
-server's stream cursor and is absent on an event that is only this connection's
-answer. `_event` answers the inner event and the number; a program that wants to
-know whether it missed anything compares numbers, and one that does not could not
-care.
+## `call` and catalog methods
 
-The session list is a delta now too: `session` upserts one row and `session_gone`
-drops a name, so `server.sessions` is maintained rather than replaced.
+`server.call(command, /, skill=None, **arguments)` returns a `Reply` whether the
+server ran or refused the command. The command name is positional-only so a
+command argument named `name` cannot shadow it.
 
-## call(command, /, **arguments)
+`server.<command>(**arguments)` is the raising form. It resolves the name from
+the greeting's catalog and calls `raise_for_status()`, so a refusal becomes
+`GonggaError` carrying the server's own sentence and the original `Reply`.
 
-Positional-only, because commands have arguments called `name` (`set_session` has one, and
-`del_session`), and a `name=` that meant the command would make them unreachable. The name
-of the command is the one thing this module will not let an argument shadow.
+Arguments travel as their JSON values. An object stays an object, a list stays
+a list, `None` becomes `null`, and omitting an argument leaves the server's
+default in force. The client does not coerce values to their annotations.
 
-Arguments travel as the command spells them: a string is a string, a list is a list, and an
-object is the object the command reads. Nothing is converted here, and that is the
-invariant: `protocol::Args` is a JSON object on the link, so `cmd={"name": "add",
-"args": {"left": 2}}` arrives as that object and a number arrives as a number. `None`
-travels as `null`, which a command reads as the empty value of the type and never as the
-word `null`; leaving an argument out is what takes its default.
+## Errors and answers
 
-## The four names SPEC's `## Python Cmd` gives
+| name | meaning |
+|---|---|
+| `Reply.ok` / `.message` / `.data` / `.events` | ran or refused, the server's words, its structured answer, and rows seen with the answer |
+| `Reply.raise_for_status()` | returns the successful `Reply`, or raises `GonggaError` |
+| `GonggaError` | the server answered and refused, or returned a malformed answer |
+| `Unreachable` | no usable HTTP answer arrived; this is not a command refusal |
 
-They are commands, so `__getattr__` puts them on the connection with no code of their own:
-`ls_skill(path, session)`, `get_trajectory(session, range)`
-and `clone_session(id, new_id)`. A skill's function is a call with `skill` set, and a name
-the greeting published as a skill's function carries its skill already. A skill's Python
-reaches them the way any other caller does, which is the whole point of the section being
-"provided by a shipped uv python
-package": one API, two readers, and no third spelling of it.
+`Reply.__bool__` is `Reply.ok`, so `if server.call(...):` tests success. Code
+that needs the refusal's data should inspect `reply.ok` explicitly instead.
 
-    server.ls_skill(path="harness", session="main")
-    server.call("look", skill="prefix-cache", path="/tmp")
-    server.read(path="SPEC.md")   # the row carries its skill
+## Skill boundary
 
-## pump
+`gongga.py` is a library, not a model-callable skill function. `connect()`
+returns a stateful `Client` and `call()` returns a `Reply`; neither is a JSON
+tool answer. Skill packages and the PTC kernel import the module directly. The
+public `gongga` skill documents that use, while `harness-python` remains the
+internal shared runtime.
 
-`call` returns on its own `cmd_result`, which is not the only thing on the link: a session
-list, a roster, a turn's events arrive beside it. `pump(seconds)` reads for a bounded time
-and applies what it finds, so `sessions` can be as fresh as the caller wants without every
-`call` paying for a drain. It never waits for a message -- that is `call`'s job, and a pump
-that blocked would hang a loop that only wanted a slightly newer view.
+A script should not spawn `gongga-cli` and parse its printed lines when it can
+use this client. The command line is the human-facing shape; `Reply` already
+separates success, refusal, structured data and events.

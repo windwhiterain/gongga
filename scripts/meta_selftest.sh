@@ -42,7 +42,6 @@ s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
 wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; done; return 1; }
-wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
 # Every process serving THIS home, whatever the run remembers: the home has several
 # spellings, and matching one of them finds nothing.
 serving_home() {
@@ -75,7 +74,7 @@ if [[ -n "${left// /}" ]]; then
   sleep 2
 fi
 rm -rf "$home"; mkdir -p "$home"
-cp -r "$HOME/.gongga/ship" "$home/ship" 2>/dev/null
+git clone -q "$root/ship" "$home/ship" 2>/dev/null || { echo "could not clone the content repository into $home/ship" >&2; exit 1; }
 : > "$log"
 export FAKE_LLM_DUMP="${FAKE_LLM_DUMP:-$work/meta-requests.jsonl}"
 : > "$FAKE_LLM_DUMP"
@@ -114,19 +113,34 @@ key_env = "FAKE_API_KEY"
   name = "Fake Flash"
   tier = "flash"
   context = 100000
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
   modalities = ["text"]
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/meta-roster.toml"
 export FAKE_API_KEY=sk-fake
 
-env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
+env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_HTTP -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
-wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '\r\n' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
+export GONGGA_HTTP="$http_endpoint"
+wait_tcp "${http_endpoint##*:}" || { echo "the server never answered on $http_endpoint" >&2; exit 1; }
 server_pid=$(child_pid)
+# Overlay this checkout's public skill and runtime after the server has installed
+# the newest protocol-compatible content, then republish what the model reads.
+for _ in $(seq 1 150); do grep -q 'content: this home reads the checkout in place' "$log" && break; sleep 0.2; done
+rm -rf "$home/ship/skills/gongga" "$home/ship/skills/self-control"
+cp -r "$root/ship/skills/gongga" "$home/ship/skills/gongga"
+cp "$root/ship/skills/harness-python/"*.py "$home/ship/skills/harness-python/"
+cp "$root/ship/config/config.toml" "$home/ship/config/config.toml"
 # The client is the home's shim, written by the server it talks to (`docs/notes/cli-bin-gongga.md`).
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+cli=("$home/bin/gongga-cli" --home "$home" --server "$http_endpoint")
+"${cli[@]}" '{"name":"update_skills","args":{}}' >/dev/null 2>&1 || { echo "the overlaid skill catalog was not republished" >&2; exit 1; }
+"${cli[@]}" '{"name":"update_config","args":{}}' >/dev/null 2>&1 || { echo "the overlaid config was not republished" >&2; exit 1; }
 
-created=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"}}' 2>&1)
+created=$("${cli[@]}" '{"name":"set_session","args":{"id":"reader","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}' 2>&1)
+say "created: $created"
 [[ "$created" == *'"ok":true'* ]]
 ok "a session is created in the repository" $?
 
@@ -140,7 +154,7 @@ ok "a session is created in the repository" $?
 # `/c/...` is not a path it has.
 spaced=$(cygpath -w "$spacey")
 nested=$(cygpath -w "$nested")
-message="看下@file(docs/notes/tui-main.md)这个文件，还有@skill(self-control)是做什么的，以及@file($spaced)这个、@file($nested)那个"
+message="看下@file(docs/notes/tui-main.md)这个文件，还有@skill(gongga)是做什么的，以及@file($spaced)这个、@file($nested)那个"
 say "message: $message"
 # The message holds Windows paths and Chinese prose, so it is built as JSON by the one
 # thing that knows how: pasted in raw, a `` in a path is an escape and the line is
@@ -164,7 +178,7 @@ home, spaced, nested = sys.argv[1], sys.argv[2], sys.argv[3]
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='reader'").fetchone()[0]
 rows = [json.loads(d) for (d,) in c.execute(
-    "select display from messages where session_id=? and kind='system' order by [index]", (sid,))]
+    "select display from messages where session_id=? and kind='index' order by [index]", (sid,))]
 assert len(rows) == 1, f"a first turn wrote {len(rows)} prompt rows"
 rooted = rows[0]["rooted"]
 print("== index")
@@ -173,7 +187,7 @@ for one in rooted:
 # The `@` inside a word, and the value ending where its group does.
 assert "@file(docs/notes/tui-main.md)" in rooted, rooted
 # A skill's name is what stands in the group, not the sentence after it.
-assert "@skill(self-control)" in rooted, rooted
+assert "@skill(gongga)" in rooted, rooted
 # A path holding a space needs nothing written around it.
 assert f"@file({spaced})" in rooted, rooted
 # And one holding parentheses is read by counting them, not by stopping at the first.
@@ -189,7 +203,7 @@ print("== row")
 print("  ", said)
 # The mention kept its spelling and gained the `SKILL.md` it names, and the prose on
 # both sides of it survived.
-assert "@skill(self-control) (" in said, said
+assert "@skill(gongga) (" in said, said
 assert "看下@file(docs/notes/tui-main.md)这个文件" in said, said
 assert "是做什么的" in said, said
 INNER

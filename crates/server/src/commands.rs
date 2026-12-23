@@ -97,7 +97,7 @@ pub enum Origin {
     ///
     /// # Invariant
     ///
-    /// What a person may do, a tool may: the `self-control` skill is that promise.
+    /// What a person may do, a tool may: the `gongga` skill is that promise.
     /// `call_id` is the model call that invoked the command, when a model call did:
     /// a command that anchors on its calling row (a checkpoint) reads it here.
     Tool {

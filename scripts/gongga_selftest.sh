@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SPEC's `## Skill: Self Control`, on a real server with a fake provider: the one
-# function the content in `ship/skills/self-control` publishes, and the two ways a
+# SPEC's `## Skill: Gongga`, on a real server with a fake provider: the one
+# function the content in `ship/skills/gongga` publishes, and the two ways a
 # caller reaches it.
 #
 #   E  the package publishes `ask`, and nothing else
@@ -25,10 +25,10 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 native() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
 bin="$root/target/debug"
 work="$root/.dev/selftest"
-home="$work/selfcontrol-home"
-project="$work/selfcontrol-project"
-log="$work/selfcontrol.log"
-skill="$root/ship/skills/self-control"
+home="$work/gongga-home"
+project="$work/gongga-project"
+log="$work/gongga.log"
+skill="$root/ship/skills/gongga"
 fails=0
 # The label is built before the check, never inside it: a command substitution in
 # the label would reset `$?` and every check would report itself as passed.
@@ -56,7 +56,6 @@ s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
 wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; done; return 1; }
-wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$1" "$2" && return 0; sleep 0.2; done; return 1; }
 # The servers that serve *this* home: the home is the identity, never the image
 # name, because several builds and several worktrees answer to the same name.
 serving_home() {
@@ -101,7 +100,7 @@ trap 'cleanup "$keep"' EXIT
 # A home a previous run's server still holds cannot be removed, and the run would
 # then measure that old database with its `probe` rows. Stop instead of measuring it.
 for pid in $(serving_home); do alive "$pid" && taskkill //PID "$pid" //T //F >/dev/null 2>&1; done
-rm -rf "$home" "$project" "$log" "$work/selfcontrol-dump.jsonl"
+rm -rf "$home" "$project" "$log" "$work/gongga-dump.jsonl"
 [[ -f "$home/gongga.db" ]] && hard "a previous run still holds $home"
 
 mkdir -p "$home" "$project"
@@ -110,20 +109,24 @@ mkdir -p "$home" "$project"
 export GONGGA_SHIP_URL="$(cygpath -m "$root/ship")"
 # The remotes this server knows: none, so `--remote` names a machine it does not
 # have and says so.
-: > "$work/selfcontrol-remotes.toml"
-export GONGGA_REMOTES_CATALOG="$work/selfcontrol-remotes.toml"
+: > "$work/gongga-remotes.toml"
+export GONGGA_REMOTES_CATALOG="$work/gongga-remotes.toml"
 # The skill under test, installed the way a home installs it.
 # The home reads its content from the checkout in the home: make it before the
 # fixtures below are written into it.
 [[ -d "$home/ship/.git" ]] || git clone -q "${GONGGA_SHIP_URL:-$root/ship}" "$home/ship"
+# Upstream content may already speak a newer protocol than this build. This test
+# measures the skill, not the protocol cutover, so keep the temporary checkout on
+# the protocol the binary under test reads.
+protocol=$(sed -n 's/^protocol = "\{0,1\}\([0-9][0-9]*\)"\{0,1\}$/\1/p' "$root/crates/server/ship.toml" | head -1)
+[[ -n "$protocol" ]] || hard "this build publishes no content protocol"
+sed -i "s/^protocol = .*/protocol = $protocol/" "$home/ship/ship.toml"
 mkdir -p "$home/ship/skills"
-cp -r "$skill" "$home/ship/skills/self-control"
 cp -r "$root/ship/config/config.toml" "$home/config.toml" 2>/dev/null
 
 port=$(free_port); fake_port=$(free_port)
 # What the skill's commands must find: this server, this home, this key.
 export GONGGA_HOME="$home"
-export GONGGA_SERVER="127.0.0.1:$port"
 # `gongga-cli` first: the bundle `gongga` carries a window, and a window refuses
 # client-side commands.
 export PATH="$home/bin:$PATH"
@@ -132,7 +135,7 @@ export PATH="$home/bin:$PATH"
 # first one (WinError 193), so the second is the spelling that runs here.
 export GONGGA_CLI="$home/bin/gongga-cli.cmd"
 
-export FAKE_LLM_DUMP="$work/selfcontrol-dump.jsonl"
+export FAKE_LLM_DUMP="$work/gongga-dump.jsonl"
 "$root/scripts/uv-python.sh" - "$root" "$work" "$fake_port" <<'INNER' &
 import os, runpy, sys
 root, work, port = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -144,7 +147,7 @@ for _ in $(seq 1 50); do [[ -s "$work/fake.pid" ]] && break; sleep 0.2; done
 fake_pid=$(cat "$work/fake.pid" 2>/dev/null)
 wait_tcp "$fake_port" || hard "the fake endpoint never answered"
 
-cat > "$work/selfcontrol-roster.toml" <<TOML
+cat > "$work/gongga-roster.toml" <<TOML
 [[provider]]
 id = "fake"
 name = "Fake"
@@ -172,15 +175,29 @@ cache_ttl_tiers = { short = 60, long = 3600 }
   reasoning_levels = ["low", "medium", "high"]
   reasoning_default = "medium"
 TOML
-export GONGGA_PROVIDERS_CATALOG="$work/selfcontrol-roster.toml"
+export GONGGA_PROVIDERS_CATALOG="$work/gongga-roster.toml"
 export FAKE_API_KEY=sk-fake
 
-env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
+env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_HTTP -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
   "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
-wait_listening "$port" "$log" || hard "the server never listened"
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '\r\n' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || hard "the server published no HTTP endpoint"
+export GONGGA_HTTP="$http_endpoint"
+wait_tcp "${http_endpoint##*:}" || hard "the server never answered on $http_endpoint"
 server_pid=$(tr -d '\r\n' < "$home/server.lock")
-cli=("$home/bin/gongga-cli.cmd")
+# The server installs the newest content whose protocol this build reads. Overlay
+# this checkout's skill and Python runtime after that settle, then republish the
+# catalog, so the test measures this branch even while upstream content is newer.
+for _ in $(seq 1 150); do grep -q 'content: this home reads the checkout in place' "$log" && break; sleep 0.2; done
+rm -rf "$home/ship/skills/gongga" "$home/ship/skills/self-control"
+cp -r "$skill" "$home/ship/skills/gongga"
+cp "$root/ship/skills/harness-python/"*.py "$home/ship/skills/harness-python/"
+cp "$root/ship/config/config.toml" "$home/ship/config/config.toml"
+cli=("$home/bin/gongga-cli.cmd" --home "$home" --server "$http_endpoint")
+"${cli[@]}" '{"name":"update_skills","args":{}}' >/dev/null 2>&1 || hard "the overlaid skill catalog was not republished"
+"${cli[@]}" '{"name":"update_config","args":{}}' >/dev/null 2>&1 || hard "the overlaid config was not republished"
 
 # The row a copy has to reproduce, as the database keeps it: the model, the level
 # it thinks at, the context share, the cache tier and its keepalive, the mode, the
@@ -210,10 +227,10 @@ source_columns=$(columns_of source)
 [[ -n "$source_columns" ]] || hard "the source session has no row"
 
 # --- E: the package publishes the one function its description names -------------
-# A server command is not a skill function: the twenty-three a session drives itself
-# with are the command layer's (`self-control`'s own SKILL.md documents them), and this
+# A server command is not a skill function: the native commands a session drives itself
+# with are the command layer's (`gongga`'s own SKILL.md documents them), and this
 # package adds the one convenience SPEC gives it.
-GONGGA_SESSION=source "${cli[@]}" '{"name":"no_such_function","skill":"self-control","args":{}}' >"$work/e.out" 2>"$work/e.err"
+GONGGA_SESSION=source "${cli[@]}" '{"name":"no_such_function","skill":"gongga","args":{}}' >"$work/e.out" 2>"$work/e.err"
 e=$?
 said=$(cat "$work/e.out" "$work/e.err")
 e_label="the package publishes ask: exit $e, $(first_line "$work/e.out" "$work/e.err")"
@@ -225,7 +242,7 @@ ok "$e_label" $?
 # SPEC's `Cmd.args` is a dict end to end, and a function's arguments are its keyword
 # arguments: the shared `session` names the caller, `target` names the asked session,
 # and neither is a word list.
-answer=$(env -u GONGGA_SESSION timeout -k 5 120 "${cli[@]}" '{"name":"ask","skill":"self-control","args":{"session":"source","target":"mentor","question":"What did I ask?"}}' 2>"$work/ask-f.err")
+answer=$(env -u GONGGA_SESSION timeout -k 5 120 "${cli[@]}" '{"name":"ask","skill":"gongga","args":{"session":"source","target":"mentor","question":"What did I ask?"}}' 2>"$work/ask-f.err")
 f=$?
 printf '%s' "$answer" > "$work/ask-f.out"
 f_label="ask arms delivery and returns: exit $f, $(first_line "$work/ask-f.out" "$work/ask-f.err")"
@@ -246,7 +263,7 @@ ok "the mentor's answer reaches the caller through the subscription: $delivered"
 # own `skills/harness-python/gongga_skill.py`, which is what `GONGGA_SKILL_LIB` names: the home
 # reads the contract in place, and the runner points that variable at it. A bare
 # process has to be told, or the skill's client has nowhere to look for `gongga.py`.
-answer=$(printf '{"skill": "%s", "function": "ask", "args": {"target": "mentor", "question": "What did I ask?"}}\n' "$(native "$home/ship/skills/self-control")" \
+answer=$(printf '{"skill": "%s", "function": "ask", "args": {"target": "mentor", "question": "What did I ask?"}}\n' "$(native "$home/ship/skills/gongga")" \
   | GONGGA_SESSION=source GONGGA_SKILL_LIB="$(native "$home/ship/skills/harness-python")" timeout -k 5 120 "$root/scripts/uv-python.sh" "$home/ship/skills/harness-python/gongga_skill.py" 2>"$work/ask-h.err")
 h=$?
 printf '%s' "$answer" > "$work/ask-h.out"
@@ -255,4 +272,4 @@ h_label="the contract as a process runs the same nonblocking ask: exit $h, $(fir
 ok "$h_label" $?
 
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
-if [[ $fails == 0 ]]; then printf 'PASS · self-control-skill · %s\n' "$sha"; else printf 'FAIL · self-control-skill · %s (%d)\n' "$sha" "$fails"; exit 1; fi
+if [[ $fails == 0 ]]; then printf 'PASS · gongga-skill · %s\n' "$sha"; else printf 'FAIL · gongga-skill · %s (%d)\n' "$sha" "$fails"; exit 1; fi

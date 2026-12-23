@@ -853,7 +853,7 @@ The walk is the one a skill call and `@skill(...)` already make (`tools::skill::
 the project layer needs the session *on this machine*, so a session whose directory is
 on a peer is handed the home's and the machine's rows instead. `path` is filtered with
 `commands::under` against a name **or** a bucket's word, so `harness` is every skill the
-home installed, `self-control` is one, and `har` is nothing -- a component, never a string
+home installed, `gongga` is one, and `har` is nothing -- a component, never a string
 prefix. A row is `tools::skill::row`, so the listing and the call never disagree about a
 name.
 

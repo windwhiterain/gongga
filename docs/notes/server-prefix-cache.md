@@ -325,7 +325,7 @@ assumed to be four characters per token.
 
 That measurement is not a nicety. A plan compares sizes with each other, so a constant
 factor would cancel out; what it cannot cancel is a *ratio* -- and the ratio between
-`@skill(self-control)` and one table row is exactly what decides which chain is cheaper,
+`@skill(gongga)` and one table row is exactly what decides which chain is cheaper,
 which is the decision this module exists to make.
 
 ## the identity is the content
@@ -417,7 +417,7 @@ emit different parts of the request, and a chain never crosses into another's ke
 ## measured, against a real provider
 
 MiniMax `MiniMax-M3.1-Flash`, the machine's own key, a 10.3k-token prefix (system
-prose + a 355-line `self-control` body + `AGENTS.md` + tool schemas):
+prose + a 355-line `gongga` body + `AGENTS.md` + tool schemas):
 
 | request | input | cached | paid |
 | --- | --- | --- | --- |

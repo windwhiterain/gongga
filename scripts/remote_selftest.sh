@@ -48,7 +48,6 @@ sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
 wait_tcp() { for _ in $(seq 1 150); do dial_ready "$1" && return 0; sleep 0.2; done; return 1; }
 wait_free() { for _ in $(seq 1 100); do dial_ready "$1" || return 0; sleep 0.2; done; return 1; }
-wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
 # Every process serving THIS home: the home has several spellings, and matching one
 # of them finds nothing.
 serving_home() {
@@ -223,11 +222,15 @@ INNER
 fake_up exec "{\"bin\":\"bash\",\"args\":[\"-lc\",\"mkdir -p \\\"\$HOME/$tag\\\" && printf '# $marker\\n' > \\\"\$HOME/$tag/AGENTS.md\\\" && cygpath -w \\\"\$HOME/$tag\\\" && cygpath -w \\\"\$HOME\\\"\"]}" || {
   echo "the stand-in never answered on 127.0.0.1:$fake_port" >&2; exit 1; }
 
-env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$server_bin" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
+env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_HTTP -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$server_bin" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
-wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '\r\n' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
+export GONGGA_HTTP="$http_endpoint"
+wait_tcp "${http_endpoint##*:}" || { echo "the server never answered on $http_endpoint" >&2; exit 1; }
 server_pid=$(child_pid)
-cli=("$cli_bin" --home "$home" --server "127.0.0.1:$port")
+cli=("$cli_bin" --home "$home" --server "$http_endpoint")
 
 # A prefixed path must be whole: `remote://local/relative` names this machine and a path
 # that would be looked for under this process's directory, so it is refused by name.
@@ -253,7 +256,7 @@ ok "a remote named only in config.toml does not exist" $?
 grep -q 'these remotes are in config.toml' "$log"
 ok "and startup says so, with the migrator that moves them" $?
 
-"${cli[@]}" '{"name":"send_message","args":{"message":"@skill(self-control) make the scratch","session":"probe"}}' >/dev/null 2>&1
+"${cli[@]}" '{"name":"send_message","args":{"message":"@skill(gongga) make the scratch","session":"probe"}}' >/dev/null 2>&1
 wait_turn probe; say_turn probe
 
 # The peer's own path, in the spelling its own shell gave, and the file it wrote.

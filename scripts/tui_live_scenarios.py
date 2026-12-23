@@ -407,7 +407,7 @@ SCENARIOS = {
             "wait 600",
             "key tab",
             "wait 600",
-            "expect 用@skill(self-control) 4000",
+            "expect 用@skill(gongga) 4000",
             "alt q",
             "settle 4000",
         ],

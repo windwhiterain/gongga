@@ -182,7 +182,7 @@ optimize). Nothing about the *dynamic* half needs a skill, so a home that instal
 none still gets a report worth acting on; it just gets the map by exploring.
 
 Two things are deliberately still in the message: the read-back command (it names
-the failing session) and `@skill: self-control`, because a monitor that decides to
+the failing session) and `@skill: gongga`, because a monitor that decides to
 change source and restart the server needs the turn-preserving stop, and that is
 the one action it must not improvise.
 
@@ -204,8 +204,8 @@ Measured on the failing run, exactly:
 
 | row | what the shell had just done | plan |
 | --- | --- | --- |
-| 2 | nothing yet | `AGENTS.md` + `self-control`, 21,400 |
-| 11 → 13 | `cd /c/Users/17124/.gongga && ls -la` | `self-control` alone, 12,017 |
+| 2 | nothing yet | `AGENTS.md` + `gongga`, 21,400 |
+| 11 → 13 | `cd /c/Users/17124/.gongga && ls -la` | `gongga` alone, 12,017 |
 | 45, 63 | `cd /c/resource/gongga && …` | `AGENTS.md` back, 21,400 |
 
 That is why a monitor turn's map disappeared precisely when it started exploring:

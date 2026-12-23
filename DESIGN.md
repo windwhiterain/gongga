@@ -2096,8 +2096,8 @@ index 的根、进系统提示词，而消息里那个引用保持字面形式�
 
 | 行 | shell 刚做了什么 | index |
 | --- | --- | --- |
-| 2 | 还没跑过命令 | `AGENTS.md` + `self-control`，21,400 |
-| 11 → 13 | `cd /c/Users/17124/.gongga && ls -la` | 只剩 `self-control`，12,017 |
+| 2 | 还没跑过命令 | `AGENTS.md` + `gongga`，21,400 |
+| 11 → 13 | `cd /c/Users/17124/.gongga && ls -la` | 只剩 `gongga`，12,017 |
 | 45、63 | `cd /c/resource/gongga && …` | `AGENTS.md` 回来，21,400 |
 
 所以 skill 的价值不是「那时还没有 cwd」（有，而且是对的），而是它经 `<home>/skills` 解析、

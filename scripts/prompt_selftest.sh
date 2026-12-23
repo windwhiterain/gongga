@@ -38,7 +38,6 @@ s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
 wait_tcp() { for _ in $(seq 1 100); do dial_ready "$1" && return 0; sleep 0.2; done; return 1; }
-wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && return 0; sleep 0.2; done; return 1; }
 # Every process serving THIS home, whatever the run remembers. The home has several
 # spellings, and matching one of them finds nothing.
 serving_home() {
@@ -116,11 +115,15 @@ TOML
 export GONGGA_PROVIDERS_CATALOG="$work/prompt-roster.toml"
 export FAKE_API_KEY=sk-fake
 
-env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
+env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_HTTP -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
-wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '\r\n' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
+export GONGGA_HTTP="$http_endpoint"
+wait_tcp "${http_endpoint##*:}" || { echo "the server never answered on $http_endpoint" >&2; exit 1; }
 server_pid=$(child_pid)
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+cli=("$home/bin/gongga-cli" --home "$home" --server "$http_endpoint")
 
 # A session in the repository, whose rules file names SPEC.md and a skill. The model
 # is named: this home's roster has one provider, and the built-in default is not it.
@@ -144,7 +147,7 @@ ok "a tier the model does not declare is refused, listing the ones it does" $?
 # The message names two references: a skill (resolved through the home) and a file by
 # a *relative* path, whose meaning is the thing a `cd` used to change. A report always
 # names one, which is also what keeps the index from being empty.
-sent=$("${cli[@]}" '{"name":"send_message","args":{"session":"reader","message":"@skill(self-control) @file(docs/notes/tui-main.md) — move the shell, then answer"}}' 2>&1)
+sent=$("${cli[@]}" '{"name":"send_message","args":{"session":"reader","message":"@skill(gongga) @file(docs/notes/tui-main.md) — move the shell, then answer"}}' 2>&1)
 [[ "$sent" == *'"ok":true'* ]]
 ok "its turn is accepted" $?
 for _ in $(seq 1 120); do grep -q 'turn end session=reader' "$log" && break; sleep 0.5; done
@@ -155,9 +158,10 @@ ok "a turn that cd's its shell finishes" $?
 import json, re, sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}/gongga.db?mode=ro", uri=True)
 sid = c.execute("select id from sessions where name='reader'").fetchone()[0]
-prompt = json.loads(c.execute(
-    "select display from messages where session_id=? and kind='system' limit 1", (sid,)).fetchone()[0])
-prose, card = prompt["instructions"], prompt["tail"]
+prose = json.loads(c.execute(
+    "select display from messages where session_id=? and kind='instructions' limit 1", (sid,)).fetchone()[0])["instructions"]
+card = json.loads(c.execute(
+    "select display from messages where session_id=? and kind='info' limit 1", (sid,)).fetchone()[0])["tail"]
 # No value in the prose at all: these bytes open every request, so a per-session
 # value ends the prefix every session of a directory shares. The card states it.
 for value in ("`reader`", "$GONGGA_SESSION"):

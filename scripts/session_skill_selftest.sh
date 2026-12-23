@@ -13,9 +13,9 @@
 #   alias on import                 | path=<probe>/echo-probe name=aliased   | ok, name aliased
 #   call the alias                  | skill=aliased name=ping                | the package's own answer
 #   re-import states it again       | echo-probe -> <probe>/echo-two         | the new path answers
-#   shadow an installed name        | path=<probe>/shadow (name self-control)| session row first
-#   the shadow runs                 | skill=self-control name=marker         | the imported marker
-#   another session is untouched    | ls_skill self-control, session=plain   | harness row only
+#   shadow an installed name        | path=<probe>/shadow (name gongga)| session row first
+#   the shadow runs                 | skill=gongga name=marker         | the imported marker
+#   another session is untouched    | ls_skill gongga, session=plain   | harness row only
 #   a prose-only import is accepted | path=<probe>/prose-only                | ok; the call refuses it
 #   no SKILL.md is refused          | path=<probe>/not-a-skill               | refusal, no row
 #   del_skill removes one           | name=aliased                           | ok; the call refuses
@@ -57,7 +57,7 @@ dial_ready() {
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM);s.settimeout(0.3)
 sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1"
 }
-wait_listening() { for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$1" "$2" && return 0; sleep 0.2; done; return 1; }
+wait_http() { for _ in $(seq 1 150); do dial_ready "${1##*:}" && return 0; sleep 0.2; done; return 1; }
 # Every process serving THIS home, whatever the run remembers: the home has several
 # spellings, and matching one of them finds nothing.
 serving_home() {
@@ -147,7 +147,7 @@ def ping(word="pong"):
 PY
 cat > "$probes/shadow/SKILL.md" <<'MD'
 ---
-name: self-control
+name: gongga
 description: an imported shadow of the installed name
 ---
 # shadow
@@ -189,16 +189,21 @@ export GONGGA_PROVIDERS_CATALOG="$work/session-skill-roster.toml"
 export FAKE_API_KEY=sk-fake
 
 start_server() { # home port log
-  env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD -u GONGGA_SHIP_URL \
+  rm -f "$1/server.http"
+  env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_HOME -u GONGGA_HTTP -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD -u GONGGA_SHIP_URL \
     GONGGA_SHIP_URL="$(native "$1/ship")" \
     "$bin/gongga-server.exe" --home "$1" --bind "127.0.0.1:$2" --log info >>"$3" 2>&1 &
   for _ in $(seq 1 150); do [[ -s "$1/server.lock" ]] && break; sleep 0.2; done
-  wait_listening "$2" "$3"
+  for _ in $(seq 1 150); do [[ -s "$1/server.http" ]] && break; sleep 0.2; done
+  http_endpoint=$(tr -d '\r\n' < "$1/server.http" 2>/dev/null || true)
+  [[ -n "$http_endpoint" ]] || return 1
+  export GONGGA_HTTP="$http_endpoint"
+  wait_http "$http_endpoint"
 }
 
 start_server "$home" "$port" "$log" || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
 server_pid=$(child_pid "$home")
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+cli=("$home/bin/gongga-cli" --home "$home" --server "$http_endpoint")
 answer() {
   local out
   printf '== %s\n' "$1" >&2
@@ -246,13 +251,13 @@ called=$(answer call-again '{"name":"ping","skill":"echo-probe","args":{"word":"
 [[ "$called" == *'two:hi'* ]]; ok "the new path is the one that answers" $?
 
 shadow=$(answer shadow '{"name":"import_skill","args":{"path":"'"$pn"'/shadow","session":"probe"}}')
-[[ "$shadow" == *'"ok":true'* && "$shadow" == *'"name":"self-control"'* ]]; ok "an installed name can be shadowed" $?
-listed=$(plain "$(answer ls-shadow '{"name":"ls_skill","args":{"path":"self-control","session":"probe"}}')")
+[[ "$shadow" == *'"ok":true'* && "$shadow" == *'"name":"gongga"'* ]]; ok "an installed name can be shadowed" $?
+listed=$(plain "$(answer ls-shadow '{"name":"ls_skill","args":{"path":"gongga","session":"probe"}}')")
 first=$(printf '%s' "$listed" | grep -o '"bucket":"[a-z]*"' | head -1)
 [[ "$first" == '"bucket":"session"' ]]; ok "the session row is the nearer one" $?
-called=$(answer call-shadow '{"name":"marker","skill":"self-control","args":{"session":"probe"}}')
+called=$(answer call-shadow '{"name":"marker","skill":"gongga","args":{"session":"probe"}}')
 [[ "$called" == *'"ok":true'* && "$called" == *'imported'* ]]; ok "the shadow runs, not the installed skill" $?
-listed=$(plain "$(answer ls-plain '{"name":"ls_skill","args":{"path":"self-control","session":"plain"}}')")
+listed=$(plain "$(answer ls-plain '{"name":"ls_skill","args":{"path":"gongga","session":"plain"}}')")
 [[ "$listed" == *'"bucket":"harness"'* && "$listed" != *'"bucket":"session"'* ]]; ok "another session never sees the import" $?
 
 prose=$(answer prose '{"name":"import_skill","args":{"path":"'"$pn"'/prose-only","session":"probe"}}')
@@ -275,8 +280,9 @@ kill_home "$home" || { echo "the server would not stop for the restart" >&2; exi
 : > "$log"
 start_server "$home" "$port" "$log" || { echo "the server never came back on 127.0.0.1:$port" >&2; exit 1; }
 server_pid=$(child_pid "$home")
+cli=("$home/bin/gongga-cli" --home "$home" --server "$http_endpoint")
 listed=$(plain "$(answer ls-restart '{"name":"ls_skill","args":{"path":"session","session":"probe"}}')")
-[[ "$listed" == *'"name":"echo-probe"'* && "$listed" == *'"name":"self-control"'* && "$listed" != *'"name":"aliased"'* ]]
+[[ "$listed" == *'"name":"echo-probe"'* && "$listed" == *'"name":"gongga"'* && "$listed" != *'"name":"aliased"'* ]]
 ok "a restart reads the imports back from the rows" $?
 
 # Migration: a version-20 home whose sessions table has no skills column.
