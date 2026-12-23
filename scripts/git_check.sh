@@ -1,129 +1,77 @@
 #!/usr/bin/env bash
-# Read the three checkouts this repository's git flow governs, and say whether each
-# stands in a shape that flow allows.
+# Check the source checkout's git shape without consulting its submodules.
 #
-#   scripts/git_check.sh     # 0 every checkout is allowed, 1 at least one is not
+#   scripts/git_check.sh     # 0 the source checkout is allowed, 1 it is not
 #
-# Read-only: nothing is fetched, nothing is written, and no remote is asked. Every
-# git call names its git dir and work tree -- through `publish.sh <repo> --state`,
-# which is the one place that resolves them -- because `git -C` answers for the
-# repository *above* a checkout whose `.git` git cannot read. See AGENTS.md, "主仓上游".
+# Invariant: content and community checkouts have their own publish flows. This
+# gate must work in a fresh worktree where those submodules are not initialized.
 #
-# One line per checkout, then one verdict:
-#
-#   <repo> branch=<b> vs <remote>/<official> +<ahead>/-<behind> hooks=<h> dirty=<n> <ok|why>
-#
-# The shapes, and why each repository's are what they are:
-#
-#   source   `main`, or a named branch `<prefix>/<name>`; `scripts/hooks` installed.
-#            `main` is this machine's own line: ahead of origin/main is expected, and
-#            it is never published.
-#   content  `main` only. `local` belongs to a user's home checkout, never the source.
-#   agents   `main` only, for the same reason.
-#
-# What fails: a branch the flow does not allow, a conflict left in the tree, hooks not
-# installed where the flow needs them, and an upstream that names another of the three
-# repositories -- the shape of the mistake that pointed the source repository's origin
-# at the content's.
-#
-# This is not `publish.sh --check`. That one answers "is what I would publish
-# published", which is false for any work in progress; this asks whether publishing is
-# the next step: the branch may publish, the tree is not half-merged, and each
-# checkout is wired to its own upstream.
+# Read-only: nothing is fetched, nothing is written, and no remote is asked. The
+# git call names its git dir and work tree through `publish.sh source --state`,
+# so an unreadable `.git` cannot make git answer for the repository above it.
 set -uo pipefail
 
-# `git status` refreshes the index unless told not to: a check that rewrote the index
-# would not be read-only.
 export GIT_OPTIONAL_LOCKS=0
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 publish="$root/scripts/publish.sh"
-repos="source content agents"
-fails=0
 
 field_of() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1; }
 
-# The upstream names each checkout must not point at. The source repository's origin
-# is gongga.git and the ship URL belongs to the content alone; a checkout that names
-# another one of the three publishes someone else's content from here.
-forbidden_of() {
-  case "$1" in
-    source) printf 'gongga-ship gongga-agents\n' ;;
-    content) printf 'gongga-agents /gongga.git\n' ;;
-    agents) printf 'gongga-ship /gongga.git\n' ;;
-  esac
-}
-
-for repo in $repos; do
-  where=$(bash "$publish" "$repo" --where 2>/dev/null)
-  if [[ -z $where ]]; then
-    printf '%-8s unknown repository\n' "$repo"
-    fails=$((fails + 1))
-    continue
-  fi
-  if ! state=$(bash "$publish" "$repo" --state 2>&1); then
-    printf '%-8s not readable: %s\n' "$repo" "$(printf '%s' "$state" | tr '\n' ' ' | tr -s ' ' | sed 's/^ //')"
-    fails=$((fails + 1))
-    continue
-  fi
-
-  official=$(field_of "$where" official)
-  personal=$(field_of "$where" personal)
-  remote=$(field_of "$where" remote)
-  path=$(field_of "$state" path)
-  branch=$(field_of "$state" branch)
-  ahead=$(field_of "$state" ahead)
-  behind=$(field_of "$state" behind)
-  hooks=$(field_of "$state" hooks)
-  dirty=$(field_of "$state" dirty)
-  conflicts=$(field_of "$state" conflicts)
-  personal_ref=$(field_of "$state" personal_ref)
-  origin=$(field_of "$state" origin)
-
-  why=""
-  verdict=ok
-  if [[ $branch == detached ]]; then
-    why="detached; switch the source checkout to $official"
-  elif [[ $repo == source ]]; then
-    case "$branch" in
-      "$official" | */*) ;;
-      *) why="'$branch' is neither $official nor a named branch" ;;
-    esac
-  elif [[ $branch != "$official" ]]; then
-    why="'$branch' is not $official; source checkouts publish only from $official"
-  fi
-
-  if [[ -z $why && $conflicts != 0 ]]; then
-    why="$conflicts conflicted path(s) left in the tree"
-  fi
-  if [[ -z $why && $repo == source && $hooks != scripts/hooks ]]; then
-    why="core.hooksPath is $hooks, want scripts/hooks"
-  fi
-  if [[ -z $why ]]; then
-    for other in $(forbidden_of "$repo"); do
-      case "$origin" in
-        *"$other"*)
-          why="origin is $origin: that is another checkout's upstream"
-          break
-          ;;
-      esac
-    done
-  fi
-
-  if [[ -n $why ]]; then
-    fails=$((fails + 1))
-    printf '%-8s branch=%-20s vs %s/%s +%s/-%s  hooks=%s  dirty=%s  %s\n' \
-      "$repo" "$branch" "$remote" "$official" "$ahead" "$behind" "$hooks" "$dirty" "$why"
-    printf '%-8s at %s\n' "" "$path"
-  else
-    printf '%-8s branch=%-20s vs %s/%s +%s/-%s  hooks=%s  dirty=%s  %s\n' \
-      "$repo" "$branch" "$remote" "$official" "$ahead" "$behind" "$hooks" "$dirty" "$verdict"
-  fi
-done
-
-if [[ $fails == 0 ]]; then
-  printf 'PASS\n'
-  exit 0
+where=$(bash "$publish" source --where 2>/dev/null)
+if [[ -z $where ]]; then
+  printf 'source   unknown repository\n'
+  printf 'FAIL 1\n'
+  exit 1
 fi
-printf 'FAIL %s\n' "$fails"
-exit 1
+if ! state=$(bash "$publish" source --state 2>&1); then
+  printf 'source   not readable: %s\n' "$(printf '%s' "$state" | tr '\n' ' ' | tr -s ' ' | sed 's/^ //')"
+  printf 'FAIL 1\n'
+  exit 1
+fi
+
+official=$(field_of "$where" official)
+remote=$(field_of "$where" remote)
+path=$(field_of "$state" path)
+branch=$(field_of "$state" branch)
+ahead=$(field_of "$state" ahead)
+behind=$(field_of "$state" behind)
+hooks=$(field_of "$state" hooks)
+dirty=$(field_of "$state" dirty)
+conflicts=$(field_of "$state" conflicts)
+origin=$(field_of "$state" origin)
+
+why=""
+if [[ $branch == detached ]]; then
+  why="detached; switch the source checkout to $official"
+else
+  case "$branch" in
+    "$official" | */*) ;;
+    *) why="'$branch' is neither $official nor a named branch" ;;
+  esac
+fi
+
+if [[ -z $why && $conflicts != 0 ]]; then
+  why="$conflicts conflicted path(s) left in the tree"
+fi
+if [[ -z $why && $hooks != scripts/hooks ]]; then
+  why="core.hooksPath is $hooks, want scripts/hooks"
+fi
+if [[ -z $why ]]; then
+  case "$origin" in
+    *gongga-ship* | *gongga-agents*)
+      why="origin is $origin: that is another checkout's upstream" ;;
+  esac
+fi
+
+if [[ -n $why ]]; then
+  printf 'source   branch=%-20s vs %s/%s +%s/-%s  hooks=%s  dirty=%s  %s\n' \
+    "$branch" "$remote" "$official" "$ahead" "$behind" "$hooks" "$dirty" "$why"
+  printf '         at %s\n' "$path"
+  printf 'FAIL 1\n'
+  exit 1
+fi
+
+printf 'source   branch=%-20s vs %s/%s +%s/-%s  hooks=%s  dirty=%s  ok\n' \
+  "$branch" "$remote" "$official" "$ahead" "$behind" "$hooks" "$dirty"
+printf 'PASS\n'

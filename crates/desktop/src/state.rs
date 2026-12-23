@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use client::Args;
-use client::complete::Completion;
+use client::complete::{CompletionSession, CompletionUpdate};
 use client::protocol::{Operation, SelectGesture};
 use client::render_wire::UiIntent;
 use client::{LineKind, protocol};
@@ -25,9 +25,7 @@ pub struct State {
     pub client: Option<pipe::Client>,
     pub model: Model,
     pub draft: TextEdit,
-    last_draft: String,
-    pub completion: Option<Completion>,
-    pub tab_asked: bool,
+    pub completion: CompletionSession,
     pub fold_overrides: HashMap<String, bool>,
     pub folded_groups: BTreeSet<String>,
     pub expanded_headers: BTreeSet<String>,
@@ -50,9 +48,7 @@ impl State {
             client: None,
             model: Model::default(),
             draft: TextEdit::new(""),
-            last_draft: String::new(),
-            completion: None,
-            tab_asked: false,
+            completion: CompletionSession::default(),
             fold_overrides: HashMap::new(),
             folded_groups: BTreeSet::new(),
             expanded_headers: BTreeSet::new(),
@@ -89,56 +85,44 @@ impl State {
         at
     }
 
-    pub fn request_completion(&self) {
+    fn request_completion(&mut self) {
         let line = self.draft.text.clone();
         let cursor = self.cursor();
+        self.completion.refresh_pipe(&line, cursor);
         self.send(UiIntent::Complete { line, cursor });
-    }
-
-    fn sync_draft_change(&mut self) {
-        if self.draft.text != self.last_draft {
-            self.last_draft = self.draft.text.clone();
-            self.completion = None;
-            self.tab_asked = false;
-            self.history_pos = None;
-        }
     }
 
     pub fn insert_draft_text(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        self.completion = None;
-        self.tab_asked = false;
+        self.completion.close();
         self.draft.insert(text);
     }
 
     pub fn apply_completion(&mut self, chosen: Option<usize>) {
-        let Some(mut completion) = self.completion.take() else {
-            return;
-        };
-        if let Some(index) = chosen
-            && index < completion.items.len()
-        {
-            completion.selected = index;
+        let update = self.completion.accept_pipe(chosen);
+        self.apply_completion_update(update);
+    }
+
+    fn apply_completion_update(&mut self, update: CompletionUpdate) {
+        if let Some((text, caret)) = update.edit {
+            self.draft.replace_text(text);
+            let max_caret = self.draft.text.len();
+            self.draft.set_caret(caret.min(max_caret));
+            self.history_pos = None;
         }
-        let Some(mut item) = completion.current().cloned() else {
-            return;
-        };
-        if item.path && path_target_is_current(&completion, &item) {
-            item.close_path();
+        if let Some((line, cursor)) = update.request {
+            self.send(UiIntent::Complete { line, cursor });
         }
-        let Some((start, end, replacement, caret)) = completion.apply(&item) else {
-            return;
-        };
-        let mut line = completion.line;
-        line.replace_range(start..end, &replacement);
-        self.draft.replace_text(line);
-        let max_caret = self.draft.text.len();
-        self.draft.set_caret(caret.min(max_caret));
-        self.completion = None;
-        self.tab_asked = false;
-        self.request_completion();
+    }
+
+    fn sync_completion_line(&mut self) {
+        let line = self.draft.text.clone();
+        let cursor = self.cursor();
+        if self.completion.line_changed(&line, cursor) {
+            self.send(UiIntent::Complete { line, cursor });
+        }
     }
 
     pub fn select_session(&self, session: String, gesture: SelectGesture) {
@@ -322,7 +306,7 @@ impl State {
                 if pos + 1 >= self.history.len() {
                     self.history_pos = None;
                     self.draft.clear();
-                    self.completion = None;
+                    self.completion.close();
                     return;
                 }
                 pos + 1
@@ -335,7 +319,7 @@ impl State {
         self.draft.replace_text(line);
         let end = self.draft.text.len();
         self.draft.set_caret(end);
-        self.completion = None;
+        self.completion.close();
     }
 
     pub fn paste_from_clipboard(&mut self) {
@@ -451,19 +435,6 @@ pub fn image_reference(path: &Path) -> String {
     )
 }
 
-fn path_target_is_current(completion: &Completion, item: &client::complete::Item) -> bool {
-    let (start, end) = item.range.unwrap_or((completion.start, completion.end));
-    let Some(current) = completion.line.get(start..end) else {
-        return false;
-    };
-    let current = current.strip_prefix('"').unwrap_or(current);
-    let current = current.strip_suffix(',').unwrap_or(current);
-    let current = current.strip_suffix('"').unwrap_or(current);
-    let target = item.label.strip_prefix('"').unwrap_or(&item.label);
-    let target = target.strip_suffix('"').unwrap_or(target);
-    current == target
-}
-
 pub fn setup(state: &mut State, waker: rune::Waker) {
     let Some(args) = state.client_args.take() else {
         return;
@@ -492,7 +463,7 @@ pub fn setup(state: &mut State, waker: rune::Waker) {
 }
 
 pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
-    state.sync_draft_change();
+    state.sync_completion_line();
     // Invariant: every new shown window gets an initial Viewport, even with 0 rows.
     let initial_views: Vec<(String, usize, usize, bool)> = state
         .model
@@ -538,20 +509,14 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                         state.draft.replace_text(text);
                         let end = state.draft.text.len();
                         state.draft.set_caret(end);
-                        state.completion = None;
+                        state.completion.close();
                     }
                 }
                 Effect::Completion(completion) => {
-                    if completion.line == state.draft.text && completion.cursor == state.cursor() {
-                        let offered = !completion.items.is_empty();
-                        state.completion = offered.then_some(completion);
-                        if state.tab_asked {
-                            state.tab_asked = false;
-                            if offered {
-                                state.apply_completion(None);
-                            }
-                        }
-                    }
+                    let line = state.draft.text.clone();
+                    let cursor = state.cursor();
+                    let update = state.completion.receive_pipe(completion, &line, cursor);
+                    state.apply_completion_update(update);
                 }
                 Effect::RefreshCompletion => state.request_completion(),
                 Effect::Evolve(request) => {
@@ -567,6 +532,10 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                         if restarted {
                             state.model.windows.clear();
                             state.model.clocks.clear();
+                            state.views.clear();
+                            state.ranges.clear();
+                            state.measurements.borrow_mut().clear();
+                            state.follows.clear();
                             state.model.ended = None;
                             state.model.note(
                                 LineKind::System,
@@ -601,7 +570,6 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
     } else {
         state.model.now_ms = wall_millis();
     }
-    state.last_draft = state.draft.text.clone();
     changed
 }
 
@@ -621,8 +589,7 @@ pub fn submit(state: &mut State, tx: &mut Tx) {
         }
         state.history_pos = None;
         state.draft.clear();
-        state.completion = None;
-        state.tab_asked = false;
+        state.completion.close();
         state.bottom_sticky(tx);
     }
 }
@@ -632,29 +599,24 @@ pub fn on_key_capture(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         quit(state, tx);
         return true;
     }
-    if state.completion.is_some() {
+    if state.completion.is_open() {
         match event.key {
             Key::Up if !event.mods.shift => {
-                if let Some(completion) = &mut state.completion {
-                    completion.move_selection(-1);
-                    tx.scroll_into_view(format!("completion-item-{}", completion.selected));
-                }
+                move_completion_selection(state, -1, tx);
                 return true;
             }
             Key::Down if !event.mods.shift && !event.mods.ctrl => {
-                if let Some(completion) = &mut state.completion {
-                    completion.move_selection(1);
-                    tx.scroll_into_view(format!("completion-item-{}", completion.selected));
-                }
+                move_completion_selection(state, 1, tx);
                 return true;
             }
             Key::Tab if !event.mods.shift => {
-                state.apply_completion(None);
+                let (line, cursor) = (state.draft.text.clone(), state.cursor());
+                let update = state.completion.tab_pipe(&line, cursor);
+                state.apply_completion_update(update);
                 return true;
             }
             Key::Escape => {
-                state.completion = None;
-                state.tab_asked = false;
+                state.completion.close();
                 return true;
             }
             _ => {}
@@ -692,24 +654,6 @@ pub fn on_key_capture(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
             }
             false
         }
-        Key::Escape => {
-            if state.completion.is_some() {
-                state.completion = None;
-                state.tab_asked = false;
-                return true;
-            }
-            false
-        }
-        _ if event.mods.is_empty() => {
-            // A bare typing key closes the popup before it edits the draft.
-            if matches!(event.key, Key::Backspace | Key::Delete)
-                || matches!(&event.key, Key::Text(text) if text != "\n" && text != "\r")
-            {
-                state.completion = None;
-                state.tab_asked = false;
-            }
-            false
-        }
         _ => false,
     }
 }
@@ -735,12 +679,9 @@ pub fn completion_physical(state: &mut State, input: &PhysicalInput, tx: &mut Tx
             true
         }
         PhysicalKeyCode::Tab if !mods.shift => {
-            if state.completion.is_some() {
-                state.apply_completion(None);
-            } else {
-                state.tab_asked = true;
-                state.request_completion();
-            }
+            let (line, cursor) = (state.draft.text.clone(), state.cursor());
+            let update = state.completion.tab_pipe(&line, cursor);
+            state.apply_completion_update(update);
             true
         }
         PhysicalKeyCode::ArrowUp if mods.shift => {
@@ -755,36 +696,26 @@ pub fn completion_physical(state: &mut State, input: &PhysicalInput, tx: &mut Tx
             state.bottom_sticky(tx);
             true
         }
-        PhysicalKeyCode::ArrowUp => {
-            if let Some(completion) = &mut state.completion {
-                completion.move_selection(-1);
-                tx.scroll_into_view(format!("completion-item-{}", completion.selected));
-                true
-            } else {
-                false
-            }
+        PhysicalKeyCode::ArrowUp if !mods.shift => move_completion_selection(state, -1, tx),
+        PhysicalKeyCode::ArrowDown if !mods.shift && !mods.ctrl && !mods.cmd => {
+            move_completion_selection(state, 1, tx)
         }
-        PhysicalKeyCode::ArrowDown => {
-            if let Some(completion) = &mut state.completion {
-                completion.move_selection(1);
-                tx.scroll_into_view(format!("completion-item-{}", completion.selected));
-                true
-            } else {
-                false
-            }
-        }
-        PhysicalKeyCode::Escape if state.completion.is_some() => {
-            state.completion = None;
-            state.tab_asked = false;
+        PhysicalKeyCode::Escape if state.completion.is_open() => {
+            state.completion.close();
             true
-        }
-        PhysicalKeyCode::ArrowLeft | PhysicalKeyCode::ArrowRight => {
-            state.completion = None;
-            state.tab_asked = false;
-            false
         }
         _ => false,
     }
+}
+
+fn move_completion_selection(state: &mut State, delta: isize, tx: &mut Tx) -> bool {
+    if !state.completion.move_selection(delta) {
+        return false;
+    }
+    if let Some(completion) = state.completion.popup() {
+        tx.scroll_into_view(format!("completion-item-{}", completion.selected));
+    }
+    true
 }
 
 pub fn open_link(state: &mut State, url: &str, tx: &mut Tx) {

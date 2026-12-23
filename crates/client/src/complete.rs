@@ -197,6 +197,62 @@ pub struct Completion {
 }
 
 impl Completion {
+    /// Builds the popup answer for `line` and `cursor` from a completer's answer.
+    pub fn from_offered(line: String, cursor: usize, offered: Offered) -> Self {
+        let (token_start, token_end, _) = token_bounds(&line, cursor);
+        Self {
+            line,
+            cursor,
+            start: offered.start.unwrap_or(token_start),
+            end: offered.end.unwrap_or(token_end),
+            subject: offered.subject,
+            items: offered.items,
+            selected: 0,
+        }
+    }
+
+    /// Whether two answers replace the same range for the same candidates.
+    pub fn same_offering(&self, other: &Self) -> bool {
+        self.start == other.start
+            && self.end == other.end
+            && self.subject == other.subject
+            && self.items.len() == other.items.len()
+            && self
+                .items
+                .iter()
+                .zip(&other.items)
+                .all(|(a, b)| a.label == b.label && a.detail == b.detail && a.path == b.path)
+    }
+
+    /// Applies `chosen` (or the selected candidate) to the whole draft and returns the new line and caret.
+    pub fn accept(&self, chosen: Option<usize>) -> Option<(String, usize)> {
+        let mut item = match chosen {
+            Some(index) if index < self.items.len() => self.items.get(index)?,
+            _ => self.current()?,
+        }
+        .clone();
+        if item.path && self.path_target_is_current(&item) {
+            item.close_path();
+        }
+        let (start, end, replacement, caret) = self.apply(&item)?;
+        let mut text = self.line.clone();
+        text.replace_range(start..end, &replacement);
+        Some((text, caret))
+    }
+
+    fn path_target_is_current(&self, item: &Item) -> bool {
+        let (start, end) = item.range.unwrap_or((self.start, self.end));
+        let Some(current) = self.line.get(start..end) else {
+            return false;
+        };
+        let current = current.strip_prefix('"').unwrap_or(current);
+        let current = current.strip_suffix(',').unwrap_or(current);
+        let current = current.strip_suffix('"').unwrap_or(current);
+        let target = item.label.strip_prefix('"').unwrap_or(&item.label);
+        let target = target.strip_suffix('"').unwrap_or(target);
+        current == target
+    }
+
     pub fn move_selection(&mut self, delta: isize) {
         if self.items.is_empty() {
             return;
@@ -299,6 +355,170 @@ fn braced_stop(bytes: &[u8], from: usize) -> Option<(u8, usize, Option<(usize, u
     }
 }
 
+/// One transition's instructions for a front-end's editor and query pipe.
+///
+/// # Invariant
+///
+/// `edit` is written into the draft before `request` is sent: an accepted item
+/// changes the line the follow-up query asks about.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompletionUpdate {
+    /// New draft `(text, byte caret)`, when accepting changed the draft.
+    pub edit: Option<(String, usize)>,
+    /// A `Complete` query `(line, byte cursor)` the front-end sends now.
+    pub request: Option<(String, usize)>,
+}
+
+/// Popup selection, last queried line and pending Tab shared by front-ends.
+///
+/// # Invariant
+///
+/// `asked` is the `(line, cursor)` the last query asked about. A late answer
+/// applies only while the draft and caret still equal the answer's own; one Tab
+/// spends itself on the next matching answer or on the next line change. A
+/// front-end keeps no second popup or pending-Tab flag beside this session.
+#[derive(Debug, Clone, Default)]
+pub struct CompletionSession {
+    popup: Option<Completion>,
+    asked: (String, usize),
+    tab_asked: bool,
+}
+
+impl CompletionSession {
+    pub fn popup(&self) -> Option<&Completion> {
+        self.popup.as_ref()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.popup.is_some()
+    }
+
+    /// Moves the highlighted row; returns false when no popup is open.
+    pub fn move_selection(&mut self, delta: isize) -> bool {
+        let Some(popup) = self.popup.as_mut() else {
+            return false;
+        };
+        popup.move_selection(delta);
+        true
+    }
+
+    pub fn close(&mut self) {
+        self.popup = None;
+        self.tab_asked = false;
+    }
+
+    /// Pipe mode: records an edit or caret move and reports whether to send `Complete`.
+    pub fn line_changed(&mut self, line: &str, cursor: usize) -> bool {
+        if self.asked.0 == line && self.asked.1 == cursor {
+            return false;
+        }
+        self.asked = (line.to_string(), cursor);
+        self.popup = None;
+        self.tab_asked = false;
+        true
+    }
+
+    /// Pipe mode: asks again for the current line when the vocabulary changed.
+    pub fn refresh_pipe(&mut self, line: &str, cursor: usize) {
+        self.asked = (line.to_string(), cursor);
+    }
+
+    /// Pipe mode Tab: accepts an open popup, or asks and spends the answer on the first candidate.
+    pub fn tab_pipe(&mut self, line: &str, cursor: usize) -> CompletionUpdate {
+        if self.popup.is_some() {
+            return self.accept_pipe(None);
+        }
+        self.tab_asked = true;
+        self.asked = (line.to_string(), cursor);
+        CompletionUpdate {
+            edit: None,
+            request: Some((line.to_string(), cursor)),
+        }
+    }
+
+    /// Pipe mode click: accepts `chosen` from the open popup and queries the resulting line.
+    pub fn accept_pipe(&mut self, chosen: Option<usize>) -> CompletionUpdate {
+        let Some(edit) = self.accept_in_place(chosen) else {
+            return CompletionUpdate::default();
+        };
+        self.asked = edit.clone();
+        CompletionUpdate {
+            request: Some(edit.clone()),
+            edit: Some(edit),
+        }
+    }
+
+    /// Pipe mode answer: opens the popup, or spends a pending Tab on its first item.
+    pub fn receive_pipe(
+        &mut self,
+        mut completion: Completion,
+        line: &str,
+        cursor: usize,
+    ) -> CompletionUpdate {
+        if completion.line != line || completion.cursor != cursor {
+            return CompletionUpdate::default();
+        }
+        if let Some(previous) = self.popup.as_ref()
+            && previous.same_offering(&completion)
+            && !completion.items.is_empty()
+        {
+            completion.selected = previous
+                .selected
+                .min(completion.items.len().saturating_sub(1));
+        }
+        let offered = !completion.items.is_empty();
+        self.popup = offered.then_some(completion);
+        let spend_tab = std::mem::take(&mut self.tab_asked);
+        if !spend_tab || !offered {
+            return CompletionUpdate::default();
+        }
+        self.accept_pipe(None)
+    }
+
+    /// Local mode: rebuilds from the shared completer, keeping the selected row of an unchanged offering.
+    pub fn refresh_local(&mut self, completer: &SharedCompleter, line: &str, cursor: usize) {
+        let offered = completer.complete(line, cursor);
+        let fresh = (!offered.items.is_empty())
+            .then(|| Completion::from_offered(line.to_string(), cursor, offered));
+        self.asked = (line.to_string(), cursor);
+        self.tab_asked = false;
+        self.popup = match (self.popup.take(), fresh) {
+            (Some(old), Some(mut new)) if old.same_offering(&new) => {
+                new.selected = old.selected.min(new.items.len().saturating_sub(1));
+                Some(new)
+            }
+            (_, fresh) => fresh,
+        };
+    }
+
+    /// Local mode Tab: fills the next word and leaves the next popup open without a round trip.
+    pub fn tab_local(
+        &mut self,
+        completer: &SharedCompleter,
+        line: &str,
+        cursor: usize,
+    ) -> CompletionUpdate {
+        if self.popup.is_none() {
+            self.refresh_local(completer, line, cursor);
+        }
+        let Some(edit) = self.accept_in_place(None) else {
+            return CompletionUpdate::default();
+        };
+        self.refresh_local(completer, &edit.0, edit.1);
+        CompletionUpdate {
+            edit: Some(edit),
+            request: None,
+        }
+    }
+
+    fn accept_in_place(&mut self, chosen: Option<usize>) -> Option<(String, usize)> {
+        let popup = self.popup.take()?;
+        let edit = popup.accept(chosen);
+        self.tab_asked = false;
+        edit
+    }
+}
+
 /// Supplies completion options for the token under the cursor; empty means offer
 /// nothing.
 pub trait Completer: Send + Sync {
@@ -324,14 +544,18 @@ pub type SharedCompleter = std::sync::Arc<dyn Completer + Send + Sync>;
 ///
 /// See `docs/notes/client-complete.md`.
 pub fn token_bounds(input: &str, cursor: usize) -> (usize, usize, String) {
-    let before = &input[..cursor.min(input.len())];
+    let mut cursor = cursor.min(input.len());
+    while cursor > 0 && !input.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    let before = &input[..cursor];
     let start = before
         .char_indices()
         .rev()
         .find(|(_, c)| c.is_whitespace())
         .map(|(i, c)| i + c.len_utf8())
         .unwrap_or(0);
-    let after = &input[cursor.min(input.len())..];
+    let after = &input[cursor..];
     let end = after
         .char_indices()
         .find(|(_, c)| c.is_whitespace())

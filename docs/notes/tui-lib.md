@@ -10,7 +10,11 @@ never transcript row numbers.
 
 `next_event` paints before waiting and takes each intent once. There is no
 per-frame `Insert` request and no latch for a page: the client compares the reported
-viewport with its interval and asks for the one change it needs.
+viewport with its interval and asks for the one change it needs. Viewport dedupe
+compares window identity exactly as well as page-banded ordinals. Every `Server`
+frame clears the cached room, column, and viewport reports because those facts
+belong to the previous client process; the next loop reports them to the new
+connection without waiting for a scroll.
 
 ## Interval deltas from the pipe
 
@@ -38,12 +42,19 @@ Ctrl+Down pins the sticky pane to its newest object. The next viewport report te
 the client to extend the interval to the server's end, so "bottom" means the newest
 message rather than merely the newest object already held.
 
-## Path completion
+## Completion and path candidates
 
-A path candidate is compared with the text it replaces, ignoring surrounding
-quotes. An equal target moves the caret after the quote; a different target keeps
-the caret inside the closing quote. The comparison happens when the candidate is
-applied, so an already closed JSON string follows the same rule as one still being
-typed.
+`Screen::completion` is `client::CompletionSession` (the same state machine the
+desktop uses; see `docs/notes/client-complete.md`). In pipe mode `next_event`
+calls `line_changed` and emits `UiIntent::Complete` once per changed line or
+caret; Tab calls `tab_pipe`, and `set_completion` returns the follow-up
+`UiIntent::Complete` for `run::apply_frame` when an answer spends a pending Tab.
+In-process mode uses `refresh_local` and `tab_local` on the shared completer.
+
+A path candidate is compared with the text it replaces inside
+`Completion::accept`, ignoring surrounding quotes and a trailing comma. An equal
+target moves the caret after the quote; a different target keeps the caret inside
+the closing quote. The comparison happens when the candidate is applied, so an
+already closed JSON string follows the same rule as one still being typed.
 
 See `tui-panes.md`, `tui-log.md` and `client-render-wire.md`.

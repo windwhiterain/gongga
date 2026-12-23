@@ -98,6 +98,7 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             None
         }
         RenderMessage::Server { label, .. } => {
+            tui.reset_client_geometry();
             tui.set_server_text(label);
             None
         }
@@ -123,18 +124,15 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             end,
             subject,
             items,
-        } => {
-            tui.set_completion(client::Completion {
-                line,
-                cursor,
-                start,
-                end,
-                subject,
-                items,
-                selected: 0,
-            });
-            None
-        }
+        } => tui.set_completion(client::Completion {
+            line,
+            cursor,
+            start,
+            end,
+            subject,
+            items,
+            selected: 0,
+        }),
         RenderMessage::StickySession { name } => {
             tui.set_sticky_session(name.as_deref());
             None
