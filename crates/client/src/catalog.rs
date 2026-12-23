@@ -1115,16 +1115,13 @@ fn pick<'a>(values: impl Iterator<Item = &'a str>, token: &str, detail: &str) ->
     narrowed(&items, token)
 }
 
-/// The candidates whose label holds `token` anywhere, prefix matches first.
-///
-/// Matching ignores case and folds runs of whitespace, `-`, and `_` into one
-/// separator.
+/// Candidates whose normalized label contains `token`, prefix matches first.
 ///
 /// # Invariant
 ///
-/// A list that already carries a label and a right-hand column is offered as it
-/// stands: SPEC's `match candidates in any char position`, and a stable order, so
-/// the list's own order decides between equals.
+/// Matching folds case, whitespace, `-` and `_`. A list that already carries a label
+/// and a right-hand column is offered as it stands: SPEC's `match candidates in any
+/// char position`, and a stable order, so the list's own order decides between equals.
 fn narrowed(items: &[Item], token: &str) -> Vec<Item> {
     let token = normalized_match_text(token);
     if token.is_empty() {

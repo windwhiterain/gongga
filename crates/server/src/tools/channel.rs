@@ -1308,15 +1308,15 @@ impl Channels {
         Ok(())
     }
 
-    /// Stops a non-persistent channel after its first successful `until` match.
+    /// Stops a non-persistent channel after its command ends or its marker matches.
     ///
     /// # Invariant
     ///
-    /// Only a match ends the channel: timeout, cancellation and an arriving message
-    /// leave it alone. The startup value is read from the row, so every later call
-    /// inherits it. A row already gone by the program's own end needs no stop, including
-    /// when it ends between the lookup and the stop.
-    pub async fn stop_after_match(&self, session: &str, id: &str) -> Result<(), String> {
+    /// Command exit and a successful match both end a non-persistent channel. Timeout,
+    /// cancellation and an arriving message leave it alone. The startup value is read
+    /// from the row, so every later call inherits it. A row already gone by the program's
+    /// own end needs no stop, including when it ends between the lookup and the stop.
+    pub async fn stop_after_end(&self, session: &str, id: &str) -> Result<(), String> {
         let Some(row) = self.find(session, id)? else {
             return Ok(());
         };

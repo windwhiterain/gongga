@@ -145,15 +145,16 @@ answers `time: 3600.000s` beside `waited: 1.000s`.
 
 ## A channel is persistent only when it says so
 
-`persistent` is startup state. A new channel defaults to false; its first successful
-`until` match ends the program and removes the row. Starting it with `persistent = true`
-keeps it after that match, and every later call inherits the stored value. The flag is
-not read again on a later `exec` or `input_channel`.
+`persistent` is startup state. A new channel defaults to false; command exit or
+its first successful `until` match ends the program and removes the row. Starting it
+with `persistent = true` keeps it after either event, and every later call inherits the
+stored value. The flag is not read again on a later `exec` or `input_channel`.
 
-Only a match ends a non-persistent channel. A wait that runs out, a cancellation, or an
-arriving message returns the output seen so far and leaves the channel exactly where it
-was, so the next call can continue it. A program that exits on its own still removes its
-row; there is no channel left to keep.
+Command exit and a match end a non-persistent channel. A wait that runs out, a
+cancellation, or an arriving message returns the output seen so far and leaves the
+channel exactly where it was, so the next call can continue it. Ending a non-persistent
+channel stops its relay and process tree rather than waiting for background descendants
+to release inherited streams.
 
 Channels that predate this rule were persistent under the old contract. The 23-to-24
 migrator marks those existing rows persistent, while the schema default for every new

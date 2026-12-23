@@ -1480,8 +1480,8 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 ),
                 arg(
                     "persistent",
-                    "`true` keeps the channel after its first successful `until` match; \
-                     without it the first match ends the channel. Timeout and interruption \
+                    "`true` keeps the channel after command exit or a successful `until` match; \
+                     without it either event ends the channel. Timeout and interruption \
                      never end it. Read only at startup; later calls inherit it.",
                     false,
                     Some("true|false"),
@@ -1536,9 +1536,9 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             target: CommandTarget::Server,
             name: "input_channel".into(),
             description: "Write a line into a channel and answer with the part of what it \
-                      said that nobody had read. A non-persistent channel ends after its \
-                      first successful `until` match; timeout and interruption leave it \
-                      running."
+                      said that nobody had read. A non-persistent channel ends after \
+                      command exit or a successful `until` match; timeout and interruption \
+                      leave it running."
                 .into(),
             args: vec![
                 pos(
@@ -4147,8 +4147,8 @@ async fn input_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outco
     {
         // One `Result`, built by the one builder: `time`, `waited` and the rest.
         Ok(outcome) => {
-            if outcome.matched
-                && let Err(why) = d.agent.channels.stop_after_match(&session, &id).await
+            if (outcome.matched || outcome.exit.is_some())
+                && let Err(why) = d.agent.channels.stop_after_end(&session, &id).await
             {
                 return Outcome::err(why);
             }

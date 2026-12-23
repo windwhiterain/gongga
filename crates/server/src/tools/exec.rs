@@ -253,10 +253,10 @@ impl Cmd for ExecTool {
                 .await;
             let outcome = match outcome {
                 Ok(outcome) => {
-                    // Only a successful marker match ends a non-persistent channel.
-                    // Timeout and interruption return without touching it.
-                    if outcome.matched
-                        && let Err(why) = ctx.channels.stop_after_match(&ctx.session, &id).await
+                    // Non-persistent channels end on command exit or marker match;
+                    // timeout and interruption leave them running.
+                    if (outcome.matched || outcome.exit.is_some())
+                        && let Err(why) = ctx.channels.stop_after_end(&ctx.session, &id).await
                     {
                         return ToolOutcome::err(why);
                     }

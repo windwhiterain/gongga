@@ -276,7 +276,7 @@ pub fn run(dir: &Path, read_only: bool) -> anyhow::Result<()> {
     // Armed so `kill` takes what the program started, not only the program.
     #[cfg(windows)]
     let mut chair = {
-        let chair = crate::job::ProcessJob::own();
+        let chair = crate::job::ProcessJob::own_closed();
         if let Some(chair) = &chair {
             chair.assign_handle(child.handle());
         }
@@ -295,8 +295,17 @@ pub fn run(dir: &Path, read_only: bool) -> anyhow::Result<()> {
     // The command file is the server's to create: its first line must not be missed.
     let commands = dir.join("in");
     let mut offset: u64 = 0;
+    let mut killed = false;
     loop {
-        offset = drain(&commands, offset, &mut child)?;
+        offset = drain(&commands, offset, &mut child, &mut killed)?;
+        if killed {
+            #[cfg(windows)]
+            if let Some(chair) = &chair {
+                // Kill the closed job too: descendants can hold the pipe after
+                // child exit, preventing EOF and status.
+                chair.terminate();
+            }
+        }
         if let Some(exit) = ended(&mut child)? {
             // The exit is written after both streams: its last frame is already in the files.
             for pump in pumps {
@@ -350,8 +359,9 @@ fn pump<R: Read>(mut pipe: R, log: std::sync::Arc<std::sync::Mutex<std::fs::File
 ///
 /// # Invariant
 ///
-/// One line, one command: `input <base64>` writes to stdin, `kill` ends the program.
-fn drain(path: &Path, offset: u64, child: &mut Program) -> anyhow::Result<u64> {
+/// One line, one command: `input <base64>` writes to stdin, `kill` ends the program
+/// and, on Windows, every process in its job so descendants cannot hold the streams open.
+fn drain(path: &Path, offset: u64, child: &mut Program, killed: &mut bool) -> anyhow::Result<u64> {
     let Ok(mut file) = std::fs::File::open(path) else {
         return Ok(offset);
     };
@@ -383,6 +393,7 @@ fn drain(path: &Path, offset: u64, child: &mut Program) -> anyhow::Result<u64> {
                 if let Err(e) = child.kill() {
                     eprintln!("gongga-relay: could not end pid {}: {e}", child.id());
                 }
+                *killed = true;
             }
             other => {
                 let Some(encoded) = other.strip_prefix("input ") else {

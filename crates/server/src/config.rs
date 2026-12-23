@@ -321,7 +321,7 @@ fn expand_exec_schema(
                  with no `args` and `persistent = true`, then send later commands with the \
                  same `id` and `input`; omit `bin` on later calls. The process, cwd and \
                  environment persist until `del_channel` or the server ends it. Without \
-                 `persistent = true`, the first successful `until` match ends it.",
+                 `persistent = true`, command exit or the first successful `until` match ends it.",
             );
         }
     }

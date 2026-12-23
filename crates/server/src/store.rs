@@ -3544,7 +3544,7 @@ impl Store {
         // The relay's own pid and start, when this machine started it: a successor cannot
         // adopt what it cannot name.
         relay: Option<(u32, i64)>,
-        // Whether the channel survives its first successful `until` match.
+        // Whether the channel survives command exit and successful `until` matches.
         persistent: bool,
     ) -> anyhow::Result<i64> {
         let conn = self.lock();
@@ -4372,12 +4372,12 @@ pub struct ChannelRow {
     /// no status to give, and a caller told an exit code would read it as the program's
     /// own failure. Set by the start that failed, cleared by the read that ends the row.
     pub start_error: Option<String>,
-    /// Whether the channel survives its first successful `until` match.
+    /// Whether the channel survives command exit and successful `until` matches.
     ///
     /// # Invariant
     ///
     /// Startup state, not a per-call option: every later call reads this value and no
-    /// call changes it. A false value ends the channel only when a reply matches.
+    /// call changes it. A false value ends the channel on command exit or a reply match.
     pub persistent: bool,
 }
 

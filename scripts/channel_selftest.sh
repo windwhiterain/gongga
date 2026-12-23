@@ -40,6 +40,15 @@ wait_listening() {
   done
   return 1
 }
+wait_http() {
+  for _ in $(seq 1 100); do
+    "$root/scripts/uv-python.sh" -c 'import socket,sys
+s=socket.socket();s.settimeout(0.2)
+sys.exit(0 if s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0 else 1)' "$1" && return 0
+    sleep 0.2
+  done
+  return 1
+}
 child_pid() { tr -d '\r\n' < "$home/server.lock" 2>/dev/null; }
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 
@@ -128,8 +137,10 @@ wait_listening "$port" || { echo "the server never listened on 127.0.0.1:$port" 
 for _ in $(seq 1 50); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
 [[ -s "$home/server.http" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
 export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
+http_port=${GONGGA_HTTP##*:}
+wait_http "$http_port" || { echo "the server HTTP door never answered at $GONGGA_HTTP" >&2; exit 1; }
 
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$(tr -d '\r\n' < "$home/server.key")")
+cli=("$home/bin/gongga-cli" --home "$home" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 # One field of the answer, written with no trailing newline: Python on Windows ends a
 # `print` with `\r\n`, and `$( )` strips only the `\n` -- which leaves a `\r` that makes

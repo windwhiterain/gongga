@@ -111,4 +111,6 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # and reads `images`, so it must keep the last content that speaks 39.
 # 41: `exec` publishes startup-only `persistent`; a non-persistent channel ends on
 # its first successful `until` match. Content 40 does not teach the option.
-protocol = 41
+# 42: a non-persistent channel ends on command exit as well as an `until` match.
+# Content 41 teaches the older match-only lifetime, so a protocol-41 build must keep 41.
+protocol = 42
