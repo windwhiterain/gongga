@@ -1456,37 +1456,56 @@ impl Log {
     /// Indexed blocks remain a transcript-ordered prefix. A block that receives
     /// its positive index after entering history moves into that prefix; index-zero
     /// blocks stay in arrival order in the suffix. Physical `top` order follows the
-    /// same move without opening a gap or overlap.
+    /// same move without opening a gap or overlap. An already ordered block
+    /// returns without rescanning or rebuilding the ledger.
     fn attach(&mut self, at: BlockId) {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
         let index = self.entries[&at].index;
-        let old = self
-            .views
-            .get(&window)
-            .and_then(|ledger| ledger.blocks.iter().position(|block| *block == at));
+        let in_history = self.entries[&at].in_history;
+        if in_history {
+            let ordered = index == 0
+                || self.views.get(&window).is_some_and(|ledger| {
+                    let desired = ledger.blocks.partition_point(|block| {
+                        let existing = self.entries[block].index;
+                        existing > 0 && existing <= index
+                    });
+                    desired
+                        .checked_sub(1)
+                        .and_then(|at| ledger.blocks.get(at))
+                        == Some(&at)
+                });
+            if ordered {
+                self.finish_attach(at);
+                return;
+            }
+        }
+        let old = in_history
+            .then(|| {
+                self.views
+                    .get(&window)
+                    .and_then(|ledger| ledger.blocks.iter().position(|block| *block == at))
+            })
+            .flatten();
         if let Some(old) = old
             && let Some(ledger) = self.views.get_mut(&window)
         {
             ledger.blocks.remove(old);
         }
-        let desired = self
-            .views
-            .get(&window)
-            .map_or(0, |ledger| match index == 0 {
-                true => ledger.blocks.len(),
-                false => ledger.blocks.partition_point(|block| {
-                    let existing = self.entries[block].index;
-                    existing > 0 && existing <= index
-                }),
-            });
-        let unchanged = old == Some(desired);
-        if !unchanged && self.width_of(&window) > 0 {
+        let desired = self.views.get(&window).map_or(0, |ledger| match index == 0 {
+            true => ledger.blocks.len(),
+            false => ledger.blocks.partition_point(|block| {
+                let existing = self.entries[block].index;
+                existing > 0 && existing <= index
+            }),
+        });
+        if self.width_of(&window) > 0 {
             let height = self.entries[&at].rows() as i64;
-            if let Some(old) = old
-                && old < desired
+            let moved_down = old.is_some_and(|old| old < desired);
+            if moved_down
                 && let Some(ledger) = self.views.get_mut(&window)
             {
+                let old = old.unwrap_or(0);
                 for block in &ledger.blocks[old..desired] {
                     if let Some(entry) = self.entries.get_mut(block) {
                         entry.top -= height;
@@ -1502,11 +1521,14 @@ impl Log {
                         .get(desired)
                         .map(|block| self.entries[block].top)
                 })
+                .map(|top| if moved_down { top - height } else { top })
                 .unwrap_or_else(|| self.end_top(&window));
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;
             }
-            if let Some(ledger) = self.views.get_mut(&window) {
+            if !moved_down
+                && let Some(ledger) = self.views.get_mut(&window)
+            {
                 for block in &ledger.blocks[desired..] {
                     if let Some(entry) = self.entries.get_mut(block) {
                         entry.top += height;
@@ -1514,18 +1536,23 @@ impl Log {
                 }
             }
         }
-        let ledger = self.views.entry(window.clone()).or_default();
+        let ledger = self.views.entry(window).or_default();
         ledger.blocks.insert(desired, at);
+        self.finish_attach(at);
+    }
+
+    /// Marks an attached block as history and clears its streaming reservation.
+    fn finish_attach(&mut self, at: BlockId) {
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.in_history = true;
         }
+        let window = self.entries[&at].window.clone();
         if let Some(ledger) = self.views.get_mut(&window) {
             if ledger.streaming.is_some_and(|view| view.block == at) {
                 ledger.streaming = None;
             }
             ledger.open_inner.remove(&at);
         }
-        self.reindex_window(&window);
     }
 
     /// Shares the window's name and points the reservation at an open block.
