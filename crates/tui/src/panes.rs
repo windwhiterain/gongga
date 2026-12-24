@@ -247,6 +247,16 @@ impl Panes {
         }
     }
 
+    /// Configures machine locality and the local project directory for links.
+    pub fn configure_links(&mut self, server_local: bool, local_cwd: std::path::PathBuf) {
+        self.log.configure_links(server_local, local_cwd);
+    }
+
+    /// The place one window's relative paths stand in.
+    pub fn link_place(&self, window: &str) -> Option<&client::link::LinkPlace> {
+        self.log.link_place(window)
+    }
+
     /// Every window this view holds blocks for.
     pub fn windows(&self) -> Vec<String> {
         self.log.windows()
@@ -375,6 +385,7 @@ impl Panes {
     /// drawn under everything else.
     pub fn layout(&mut self, layout: &Layout) {
         self.listed = layout.listed.clone();
+        self.log.set_link_places(&layout.listed);
         // A session that is shown again is seen again: the mark it left goes back
         // to what the session is doing.
         let shown: std::collections::BTreeSet<&str> =

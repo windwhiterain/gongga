@@ -303,11 +303,22 @@ fn bottom_button(window: &str, k: &Kit) -> El {
 
 /// One render object: a fold summary row with optional body, or a full event block.
 pub fn entry_view(state: &State, window: &str, entry: &Entry, k: &'static Kit) -> El {
+    let place = state
+        .model
+        .sessions
+        .iter()
+        .find(|row| row.name == window)
+        .map(|row| client::link::LinkPlace {
+            cwd: row.cwd.clone(),
+            remote: row.remote.clone(),
+        });
+    let link_check =
+        client::link::LinkCheck::new(place.as_ref(), state.server_local, &state.local_cwd);
     if entry.foldable() {
-        return foldable_view(state, window, entry, k);
+        return foldable_view(state, window, entry, &link_check, k);
     }
     if entry.kind == LineKind::Assistant {
-        return assistant_view(entry, window, k);
+        return assistant_view(entry, window, &link_check, k);
     }
     let key = entry.key.clone();
     let copy_text = entry.copy_text();
@@ -317,7 +328,7 @@ pub fn entry_view(state: &State, window: &str, entry: &Entry, k: &'static Kit) -
     } else {
         format!("{}{}", entry.tag, entry.text)
     };
-    marked_text(entry.kind, &body, window, k)
+    marked_text(entry.kind, &body, window, &link_check, k)
         .on_secondary_press(
             move |state: &mut State, press: rune::PointerPress, tx: &mut Tx| {
                 state.entry_menu(key.clone(), false, false, copy_text.clone(), press, tx);
@@ -337,12 +348,18 @@ fn with_links(mut element: El, window: &str, links: Vec<rune::Link>) -> El {
     })
 }
 
-fn marked_text(kind: LineKind, body_text: &str, window: &str, k: &Kit) -> El {
+fn marked_text(
+    kind: LineKind,
+    body_text: &str,
+    window: &str,
+    check: &client::link::LinkCheck<'_>,
+    k: &Kit,
+) -> El {
     let ink = kind_ink(kind, k);
     let mark = kind.mark();
     let body = body_text.strip_prefix(mark.as_str()).unwrap_or(body_text);
     let full = format!("{mark}{body}");
-    let (link_spans, links) = plain_links(&full, k);
+    let (link_spans, links) = plain_links(&full, check, k);
     let mut spans = Vec::new();
     if !mark.is_empty() {
         spans.push(Span::new(0, mark.len()).color(mark_color(kind, k)));
@@ -360,13 +377,13 @@ fn marked_text(kind: LineKind, body_text: &str, window: &str, k: &Kit) -> El {
     )
 }
 
-fn assistant_view(entry: &Entry, window: &str, k: &Kit) -> El {
+fn assistant_view(entry: &Entry, window: &str, check: &client::link::LinkCheck<'_>, k: &Kit) -> El {
     let body = if entry.rows.is_empty() {
         let mut value = entry.text.clone();
         if !entry.done {
             value.push('▌');
         }
-        let (spans, links) = plain_links(&entry.text, k);
+        let (spans, links) = plain_links(&entry.text, check, k);
         with_links(
             text(value)
                 .font(k.ty.ui.lh(LINE_PX))
@@ -384,7 +401,7 @@ fn assistant_view(entry: &Entry, window: &str, k: &Kit) -> El {
         {
             last.push(DocumentSpan::of("▌", SpanClass::Text));
         }
-        document_rows(&rows, entry.code_blocks.as_slice(), window, k)
+        document_rows(&rows, entry.code_blocks.as_slice(), window, check, k)
     };
     col()
         .w_full()
@@ -401,7 +418,13 @@ fn assistant_view(entry: &Entry, window: &str, k: &Kit) -> El {
         )))
 }
 
-fn foldable_view(state: &State, window: &str, entry: &Entry, k: &'static Kit) -> El {
+fn foldable_view(
+    state: &State,
+    window: &str,
+    entry: &Entry,
+    check: &client::link::LinkCheck<'_>,
+    k: &'static Kit,
+) -> El {
     let default_open = !entry.folded();
     let open = state.is_open(&entry.key, default_open);
     let clock_label = entry_clock_label(state, entry);
@@ -420,7 +443,7 @@ fn foldable_view(state: &State, window: &str, entry: &Entry, k: &'static Kit) ->
                 tag
             }
         });
-        let (spans, links) = plain_links(&shown, k);
+        let (spans, links) = plain_links(&shown, check, k);
         summary_lines = summary_lines.child(with_links(
             text(shown)
                 .font(k.ty.small)
@@ -436,10 +459,10 @@ fn foldable_view(state: &State, window: &str, entry: &Entry, k: &'static Kit) ->
             links,
         ));
     } else if let Some(head) = &entry.head {
-        summary_lines = summary_lines.child(call_summary_text(head, window, k));
+        summary_lines = summary_lines.child(call_summary_text(head, window, check, k));
     } else {
         for line in entry.summary_rows() {
-            let (spans, links) = plain_links(&line, k);
+            let (spans, links) = plain_links(&line, check, k);
             summary_lines = summary_lines.child(with_links(
                 text(line)
                     .font(kind_ink(entry.kind, k).style(k))
@@ -538,22 +561,29 @@ fn foldable_view(state: &State, window: &str, entry: &Entry, k: &'static Kit) ->
             },
         ));
     if open && entry.has_body() {
-        card.child(expanded_body(state, window, entry, !entry.done, k))
+        card.child(expanded_body(state, window, entry, check, !entry.done, k))
     } else {
         card
     }
 }
 
-fn expanded_body(state: &State, window: &str, entry: &Entry, live: bool, k: &Kit) -> El {
+fn expanded_body(
+    state: &State,
+    window: &str,
+    entry: &Entry,
+    check: &client::link::LinkCheck<'_>,
+    live: bool,
+    k: &Kit,
+) -> El {
     let (_, advance) = *state.line_metrics.borrow();
     let box_px = state.model.box_edge as f32 * advance;
     let inner: El = if let Some(head) = &entry.head {
-        call_fields_view(head, window, k)
+        call_fields_view(head, window, check, k)
     } else if !entry.rows.is_empty() {
-        document_rows_view(entry, window, k)
+        document_rows_view(entry, window, check, k)
     } else {
         let ink = kind_ink(entry.kind, k);
-        let (spans, links) = plain_links(&entry.text, k);
+        let (spans, links) = plain_links(&entry.text, check, k);
         with_links(
             text(entry.text.clone())
                 .font(ink.style(k))
@@ -587,7 +617,12 @@ fn bounded_body(inner: El, block_size: usize, live: bool) -> El {
         .child(inner)
 }
 
-fn call_fields_view(head: &protocol::Head, window: &str, k: &Kit) -> El {
+fn call_fields_view(
+    head: &protocol::Head,
+    window: &str,
+    check: &client::link::LinkCheck<'_>,
+    k: &Kit,
+) -> El {
     let mut fields = col()
         .w_full()
         .gap(8.0)
@@ -600,7 +635,7 @@ fn call_fields_view(head: &protocol::Head, window: &str, k: &Kit) -> El {
         } else {
             &field.label
         };
-        let (spans, links) = plain_links(&field.value, k);
+        let (spans, links) = plain_links(&field.value, check, k);
         fields = fields.child(
             col()
                 .w_full()
@@ -627,7 +662,12 @@ fn call_fields_view(head: &protocol::Head, window: &str, k: &Kit) -> El {
     fields
 }
 
-fn call_summary_text(head: &protocol::Head, window: &str, k: &Kit) -> El {
+fn call_summary_text(
+    head: &protocol::Head,
+    window: &str,
+    check: &client::link::LinkCheck<'_>,
+    k: &Kit,
+) -> El {
     let mut line = String::new();
     let mut spans: Vec<Span> = Vec::new();
     if !head.name.is_empty() {
@@ -657,7 +697,7 @@ fn call_summary_text(head: &protocol::Head, window: &str, k: &Kit) -> El {
         let end = line.len();
         spans.push(Span::new(start, end).color(k.c.text_muted));
     }
-    let (link_spans, links) = plain_links(&line, k);
+    let (link_spans, links) = plain_links(&line, check, k);
     spans.extend(link_spans);
     with_links(
         text(line)
@@ -670,16 +710,28 @@ fn call_summary_text(head: &protocol::Head, window: &str, k: &Kit) -> El {
     )
 }
 
-fn document_rows_view(entry: &Entry, window: &str, k: &Kit) -> El {
+fn document_rows_view(
+    entry: &Entry,
+    window: &str,
+    check: &client::link::LinkCheck<'_>,
+    k: &Kit,
+) -> El {
     document_rows(
         entry.rows.as_slice(),
         entry.code_blocks.as_slice(),
         window,
+        check,
         k,
     )
 }
 
-fn document_rows(rows: &[Vec<DocumentSpan>], blocks: &[CodeBlock], window: &str, k: &Kit) -> El {
+fn document_rows(
+    rows: &[Vec<DocumentSpan>],
+    blocks: &[CodeBlock],
+    window: &str,
+    check: &client::link::LinkCheck<'_>,
+    k: &Kit,
+) -> El {
     let mut body = col().w_full().items_stretch().gap(3.0);
     let mut index = 0;
     while index < rows.len() {
@@ -729,19 +781,24 @@ fn document_rows(rows: &[Vec<DocumentSpan>], blocks: &[CodeBlock], window: &str,
         }
         if end == start {
             if let Some(one) = rows.get(start..start + 1) {
-                body = body.child(prose_text(one, window, k));
+                body = body.child(prose_text(one, window, check, k));
             }
             index = start + 1;
         } else if let Some(group) = rows.get(start..end) {
-            body = body.child(prose_text(group, window, k));
+            body = body.child(prose_text(group, window, check, k));
             index = end;
         }
     }
     body
 }
 
-fn prose_text(rows: &[Vec<DocumentSpan>], window: &str, k: &Kit) -> El {
-    let ink = document(rows, k);
+fn prose_text(
+    rows: &[Vec<DocumentSpan>],
+    window: &str,
+    check: &client::link::LinkCheck<'_>,
+    k: &Kit,
+) -> El {
+    let ink = document(rows, check, k);
     with_links(
         text(ink.text)
             .font(k.ty.ui.lh(LINE_PX))

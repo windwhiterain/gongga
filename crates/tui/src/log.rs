@@ -9,6 +9,8 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -18,6 +20,7 @@ use ratatui::text::{Line, Span};
 
 use crate::LineKind;
 use client::RESULT_KEY;
+use client::link::{LinkCheck, LinkPlace};
 use client::protocol;
 
 /// Stable identity of one rendered block within this Log.
@@ -28,6 +31,14 @@ use client::window_index::{Ledger, OpenView};
 /// The action drawn on a fenced block's opening row.
 const COPY_LABEL: &str = "[copy]";
 const COPY_WIDTH: usize = COPY_LABEL.len();
+
+/// The path context every block in one log recognizes links against.
+#[derive(Debug, Clone)]
+struct LinkContext {
+    places: Rc<HashMap<String, LinkPlace>>,
+    server_local: bool,
+    local_cwd: PathBuf,
+}
 
 /// One block: a line that may still be growing, plus its rows.
 ///
@@ -56,6 +67,8 @@ struct Entry {
     /// Shared with its window's ledger, so a session holds its own name once
     /// however many blocks it writes. See `docs/notes/tui-log.md`.
     window: Arc<str>,
+    /// The log's current path context, replaced when a `Layout` changes places.
+    link_context: Rc<LinkContext>,
     /// The caller's name for this block, so a click can find it again.
     key: String,
     /// The label this block was opened with, printed on its top visible row.
@@ -87,6 +100,13 @@ struct Entry {
     call: Option<client::protocol::Head>,
     /// Whether this block's rows came from the client, already parsed and fitted.
     document: bool,
+    /// The client-parsed rows retained for link recognition rebuilds.
+    ///
+    /// # Invariant
+    ///
+    /// Present exactly when `document` is true; `styled` and `body_links` are
+    /// derived from these rows under the current `LinkCheck`.
+    document_rows: Vec<Vec<client::render_wire::DocumentSpan>>,
     /// The rows of that document, already styled and already fitted to `width`.
     ///
     /// # Invariant
@@ -143,19 +163,34 @@ fn call_detail(call: &client::protocol::Head) -> String {
 }
 
 impl Entry {
-    fn new(window: &str, kind: LineKind, text: String, width: usize) -> Self {
-        Self::with_tag(window, kind, "", text, width)
+    fn new(
+        window: &str,
+        kind: LineKind,
+        text: String,
+        width: usize,
+        link_context: Rc<LinkContext>,
+    ) -> Self {
+        Self::with_tag(window, kind, "", text, width, link_context)
     }
 
     /// A block that streams under `tag`: the label is not text, so no cut can take it.
-    fn with_tag(window: &str, kind: LineKind, tag: &str, text: String, width: usize) -> Self {
+    fn with_tag(
+        window: &str,
+        kind: LineKind,
+        tag: &str,
+        text: String,
+        width: usize,
+        link_context: Rc<LinkContext>,
+    ) -> Self {
         let mut entry = Self {
             kind,
             index: 0,
             window: Arc::from(window),
+            link_context,
             key: String::new(),
             tag: tag.to_string(),
             document: false,
+            document_rows: Vec::new(),
             text,
             width,
             starts: vec![0],
@@ -175,6 +210,15 @@ impl Entry {
             entry.reflow(width);
         }
         entry
+    }
+
+    /// The path place and local directory this block recognizes links against.
+    fn link_check(&self) -> LinkCheck<'_> {
+        LinkCheck::new(
+            self.link_context.places.get(self.window.as_ref()),
+            self.link_context.server_local,
+            &self.link_context.local_cwd,
+        )
     }
 
     /// The rows this block occupies in its window's history.
@@ -330,10 +374,11 @@ impl Entry {
             true => self.summary_rows(),
             false => Vec::new(),
         };
+        let check = self.link_check();
         self.fold_links = self
             .fold
             .iter()
-            .map(|s| crate::link::plain_ranges(s))
+            .map(|s| crate::link::plain_ranges(s, &check))
             .collect();
     }
 
@@ -377,12 +422,13 @@ impl Entry {
         }
         self.width = width;
         if self.document {
-            // A row the client wrapped is a row this window draws.
+            // A client row is drawn as sent; link ink is rebuilt when its path place changes.
+            let (lines, links) =
+                crate::link::document_lines(&self.document_rows, &self.link_check());
+            self.styled = lines;
+            self.body_links = links;
             if self.styled.is_empty() {
                 self.styled.push(Line::default());
-            }
-            while self.body_links.len() < self.styled.len() {
-                self.body_links.push(Vec::new());
             }
             return;
         }
@@ -393,8 +439,9 @@ impl Entry {
         let Self { text, starts, .. } = self;
         wrap.feed(text, 0, starts);
         self.col = wrap.col;
+        let check = self.link_check();
         self.body_links = (0..self.starts.len())
-            .map(|row| crate::link::plain_ranges(self.row(row)))
+            .map(|row| crate::link::plain_ranges(self.row(row), &check))
             .collect();
     }
 
@@ -430,8 +477,9 @@ impl Entry {
             self.col = wrap.col;
         }
         self.text.push_str(text);
+        let check = self.link_check();
         let rebuilt: Vec<Vec<crate::link::LinkRange>> = (first_rebuilt..self.starts.len())
-            .map(|row| crate::link::plain_ranges(self.row(row)))
+            .map(|row| crate::link::plain_ranges(self.row(row), &check))
             .collect();
         self.body_links.truncate(first_rebuilt);
         self.body_links.extend(rebuilt);
@@ -821,6 +869,8 @@ pub struct Log {
     open: HashMap<Arc<str>, HashMap<String, BlockId>>,
     /// The terminal frame was consumed. A late frame cannot reopen a finished generation, even after its block leaves.
     completed: HashMap<Arc<str>, HashSet<String>>,
+    /// The path context shared with every block, replaced when places change.
+    link_context: Rc<LinkContext>,
     /// How many rows one block may fill. See [`Log::set_block_size`].
     block_size: usize,
     /// Columns a box leaves to its pane on each side, above or below its drawing. See [`Log::set_box_edge`].
@@ -836,6 +886,11 @@ impl Default for Log {
             stamps: HashMap::new(),
             open: HashMap::new(),
             completed: HashMap::new(),
+            link_context: Rc::new(LinkContext {
+                places: Rc::new(HashMap::new()),
+                server_local: true,
+                local_cwd: std::env::current_dir().unwrap_or_default(),
+            }),
             // The reservation's height, like TUI's `RenderConfig.block_size`. Unconfigured windows still reserve something.
             block_size: 8,
             edge: protocol::DEFAULT_BOX_EDGE,
@@ -857,6 +912,57 @@ pub(crate) fn box_margin(width: usize, edge: usize) -> usize {
 impl Log {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Refreshes relative-path places from the session list.
+    pub fn set_link_places(&mut self, listed: &[client::Listed]) {
+        let places: HashMap<String, LinkPlace> = listed
+            .iter()
+            .map(|row| {
+                (
+                    row.name.clone(),
+                    LinkPlace {
+                        cwd: row.cwd.clone(),
+                        remote: row.remote.clone(),
+                    },
+                )
+            })
+            .collect();
+        if places == *self.link_context.places {
+            return;
+        }
+        let mut next = (*self.link_context).clone();
+        next.places = Rc::new(places);
+        self.link_context = Rc::new(next);
+        self.reflow_links();
+    }
+
+    /// Sets whether server-local paths belong to this process's machine.
+    pub fn configure_links(&mut self, server_local: bool, local_cwd: PathBuf) {
+        if self.link_context.server_local == server_local
+            && self.link_context.local_cwd == local_cwd
+        {
+            return;
+        }
+        let mut next = (*self.link_context).clone();
+        next.server_local = server_local;
+        next.local_cwd = local_cwd;
+        self.link_context = Rc::new(next);
+        self.reflow_links();
+    }
+
+    /// The place one window's relative paths stand in.
+    pub fn link_place(&self, window: &str) -> Option<&LinkPlace> {
+        self.link_context.places.get(window)
+    }
+
+    /// Rebuilds link ink and hit ranges under the current path context.
+    fn reflow_links(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.link_context = self.link_context.clone();
+            let width = entry.width;
+            entry.reflow(width);
+        }
     }
 
     /// How many rows the fixed streaming reservation is drawn at.
@@ -1202,7 +1308,7 @@ impl Log {
         let width = self.width_of(name);
         let mut ids = Vec::with_capacity(page_rows.len());
         for row in &page_rows {
-            ids.push(self.allocate(Self::page_entry(name, row, width)));
+            ids.push(self.allocate(self.page_entry(name, row, width)));
         }
         let ledger = self.views.entry(Arc::from(name)).or_default();
         let at = ledger
@@ -1273,7 +1379,7 @@ impl Log {
     }
 
     /// One block of a page: finished, and stamped with the row it came from.
-    fn page_entry(name: &str, row: &PastRow, width: usize) -> Entry {
+    fn page_entry(&self, name: &str, row: &PastRow, width: usize) -> Entry {
         let mut entry = match row {
             // A call keeps its structure as its own item kind, so a page rebuilds a live `tool_call` row. See `PastRow::Call`.
             PastRow::Call { key, head, .. } => {
@@ -1283,6 +1389,7 @@ impl Log {
                     &head.name,
                     call_detail(head),
                     0,
+                    self.link_context.clone(),
                 );
                 entry.key = key.clone();
                 entry.call = Some(head.clone());
@@ -1290,7 +1397,9 @@ impl Log {
                 entry.reflow(width);
                 entry
             }
-            PastRow::Line { kind, text, .. } => Entry::new(name, *kind, text.clone(), width),
+            PastRow::Line { kind, text, .. } => {
+                Entry::new(name, *kind, text.clone(), width, self.link_context.clone())
+            }
             PastRow::Block {
                 key,
                 kind,
@@ -1300,15 +1409,21 @@ impl Log {
                 code_blocks,
                 ..
             } => {
-                let mut entry = Entry::with_tag(name, *kind, tag, text.clone(), width);
+                let mut entry = Entry::with_tag(
+                    name,
+                    *kind,
+                    tag,
+                    text.clone(),
+                    width,
+                    self.link_context.clone(),
+                );
                 entry.key = key.clone();
                 // A page's answer arrives fitted, as the document of a streamed one does.
                 if !rows.is_empty() {
-                    let (lines, links) = crate::link::document_lines(rows);
-                    entry.styled = lines;
-                    entry.body_links = links;
+                    entry.document_rows = rows.clone();
                     entry.document = true;
                     entry.code_blocks = code_blocks.clone();
+                    entry.layout(width);
                 }
                 entry
             }
@@ -1327,7 +1442,7 @@ impl Log {
     /// a repeated line is never searched for or replaced by position in a table.
     pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
         let width = self.width_of(name);
-        let mut entry = Entry::new(name, kind, text.into(), width);
+        let mut entry = Entry::new(name, kind, text.into(), width, self.link_context.clone());
         entry.index = self.stamp(name);
         entry.sealed = true;
         let at = self.allocate(entry);
@@ -1936,6 +2051,7 @@ impl Log {
                     &head.name,
                     call_detail(head),
                     width,
+                    self.link_context.clone(),
                 );
                 entry.key = key.to_string();
                 entry.index = self.stamp(name);
@@ -2102,7 +2218,14 @@ impl Log {
             }
             None => {
                 let width = self.width_of(name);
-                let mut entry = Entry::with_tag(name, kind, tag, text.to_string(), width);
+                let mut entry = Entry::with_tag(
+                    name,
+                    kind,
+                    tag,
+                    text.to_string(),
+                    width,
+                    self.link_context.clone(),
+                );
                 entry.key = key.to_string();
                 entry.index = self.stamp(name);
                 let at = self.allocate(entry);
@@ -2173,7 +2296,14 @@ impl Log {
                 Some(at) if self.entries[&at].window.as_ref() == name => at,
                 _ => {
                     let width = self.width_of(name);
-                    let mut entry = Entry::with_tag(name, kind, tag, String::new(), width);
+                    let mut entry = Entry::with_tag(
+                        name,
+                        kind,
+                        tag,
+                        String::new(),
+                        width,
+                        self.link_context.clone(),
+                    );
                     entry.key = key.to_string();
                     entry.index = self.stamp(name);
                     entry.document = true;
@@ -2196,13 +2326,10 @@ impl Log {
         entry.kind = kind;
         entry.tag = tag.to_string();
         entry.document = true;
-        let (lines, links) = crate::link::document_lines(rows);
-        entry.styled = lines;
-        entry.body_links = links;
+        entry.document_rows = rows.to_vec();
         entry.code_blocks = code_blocks.to_vec();
-        if entry.styled.is_empty() {
-            entry.styled.push(Line::default());
-        }
+        let width = entry.width;
+        entry.layout(width);
         if in_history {
             self.place_after_resize(name);
         } else {
@@ -2959,13 +3086,13 @@ struct ShownBlock {
 ///
 /// The class decides, never the text: `code` is the mono ink whatever it holds, and a
 /// marker is quiet so the words beside it stay the loudest thing on the row.
-pub(crate) fn document_span(span: &client::render_wire::DocumentSpan) -> Span<'static> {
+pub(crate) fn document_span_style(class: client::render_wire::SpanClass) -> Style {
     use client::render_wire::SpanClass;
     // SPEC draws an answer in the brightest ink it has.
     let base = Style::default().fg(Color::White);
     // The brightest ink there is, or the quiet grey of a mark: no hue, because weight
     // and rule already say what a run is.
-    let style = match span.class {
+    let style = match class {
         SpanClass::Text => base,
         // Yellow for a heading: the brightest slot a heading can take that is still
         // a hue, and one no theme draws dark.
@@ -2984,5 +3111,5 @@ pub(crate) fn document_span(span: &client::render_wire::DocumentSpan) -> Span<'s
             .fg(Color::Indexed(117))
             .add_modifier(Modifier::UNDERLINED),
     };
-    Span::styled(span.text.clone(), style)
+    style
 }

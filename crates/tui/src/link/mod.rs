@@ -4,31 +4,43 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
+use client::link::LinkCheck;
+
 use crate::LineKind;
 
-pub(crate) use client::link::{LinkPlace, LinkRange, LinkTarget, ResolvedLink, lookup, resolve};
+pub(crate) use client::link::{LinkRange, LinkTarget, ResolvedLink, lookup, resolve};
 
 /// Builds document lines and their unlabelled link intervals together.
 pub(crate) fn document_lines(
     rows: &[Vec<client::render_wire::DocumentSpan>],
+    check: &LinkCheck<'_>,
 ) -> (Vec<Line<'static>>, Vec<Vec<LinkRange>>) {
     let mut lines = Vec::with_capacity(rows.len());
     let mut links = Vec::with_capacity(rows.len());
     for row in rows {
-        let (line, ranges) = document_row(row);
+        let (line, ranges) = document_row(row, check);
         lines.push(line);
         links.push(ranges);
     }
     (lines, links)
 }
 
-fn document_row(row: &[client::render_wire::DocumentSpan]) -> (Line<'static>, Vec<LinkRange>) {
+fn document_row(
+    row: &[client::render_wire::DocumentSpan],
+    check: &LinkCheck<'_>,
+) -> (Line<'static>, Vec<LinkRange>) {
     let mut spans = Vec::new();
     let mut ranges = Vec::new();
     let mut column = 0usize;
     for span in row {
-        let base = crate::log::document_span(span).style;
-        for piece in client::link::span_pieces(span) {
+        for piece in client::link::span_pieces(span, check) {
+            let class =
+                if span.class == client::render_wire::SpanClass::Link && piece.target.is_none() {
+                    client::render_wire::SpanClass::Text
+                } else {
+                    span.class
+                };
+            let base = crate::log::document_span_style(class);
             let width = text_width(&piece.text);
             let style = match &piece.target {
                 Some(target) => {
@@ -53,10 +65,10 @@ fn document_row(row: &[client::render_wire::DocumentSpan]) -> (Line<'static>, Ve
 }
 
 /// Finds URLs and path tokens in one plain, unlabelled row.
-pub(crate) fn plain_ranges(text: &str) -> Vec<LinkRange> {
+pub(crate) fn plain_ranges(text: &str, check: &LinkCheck<'_>) -> Vec<LinkRange> {
     let mut ranges = Vec::new();
     let mut column = 0usize;
-    for piece in client::link::text_pieces(text) {
+    for piece in client::link::text_pieces(text, check) {
         let width = text_width(&piece.text);
         if let Some(target) = piece.target {
             ranges.push(LinkRange {

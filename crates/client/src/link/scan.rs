@@ -2,6 +2,7 @@
 //!
 //! See `docs/notes/tui-links.md`.
 
+use super::LinkCheck;
 use crate::render_wire::{DocumentSpan, LinkTarget, SpanClass};
 
 /// One run of text with an optional link target, before any UI styling.
@@ -12,14 +13,18 @@ pub struct LinkPiece {
 }
 
 /// Splits one document span into styled runs and scanned link targets.
-pub fn span_pieces(span: &DocumentSpan) -> Vec<LinkPiece> {
+///
+/// # Invariant
+///
+/// Pieces concatenate to `span.text`; a target is present only when `check` allows it.
+pub fn span_pieces(span: &DocumentSpan, check: &LinkCheck<'_>) -> Vec<LinkPiece> {
     let pieces = if let Some(target) = &span.target {
         vec![LinkPiece {
             text: span.text.clone(),
-            target: Some(target.clone()),
+            target: check.allows(target).then(|| target.clone()),
         }]
     } else if scannable_class(span.class) {
-        scan_text(&span.text, span.class == SpanClass::Code)
+        scan_text(&span.text, span.class == SpanClass::Code, check)
     } else {
         vec![LinkPiece {
             text: span.text.clone(),
@@ -33,8 +38,12 @@ pub fn span_pieces(span: &DocumentSpan) -> Vec<LinkPiece> {
 }
 
 /// Scans one plain text run for URL and path link targets.
-pub fn text_pieces(text: &str) -> Vec<LinkPiece> {
-    scan_text(text, false)
+///
+/// # Invariant
+///
+/// Pieces concatenate to `text`; local paths are kept only when they exist now.
+pub fn text_pieces(text: &str, check: &LinkCheck<'_>) -> Vec<LinkPiece> {
+    scan_text(text, false, check)
 }
 
 fn scannable_class(class: SpanClass) -> bool {
@@ -67,14 +76,12 @@ fn push_piece(pieces: &mut Vec<LinkPiece>, text: &str, target: Option<LinkTarget
 }
 
 /// Scans one run in linear time over its characters and token boundaries.
-fn scan_text(text: &str, whole_code_path: bool) -> Vec<LinkPiece> {
+fn scan_text(text: &str, whole_code_path: bool, check: &LinkCheck<'_>) -> Vec<LinkPiece> {
     let trimmed = text.trim();
     if whole_code_path && is_path_candidate(trimmed) {
         return vec![LinkPiece {
             text: text.to_string(),
-            target: Some(LinkTarget::Path {
-                path: trimmed.to_string(),
-            }),
+            target: path_target(trimmed.to_string(), check),
         }];
     }
     let mut pieces = Vec::new();
@@ -82,7 +89,7 @@ fn scan_text(text: &str, whole_code_path: bool) -> Vec<LinkPiece> {
     while !rest.is_empty() {
         let end = rest.find(is_token_separator).unwrap_or(rest.len());
         let (token, after) = rest.split_at(end);
-        scan_token(token, &mut pieces);
+        scan_token(token, &mut pieces, check);
         let ws_end: usize = after
             .chars()
             .take_while(|c| is_token_separator(*c))
@@ -98,7 +105,7 @@ fn is_token_separator(c: char) -> bool {
     c.is_whitespace() || c == '·'
 }
 
-fn scan_token(token: &str, pieces: &mut Vec<LinkPiece>) {
+fn scan_token(token: &str, pieces: &mut Vec<LinkPiece>, check: &LinkCheck<'_>) {
     let trimmed = trim_edges(token);
     let start = trimmed.as_ptr() as usize - token.as_ptr() as usize;
     let end = start + trimmed.len();
@@ -106,9 +113,9 @@ fn scan_token(token: &str, pieces: &mut Vec<LinkPiece>) {
     let value_part = key_value_split(trimmed);
     if let Some((prefix, value)) = value_part {
         push_piece(pieces, prefix, None);
-        push_value(value, pieces);
+        push_value(value, pieces, check);
     } else {
-        push_value(trimmed, pieces);
+        push_value(trimmed, pieces, check);
     }
     push_piece(pieces, &token[end..], None);
 }
@@ -131,19 +138,23 @@ fn key_value_split(token: &str) -> Option<(&str, &str)> {
     Some((&token[..=eq], value))
 }
 
-fn push_value(value: &str, pieces: &mut Vec<LinkPiece>) {
+fn push_value(value: &str, pieces: &mut Vec<LinkPiece>, check: &LinkCheck<'_>) {
     let target = if is_url(value) {
-        Some(LinkTarget::Url {
+        let target = LinkTarget::Url {
             url: value.to_string(),
-        })
+        };
+        check.allows(&target).then_some(target)
     } else if is_path_candidate(value) {
-        Some(LinkTarget::Path {
-            path: value.to_string(),
-        })
+        path_target(value.to_string(), check)
     } else {
         None
     };
     push_piece(pieces, value, target);
+}
+
+fn path_target(path: String, check: &LinkCheck<'_>) -> Option<LinkTarget> {
+    let target = LinkTarget::Path { path };
+    check.allows(&target).then_some(target)
 }
 
 fn is_url(text: &str) -> bool {
@@ -182,7 +193,7 @@ fn trim_trailing_closers(mut text: &str) -> &str {
     }
 }
 
-/// Whether a token names a path by spelling alone, without touching the disk.
+/// Whether a token names a path by spelling alone, before the existence check.
 ///
 /// # Invariant
 ///

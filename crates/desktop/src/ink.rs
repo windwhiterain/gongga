@@ -6,6 +6,7 @@
 //! it looks on the theme. Kinds keep the TUI's mark and hue family (`render.rs`).
 
 use client::LineKind;
+use client::link::LinkCheck;
 use client::render_wire::{DocumentSpan, SpanClass};
 use rune::{Color, Span, TextStyle, oklch};
 use rune_kit::Kit;
@@ -155,7 +156,7 @@ pub struct DocumentInk {
 ///
 /// `Span` and `Link` address UTF-8 bytes from `text.len()`. `Link.id` is serialized
 /// `LinkTarget`, never display text; `href` holds the clean URL or raw path.
-pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
+pub fn document(rows: &[Vec<DocumentSpan>], check: &LinkCheck<'_>, k: &Kit) -> DocumentInk {
     let mut text = String::new();
     let mut spans = Vec::new();
     let mut strikes = Vec::new();
@@ -165,7 +166,7 @@ pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
             text.push('\n');
         }
         for span in row {
-            for piece in client::link::span_pieces(span) {
+            for piece in client::link::span_pieces(span, check) {
                 let start = text.len();
                 text.push_str(&piece.text);
                 let end = text.len();
@@ -175,7 +176,12 @@ pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
                 if span.class == SpanClass::Strike {
                     strikes.push((start, end, Some(k.c.text_muted)));
                 }
-                let styled = class_span(Span::new(start, end), span.class, k);
+                let class = if span.class == SpanClass::Link && piece.target.is_none() {
+                    SpanClass::Text
+                } else {
+                    span.class
+                };
+                let styled = class_span(Span::new(start, end), class, k);
                 if let Some(target) = &piece.target {
                     let linked = styled.color(k.c.info.fg).underline(k.c.info.fg);
                     spans.push(linked);
@@ -197,11 +203,11 @@ pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
 }
 
 /// Builds link spans and pressable ranges for bare URLs and paths in plain text.
-pub fn plain_links(text: &str, k: &Kit) -> (Vec<Span>, Vec<rune::Link>) {
+pub fn plain_links(text: &str, check: &LinkCheck<'_>, k: &Kit) -> (Vec<Span>, Vec<rune::Link>) {
     let mut spans = Vec::new();
     let mut links = Vec::new();
     let mut offset = 0usize;
-    for piece in client::link::text_pieces(text) {
+    for piece in client::link::text_pieces(text, check) {
         let start = offset;
         offset += piece.text.len();
         if let Some(target) = &piece.target {

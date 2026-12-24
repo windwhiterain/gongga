@@ -92,9 +92,12 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
 
 ## Links and R3 on Desktop
 
-Link scanning, machine resolution, `server_is_local`, and the sequential R3
-`SnapshotFetcher` live in `client::link` and are shared with the TUI
-(`docs/notes/tui-links.md`). `state::open_link` resolves a Rune link id against the
+Link scanning, machine resolution, `server_is_local`, `LinkCheck`, and the sequential
+R3 `SnapshotFetcher` live in `client::link` and are shared with the TUI
+(`docs/notes/tui-links.md`). Under existence verdict A, `entry_view` builds a
+`LinkCheck` from the window's `Listed` row and local cwd; `OpenPath` candidates
+must pass `path.exists()` at row build/refold time, while URLs and remote
+`FetchPath` candidates stay allowed. `state::open_link` resolves a Rune link id against the
 window session's `Listed.cwd`/`remote` and opens URLs through `tx.open_url` and
 local paths through `tx.open_path` (status reported via `model.note`). Remote
 paths send `FetchPath` through `state.send`; `Model::apply_frame` surfaces

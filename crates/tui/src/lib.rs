@@ -797,8 +797,6 @@ pub struct Tui {
     /// A click on a session, as the command line it asks for, waiting for the loop
     /// to take it. See `docs/notes/tui-lib.md`.
     clicked: Option<client::protocol::Operation>,
-    /// Relative-path places by session window, refreshed from each `Layout`.
-    link_places: HashMap<String, link::LinkPlace>,
     /// Whether a path on the server's own machine is also this process's machine.
     server_local: bool,
     local_cwd: PathBuf,
@@ -1121,7 +1119,6 @@ impl Tui {
             history_pos: None,
             input_seen: None,
             clicked: None,
-            link_places: HashMap::new(),
             server_local: true,
             link_fetcher: client::link::SnapshotFetcher::new(&local_cwd, "tui"),
             local_cwd,
@@ -1305,16 +1302,6 @@ impl Tui {
 
     /// How the events area is divided, as the command layer last said.
     pub fn set_layout(&mut self, layout: &Layout) {
-        self.link_places.clear();
-        for row in &layout.listed {
-            self.link_places.insert(
-                row.name.clone(),
-                link::LinkPlace {
-                    cwd: row.cwd.clone(),
-                    remote: row.remote.clone(),
-                },
-            );
-        }
         if !layout.command.is_empty() {
             self.note_window = layout.command.clone();
         }
@@ -2474,6 +2461,9 @@ impl Tui {
         self.open_sender = Some(open_sender);
         self.server_local = server_local;
         self.links_live = true;
+        self.screen
+            .panes
+            .configure_links(server_local, self.local_cwd.clone());
     }
 
     /// The last raw link this window accepted, for front-end observation.
@@ -2532,7 +2522,7 @@ impl Tui {
         }
         match link::resolve(
             &target,
-            self.link_places.get(&window),
+            self.screen.panes.link_place(&window),
             self.server_local,
             &self.local_cwd,
         ) {

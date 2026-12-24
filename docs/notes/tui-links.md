@@ -1,29 +1,35 @@
 # Clickable paths and Markdown links in TUI and Desktop
 
-User verdicts: TUI first, then Desktop (`Desktop的link也支持上`, and shared logic between the two UIs lives in `client` where possible); R3 for files on another machine (fetch to a local copy and open that copy); D1 (system default application, no configured editor or line-jump launcher). `SPEC.md` is unchanged: transport reuses quiet native `read_path` and the `FetchPath`/`PathChunk` wire messages.
+User verdicts: TUI first, then Desktop (`Desktop的link也支持上`, and shared logic between the two UIs lives in `client` where possible); R3 for files on another machine (fetch to a local copy and open that copy); D1 (system default application, no configured editor or line-jump launcher); existence verdict **A**: local target paths must exist at recognition, while remote paths stay lexical and are not probed. `SPEC.md` is unchanged: transport reuses quiet native `read_path` and the `FetchPath`/`PathChunk` wire messages.
 
 ## Shared logic in `client::link`
 
 `crates/client/src/link/` holds what both pipe front-ends share:
 
-- `scan.rs`: lexical token scanning (`span_pieces`, `text_pieces`) into `LinkPiece { text, target }`. A `DocumentSpan` with semantic `target` links its whole text; otherwise `Text`, `Heading`, `Strong`, `Emphasis`, `Strike`, and `Code` spans are scanned for `http(s)://` URLs and path-like tokens. Whole trimmed inline-code paths (including spaces) link whole; fenced code and markers are not scanned. Pieces concatenate back to the input run, so byte and column ranges computed over pieces match the drawn text exactly.
+- `scan.rs`: lexical token scanning (`span_pieces`, `text_pieces`) into `LinkPiece { text, target }`, filtered through `LinkCheck`. A `DocumentSpan` with semantic `target` links its whole text; otherwise `Text`, `Heading`, `Strong`, `Emphasis`, `Strike`, and `Code` spans are scanned for `http(s)://` URLs and path-like tokens. Whole trimmed inline-code paths (including spaces) link whole; fenced code and markers are not scanned. Pieces concatenate back to the input run, so byte and column ranges computed over pieces match the drawn text exactly.
 - `resolve.rs`: `resolve(&LinkTarget, Option<&LinkPlace>, server_local, local_cwd) -> Result<ResolvedLink, String>` and `server_is_local`. `ResolvedLink` is `OpenUrl`, `OpenPath` (proven local machine only), or `FetchPath` (canonical `remote://<machine>/<abs>` plus safe basename and label). `server_is_local` is true only for omitted/loopback endpoints.
 - `fetch.rs`: `SnapshotFetcher` owns sequential base64 chunk decoding, offset continuity checks, `create_new` snapshot files, next `UiIntent::FetchPath` intents, partial-file deletion on any error, and `cleanup()` (also on `Drop`) of only its own cache directory under `<local project>/.dev/opened-links`. Prefixes are `tui-links-` and `desktop-links-<pid>-<nanos>`. Fetchers touch disk only on `start`, never at construction.
-- `mod.rs`: `LinkPlace`, `LinkRange` (terminal display columns), and binary-search `lookup` (`partition_point` checking `start <= col < end`).
+- `mod.rs`: `LinkPlace`, `LinkCheck` (the window's place, server locality, and local cwd), `LinkRange` (terminal display columns), and binary-search `lookup` (`partition_point` checking `start <= col < end`).
 
 ## Target before display text
 
 `DocumentSpan.target` (`Url` or `Path`) comes from client `document.rs` parsing. A Markdown link's label run and its printed `(url)` run carry the same target, so a label without an address is still a link. Neither front-end re-parses printed display text to recover a Markdown destination. Bare URLs and paths in prose, inline code, and plain rows or fold summaries are scanned from spans/row text via `client::link`. `:line[:col]` suffixes are split before opening and kept in the label/status; D1 opens the file itself.
 
+## Existence check (verdict A)
+
+`LinkCheck::allows` resolves each candidate before it becomes a link. `OpenUrl` is always allowed; `OpenPath` is allowed only when `path.exists()` is true now; `FetchPath` stays allowed without a peer probe; an unresolvable target is dropped. This covers bare and relative paths, inline code, semantic Markdown path targets, `file:` URLs, and `:line[:col]` suffixes (resolved and stripped before the check). A missing local path gets neither link ink nor a hit range; a rejected `SpanClass::Link` is drawn as plain `Text`.
+
+Checks run when a row is built or refolded, not on every frame and not by a polling cache. TUI `Log` keeps the client-parsed `document_rows` and one shared `Rc<LinkContext>`; a changed `Layout` place or link configuration replaces that context and rebuilds link ink/ranges. Desktop builds a `LinkCheck` from the window's `Listed` row, `state.server_local`, and `state.local_cwd` for each memoized entry view. A file created or removed later is observed on the next rebuild. Remote missing files still appear as links under verdict A and report their error when fetched.
+
 ## Draw and hit in TUI
 
-`Log` stores `body_links` and `fold_links` as display-column ranges. `crates/tui/src/link/mod.rs` builds ratatui lines and those ranges together from `client::link::span_pieces`, and plain ranges from `client::link::text_pieces`. Label offsets and `text_width` use the same width function as `view_row`.
+`Log` stores `body_links` and `fold_links` as display-column ranges. `crates/tui/src/link/mod.rs` builds ratatui lines and those ranges together from `client::link::span_pieces`, and plain ranges from `client::link::text_pieces`, using the block's shared `LinkContext`. Label offsets and `text_width` use the same width function as `view_row`.
 
 `Screen::link_at` reuses `cell_at`. A plain left click on a link glyph opens it and returns before `item_at` or `toggle_at`, never folding/unfolding the row. Link ink is `Indexed(117)` blue underlined.
 
 ## Draw and hit in Desktop
 
-`crates/desktop/src/ink.rs` builds Rune `Span` and `rune::Link` byte ranges from `client::link::span_pieces` (`document`) and `text_pieces` (`plain_links`). Linked runs get `k.c.info.fg` underlined ink. `Link` ranges are attached with `.link(...)`, which is a primary hit owner in Rune (`owns_primary_press_at` includes `link_at`), so clicking a link inside a fold summary's `toggle_area` opens the link without toggling the fold; clicking elsewhere on the summary row still toggles.
+`crates/desktop/src/ink.rs` builds Rune `Span` and `rune::Link` byte ranges from `client::link::span_pieces` (`document`) and `text_pieces` (`plain_links`) under the entry's `LinkCheck`. Linked runs get `k.c.info.fg` underlined ink. `Link` ranges are attached with `.link(...)`, which is a primary hit owner in Rune (`owns_primary_press_at` includes `link_at`), so clicking a link inside a fold summary's `toggle_area` opens the link without toggling the fold; clicking elsewhere on the summary row still toggles.
 
 Because Rune's `on_link` callback receives only the link's string `id`, `rune::Link.id` is `serde_json` of the semantic `LinkTarget` (contract in `state::open_link`), `.href(...)` is the clean URL or raw path for Rune's Copy Link menu and accessibility, and `.label(...)` is the visible label. Callbacks capture the pane's window name; `state::open_link` looks up `Listed.cwd`/`remote` from `state.model.sessions` and `resolve`s with `state.server_local` and `state.local_cwd`.
 
