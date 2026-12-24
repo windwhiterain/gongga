@@ -9,10 +9,23 @@ worth more than the bytes.
 
 ## Exact protocol
 
-Protocol 7 is lockstep. `decode_server` decodes the exact `ServerMessage` shape; an
+Protocol 8 is lockstep. `decode_server` decodes the exact `ServerMessage` shape; an
 unknown tag, missing field, or unreadable event is an error. There is no unknown-event
 fallback and no serde defaults. A client and server pair only when their wire protocol
 numbers match, so a new event or field ships with the protocol bump that declares it.
+
+## ClientMessage::Watch
+
+`Watch { sessions }` states the whole set of sessions whose conversation this
+connection renders. The server keeps the last set stated and forwards body events
+(`Event::is_body`: response parts, calls and their output, log and record rows) only
+for those sessions; state events (roster, watermarks, catalog, usage, quota) and
+session-less control rows reach every connection. A connection that never states a
+watch renders nothing and receives no bodies. The set belongs to the connection, so
+it is stated again after every greeting; the client daemon re-states it whenever its
+shown set changes, and the one-shot CLI states the session it reads (or every listed
+session when it named none) before its command. Protocol 8 added this message and
+made the stream counter per-connection (see `docs/notes/server-net.md`).
 
 ## ClientMessage::Hello
 

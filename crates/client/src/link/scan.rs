@@ -2,7 +2,7 @@
 //!
 //! See `docs/notes/tui-links.md`.
 
-use super::LinkCheck;
+use super::{LinkCache, LinkCheck};
 use crate::render_wire::{DocumentSpan, LinkTarget, SpanClass};
 
 /// One run of text with an optional link target, before any UI styling.
@@ -18,13 +18,22 @@ pub struct LinkPiece {
 ///
 /// Pieces concatenate to `span.text`; a target is present only when `check` allows it.
 pub fn span_pieces(span: &DocumentSpan, check: &LinkCheck<'_>) -> Vec<LinkPiece> {
+    span_pieces_cached(span, check, &mut LinkCache::default())
+}
+
+/// [`span_pieces`] sharing one pass's existence verdicts with its caller.
+pub fn span_pieces_cached(
+    span: &DocumentSpan,
+    check: &LinkCheck<'_>,
+    cache: &mut LinkCache,
+) -> Vec<LinkPiece> {
     let pieces = if let Some(target) = &span.target {
         vec![LinkPiece {
             text: span.text.clone(),
-            target: check.allows(target).then(|| target.clone()),
+            target: check.allows_cached(target, cache).then(|| target.clone()),
         }]
     } else if scannable_class(span.class) {
-        scan_text(&span.text, span.class == SpanClass::Code, check)
+        scan_text(&span.text, span.class == SpanClass::Code, check, cache)
     } else {
         vec![LinkPiece {
             text: span.text.clone(),
@@ -43,7 +52,53 @@ pub fn span_pieces(span: &DocumentSpan, check: &LinkCheck<'_>) -> Vec<LinkPiece>
 ///
 /// Pieces concatenate to `text`; local paths are kept only when they exist now.
 pub fn text_pieces(text: &str, check: &LinkCheck<'_>) -> Vec<LinkPiece> {
-    scan_text(text, false, check)
+    text_pieces_cached(text, check, &mut LinkCache::default())
+}
+
+/// [`text_pieces`] sharing one pass's existence verdicts with its caller.
+pub fn text_pieces_cached(
+    text: &str,
+    check: &LinkCheck<'_>,
+    cache: &mut LinkCache,
+) -> Vec<LinkPiece> {
+    scan_text(text, false, check, cache)
+}
+
+/// One link's byte interval in the scanned text, before any layout.
+///
+/// # Invariant
+///
+/// Intervals are sorted by `start`, pairwise disjoint, and half-open `[start, end)`
+/// byte offsets into the text they were scanned from: layout projects them onto
+/// rows and columns, and never recognizes again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentLink {
+    pub start: usize,
+    pub end: usize,
+    pub target: LinkTarget,
+}
+
+/// Recognizes the links of one whole text, once, as byte intervals.
+///
+/// # Invariant
+///
+/// Scanning the whole text keeps a token intact across any wrap boundary: a path
+/// the window breaks over three rows is still one link. Pieces concatenate to
+/// `text`, so the byte cursor is the pieces' own lengths.
+pub fn content_links(text: &str, check: &LinkCheck<'_>) -> Vec<ContentLink> {
+    let mut links = Vec::new();
+    let mut at = 0usize;
+    for piece in scan_text(text, false, check, &mut LinkCache::default()) {
+        if let Some(target) = piece.target {
+            links.push(ContentLink {
+                start: at,
+                end: at + piece.text.len(),
+                target,
+            });
+        }
+        at += piece.text.len();
+    }
+    links
 }
 
 fn scannable_class(class: SpanClass) -> bool {
@@ -76,12 +131,17 @@ fn push_piece(pieces: &mut Vec<LinkPiece>, text: &str, target: Option<LinkTarget
 }
 
 /// Scans one run in linear time over its characters and token boundaries.
-fn scan_text(text: &str, whole_code_path: bool, check: &LinkCheck<'_>) -> Vec<LinkPiece> {
+fn scan_text(
+    text: &str,
+    whole_code_path: bool,
+    check: &LinkCheck<'_>,
+    cache: &mut LinkCache,
+) -> Vec<LinkPiece> {
     let trimmed = text.trim();
     if whole_code_path && is_path_candidate(trimmed) {
         return vec![LinkPiece {
             text: text.to_string(),
-            target: path_target(trimmed.to_string(), check),
+            target: path_target(trimmed.to_string(), check, cache),
         }];
     }
     let mut pieces = Vec::new();
@@ -89,7 +149,7 @@ fn scan_text(text: &str, whole_code_path: bool, check: &LinkCheck<'_>) -> Vec<Li
     while !rest.is_empty() {
         let end = rest.find(is_token_separator).unwrap_or(rest.len());
         let (token, after) = rest.split_at(end);
-        scan_token(token, &mut pieces, check);
+        scan_token(token, &mut pieces, check, cache);
         let ws_end: usize = after
             .chars()
             .take_while(|c| is_token_separator(*c))
@@ -105,7 +165,12 @@ fn is_token_separator(c: char) -> bool {
     c.is_whitespace() || c == '·'
 }
 
-fn scan_token(token: &str, pieces: &mut Vec<LinkPiece>, check: &LinkCheck<'_>) {
+fn scan_token(
+    token: &str,
+    pieces: &mut Vec<LinkPiece>,
+    check: &LinkCheck<'_>,
+    cache: &mut LinkCache,
+) {
     let trimmed = trim_edges(token);
     let start = trimmed.as_ptr() as usize - token.as_ptr() as usize;
     let end = start + trimmed.len();
@@ -113,9 +178,9 @@ fn scan_token(token: &str, pieces: &mut Vec<LinkPiece>, check: &LinkCheck<'_>) {
     let value_part = key_value_split(trimmed);
     if let Some((prefix, value)) = value_part {
         push_piece(pieces, prefix, None);
-        push_value(value, pieces, check);
+        push_value(value, pieces, check, cache);
     } else {
-        push_value(trimmed, pieces, check);
+        push_value(trimmed, pieces, check, cache);
     }
     push_piece(pieces, &token[end..], None);
 }
@@ -138,23 +203,28 @@ fn key_value_split(token: &str) -> Option<(&str, &str)> {
     Some((&token[..=eq], value))
 }
 
-fn push_value(value: &str, pieces: &mut Vec<LinkPiece>, check: &LinkCheck<'_>) {
+fn push_value(
+    value: &str,
+    pieces: &mut Vec<LinkPiece>,
+    check: &LinkCheck<'_>,
+    cache: &mut LinkCache,
+) {
     let target = if is_url(value) {
         let target = LinkTarget::Url {
             url: value.to_string(),
         };
-        check.allows(&target).then_some(target)
+        check.allows_cached(&target, cache).then_some(target)
     } else if is_path_candidate(value) {
-        path_target(value.to_string(), check)
+        path_target(value.to_string(), check, cache)
     } else {
         None
     };
     push_piece(pieces, value, target);
 }
 
-fn path_target(path: String, check: &LinkCheck<'_>) -> Option<LinkTarget> {
+fn path_target(path: String, check: &LinkCheck<'_>, cache: &mut LinkCache) -> Option<LinkTarget> {
     let target = LinkTarget::Path { path };
-    check.allows(&target).then_some(target)
+    check.allows_cached(&target, cache).then_some(target)
 }
 
 fn is_url(text: &str) -> bool {

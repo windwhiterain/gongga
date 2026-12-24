@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -211,6 +211,16 @@ pub enum ClientMessage {
     },
     /// An operation, beside the commands: what a window's gestures ask for.
     Operation { id: u64, operation: Operation },
+    /// The sessions whose conversation this connection renders.
+    ///
+    /// # Invariant
+    ///
+    /// The whole set, every time: the server keeps the last one stated and forwards
+    /// body events only for these sessions. A connection that never states one
+    /// renders nothing, so it receives the roster and its own command answers only.
+    /// The set belongs to the connection, not the client, so it is stated again
+    /// after every greeting. See `docs/notes/protocol-message.md`.
+    Watch { sessions: Vec<String> },
     /// Polite disconnect.
     Bye,
 }
@@ -281,14 +291,15 @@ pub enum ServerMessage {
         sessions: Vec<SessionInfo>,
         /// The models a request could run on here, and what each of them takes.
         models: Vec<ModelInfo>,
-        /// The stream position this connection starts from: every event this
-        /// server publishes afterwards is numbered above it.
+        /// The stream position this connection starts from: zero, because the
+        /// counter is this connection's own.
         ///
         /// # Invariant
         ///
-        /// The counter restarts with the process, so this number is only
-        /// comparable with events of the same [`ServerInfo::pid`]; a client that
-        /// redials a different server starts its stream from that one's cursor.
+        /// The server numbers the events it forwards to this connection, one step
+        /// each, not the events it publishes: a watch filters the stream without
+        /// holing it, so a jump still means a loss. A redial starts again from
+        /// zero, on any server.
         cursor: u64,
     },
     /// The key was wrong. The connection is closed right after this.
@@ -297,10 +308,11 @@ pub enum ServerMessage {
     ///
     /// # Invariant
     ///
-    /// `index` is the stream's cursor: one counter, one step per published event, so a
-    /// client that skipped one sees the jump. `None` is an event that is only this
+    /// `index` is this connection's stream cursor: one counter, one step per event
+    /// forwarded here, so a client that skipped one sees the jump. A watch filters
+    /// what is forwarded, never the numbering. `None` is an event that is only this
     /// connection's answer -- a command's rows or its result -- and so has no place in
-    /// the stream everybody else sees. See `docs/notes/protocol-message.md`.
+    /// the stream. See `docs/notes/protocol-message.md`.
     Event { index: Option<u64>, event: Event },
     /// A command's stored transcript row; its number is never a stream cursor.
     Row {
@@ -493,6 +505,27 @@ pub enum Event {
 }
 
 impl Event {
+    /// Whether this event carries the content of the session it names.
+    ///
+    /// # Invariant
+    ///
+    /// Body events are what a window draws of a conversation: response parts,
+    /// calls and their output, log and record rows. Everything else is state,
+    /// which every connection receives because the list is drawn from it. A
+    /// control row names no session, so it reaches every connection. A server
+    /// forwards a body event only to connections watching its session. See
+    /// [`ClientMessage::Watch`].
+    pub fn is_body(&self) -> bool {
+        matches!(
+            self,
+            Event::Response(_)
+                | Event::ToolCall(_)
+                | Event::ToolAnswer(_)
+                | Event::Log { .. }
+                | Event::Record { .. }
+        )
+    }
+
     /// The session this event is about, when it is about one.
     ///
     /// # Invariant

@@ -64,3 +64,12 @@ Nothing about behaviour changed in this move: the four constants, four
 functions and the enum keep the same logic, with one more explicit argument.
 `crates/client/src/server.rs:101` still refuses to spawn at a non-loopback
 address, so none of this touches a remote shared server.
+
+## The watch statement
+
+After every step — and so after every greeting, which resets `last_watch` — the
+loop compares `Client::shown()` with the watch last stated on the open link and
+sends `ClientMessage::Watch` when they differ. A failed send leaves it owed; the
+link's end redials and the new greeting owes it again. The server forwards bodies
+only for watched sessions, so this statement is what makes the stream minimal.
+See `docs/notes/server-net.md` and `docs/notes/protocol-message.md`.

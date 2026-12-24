@@ -126,7 +126,23 @@ struct Entry {
     /// wraps. Nothing here is measured again per frame. See `docs/notes/tui-log.md`.
     fold: Vec<String>,
     /// Link intervals per unlabelled body row; draw and click share these rows.
+    ///
+    /// # Invariant
+    ///
+    /// A projection of `body_content` (or of the fitted document rows) onto the
+    /// current wrap: layout recomputes it by arithmetic, never by recognizing or
+    /// probing again. See `docs/notes/tui-links.md`.
     body_links: Vec<Vec<crate::link::LinkRange>>,
+    /// The body's links as byte intervals, recognized once per content arrival.
+    ///
+    /// # Invariant
+    ///
+    /// Content decides links, not layout: a width change projects these onto new
+    /// rows without scanning or probing. Empty for a document block, whose fitted
+    /// rows carry their own intervals. See `docs/notes/tui-links.md`.
+    body_content: Vec<client::link::ContentLink>,
+    /// Where the growing tail token begins: an append re-recognizes from here, never the sealed prefix.
+    recognize_from: usize,
     /// Link intervals per folded summary row, without its mark column.
     fold_links: Vec<Vec<crate::link::LinkRange>>,
 }
@@ -202,14 +218,68 @@ impl Entry {
             code_blocks: Vec::new(),
             fold: Vec::new(),
             body_links: Vec::new(),
+            body_content: Vec::new(),
+            recognize_from: 0,
             fold_links: Vec::new(),
             top: 0,
         };
         // Width 0 means "not measured yet": the first draw reflows at its own width.
         if width > 0 {
-            entry.reflow(width);
+            entry.rebuild(width);
         }
         entry
+    }
+
+    /// Recognizes the body's links once, as byte intervals over `text`.
+    ///
+    /// # Invariant
+    ///
+    /// Called when content arrives or its place changes, never on a width change:
+    /// the whole text is scanned so a token the wrap breaks stays one link.
+    fn recognize_body(&mut self) {
+        self.body_content = client::link::content_links(&self.text, &self.link_check());
+        self.recognize_from = tail_boundary(&self.text, 0);
+    }
+
+    /// Projects the recognized content onto the current wrap, without I/O.
+    fn project_body(&mut self) {
+        self.body_links = crate::link::project_ranges(&self.text, &self.starts, &self.body_content);
+    }
+
+    /// Content arrived: recognize it, then lay it out at `width`.
+    fn rebuild(&mut self, width: usize) {
+        if !self.document {
+            self.recognize_body();
+        }
+        self.reflow(width);
+    }
+
+    /// The place changed: recognize again under it and re-project, keeping the wrap.
+    fn relink(&mut self) {
+        if self.document {
+            self.fit_document(self.width);
+            return;
+        }
+        self.recognize_body();
+        self.project_body();
+        self.refold();
+    }
+
+    /// Fitted document rows arrived, or their place changed: style and recognize once.
+    fn fit_document(&mut self, width: usize) {
+        if width == 0 {
+            self.starts = vec![0];
+            self.styled = vec![Line::default()];
+            self.body_links = vec![Vec::new()];
+            return;
+        }
+        self.width = width.max(1);
+        let (lines, links) = crate::link::document_lines(&self.document_rows, &self.link_check());
+        self.styled = lines;
+        self.body_links = links;
+        if self.styled.is_empty() {
+            self.styled.push(Line::default());
+        }
     }
 
     /// The path place and local directory this block recognizes links against.
@@ -375,10 +445,11 @@ impl Entry {
             false => Vec::new(),
         };
         let check = self.link_check();
+        let mut cache = client::link::LinkCache::default();
         self.fold_links = self
             .fold
             .iter()
-            .map(|s| crate::link::plain_ranges(s, &check))
+            .map(|s| crate::link::plain_ranges_cached(s, &check, &mut cache))
             .collect();
     }
 
@@ -422,11 +493,7 @@ impl Entry {
         }
         self.width = width;
         if self.document {
-            // A client row is drawn as sent; link ink is rebuilt when its path place changes.
-            let (lines, links) =
-                crate::link::document_lines(&self.document_rows, &self.link_check());
-            self.styled = lines;
-            self.body_links = links;
+            // Fitted rows arrive recognized; width is answered by the client's refit, place by relink.
             if self.styled.is_empty() {
                 self.styled.push(Line::default());
             }
@@ -439,10 +506,8 @@ impl Entry {
         let Self { text, starts, .. } = self;
         wrap.feed(text, 0, starts);
         self.col = wrap.col;
-        let check = self.link_check();
-        self.body_links = (0..self.starts.len())
-            .map(|row| crate::link::plain_ranges(self.row(row), &check))
-            .collect();
+        // Layout only projects: recognition happened when the content arrived.
+        self.project_body();
     }
 
     /// Appends to the body the block is drawn from.
@@ -455,8 +520,8 @@ impl Entry {
     /// `docs/notes/tui-log.md`.
     fn append(&mut self, text: &str, width: usize) {
         if self.document {
+            // Document rows arrive fitted and recognized from the client: a growing body re-derives nothing.
             self.text.push_str(text);
-            self.reflow(width);
             return;
         }
         if width == 0 {
@@ -468,19 +533,29 @@ impl Entry {
         let base = self.text.len();
         let first_rebuilt = self.starts.len().saturating_sub(1);
         self.width = width;
-        if width > 0 {
-            let mut wrap = Wrap {
-                width,
-                col: self.col,
-            };
-            wrap.feed(text, base, &mut self.starts);
-            self.col = wrap.col;
-        }
+        let mut wrap = Wrap {
+            width,
+            col: self.col,
+        };
+        wrap.feed(text, base, &mut self.starts);
+        self.col = wrap.col;
         self.text.push_str(text);
-        let check = self.link_check();
-        let rebuilt: Vec<Vec<crate::link::LinkRange>> = (first_rebuilt..self.starts.len())
-            .map(|row| crate::link::plain_ranges(self.row(row), &check))
-            .collect();
+        // Re-recognize the growing tail and the new text: a token may cross the boundary, never a separator.
+        let from = self.recognize_from.min(base);
+        let fresh = client::link::content_links(&self.text[from..], &self.link_check());
+        self.body_content.retain(|link| link.start < from);
+        self.body_content.extend(fresh.into_iter().map(|mut link| {
+            link.start += from;
+            link.end += from;
+            link
+        }));
+        self.recognize_from = tail_boundary(&self.text, from);
+        let rebuilt = crate::link::project_ranges_from(
+            &self.text,
+            &self.starts,
+            &self.body_content,
+            first_rebuilt,
+        );
         self.body_links.truncate(first_rebuilt);
         self.body_links.extend(rebuilt);
         // A sealed block is drawn folded, so its summary follows the body it grew.
@@ -718,6 +793,21 @@ fn cut(text: &str, width: usize) -> String {
     out
 }
 
+/// The byte just after the last token separator at or after `from`, or `from`.
+///
+/// # Invariant
+///
+/// A token never contains a separator, so recognizing from this byte covers any
+/// token that crosses an append boundary. The separators are the scanner's own.
+fn tail_boundary(text: &str, from: usize) -> usize {
+    text[from..]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace() || *c == '·')
+        .map(|(i, c)| from + i + c.len_utf8())
+        .unwrap_or(from)
+}
+
 /// The greedy wrap state machine, movable so an append can pick it up mid-line.
 ///
 /// # Invariant
@@ -931,10 +1021,23 @@ impl Log {
         if places == *self.link_context.places {
             return;
         }
+        // Only windows whose place moved recognize again: a new session's name no block wears yet.
+        let changed: HashSet<String> = places
+            .iter()
+            .filter(|(name, place)| self.link_context.places.get(*name) != Some(place))
+            .map(|(name, _)| name.clone())
+            .chain(
+                self.link_context
+                    .places
+                    .keys()
+                    .filter(|name| !places.contains_key(*name))
+                    .cloned(),
+            )
+            .collect();
         let mut next = (*self.link_context).clone();
         next.places = Rc::new(places);
         self.link_context = Rc::new(next);
-        self.reflow_links();
+        self.relink_windows(Some(&changed));
     }
 
     /// Sets whether server-local paths belong to this process's machine.
@@ -948,7 +1051,8 @@ impl Log {
         next.server_local = server_local;
         next.local_cwd = local_cwd;
         self.link_context = Rc::new(next);
-        self.reflow_links();
+        // The machine or the local cwd moves every window's relative paths.
+        self.relink_windows(None);
     }
 
     /// The place one window's relative paths stand in.
@@ -956,12 +1060,20 @@ impl Log {
         self.link_context.places.get(window)
     }
 
-    /// Rebuilds link ink and hit ranges under the current path context.
-    fn reflow_links(&mut self) {
+    /// Re-recognizes links under the current path context, for the windows it moved.
+    ///
+    /// # Invariant
+    ///
+    /// `None` moves every window. A window whose place is unchanged keeps its ink:
+    /// recognition belongs to content and place, and nothing here re-wraps or
+    /// re-probes a block whose place stood still.
+    fn relink_windows(&mut self, only: Option<&HashSet<String>>) {
         for entry in self.entries.values_mut() {
+            let moved = only.is_none_or(|set| set.contains(entry.window.as_ref()));
             entry.link_context = self.link_context.clone();
-            let width = entry.width;
-            entry.reflow(width);
+            if moved {
+                entry.relink();
+            }
         }
     }
 
@@ -1394,7 +1506,7 @@ impl Log {
                 entry.key = key.clone();
                 entry.call = Some(head.clone());
                 // Build the fold only after the complete head is attached.
-                entry.reflow(width);
+                entry.rebuild(width);
                 entry
             }
             PastRow::Line { kind, text, .. } => {
@@ -1423,7 +1535,7 @@ impl Log {
                     entry.document_rows = rows.clone();
                     entry.document = true;
                     entry.code_blocks = code_blocks.clone();
-                    entry.layout(width);
+                    entry.fit_document(width);
                 }
                 entry
             }
@@ -1722,7 +1834,7 @@ impl Log {
         entry.text.clear();
         entry.text.push_str(text);
         if let Some(entry) = self.entries.get_mut(&at) {
-            entry.reflow(width);
+            entry.rebuild(width);
         }
         self.remeasure(at, before);
     }
@@ -2149,7 +2261,7 @@ impl Log {
         entry.call = Some(head.clone());
         // A call's structure is complete independently of its result stream.
         entry.sealed = true;
-        entry.reflow(width);
+        entry.rebuild(width);
         self.remeasure(at, before);
         self.close(name, key);
         // An inactive open call was never in history; a sealed one already was.
@@ -2406,7 +2518,8 @@ impl Log {
         entry.document_rows = rows.to_vec();
         entry.code_blocks = code_blocks.to_vec();
         let width = entry.width;
-        entry.layout(width);
+        // Fitted rows are content arriving: recognize them once, here.
+        entry.fit_document(width);
         if in_history {
             self.place_after_resize(name);
             if index > 0 {
@@ -2512,7 +2625,7 @@ impl Log {
         }
         entry.text.truncate(kept);
         if width > 0 {
-            entry.reflow(width);
+            entry.rebuild(width);
         } else {
             entry.starts = vec![0];
             entry.styled = vec![Line::default()];
@@ -3091,7 +3204,13 @@ impl Log {
         };
         for at in blocks {
             if let Some(entry) = self.entries.get_mut(&at) {
-                entry.reflow(width);
+                if first_layout {
+                    // Unmeasured blocks owe their first recognition at this width.
+                    entry.rebuild(width);
+                } else {
+                    // A resize only re-wraps and re-projects: content stood still.
+                    entry.reflow(width);
+                }
             }
         }
         if first_layout {

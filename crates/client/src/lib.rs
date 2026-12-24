@@ -1431,6 +1431,11 @@ impl Client {
         self.shown = names;
     }
 
+    /// The sessions the front-end is rendering: what the connection watches.
+    pub fn shown(&self) -> &[String] {
+        &self.shown
+    }
+
     /// The sessions this client owns, as the window last said.
     ///
     /// # Invariant
@@ -1825,6 +1830,14 @@ impl Client {
             return;
         };
         if !self.advance_cursor(index) {
+            return;
+        }
+        // Unrendered bodies are refused here too: the watch may not have landed yet.
+        if event.is_body()
+            && !event
+                .session()
+                .is_some_and(|name| self.shown.iter().any(|shown| shown == name))
+        {
             return;
         }
         let session = event.session().map(str::to_owned);
@@ -4090,6 +4103,18 @@ async fn run_once(client: &mut Client, link: &mut Link, command: &[String]) -> a
         }
         _ => None,
     };
+    // Bodies flow only for watched sessions: the one read, or all listed when none named.
+    let watch = match &watched {
+        Some(name) => vec![name.clone()],
+        None => client
+            .sessions()
+            .iter()
+            .map(|session| session.name.clone())
+            .collect(),
+    };
+    link.send(ClientMessage::Watch { sessions: watch })
+        .await
+        .map_err(|e| anyhow!("send failed: {e}"))?;
     link.send(msg)
         .await
         .map_err(|e| anyhow!("send failed: {e}"))?;

@@ -22,6 +22,10 @@ save a copy of the server states.
 - server send delta, client update.
 - validate against server, delete invalid states.
 - request only what is missing and need rendering.
+- the client states the sessions it renders; the server sends conversation bodies
+  only for those, and the client accepts no body it is not rendering. Everything
+  else (the roster, watermarks, the catalog) is state: synced cheaply, never parsed
+  as content. Showing a session again refills it from the server.
 - granularity must be the finest.
 
 ## Server Client Connection
@@ -31,9 +35,14 @@ save a copy of the server states.
   the part that grew, and nothing re-sends a table a client already has. The whole
   session list travels once, in the greeting, because that is the one moment a
   client has none.
-- every event on the stream carries its position (one counter, one step per
-  published event), so "what did this client miss" is a comparison and never a
-  guess. A command's own answer has no position: it belongs to its connection.
+- a connection states the sessions it renders (`watch`); the server forwards a
+  conversation's body events only to connections watching that session. State
+  events reach every connection. Traffic is minimal: what nobody renders is not
+  sent.
+- every event on the stream carries its position (one counter per connection, one
+  step per event forwarded to it), so "what did this client miss" is a comparison
+  and never a guess; filtering never holes the numbering. A command's own answer
+  has no position: it belongs to its connection.
 
 ## LLM API
 standard OpenAI Response API/Anthropic API.

@@ -11,7 +11,10 @@ use std::path::Path;
 pub use crate::render_wire::LinkTarget;
 pub use fetch::{FetchProgress, SnapshotFetcher};
 pub use resolve::{ResolvedLink, resolve, server_is_local};
-pub use scan::{LinkPiece, span_pieces, text_pieces};
+pub use scan::{
+    ContentLink, LinkPiece, content_links, span_pieces, span_pieces_cached, text_pieces,
+    text_pieces_cached,
+};
 
 /// Where one window's relative paths stand: its session's `cwd` and machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -46,13 +49,35 @@ impl<'a> LinkCheck<'a> {
     /// `FetchPath` stays lexical because verdict A does not probe peer filesystems.
     /// An unresolvable target is not recognized.
     pub fn allows(&self, target: &LinkTarget) -> bool {
+        self.allows_cached(target, &mut LinkCache::default())
+    }
+
+    /// [`Self::allows`] with the existence verdicts one recognition pass shares.
+    ///
+    /// # Invariant
+    ///
+    /// The cache key is the resolved path, so two spellings of one file probe
+    /// once. A pass is one content arrival or one place change: "exists now" is
+    /// judged there, never again per wrapped row or per width.
+    pub fn allows_cached(&self, target: &LinkTarget, cache: &mut LinkCache) -> bool {
         match resolve(target, self.place, self.server_local, self.local_cwd) {
-            Ok(ResolvedLink::OpenPath { path, .. }) => path.exists(),
+            Ok(ResolvedLink::OpenPath { path, .. }) => {
+                if let Some(verdict) = cache.0.get(&path) {
+                    return *verdict;
+                }
+                let verdict = path.exists();
+                cache.0.insert(path, verdict);
+                verdict
+            }
             Ok(ResolvedLink::OpenUrl { .. } | ResolvedLink::FetchPath { .. }) => true,
             Err(_) => false,
         }
     }
 }
+
+/// Existence verdicts memoized for one recognition pass, keyed by resolved path.
+#[derive(Debug, Default)]
+pub struct LinkCache(std::collections::HashMap<std::path::PathBuf, bool>);
 
 /// One link's display-column interval on an unlabelled row.
 ///

@@ -15,9 +15,21 @@ is reserved for genuinely shared response, tool, status, and log events.
 
 ## The greeting's cursor, and the bus gate
 
-A greeting states the stream position this connection starts from, so a client
-knows the first number it should see. Every event after it is numbered above, and
-a number that is not the one after the last is a hole.
+A greeting states cursor zero: the counter is this connection's own, one step per
+event forwarded to it (`ConnStream.pos`), never per event published. A watch filters
+what is forwarded without holing the numbering, so a number that is not the one
+after the last is still a hole; a `Lagged` receiver burns one local number to make
+the loss visible the same way. `ConnStream.seen` is the last global delta accounted
+for, initialized at `bus.subscribe()` to the bus position because deltas published
+before the subscribe never reach this receiver — a snapshot translated against
+`seen` must not wait for events the connection will never be sent.
+
+A snapshot answer's `as_of` is read on the global bus clock; before the result goes
+out, `local_as_of` waits until `seen` has passed that global position and restates
+`as_of` as the connection's own counter, so the client's snapshot dedup and watermark
+comparison stay on one clock. The wait is woken by the forwarder (`Notify`), and a
+closed connection answers its last position so the send that follows fails instead
+of hanging.
 
 A lazily fetched transcript is read inside `EventBus::as_of`: the rows, the parts
 still streaming and the number are all taken with publishing stopped, so the answer

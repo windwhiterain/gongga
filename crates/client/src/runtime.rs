@@ -254,6 +254,9 @@ pub async fn run(
     crate::window_sync::sync(&mut client, &state, &window, &mut *ui);
 
     let mut link: Option<crate::Link> = None;
+    // The watch last stated on the open link: `None` owes a statement, so a new
+    // link always states the shown set again.
+    let mut last_watch: Option<Vec<String>> = None;
     let mut dialing: Option<Dialing> = None;
     // Nothing owed a wait yet: the first dial is the first round's.
     let mut waiting: Option<Waiting> = None;
@@ -597,6 +600,8 @@ pub async fn run(
                         greeting.apply(&mut client, ui.sink().as_mut());
                         // The window's last read is already in the copy. The ledger is the row, so the greeting states only the server's side.
                         link = Some(open);
+                        // The watch belongs to the connection: a new one owes it.
+                        last_watch = None;
                     }
                     Err(failure) if failure.is_fatal() => break Err(failure.into_error()),
                     Err(failure) => {
@@ -638,6 +643,20 @@ pub async fn run(
             state.keep_rows().0,
         )
         .await;
+        // The watch follows the shown set; a failed send stays owed until the link redials.
+        if let Some(open) = link.as_ref() {
+            let shown = client.shown().to_vec();
+            if last_watch.as_ref() != Some(&shown)
+                && open
+                    .send(protocol::ClientMessage::Watch {
+                        sessions: shown.clone(),
+                    })
+                    .await
+                    .is_ok()
+            {
+                last_watch = Some(shown);
+            }
+        }
     };
 
     // SPEC's stop, for the server the bar drew as own, and nothing for one that is

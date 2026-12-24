@@ -96,12 +96,16 @@ change:
 The client orders and deduplicates every page. Front-ends apply the operation;
 they never merge by index or count objects from an end.
 
-A window that leaves the shown set is invalidated. Its hidden events still reach
-the client copy, but a front-end that filters them must ask for the whole run again
-when the window returns; `set_shown` drops that window's held interval on the
-hidden-to-shown transition. The TUI's `Replace` preserves the old visible object's
-screen row by ordinal, so this refill does not move a scrolled reader to an
-unrelated numeric offset.
+A window that leaves the shown set is invalidated. The connection's watch follows
+the shown set (`Client::shown`, stated by the runtime after every step and after
+every greeting), so the server stops forwarding that session's bodies; the stream
+door in `handle_delta` refuses any body for a session not shown, covering the moment
+before a new watch lands — the cursor still steps, so the comparison stays whole.
+Roster and watermark events keep syncing for every session. When the window returns,
+`set_shown` drops its held interval and the next viewport report asks for the whole
+run again. The TUI's `Replace` preserves the old visible object's screen row by
+ordinal, so this refill does not move a scrolled reader to an unrelated numeric
+offset.
 
 The target contains the viewport and a margin of two pane heights at each end.
 When the viewport reaches the run's first object, the target extends one pane

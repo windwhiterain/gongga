@@ -2,7 +2,7 @@
 //!
 //! See `docs/notes/server-net.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,7 @@ use protocol::{
     frame::{Flags, Frame},
 };
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::bus::EventBus;
 use crate::commands::{
@@ -48,6 +48,45 @@ struct Queued {
     origin: Origin,
     /// When the datagram was read: the wait a slow answer is told apart by.
     arrived: std::time::Instant,
+}
+
+/// One connection's own stream: what it watches, and the numbers it has sent.
+///
+/// # Invariant
+///
+/// `pos` steps once per event forwarded here, never per event published: a watch
+/// filters without holing the stream. `seen` is the last global delta accounted
+/// for, initialized at subscribe because earlier deltas never reach this
+/// receiver; a snapshot's global `as_of` is translated against it. Shared with
+/// the command runner, which numbers snapshot answers on this stream.
+struct ConnStream {
+    pos: u64,
+    seen: u64,
+    watched: HashSet<String>,
+    closed: bool,
+}
+
+/// The connection's own position for a snapshot read at global position `global`.
+///
+/// # Invariant
+///
+/// Waits until the forwarder has processed that global position, so the number
+/// returned counts every forwarded event the snapshot already accounts for. A
+/// closed connection answers its last position: the send that follows fails.
+async fn local_as_of(stream: &Mutex<ConnStream>, wake: &Notify, global: u64) -> u64 {
+    loop {
+        let mut notified = std::pin::pin!(wake.notified());
+        // Register before the check: a step landing between the two still wakes.
+        notified.as_mut().enable();
+        let (ready, pos) = {
+            let st = stream.lock().unwrap_or_else(|e| e.into_inner());
+            (st.seen >= global || st.closed, st.pos)
+        };
+        if ready {
+            return pos;
+        }
+        notified.await;
+    }
 }
 
 /// Binds the listen address, taking it from its holder only when told to.
@@ -315,12 +354,26 @@ async fn handle_connection(
     };
 
     let mut bus_rx = bus.subscribe();
-    // Where this connection's stream begins: what is published later is numbered above.
-    let cursor = bus.position();
+    // Deltas published before this subscribe never arrive; account for them up front.
+    let seen_base = bus.position();
+    // This connection's own stream: zero here, one step per event forwarded here.
+    let conn_stream = Arc::new(Mutex::new(ConnStream {
+        pos: 0,
+        seen: seen_base,
+        watched: HashSet::new(),
+        closed: false,
+    }));
+    let wake = Arc::new(Notify::new());
     // Commands run elsewhere: one must not hold up the events owed here.
     // See `docs/notes/server-net.md`.
     let (commands, queued) = mpsc::unbounded_channel::<Queued>();
-    tokio::spawn(run_commands(d.clone(), queued, sink.clone()));
+    tokio::spawn(run_commands(
+        d.clone(),
+        queued,
+        sink.clone(),
+        conn_stream.clone(),
+        wake.clone(),
+    ));
     if let Err(e) = send_server(
         &sink,
         &ServerMessage::Hello {
@@ -339,7 +392,8 @@ async fn handle_connection(
                 .collect(),
             // The same list `--model` completes, and the one an edit republishes.
             models: crate::providers::model_table(),
-            cursor,
+            // The connection's own counter starts here; forwarded events step it.
+            cursor: 0,
         },
     )
     .await
@@ -429,6 +483,12 @@ async fn handle_connection(
                             break;
                         }
                     }
+                    Ok(ClientMessage::Watch { sessions }) => {
+                        // The whole set replaces the last: a connection renders
+                        // what it last said, and nothing before that.
+                        let mut st = conn_stream.lock().unwrap_or_else(|e| e.into_inner());
+                        st.watched = sessions.into_iter().collect();
+                    }
                     Ok(ClientMessage::Bye) => break,
                     Err(e) => {
                         tracing::warn!(%peer, error = %e, "dropping unparsable message");
@@ -438,13 +498,36 @@ async fn handle_connection(
             delta = bus_rx.recv() => {
                 match delta {
                     Ok(delta) => {
-                        if send_event(&sink, Some(delta.index), delta.event).await.is_err() {
+                        // A body reaches only a connection watching its session;
+                        // state reaches every connection.
+                        let pos = {
+                            let mut st = conn_stream.lock().unwrap_or_else(|e| e.into_inner());
+                            st.seen = st.seen.max(delta.index);
+                            let pass = !delta.event.is_body()
+                                || delta
+                                    .event
+                                    .session()
+                                    .is_none_or(|name| st.watched.contains(name));
+                            pass.then(|| {
+                                st.pos += 1;
+                                st.pos
+                            })
+                        };
+                        wake.notify_waiters();
+                        if let Some(pos) = pos
+                            && send_event(&sink, Some(pos), delta.event).await.is_err()
+                        {
                             break;
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                        // Not a detail: this client lost events, and a reader that
-                        // cannot keep up is what stalls the commands behind it.
+                        // A lost delta is a hole: burn one local number so the
+                        // next event jumps and the client redials.
+                        {
+                            let mut st = conn_stream.lock().unwrap_or_else(|e| e.into_inner());
+                            st.pos += 1;
+                        }
+                        wake.notify_waiters();
                         tracing::warn!(%peer, conn_id, skipped = n, "client fell behind");
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -453,6 +536,12 @@ async fn handle_connection(
         }
     }
 
+    // A snapshot translation waiting on this stream must not outlive it.
+    {
+        let mut st = conn_stream.lock().unwrap_or_else(|e| e.into_inner());
+        st.closed = true;
+    }
+    wake.notify_waiters();
     tracing::info!(%peer, conn_id, "client disconnected");
 }
 
@@ -478,6 +567,8 @@ async fn run_commands(
     d: Arc<Dispatch>,
     mut queued: mpsc::UnboundedReceiver<Queued>,
     sink: protocol::ChannelSink,
+    conn_stream: Arc<Mutex<ConnStream>>,
+    wake: Arc<Notify>,
 ) {
     while let Some(command) = queued.recv().await {
         // Two numbers: wait behind earlier commands on this connection, then the run.
@@ -512,11 +603,23 @@ async fn run_commands(
         if broken {
             break;
         }
+        // A snapshot's `as_of` is global; restate it on this connection's numbering.
+        let mut data = outcome.data;
+        if let Some(global) = data
+            .as_ref()
+            .and_then(|data| data.get("as_of"))
+            .and_then(|value| value.as_u64())
+        {
+            let local = local_as_of(&conn_stream, &wake, global).await;
+            if let Some(object) = data.as_mut().and_then(|value| value.as_object_mut()) {
+                object.insert("as_of".to_string(), serde_json::json!(local));
+            }
+        }
         let result = Event::CmdResult {
             id: command.id,
             ok: outcome.ok,
             message: outcome.message,
-            data: outcome.data,
+            data,
         };
         if let Err(e) = send_event(&sink, None, result).await {
             tracing::debug!(id = command.id, error = %e, "command reply connection closed");
