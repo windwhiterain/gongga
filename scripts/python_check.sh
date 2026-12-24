@@ -11,8 +11,13 @@ while IFS= read -r -d '' manifest; do
   directory=$(dirname "$manifest")
   printf '== %s\n' "${directory#"$root/"}"
   uv lock --check --project "$directory"
-  uv run --locked --project "$directory" \
-    ty check --python "$directory/.venv" "$directory"
+  if [[ "$directory" == "$community_root" ]]; then
+    # The community ty extra-paths are relative to its own root, so ty must run from there.
+    (cd "$directory" && uv run --locked ty check --python .venv .)
+  else
+    uv run --locked --project "$directory" \
+      ty check --python "$directory/.venv" "$directory"
+  fi
   count=$((count + 1))
 done < <(
   find "$root/ship/skills" -name pyproject.toml -not -path '*/.venv/*' -print0 | sort -z
