@@ -1,86 +1,40 @@
-//! One linear pass turning text runs into styled spans and link intervals.
+//! Lexical link target scanning over document spans and plain text runs.
+//!
+//! See `docs/notes/tui-links.md`.
 
-use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use crate::render_wire::{DocumentSpan, LinkTarget, SpanClass};
 
-use client::render_wire::{DocumentSpan, LinkTarget, SpanClass};
-
-use super::{LinkRange, link_style, text_width};
-
-struct Piece {
-    text: String,
-    target: Option<LinkTarget>,
+/// One run of text with an optional link target, before any UI styling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPiece {
+    pub text: String,
+    pub target: Option<LinkTarget>,
 }
 
-/// Builds a document row's ratatui line and the matching link intervals.
-///
-/// # Invariant
-///
-/// The spans returned and the intervals returned measure the same characters in
-/// the same order, so a glyph highlighted as a link is exactly what a click hits.
-pub(crate) fn document_row(row: &[DocumentSpan]) -> (Line<'static>, Vec<LinkRange>) {
-    let mut spans = Vec::new();
-    let mut ranges = Vec::new();
-    let mut column = 0usize;
-    for span in row {
-        let base = crate::log::document_span(span).style;
-        let pieces = if let Some(target) = &span.target {
-            vec![Piece {
-                text: span.text.clone(),
-                target: Some(target.clone()),
-            }]
-        } else if scannable_class(span.class) {
-            scan_text(&span.text, span.class == SpanClass::Code)
-        } else {
-            vec![Piece {
-                text: span.text.clone(),
-                target: None,
-            }]
-        };
-        for piece in pieces {
-            if piece.text.is_empty() {
-                continue;
-            }
-            let width = text_width(&piece.text);
-            let style = match &piece.target {
-                Some(target) => {
-                    let start = column;
-                    column += width;
-                    ranges.push(LinkRange {
-                        start,
-                        end: column,
-                        target: target.clone(),
-                    });
-                    link_style(base)
-                }
-                None => {
-                    column += width;
-                    base
-                }
-            };
-            push_span(&mut spans, piece.text, style);
-        }
-    }
-    (Line::from(spans), ranges)
+/// Splits one document span into styled runs and scanned link targets.
+pub fn span_pieces(span: &DocumentSpan) -> Vec<LinkPiece> {
+    let pieces = if let Some(target) = &span.target {
+        vec![LinkPiece {
+            text: span.text.clone(),
+            target: Some(target.clone()),
+        }]
+    } else if scannable_class(span.class) {
+        scan_text(&span.text, span.class == SpanClass::Code)
+    } else {
+        vec![LinkPiece {
+            text: span.text.clone(),
+            target: None,
+        }]
+    };
+    pieces
+        .into_iter()
+        .filter(|piece| !piece.text.is_empty())
+        .collect()
 }
 
-/// Finds URLs and path tokens in one plain, unlabelled row.
-pub(crate) fn plain_ranges(text: &str) -> Vec<LinkRange> {
-    let pieces = scan_text(text, false);
-    let mut ranges = Vec::new();
-    let mut column = 0usize;
-    for piece in pieces {
-        let width = text_width(&piece.text);
-        if let Some(target) = piece.target {
-            ranges.push(LinkRange {
-                start: column,
-                end: column + width,
-                target,
-            });
-        }
-        column += width;
-    }
-    ranges
+/// Scans one plain text run for URL and path link targets.
+pub fn text_pieces(text: &str) -> Vec<LinkPiece> {
+    scan_text(text, false)
 }
 
 fn scannable_class(class: SpanClass) -> bool {
@@ -95,17 +49,7 @@ fn scannable_class(class: SpanClass) -> bool {
     )
 }
 
-fn push_span(spans: &mut Vec<Span<'static>>, text: String, style: Style) {
-    if let Some(last) = spans.last_mut()
-        && last.style == style
-    {
-        last.content.to_mut().push_str(&text);
-        return;
-    }
-    spans.push(Span::styled(text, style));
-}
-
-fn push_piece(pieces: &mut Vec<Piece>, text: &str, target: Option<LinkTarget>) {
+fn push_piece(pieces: &mut Vec<LinkPiece>, text: &str, target: Option<LinkTarget>) {
     if text.is_empty() {
         return;
     }
@@ -116,17 +60,17 @@ fn push_piece(pieces: &mut Vec<Piece>, text: &str, target: Option<LinkTarget>) {
         last.text.push_str(text);
         return;
     }
-    pieces.push(Piece {
+    pieces.push(LinkPiece {
         text: text.to_string(),
         target,
     });
 }
 
 /// Scans one run in linear time over its characters and token boundaries.
-fn scan_text(text: &str, whole_code_path: bool) -> Vec<Piece> {
+fn scan_text(text: &str, whole_code_path: bool) -> Vec<LinkPiece> {
     let trimmed = text.trim();
     if whole_code_path && is_path_candidate(trimmed) {
-        return vec![Piece {
+        return vec![LinkPiece {
             text: text.to_string(),
             target: Some(LinkTarget::Path {
                 path: trimmed.to_string(),
@@ -154,7 +98,7 @@ fn is_token_separator(c: char) -> bool {
     c.is_whitespace() || c == '·'
 }
 
-fn scan_token(token: &str, pieces: &mut Vec<Piece>) {
+fn scan_token(token: &str, pieces: &mut Vec<LinkPiece>) {
     let trimmed = trim_edges(token);
     let start = trimmed.as_ptr() as usize - token.as_ptr() as usize;
     let end = start + trimmed.len();
@@ -187,7 +131,7 @@ fn key_value_split(token: &str) -> Option<(&str, &str)> {
     Some((&token[..=eq], value))
 }
 
-fn push_value(value: &str, pieces: &mut Vec<Piece>) {
+fn push_value(value: &str, pieces: &mut Vec<LinkPiece>) {
     let target = if is_url(value) {
         Some(LinkTarget::Url {
             url: value.to_string(),

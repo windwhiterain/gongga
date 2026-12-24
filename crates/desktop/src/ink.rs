@@ -153,7 +153,8 @@ pub struct DocumentInk {
 ///
 /// # Invariant
 ///
-/// `Span` and `Link` address UTF-8 bytes, so offsets are taken from `text.len()`.
+/// `Span` and `Link` address UTF-8 bytes from `text.len()`. `Link.id` is serialized
+/// `LinkTarget`, never display text; `href` holds the clean URL or raw path.
 pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
     let mut text = String::new();
     let mut spans = Vec::new();
@@ -164,47 +165,25 @@ pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
             text.push('\n');
         }
         for span in row {
-            let start = text.len();
-            text.push_str(&span.text);
-            let end = text.len();
-            if start == end {
-                continue;
-            }
-            match span.class {
-                SpanClass::Text => {}
-                SpanClass::Heading => {
-                    spans.push(Span::new(start, end).bold().size(16.5).color(k.c.text_base));
+            for piece in client::link::span_pieces(span) {
+                let start = text.len();
+                text.push_str(&piece.text);
+                let end = text.len();
+                if start == end {
+                    continue;
                 }
-                SpanClass::Strong => {
-                    spans.push(Span::new(start, end).bold().color(k.c.text_base));
+                if span.class == SpanClass::Strike {
+                    strikes.push((start, end, Some(k.c.text_muted)));
                 }
-                SpanClass::Emphasis => {
-                    spans.push(Span::new(start, end).italic());
-                }
-                SpanClass::Strike => strikes.push((start, end, Some(k.c.text_muted))),
-                SpanClass::Code => {
-                    spans.push(
-                        Span::new(start, end)
-                            .mono()
-                            .color(k.c.text_base)
-                            .bg(k.c.layer_02, 3.0),
-                    );
-                }
-                SpanClass::CodeBlock => {
-                    spans.push(Span::new(start, end).mono().color(k.c.text_base));
-                }
-                SpanClass::Marker => {
-                    spans.push(Span::new(start, end).color(k.c.text_faint));
-                }
-                SpanClass::Link => {
-                    spans.push(
-                        Span::new(start, end)
-                            .color(k.c.info.fg)
-                            .underline(k.c.info.fg),
-                    );
-                    if let Some(url) = link_url(&span.text) {
-                        links.push(rune::Link::new(start..end, url.clone()).href(url));
+                let styled = class_span(Span::new(start, end), span.class, k);
+                if let Some(target) = &piece.target {
+                    let linked = styled.color(k.c.info.fg).underline(k.c.info.fg);
+                    spans.push(linked);
+                    if let Some(link) = rune_link(start..end, target, &piece.text) {
+                        links.push(link);
                     }
+                } else if span.class != SpanClass::Strike {
+                    spans.push(styled);
                 }
             }
         }
@@ -217,14 +196,55 @@ pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
     }
 }
 
-fn link_url(text: &str) -> Option<String> {
-    let inner = text.trim();
-    let inner = inner.strip_prefix('(').unwrap_or(inner);
-    let inner = inner.strip_suffix(')').unwrap_or(inner);
-    if inner.starts_with("https://") || inner.starts_with("http://") || inner.starts_with("mailto:")
-    {
-        Some(inner.to_string())
-    } else {
-        None
+/// Builds link spans and pressable ranges for bare URLs and paths in plain text.
+pub fn plain_links(text: &str, k: &Kit) -> (Vec<Span>, Vec<rune::Link>) {
+    let mut spans = Vec::new();
+    let mut links = Vec::new();
+    let mut offset = 0usize;
+    for piece in client::link::text_pieces(text) {
+        let start = offset;
+        offset += piece.text.len();
+        if let Some(target) = &piece.target {
+            spans.push(
+                Span::new(start, offset)
+                    .color(k.c.info.fg)
+                    .underline(k.c.info.fg),
+            );
+            if let Some(link) = rune_link(start..offset, target, &piece.text) {
+                links.push(link);
+            }
+        }
+    }
+    (spans, links)
+}
+
+fn rune_link(
+    range: std::ops::Range<usize>,
+    target: &client::render_wire::LinkTarget,
+    label: &str,
+) -> Option<rune::Link> {
+    let id = serde_json::to_string(target).ok()?;
+    let href = match target {
+        client::render_wire::LinkTarget::Url { url } => url.as_str(),
+        client::render_wire::LinkTarget::Path { path } => path.as_str(),
+    };
+    Some(
+        rune::Link::new(range, id)
+            .href(href)
+            .label(label.to_string()),
+    )
+}
+
+fn class_span(span: Span, class: SpanClass, k: &Kit) -> Span {
+    match class {
+        SpanClass::Text => span,
+        SpanClass::Heading => span.bold().size(16.5).color(k.c.text_base),
+        SpanClass::Strong => span.bold().color(k.c.text_base),
+        SpanClass::Emphasis => span.italic(),
+        SpanClass::Strike => span,
+        SpanClass::Code => span.mono().color(k.c.text_base).bg(k.c.layer_02, 3.0),
+        SpanClass::CodeBlock => span.mono().color(k.c.text_base),
+        SpanClass::Marker => span.color(k.c.text_faint),
+        SpanClass::Link => span.color(k.c.info.fg).underline(k.c.info.fg),
     }
 }

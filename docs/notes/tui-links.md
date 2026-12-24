@@ -1,41 +1,60 @@
-# Clickable paths and Markdown links in TUI
+# Clickable paths and Markdown links in TUI and Desktop
 
-User verdicts: TUI first; R3 for files on another machine (fetch to a local copy and open that copy); D1 (system default application, no configured editor or line-jump launcher). Desktop is not given link handlers in this step; its model only ignores the shared fetch control frame.
+User verdicts: TUI first, then Desktop (`Desktop的link也支持上`, and shared logic between the two UIs lives in `client` where possible); R3 for files on another machine (fetch to a local copy and open that copy); D1 (system default application, no configured editor or line-jump launcher). `SPEC.md` is unchanged: transport reuses quiet native `read_path` and the `FetchPath`/`PathChunk` wire messages.
+
+## Shared logic in `client::link`
+
+`crates/client/src/link/` holds what both pipe front-ends share:
+
+- `scan.rs`: lexical token scanning (`span_pieces`, `text_pieces`) into `LinkPiece { text, target }`. A `DocumentSpan` with semantic `target` links its whole text; otherwise `Text`, `Heading`, `Strong`, `Emphasis`, `Strike`, and `Code` spans are scanned for `http(s)://` URLs and path-like tokens. Whole trimmed inline-code paths (including spaces) link whole; fenced code and markers are not scanned. Pieces concatenate back to the input run, so byte and column ranges computed over pieces match the drawn text exactly.
+- `resolve.rs`: `resolve(&LinkTarget, Option<&LinkPlace>, server_local, local_cwd) -> Result<ResolvedLink, String>` and `server_is_local`. `ResolvedLink` is `OpenUrl`, `OpenPath` (proven local machine only), or `FetchPath` (canonical `remote://<machine>/<abs>` plus safe basename and label). `server_is_local` is true only for omitted/loopback endpoints.
+- `fetch.rs`: `SnapshotFetcher` owns sequential base64 chunk decoding, offset continuity checks, `create_new` snapshot files, next `UiIntent::FetchPath` intents, partial-file deletion on any error, and `cleanup()` (also on `Drop`) of only its own cache directory under `<local project>/.dev/opened-links`. Prefixes are `tui-links-` and `desktop-links-<pid>-<nanos>`. Fetchers touch disk only on `start`, never at construction.
+- `mod.rs`: `LinkPlace`, `LinkRange` (terminal display columns), and binary-search `lookup` (`partition_point` checking `start <= col < end`).
 
 ## Target before display text
 
-`DocumentSpan` carries an optional semantic `target` (`Url` or `Path`) from client parsing. A Markdown link's label run and its printed `(url)` run carry the same target, so a label whose text contains no address is still a link. The TUI never re-parses printed text to recover a Markdown destination. Bare URLs and paths in non-link prose, inline code, and plain tool output or summary rows are found once per row when rows are built or refolded.
+`DocumentSpan.target` (`Url` or `Path`) comes from client `document.rs` parsing. A Markdown link's label run and its printed `(url)` run carry the same target, so a label without an address is still a link. Neither front-end re-parses printed display text to recover a Markdown destination. Bare URLs and paths in prose, inline code, and plain rows or fold summaries are scanned from spans/row text via `client::link`. `:line[:col]` suffixes are split before opening and kept in the label/status; D1 opens the file itself.
 
-Inline code whose whole trimmed text is a path is linked whole, which covers paths containing spaces. Fenced code blocks and syntax markers are not auto-linked. Path scanning is lexical and never touches the filesystem on a frame or click path. `:line[:col]` suffixes are split before opening and retained in the displayed label/status; D1 opens the file itself.
+## Draw and hit in TUI
 
-## Draw and hit read the same intervals
+`Log` stores `body_links` and `fold_links` as display-column ranges. `crates/tui/src/link/mod.rs` builds ratatui lines and those ranges together from `client::link::span_pieces`, and plain ranges from `client::link::text_pieces`. Label offsets and `text_width` use the same width function as `view_row`.
 
-`Log` stores `body_links` and `fold_links` beside the rows it lays out, as display-column half-open ranges (`link/mod.rs`). A document row's spans and ranges are produced together by `link::document_row`. Label offsets (`kind.mark()` on folded rows and label/tag on labelled body rows) are added by the same width function used by `view_row`. Lookup is `partition_point` binary search and checks both bounds (`start <= column < end`).
+`Screen::link_at` reuses `cell_at`. A plain left click on a link glyph opens it and returns before `item_at` or `toggle_at`, never folding/unfolding the row. Link ink is `Indexed(117)` blue underlined.
 
-`Screen::link_at` reuses `cell_at`, the same pane/overlay geometry `code_block_at` and `item_at` use. A plain left click on a link's glyph opens it and returns from `handle_mouse` before `item_at` or `toggle_at`, so it never folds/unfolds the enclosing row. Clicks anywhere else keep the existing fold, copy, and session-selection gestures. Link ink is `Indexed(117)` blue underlined, including paths found in plain or inline-code runs.
+## Draw and hit in Desktop
 
-## Machine placement
+`crates/desktop/src/ink.rs` builds Rune `Span` and `rune::Link` byte ranges from `client::link::span_pieces` (`document`) and `text_pieces` (`plain_links`). Linked runs get `k.c.info.fg` underlined ink. `Link` ranges are attached with `.link(...)`, which is a primary hit owner in Rune (`owns_primary_press_at` includes `link_at`), so clicking a link inside a fold summary's `toggle_area` opens the link without toggling the fold; clicking elsewhere on the summary row still toggles.
 
-A `Listed` row carries its session's `cwd` and `remote` to the window. `link::resolve` applies SPEC path rules:
+Because Rune's `on_link` callback receives only the link's string `id`, `rune::Link.id` is `serde_json` of the semantic `LinkTarget` (contract in `state::open_link`), `.href(...)` is the clean URL or raw path for Rune's Copy Link menu and accessibility, and `.label(...)` is the visible label. Callbacks capture the pane's window name; `state::open_link` looks up `Listed.cwd`/`remote` from `state.model.sessions` and `resolve`s with `state.server_local` and `state.local_cwd`.
 
-- `remote://local/...` (also `none` or an empty machine name in `space`'s spelling) names the server's own machine; another `remote://<name>/...` names that peer and its tail must be absolute.
-- A bare or relative path belongs to the session's `remote` machine (or the server's machine when `remote` is `None`), joined with the session's `cwd` in slash spelling without using the host's `PathBuf` rules for a peer.
-- A path on the TUI machine (`local == true`, which requires the server endpoint to be loopback or omitted and the session not on a peer) is opened directly.
-- Every other path is canonicalized as `remote://<machine>/<absolute>` and fetched through the server. An unknown peer or non-local server is never quietly opened on the UI host.
+Links appear in Markdown prose (`prose_text`), non-foldable plain rows (`marked_text`), fold summary rows and tool tags, expanded plain bodies, call summary fields, and call field values. Code editor blocks and tables are not link-scanned.
 
-HTTP, HTTPS, and `mailto:` links open directly through the default application; `file:` URLs go through `url::Url::to_file_path`. Other URL schemes are refused with a status error rather than handed to a shell.
+## Machine placement and opening
+
+A `Listed` row carries its session's `cwd` and `remote`. `resolve` applies SPEC path rules:
+
+- `remote://local/...` (also `none` or an empty machine name) names the server's own machine; another `remote://<name>/...` names that peer and its tail must be absolute.
+- A bare or relative path belongs to the session's `remote` machine (or the server's machine when `remote` is `None`), joined with the session's `cwd` in slash spelling without host `PathBuf` rules for a peer.
+- `remote://local` is local on the UI machine only when `server_local` is true (`local == true`); a bare path is local only when the session has `remote: None` and `server_local` is true.
+- Every other path is canonicalized as `remote://<machine>/<absolute>` and fetched. Non-local server or peer paths are never quietly opened on the UI host.
+
+HTTP, HTTPS, and `mailto:` pass `resolve`; `file:` goes through `url::Url::to_file_path`; other schemes are refused with a status error.
+
+- TUI opens URLs and local paths with `open::that_detached` on a Tokio blocking worker (`shellexecute-on-windows` -> `ShellExecuteExW`) and reports completion/error on the status line.
+- Desktop opens `OpenUrl` with Rune `Tx::open_url` and `OpenPath` (and finished snapshots) with Rune `Tx::open_path` (desktop-shell feature: native default handler off the UI thread). In non-interactive/scripted runs Rune sets `open_urls_natively = false`, so requests are recorded headlessly (`rune: open_url ...` / `rune: open_path ... (headless: not opened)`) instead of launching apps. Status is reported through `model.note`.
 
 ## R3 lifecycle and transport
 
-Opening a local URL or path calls `open::that_detached` on a Tokio blocking worker (`shellexecute-on-windows` uses `ShellExecuteExW` directly on Windows, avoiding PowerShell and UI stalls); completion or launch error is reported on the status line through a pipe-loop channel.
+Both UIs use `client::link::SnapshotFetcher` for another machine's regular file:
 
-For another machine's regular file, TUI writes into `<local project>/.dev/opened-links/tui-links-<pid>-<nanos>/` (`.dev` is gitignored and inside the project, never OS temp outside it):
+1. `start` creates `<local project>/.dev/opened-links/<ui>-links-<pid>-<nanos>/` and a new `<request>-<sanitized basename>` file with `create_new`, preserving the extension.
+2. The UI sends `UiIntent::FetchPath { request, path: canonical, offset }` for one chunk and sends the next only after `RenderMessage::PathChunk` arrives. `client` maps it to quiet `read_path` (`list_paths` pattern, no command echo row; `SPEC.md` unchanged) and streams answers via `Sink::path_chunk`. Server disconnect drains outstanding reads into error chunks.
+3. `Space::read_chunk` / `read_path` use the runner's `READ_CHUNK` size (no added budget), refuse non-regular files before reading, and return base64 `data`, next `offset`, `eof`, `error`. `SnapshotFetcher` checks `next_offset == offset + decoded_len` and non-empty non-EOF chunks before `write_all`.
+4. On EOF it flushes and closes the file and returns `FetchProgress::Open`; the UI then opens the local snapshot. On any error it drops the handle, deletes the partial file, and returns `Failed(message)` for the UI's status/error note. Desktop also calls `cleanup()` when its client pipe ends.
+5. On normal UI exit (`Drop`), the fetcher closes open file handles and removes only its own `{tui,desktop}-links-*` directory after verifying its parent chain `.dev/opened-links`. External editors holding the snapshot lose it on exit, and forced termination can leave a stale directory; that is the documented R3 lifetime.
 
-1. A new unique file `<request>-<sanitized basename>` is created with `create_new`, so reopening never overwrites a snapshot an editor already holds. The original extension is preserved so the OS default association applies.
-2. TUI sends `UiIntent::FetchPath { request, path: canonical, offset }` for one chunk and sends the next only after `RenderMessage::PathChunk` arrives. `client::Client` maps it to a quiet `read_path` native server command (same pattern as `list_paths`, never echoed as a command row, and `SPEC.md` is unchanged) and returns answers through `Sink::path_chunk`. Server disconnect drains all outstanding reads into error chunks, so a fetch never hangs silently.
-3. `Space::read_chunk` and `read_path` read in the runner's existing `READ_CHUNK` size (no new file-size budget or cap), refuse non-regular files before reading, and carry base64 `data`, next `offset`, and `eof`. TUI checks that each chunk starts at the expected next offset and decodes/writes sequentially.
-4. On EOF TUI flushes and closes the file, then calls the system default opener on the snapshot. On any read, decode, or write error it drops the handle and deletes the partial file. On TUI exit (`Drop`) it deletes only its own `tui-links-*` directory after checking its parent is `.dev/opened-links`. Live open editor windows lose the cached copy once TUI exits, which is the documented lifetime of R3 copies here.
+Desktop transport path: `Model::apply_frame` returns `Effect::PathChunk` (never stored in `Model`), and `state::poll` passes it to `State::receive_path_chunk` -> `SnapshotFetcher::receive`; `Next` sends `UiIntent::FetchPath` through `state.send`, `Open` calls `tx.open_path`, `Failed` writes an error status note.
 
 ## Verification boundary
 
-No Rust tests were added. `gongga-mock-client` gained test-stand-in directives `#reply <path_chunk frame>` (popped one per `fetch_path` intent, with the real request id filled in) and optional `GONGGA_MOCK_INTENT_LOG` / `GONGGA_MOCK_PID_FILE` outputs so real ConPTY runs can observe fetch intents and answer them without opening a browser.
+No new Rust tests were added. `gongga-mock-client` keeps `#reply <path_chunk frame>` (popped one per `fetch_path` intent with real request id filled in) and `GONGGA_MOCK_INTENT_LOG` / `GONGGA_MOCK_PID_FILE`. Rune headless/script runs record `open_url` and `open_path` requests without launching browsers or apps, and link nodes appear in `--tree` output with `role: "link"`, `rect`, `label`, and `key` (serialized `LinkTarget`), allowing real click scripts to tap exact link glyph centers.

@@ -1,18 +1,12 @@
 //! Clickable links and paths in pane rows: spans, hit ranges, and targets.
 
-mod resolve;
-mod scan;
-
-use std::path::PathBuf;
-
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 use crate::LineKind;
 
-pub(crate) use resolve::{ResolvedLink, resolve};
-pub(crate) use scan::{document_row, plain_ranges};
+pub(crate) use client::link::{LinkPlace, LinkRange, LinkTarget, ResolvedLink, lookup, resolve};
 
 /// Builds document lines and their unlabelled link intervals together.
 pub(crate) fn document_lines(
@@ -28,42 +22,62 @@ pub(crate) fn document_lines(
     (lines, links)
 }
 
-pub(crate) use client::render_wire::LinkTarget;
-
-/// One link's display-column interval on an unlabelled row.
-///
-/// # Invariant
-///
-/// Intervals in one row are sorted by `start` and pairwise disjoint; each is a
-/// half-open `[start, end)` range measured in terminal columns, never bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LinkRange {
-    pub start: usize,
-    pub end: usize,
-    pub target: LinkTarget,
-}
-
-/// Where one window's relative paths stand: its session's `cwd` and machine.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct LinkPlace {
-    pub cwd: String,
-    pub remote: Option<String>,
-}
-
-/// Looks up a display column in unshifted intervals drawn after `shift` columns.
-///
-/// # Invariant
-///
-/// Binary search over the same sorted ranges the frame highlights: draw and hit
-/// never compute different columns.
-pub(crate) fn lookup(ranges: &[LinkRange], shift: usize, column: usize) -> Option<LinkTarget> {
-    if column < shift {
-        return None;
+fn document_row(row: &[client::render_wire::DocumentSpan]) -> (Line<'static>, Vec<LinkRange>) {
+    let mut spans = Vec::new();
+    let mut ranges = Vec::new();
+    let mut column = 0usize;
+    for span in row {
+        let base = crate::log::document_span(span).style;
+        for piece in client::link::span_pieces(span) {
+            let width = text_width(&piece.text);
+            let style = match &piece.target {
+                Some(target) => {
+                    let start = column;
+                    column += width;
+                    ranges.push(LinkRange {
+                        start,
+                        end: column,
+                        target: target.clone(),
+                    });
+                    link_style(base)
+                }
+                None => {
+                    column += width;
+                    base
+                }
+            };
+            push_span(&mut spans, piece.text, style);
+        }
     }
-    let local = column - shift;
-    let at = ranges.partition_point(|range| range.end <= local);
-    let range = ranges.get(at)?;
-    (local >= range.start && local < range.end).then(|| range.target.clone())
+    (Line::from(spans), ranges)
+}
+
+/// Finds URLs and path tokens in one plain, unlabelled row.
+pub(crate) fn plain_ranges(text: &str) -> Vec<LinkRange> {
+    let mut ranges = Vec::new();
+    let mut column = 0usize;
+    for piece in client::link::text_pieces(text) {
+        let width = text_width(&piece.text);
+        if let Some(target) = piece.target {
+            ranges.push(LinkRange {
+                start: column,
+                end: column + width,
+                target,
+            });
+        }
+        column += width;
+    }
+    ranges
+}
+
+fn push_span(spans: &mut Vec<Span<'static>>, text: String, style: Style) {
+    if let Some(last) = spans.last_mut()
+        && last.style == style
+    {
+        last.content.to_mut().push_str(&text);
+        return;
+    }
+    spans.push(Span::styled(text, style));
 }
 
 /// Styles an unlabelled plain row's link intervals, shifting them by `shift`.
@@ -144,9 +158,4 @@ pub(crate) fn link_style(base: Style) -> Style {
 
 pub(crate) fn text_width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
-}
-
-/// The cache path for one R3 snapshot, never outside the local project `.dev`.
-pub(crate) fn snapshot_path(run_root: &std::path::Path, request: u64, file_name: &str) -> PathBuf {
-    run_root.join(format!("{request}-{file_name}"))
 }

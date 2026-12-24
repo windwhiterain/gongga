@@ -11,7 +11,7 @@ use rune_kit::code_editor::CodeView;
 
 use crate::ink::{
     document, fence_end, fence_language, is_code_row, is_hrule, is_table_row, kind_ink, mark_color,
-    row_text,
+    plain_links, row_text,
 };
 use crate::model::{Entry, wall_millis};
 use crate::state::{State, scroll_key};
@@ -234,7 +234,9 @@ fn pane(state: &State, window: &str, k: &'static Kit) -> El {
                             state.line_metrics.borrow().1.to_bits(),
                             entry_clock_label(state, &entry),
                         );
-                        memo(&entry.key, version, || entry_view(state, &entry, k))
+                        memo(&entry.key, version, || {
+                            entry_view(state, &build_window, &entry, k)
+                        })
                     }
                     None => el(),
                 },
@@ -300,12 +302,12 @@ fn bottom_button(window: &str, k: &Kit) -> El {
 }
 
 /// One render object: a fold summary row with optional body, or a full event block.
-pub fn entry_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
+pub fn entry_view(state: &State, window: &str, entry: &Entry, k: &'static Kit) -> El {
     if entry.foldable() {
-        return foldable_view(state, entry, k);
+        return foldable_view(state, window, entry, k);
     }
     if entry.kind == LineKind::Assistant {
-        return assistant_view(entry, k);
+        return assistant_view(entry, window, k);
     }
     let key = entry.key.clone();
     let copy_text = entry.copy_text();
@@ -315,7 +317,7 @@ pub fn entry_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
     } else {
         format!("{}{}", entry.tag, entry.text)
     };
-    marked_text(entry.kind, &body, k)
+    marked_text(entry.kind, &body, window, k)
         .on_secondary_press(
             move |state: &mut State, press: rune::PointerPress, tx: &mut Tx| {
                 state.entry_menu(key.clone(), false, false, copy_text.clone(), press, tx);
@@ -325,33 +327,56 @@ pub fn entry_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
         .py(3.0)
 }
 
-fn marked_text(kind: LineKind, body_text: &str, k: &Kit) -> El {
+fn with_links(mut element: El, window: &str, links: Vec<rune::Link>) -> El {
+    for link in links {
+        element = element.link(link);
+    }
+    let link_window = window.to_string();
+    element.on_link(move |state: &mut State, id: &str, tx: &mut Tx| {
+        crate::state::open_link(state, &link_window, id, tx);
+    })
+}
+
+fn marked_text(kind: LineKind, body_text: &str, window: &str, k: &Kit) -> El {
     let ink = kind_ink(kind, k);
     let mark = kind.mark();
     let body = body_text.strip_prefix(mark.as_str()).unwrap_or(body_text);
+    let full = format!("{mark}{body}");
+    let (link_spans, links) = plain_links(&full, k);
     let mut spans = Vec::new();
     if !mark.is_empty() {
         spans.push(Span::new(0, mark.len()).color(mark_color(kind, k)));
     }
-    text(format!("{mark}{body}"))
-        .font(ink.style(k))
-        .color(ink.color)
-        .spans(spans)
-        .w_full()
-        .selectable(true)
+    spans.extend(link_spans);
+    with_links(
+        text(full)
+            .font(ink.style(k))
+            .color(ink.color)
+            .spans(spans)
+            .w_full()
+            .selectable(true),
+        window,
+        links,
+    )
 }
 
-fn assistant_view(entry: &Entry, k: &Kit) -> El {
+fn assistant_view(entry: &Entry, window: &str, k: &Kit) -> El {
     let body = if entry.rows.is_empty() {
         let mut value = entry.text.clone();
         if !entry.done {
             value.push('▌');
         }
-        text(value)
-            .font(k.ty.ui.lh(LINE_PX))
-            .color(k.c.text_base)
-            .w_full()
-            .selectable(true)
+        let (spans, links) = plain_links(&entry.text, k);
+        with_links(
+            text(value)
+                .font(k.ty.ui.lh(LINE_PX))
+                .color(k.c.text_base)
+                .spans(spans)
+                .w_full()
+                .selectable(true),
+            window,
+            links,
+        )
     } else {
         let mut rows = entry.rows.clone();
         if !entry.done
@@ -359,7 +384,7 @@ fn assistant_view(entry: &Entry, k: &Kit) -> El {
         {
             last.push(DocumentSpan::of("▌", SpanClass::Text));
         }
-        document_rows(&rows, entry.code_blocks.as_slice(), k)
+        document_rows(&rows, entry.code_blocks.as_slice(), window, k)
     };
     col()
         .w_full()
@@ -376,7 +401,7 @@ fn assistant_view(entry: &Entry, k: &Kit) -> El {
         )))
 }
 
-fn foldable_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
+fn foldable_view(state: &State, window: &str, entry: &Entry, k: &'static Kit) -> El {
     let default_open = !entry.folded();
     let open = state.is_open(&entry.key, default_open);
     let clock_label = entry_clock_label(state, entry);
@@ -395,7 +420,8 @@ fn foldable_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
                 tag
             }
         });
-        summary_lines = summary_lines.child(
+        let (spans, links) = plain_links(&shown, k);
+        summary_lines = summary_lines.child(with_links(
             text(shown)
                 .font(k.ty.small)
                 .color(if clock_label.is_some() {
@@ -403,20 +429,27 @@ fn foldable_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
                 } else {
                     k.c.text_muted
                 })
+                .spans(spans)
                 .truncate()
                 .w_full(),
-        );
+            window,
+            links,
+        ));
     } else if let Some(head) = &entry.head {
-        summary_lines = summary_lines.child(call_summary_text(head, k));
+        summary_lines = summary_lines.child(call_summary_text(head, window, k));
     } else {
         for line in entry.summary_rows() {
-            summary_lines = summary_lines.child(
+            let (spans, links) = plain_links(&line, k);
+            summary_lines = summary_lines.child(with_links(
                 text(line)
                     .font(kind_ink(entry.kind, k).style(k))
                     .color(k.c.text_muted)
+                    .spans(spans)
                     .truncate()
                     .w_full(),
-            );
+                window,
+                links,
+            ));
         }
     }
 
@@ -505,26 +538,32 @@ fn foldable_view(state: &State, entry: &Entry, k: &'static Kit) -> El {
             },
         ));
     if open && entry.has_body() {
-        card.child(expanded_body(state, entry, !entry.done, k))
+        card.child(expanded_body(state, window, entry, !entry.done, k))
     } else {
         card
     }
 }
 
-fn expanded_body(state: &State, entry: &Entry, live: bool, k: &Kit) -> El {
+fn expanded_body(state: &State, window: &str, entry: &Entry, live: bool, k: &Kit) -> El {
     let (_, advance) = *state.line_metrics.borrow();
     let box_px = state.model.box_edge as f32 * advance;
     let inner: El = if let Some(head) = &entry.head {
-        call_fields_view(head, k)
+        call_fields_view(head, window, k)
     } else if !entry.rows.is_empty() {
-        document_rows_view(entry, k)
+        document_rows_view(entry, window, k)
     } else {
         let ink = kind_ink(entry.kind, k);
-        text(entry.text.clone())
-            .font(ink.style(k))
-            .color(ink.color)
-            .w_full()
-            .selectable(true)
+        let (spans, links) = plain_links(&entry.text, k);
+        with_links(
+            text(entry.text.clone())
+                .font(ink.style(k))
+                .color(ink.color)
+                .spans(spans)
+                .w_full()
+                .selectable(true),
+            window,
+            links,
+        )
     };
     let capped = bounded_body(inner, state.model.block_size, live);
     col()
@@ -548,7 +587,7 @@ fn bounded_body(inner: El, block_size: usize, live: bool) -> El {
         .child(inner)
 }
 
-fn call_fields_view(head: &protocol::Head, k: &Kit) -> El {
+fn call_fields_view(head: &protocol::Head, window: &str, k: &Kit) -> El {
     let mut fields = col()
         .w_full()
         .gap(8.0)
@@ -561,6 +600,7 @@ fn call_fields_view(head: &protocol::Head, k: &Kit) -> El {
         } else {
             &field.label
         };
+        let (spans, links) = plain_links(&field.value, k);
         fields = fields.child(
             col()
                 .w_full()
@@ -571,20 +611,23 @@ fn call_fields_view(head: &protocol::Head, k: &Kit) -> El {
                         .color(k.c.text_accent)
                         .selectable(true),
                 )
-                .child(
+                .child(with_links(
                     text(field.value.clone())
                         .font(k.ty.mono)
                         .color(k.c.text_base)
+                        .spans(spans)
                         .wrap()
                         .w_full()
                         .selectable(true),
-                ),
+                    window,
+                    links,
+                )),
         );
     }
     fields
 }
 
-fn call_summary_text(head: &protocol::Head, k: &Kit) -> El {
+fn call_summary_text(head: &protocol::Head, window: &str, k: &Kit) -> El {
     let mut line = String::new();
     let mut spans: Vec<Span> = Vec::new();
     if !head.name.is_empty() {
@@ -614,18 +657,29 @@ fn call_summary_text(head: &protocol::Head, k: &Kit) -> El {
         let end = line.len();
         spans.push(Span::new(start, end).color(k.c.text_muted));
     }
-    text(line)
-        .font(k.ty.ui_compact)
-        .spans(spans)
-        .w_full()
-        .truncate()
+    let (link_spans, links) = plain_links(&line, k);
+    spans.extend(link_spans);
+    with_links(
+        text(line)
+            .font(k.ty.ui_compact)
+            .spans(spans)
+            .w_full()
+            .truncate(),
+        window,
+        links,
+    )
 }
 
-fn document_rows_view(entry: &Entry, k: &Kit) -> El {
-    document_rows(entry.rows.as_slice(), entry.code_blocks.as_slice(), k)
+fn document_rows_view(entry: &Entry, window: &str, k: &Kit) -> El {
+    document_rows(
+        entry.rows.as_slice(),
+        entry.code_blocks.as_slice(),
+        window,
+        k,
+    )
 }
 
-fn document_rows(rows: &[Vec<DocumentSpan>], blocks: &[CodeBlock], k: &Kit) -> El {
+fn document_rows(rows: &[Vec<DocumentSpan>], blocks: &[CodeBlock], window: &str, k: &Kit) -> El {
     let mut body = col().w_full().items_stretch().gap(3.0);
     let mut index = 0;
     while index < rows.len() {
@@ -675,32 +729,30 @@ fn document_rows(rows: &[Vec<DocumentSpan>], blocks: &[CodeBlock], k: &Kit) -> E
         }
         if end == start {
             if let Some(one) = rows.get(start..start + 1) {
-                body = body.child(prose_text(one, k));
+                body = body.child(prose_text(one, window, k));
             }
             index = start + 1;
         } else if let Some(group) = rows.get(start..end) {
-            body = body.child(prose_text(group, k));
+            body = body.child(prose_text(group, window, k));
             index = end;
         }
     }
     body
 }
 
-fn prose_text(rows: &[Vec<DocumentSpan>], k: &Kit) -> El {
+fn prose_text(rows: &[Vec<DocumentSpan>], window: &str, k: &Kit) -> El {
     let ink = document(rows, k);
-    let mut element = text(ink.text)
-        .font(k.ty.ui.lh(LINE_PX))
-        .color(k.c.text_base)
-        .spans(ink.spans)
-        .strikes(ink.strikes)
-        .w_full()
-        .selectable(true);
-    for link in ink.links {
-        element = element.link(link);
-    }
-    element.on_link(|state: &mut State, id: &str, tx: &mut Tx| {
-        crate::state::open_link(state, id, tx);
-    })
+    with_links(
+        text(ink.text)
+            .font(k.ty.ui.lh(LINE_PX))
+            .color(k.c.text_base)
+            .spans(ink.spans)
+            .strikes(ink.strikes)
+            .w_full()
+            .selectable(true),
+        window,
+        ink.links,
+    )
 }
 
 fn code_card(block: &CodeBlock, lang: Option<String>, k: &Kit) -> El {

@@ -22,6 +22,13 @@ pub enum Effect {
     RefreshCompletion,
     /// The held interval changed, so cached viewport ordinals are invalid.
     ViewportInvalidated(String),
+    PathChunk {
+        request: u64,
+        data: String,
+        offset: u64,
+        eof: bool,
+        error: Option<String>,
+    },
     Evolve(UiEvolve),
     BadFrame(String),
 }
@@ -620,8 +627,21 @@ impl Model {
                     selected: 0,
                 });
             }
-            // Fetch chunks belong to the requesting TUI's pipe state, never a desktop model.
-            RenderMessage::PathChunk { .. } => {}
+            RenderMessage::PathChunk {
+                request,
+                data,
+                offset,
+                eof,
+                error,
+            } => {
+                return Effect::PathChunk {
+                    request,
+                    data,
+                    offset,
+                    eof,
+                    error,
+                };
+            }
         }
         Effect::None
     }

@@ -1,4 +1,6 @@
 //! Resolving a raw link target against its window's session place.
+//!
+//! See `docs/notes/tui-links.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -6,8 +8,26 @@ use url::Url;
 
 use super::{LinkPlace, LinkTarget, scan};
 
+/// Whether a server address names this process's own machine.
+///
+/// # Invariant
+///
+/// An omitted address is a locally started server; a non-loopback address is never
+/// assumed local, so its paths take the R3 fetch path.
+pub fn server_is_local(server: &Option<String>) -> bool {
+    let Some(text) = server.as_deref().map(str::trim) else {
+        return true;
+    };
+    if text.starts_with("localhost:") || text.starts_with("[::1]:") {
+        return true;
+    }
+    text.parse::<std::net::SocketAddr>()
+        .map(|addr| addr.ip().is_loopback())
+        .unwrap_or(false)
+}
+
 #[derive(Debug)]
-pub(crate) enum ResolvedLink {
+pub enum ResolvedLink {
     OpenUrl {
         url: String,
         label: String,
@@ -29,14 +49,14 @@ struct PlacedPath {
     local: bool,
 }
 
-/// Resolves one raw target without touching disk or opening anything itself.
+/// Resolves one raw target without touching disk or opening anything.
 ///
 /// # Invariant
 ///
-/// `ResolvedLink::OpenPath` is produced only for `local == true`, where the target
-/// machine is proven to be the TUI process's own machine. Every other machine's
-/// path is a `FetchPath` carrying a canonical `remote://` spelling.
-pub(crate) fn resolve(
+/// `ResolvedLink::OpenPath` is produced only when the target machine is proven to
+/// be this process's own machine (`local == true`). Every other machine's path is
+/// a `FetchPath` carrying a canonical `remote://` spelling.
+pub fn resolve(
     target: &LinkTarget,
     place: Option<&LinkPlace>,
     server_local: bool,

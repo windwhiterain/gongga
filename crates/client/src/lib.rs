@@ -14,6 +14,7 @@ pub mod json_command;
 pub mod json_place;
 pub mod json_text;
 pub mod leaf;
+pub mod link;
 pub mod notice;
 pub mod render_wire;
 pub mod runtime;

@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use client::Args;
@@ -41,10 +41,16 @@ pub struct State {
     /// Last virtual-row range, retained while `views` is invalid.
     pub ranges: HashMap<String, (usize, usize)>,
     pub follows: HashMap<String, bool>,
+    pub server_local: bool,
+    pub local_cwd: PathBuf,
+    pub link_fetcher: client::link::SnapshotFetcher,
 }
 
 impl State {
     pub fn new(client_args: Args) -> Self {
+        let server_local = client::link::server_is_local(&client_args.conn.server);
+        let local_cwd = std::env::current_dir().unwrap_or_default();
+        let link_fetcher = client::link::SnapshotFetcher::new(&local_cwd, "desktop");
         Self {
             client_args: Some(client_args),
             client: None,
@@ -64,6 +70,9 @@ impl State {
             views: HashMap::new(),
             ranges: HashMap::new(),
             follows: HashMap::new(),
+            server_local,
+            local_cwd,
+            link_fetcher,
         }
     }
 
@@ -578,6 +587,16 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                         }
                     }
                 }
+                Effect::PathChunk {
+                    request,
+                    data,
+                    offset,
+                    eof,
+                    error,
+                } => {
+                    state.receive_path_chunk(request, &data, offset, eof, error.as_deref(), tx);
+                    changed = true;
+                }
                 Effect::BadFrame(error) => {
                     state.model.note(
                         LineKind::Error,
@@ -586,6 +605,7 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                 }
             },
             pipe::Event::Ended(reason) => {
+                state.link_fetcher.cleanup();
                 state.model.ended = Some(reason.clone());
                 state.model.note(LineKind::Error, reason);
             }
@@ -747,10 +767,106 @@ fn move_completion_selection(state: &mut State, delta: isize, tx: &mut Tx) -> bo
     true
 }
 
-pub fn open_link(state: &mut State, url: &str, tx: &mut Tx) {
-    if let Err(error) = tx.open_url(url) {
-        state
+impl State {
+    fn receive_path_chunk(
+        &mut self,
+        request: u64,
+        data: &str,
+        next_offset: u64,
+        eof: bool,
+        error: Option<&str>,
+        tx: &mut Tx,
+    ) {
+        match self
+            .link_fetcher
+            .receive(request, data, next_offset, eof, error)
+        {
+            None => {}
+            Some(client::link::FetchProgress::Next(intent)) => {
+                let _ = self.send(intent);
+            }
+            Some(client::link::FetchProgress::Open { path, label }) => {
+                open_local_path(self, &path, &label, tx);
+            }
+            Some(client::link::FetchProgress::Failed(reason)) => {
+                self.model.note(LineKind::Error, reason);
+            }
+        }
+    }
+}
+
+fn open_local_path(state: &mut State, path: &std::path::Path, label: &str, tx: &mut Tx) {
+    match tx.open_path(path) {
+        Ok(()) => state
             .model
-            .note(LineKind::Warning, format!("open link: {error}"));
+            .note(LineKind::System, format!("opening {label}")),
+        Err(error) => state
+            .model
+            .note(LineKind::Error, format!("open {label}: {error}")),
+    }
+}
+
+/// Opens a Rune link id (a serialized `LinkTarget`) in the window's machine place.
+///
+/// # Invariant
+///
+/// The target comes from semantic `Link.id` data, never from printed text.
+pub fn open_link(state: &mut State, window: &str, id: &str, tx: &mut Tx) {
+    let Ok(target) = serde_json::from_str::<client::render_wire::LinkTarget>(id) else {
+        state.model.note(LineKind::Error, "open link: bad link id");
+        return;
+    };
+    let place = state
+        .model
+        .sessions
+        .iter()
+        .find(|row| row.name == window)
+        .map(|row| client::link::LinkPlace {
+            cwd: row.cwd.clone(),
+            remote: row.remote.clone(),
+        });
+    match client::link::resolve(
+        &target,
+        place.as_ref(),
+        state.server_local,
+        &state.local_cwd,
+    ) {
+        Ok(client::link::ResolvedLink::OpenUrl { url, label }) => match tx.open_url(&url) {
+            Ok(()) => state
+                .model
+                .note(LineKind::System, format!("opening {label}")),
+            Err(error) => state
+                .model
+                .note(LineKind::Error, format!("open {label}: {error}")),
+        },
+        Ok(client::link::ResolvedLink::OpenPath { path, label }) => {
+            open_local_path(state, &path, &label, tx);
+        }
+        Ok(client::link::ResolvedLink::FetchPath {
+            canonical,
+            file_name,
+            label,
+        }) => match state
+            .link_fetcher
+            .start(canonical.clone(), file_name, &label)
+        {
+            Ok(intent) => {
+                if state.send(intent) {
+                    state.model.note(
+                        LineKind::System,
+                        format!("fetching {label} from {canonical}…"),
+                    );
+                } else {
+                    state.model.note(
+                        LineKind::Error,
+                        format!("fetch {label}: client pipe is closed"),
+                    );
+                }
+            }
+            Err(reason) => state.model.note(LineKind::Error, reason),
+        },
+        Err(reason) => state
+            .model
+            .note(LineKind::Error, format!("open link: {reason}")),
     }
 }

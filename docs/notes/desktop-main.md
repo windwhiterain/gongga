@@ -65,10 +65,13 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   All rows keep a horizontal inset from the pane border, panes share a quiet
   `border_muted` outline (no bright sticky ring), and virtual-row `memo` versions
   include `k.dark` so switching theme rebuilds rows with the active palette.
-  Prose keeps its document spans, links open externally, fenced code draws as a
-  syntax-highlighted `CodeView` card with a clean-source copy button, and a live
-  answer appends an inline `▌` caret to its last row. A scrolled-up pane shows a
-  bottom button that returns it to newest.
+  Prose keeps its document spans, Markdown targets and bare URLs/paths (in prose,
+  inline code, plain rows, fold summaries, and call fields) draw underlined in
+  `info.fg` and open on press, fenced code draws as a syntax-highlighted `CodeView`
+  card with a clean-source copy button, and a live answer appends an inline `▌`
+  caret to its last row. A scrolled-up pane shows a bottom button that returns it
+  to newest. Link press ownership in Rune prevents a summary link click from also
+  toggling the fold (`docs/notes/tui-links.md`).
 - `chrome.rs`: top bar (accent on the status dot only, muted status text, theme
   button labelled with the target theme), ended banner, command strip,
   horizontally wrapped quota strip, composer and faint 11-binding hotkey reminder
@@ -76,7 +79,8 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   completion popup is anchored above the composer in a portal overlay and lists
   every candidate in a scrolling box, scrolled into view on Up/Down.
 - `ink.rs`: OpenCode theme (`rune-theme-opencode`) mapping from `LineKind` and
-  document span classes to fonts and colours. Body ink mirrors TUI `content_for`:
+  document span classes to fonts and colours, plus `Span`/`rune::Link` ranges
+  built from `client::link` pieces (`Link.id` is serialized `LinkTarget`). Body ink mirrors TUI `content_for`:
   user and assistant bodies use `text_base`, all other bodies use `text_muted`,
   and kind colour lives on the mark glyph; inline code uses `text_base` on a
   `layer_02` chip.
@@ -85,6 +89,21 @@ state. There is no HTTP server, WebSocket, browser page or WebAssembly target.
   the stretched width of the root column. `report_measurements` derives mono
   advance and line height from it and reports `Room` and `Columns` only for
   `Layout.shown` windows (matching TUI `Panes::rooms` and `Panes::columns`).
+
+## Links and R3 on Desktop
+
+Link scanning, machine resolution, `server_is_local`, and the sequential R3
+`SnapshotFetcher` live in `client::link` and are shared with the TUI
+(`docs/notes/tui-links.md`). `state::open_link` resolves a Rune link id against the
+window session's `Listed.cwd`/`remote` and opens URLs through `tx.open_url` and
+local paths through `tx.open_path` (status reported via `model.note`). Remote
+paths send `FetchPath` through `state.send`; `Model::apply_frame` surfaces
+`PathChunk` as `Effect::PathChunk` and `state::poll` feeds `state.link_fetcher`.
+Each Desktop instance writes snapshots only under
+`<cwd>/.dev/opened-links/desktop-links-<pid>-<nanos>/` and removes only that
+directory on `Drop` or client pipe end. Link/R3 script checks are recorded in
+`.dev/verify/<sha>-desktop-links.json` using real headless clicks, mock `#reply`
+chunks, and Rune's recorded `open_url`/`open_path` requests.
 
 ## Exit and lifecycle
 

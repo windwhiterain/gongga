@@ -191,7 +191,7 @@ pub fn command_strip(state: &State, k: &'static Kit) -> El {
     if open {
         let mut rows = col().w_full().gap(2.0).padding(8.0);
         for entry in state.model.entries(&window) {
-            rows = rows.child(entry_view(state, entry, k));
+            rows = rows.child(entry_view(state, &window, entry, k));
         }
         outer = outer
             .child(el().w_full().h(1.0).fill(k.c.border_muted))

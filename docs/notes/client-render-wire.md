@@ -37,8 +37,9 @@ first row.
 
 `Room` and `Columns` report the pane's shape. `Submit`, `Operate`, `Complete` and
 `Quit` are gestures. `FetchPath` asks for one chunk of a machine-qualified file so
-the TUI can fetch a remote path before opening a local snapshot; `PathChunk`
-answers that one request outside the transcript (`docs/notes/tui-links.md`).
+the TUI or Desktop can fetch a remote path before opening a local snapshot;
+`PathChunk` answers that one request outside the transcript and is consumed by
+either front-end's shared `client::link::SnapshotFetcher` (`docs/notes/tui-links.md`).
 There is no `Landed`, `Insert` or `Trim` intent: the drawing does not know a row
 number and does not decide what to fetch. `DocumentSpan.target` carries a Markdown
 link's destination on both its label and its printed address.
