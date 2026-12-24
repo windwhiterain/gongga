@@ -765,5 +765,10 @@ The rules now:
   Measured separation: every spike is 0.66-1.81 bytes per token, and the 0.1st percentile of
   33,867 healthy requests is 2.57.
 - **A window that refuses halves the answer** (`context_overflow_refusal`), four times at
-  most, down to 4,096. A picture-bearing step is charged by its route rather than its bytes,
+  most, down to 4,096. The wordings it reads are measured: the OpenAI-shaped body names
+  both halves (`in the messages` / `in the completion`; 2026-12-24 on DeepSeek's Responses
+  and Anthropic faces), and MiniMax's Anthropic face answers `invalid params, context
+  window exceeds limit (2013)` (2026-12-24, `agent-painter/tangent-fix` step 124, where the
+  901,913-token body plus the 384,000 answer budget met its 1,048,576 window). A
+  picture-bearing step is charged by its route rather than its bytes,
   so it reads as suspect too; the cost is one stale step, not a lost turn.

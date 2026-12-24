@@ -1830,10 +1830,15 @@ pub fn reserved_output_refusal(message: &str) -> Option<u64> {
 
 /// Whether the provider refused because the window holds neither half.
 ///
-/// See `docs/notes/server-llm.md`.
+/// # Invariant
+///
+/// Only a wording measured on a provider counts: the OpenAI-shaped body names both halves
+/// (`in the messages` and `in the completion`), and MiniMax's Anthropic face refuses with
+/// `context window exceeds limit (2013)`. See `docs/notes/server-llm.md`.
 pub fn context_overflow_refusal(message: &str) -> bool {
     let said = message.to_ascii_lowercase();
-    said.contains("in the messages") && said.contains("in the completion")
+    (said.contains("in the messages") && said.contains("in the completion"))
+        || said.contains("context window exceeds limit")
 }
 
 /// Whether resending the same request could succeed: a bad minute could, a
