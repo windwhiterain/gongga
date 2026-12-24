@@ -2,12 +2,15 @@
 
 use serde_json::{Value, json};
 
-/// Every name a call may carry besides the arguments its own row lists.
+/// Every name a tool call may carry besides the arguments its own row lists.
 ///
 /// # Invariant
 ///
-/// One list, and every door reads it: the schema, the operator's line, the check, the
-/// reader. A sentence belongs here rather than on each tool's row.
+/// One list, and every part of the tool call reads it: the schema a model is offered,
+/// the check, and the reader that takes them off at the tool call layer
+/// (`ToolRegistry::call`), outside the command it wraps. A command door reads none of
+/// them: a command has no universal argument. A sentence belongs here rather than on
+/// each tool's row.
 pub const ALL: &[(&str, &str, &str)] = &[
     (
         "description",
@@ -87,20 +90,21 @@ impl Given {
     ///
     /// # Invariant
     ///
-    /// Read once, by the layer that takes the shared arguments: a tool that capped too
-    /// would be a second answer, and the smaller would win. `0` from either is no cap.
+    /// Read once, at the tool call layer that takes the shared arguments: a tool that
+    /// capped too would be a second answer, and the smaller would win. `0` from either
+    /// is no cap. A command door never reads it: capping belongs to the tool call.
     pub fn cap(&self, home_default: usize) -> usize {
         self.max_output.unwrap_or(home_default)
     }
 
-    /// Reads them off a call's arguments, and takes them off.
+    /// Reads them off a tool call's arguments, and takes them off.
     ///
     /// # Invariant
     ///
-    /// Before anything else reads a call's arguments: a command would answer for a name
-    /// its handler has no parameter for, and a skill's function cannot bind one at all.
-    /// Taking them is what makes the list the whole story -- nothing downstream has to
-    /// know a shared name.
+    /// At the tool call layer, before the command the call wraps reads the arguments: a
+    /// command would answer for a name its handler has no parameter for, and a skill's
+    /// function cannot bind one at all. Taking them is what makes the list the whole
+    /// story -- nothing downstream has to know a shared name.
     pub fn take(args: &mut Value) -> Self {
         let mut given = Self::default();
         let Value::Object(table) = args else {

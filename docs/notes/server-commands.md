@@ -882,8 +882,9 @@ about it -- make it a package (see `server-tools-skill.md`).
 The name resolves against the same walk and picks one root, which is the reason the name
 exists: a name two roots spell is two rows, and the nearer one answers. The session is
 the one the call names, else the caller's, through the same `session_of` rule as a
-native command. The shared arguments (`session`, `description`, `max_output`) are taken
-off before the function binds its parameters.
+native command. `session` is taken off before the function binds its parameters; the
+universal tool arguments (`description`, `max_output`) are the tool call's and never
+reach this command door.
 
 `skill_command` runs the skill through `tools::skill::Skills::run` -- the same door the
 config's tool rows meet at, reached directly rather than through a registered tool, so it
@@ -909,5 +910,5 @@ arguments are the generated `schema.json`'s; a name this build already answers i
 skill's to take.
 
 The skill's own exit code is the call's, and its output is the answer: `[exit status
-N]`, capped like any other result. Neither is re-encoded, because a skill's answer is
-what it printed.
+N]`. A tool call's answer is capped at that call layer; a command's answer is not
+capped. Neither is re-encoded, because a skill's answer is what it printed.

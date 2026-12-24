@@ -2196,7 +2196,7 @@ impl Agent {
                 "provider builtin `{tool}` was handed back to this server, not run: the provider declared it and did not execute it"
             ))
         } else {
-            table.run(&tool, arguments, &ctx).await
+            table.call(&tool, arguments, &ctx).await
         };
         let run_ms = run_started.elapsed().as_millis() as u64;
         let attach_started = std::time::Instant::now();

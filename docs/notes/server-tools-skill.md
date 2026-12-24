@@ -34,8 +34,9 @@ server commands and a skill is reached by a call that states `skill` alone.
 A skill call is SPEC's `Cmd := {name, args, skill}`: `name` is the function the package
 publishes, `skill` names the package, and `args` carries the function's keyword arguments
 plus the shared optional `session`. The server resolves `session` through `session_of`,
-removes it with `description` and `max_output`, and only then binds the function's own
-parameters. What the skill receives is one JSON line on stdin,
+removes it, and only then binds the function's own parameters. `description` and
+`max_output` are the universal arguments of a tool call and never reach a command. What
+the skill receives is one JSON line on stdin,
 `{"skill": ..., "function": ..., "args": ...}` -- nothing a caller wrote is on a command
 line at all.
 
@@ -55,8 +56,8 @@ caller that parses the answer would fail for a reason that has nothing to do wit
 skill. A non-zero code is not an answer, so it carries `[exit status N]` after the text.
 Re-encoding the text (into JSON, into rows) would be a second copy of a contract every
 one of these scripts already keeps, and `jq`-ability is why they print what they print.
-The cap is the call layer's one cap: over `max_output` the text is spilled to a file and
-the answer names it.
+A tool call's answer is capped at the call layer: over `max_output` the text is spilled
+to a file and the answer names it. A command's answer is not capped.
 
 A package's return value is rendered by `gongga_skill.py`: `None` prints nothing, a
 string prints as it is, an `int` is an exit code, anything else prints as JSON.
@@ -105,8 +106,9 @@ it needs from the session's placement it reads from the environment instead:
 there, which is what `image`'s `show` joins a relative path against. See
 `server-tools-words.md`, "The directory a program stands in".
 
-The run is the session's work: it holds the turn (`tool_cmd::context` is the same
-context a tool call gets), its output is capped and spilled the same way, and
+The run is the session's work: it takes `tool_cmd::context`, the command door's context.
+A skill reached through a tool call has its answer capped and spilled at the call layer,
+as any tool call's does; a command's answer is not capped. A tool call's
 `explore::after_job` looks at the workspace afterwards as it does after a shell -- a
 skill is a program of the named session's choosing.
 
