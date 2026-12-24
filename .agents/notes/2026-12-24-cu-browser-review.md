@@ -5,6 +5,12 @@ protocol change.** Builds on `2026-12-24-cu-design.md` (the CU design, still awa
 user's scope verdict) and reviews it together with the browser skill, which already landed
 its object layer (`ptc-browser-object-api.md`, community commit `ed4bbff`).
 
+**Verdict 3 (2026-12-24, later):** resources on one device are shared by every session and
+even other harnesses, so their usage state belongs to an **independent state manager** —
+not to any harness or channel. The CU note's §3 and this note's F1/F2/§4 are corrected
+accordingly; the owner is a standalone system daemon taking the approved LSP daemon's
+shape (`2026-12-02-lsp-daemon-plan.md`).
+
 New observations this turn: dsh's `browser-use` packages and the pinned upstream tool
 surfaces; gongga's `browser` and `computer_use` community sources re-read at
 `gongga-agents` HEAD `4448c95`.
@@ -79,20 +85,25 @@ The port/mode record is machine-global: any session's `start()` shares the insta
 session's `stop()` kills it under another session's feet, and two sessions can interleave
 actions on one tab. dsh at least reserves an attachment per session and serializes calls
 per session; gongga has neither. The browser is a machine-scoped device exactly like the
-desktop, so the CU design's own logic demands the same lease here: one writer at a time,
-readers free. This is the largest gap shared by both surfaces.
+desktop, so the CU design's own logic demands the same lease here, issued by the
+independent device daemon (verdict 3), not by any harness or channel: one writer at a
+time, readers free. This is the largest gap shared by both surfaces.
 
 **F2 — The two designs disagree on ownership, and the browser pays for it per action.**
-CU: a channel-owned service holding the native connection. Browser: a resident *process*
-plus disk record, with nothing holding the CDP connection between calls. Consequences:
-no event subscriptions (page load, dialog opening, tab destroyed), no home for the lease
-or activity facts, and a process spawn + handshake per verb. The fix is to generalize the
-CU note's "desktop service a channel owns" into a **device-channel pattern**: the browser
-driver becomes a resident channel holding CDP (the browser process itself stays owned by
-profile-directory identity, as `lifecycle.sh` already does). Then lease, durable handles,
-act+verify, waits-as-subscriptions, error names and screenshot artifacts are one mechanism
-serving both skills. Concrete win today: a JavaScript dialog currently blocks clicks until
-timeout with no notice; a subscribed driver reports `Page.javascriptDialogOpening` as it
+CU draft: a channel-owned service. Browser: a resident *process* plus disk record, with
+nothing holding the CDP connection between calls. Consequences: no event subscriptions
+(page load, dialog opening, tab destroyed), no home for the lease or activity facts, and
+a process spawn + handshake per verb. **Verdict 3 settles the owner: an independent state
+manager, not a harness or channel.** The existing wheel is the approved LSP daemon
+(`2026-12-02-lsp-daemon-plan.md`): a standalone system daemon with a user-local registry,
+OS-released StartLock, token-checked loopback JSON-lines protocol and subscriptions,
+explicitly shared by other harnesses. The browser driver takes that shape: a device
+daemon holding CDP (the browser process itself stays owned by profile-directory identity,
+as `lifecycle.sh` already does); the port/mode files become the daemon registry record;
+the gongga skill and PTC facade are clients. Then lease, durable handles, act+verify,
+waits-as-subscriptions, error names and screenshot artifacts are one mechanism serving
+both skills. Concrete win today: a JavaScript dialog currently blocks clicks until
+timeout with no notice; a subscribed daemon reports `Page.javascriptDialogOpening` as it
 happens.
 
 **F3 — Browser targeting misses the prior: the model authors CSS selectors.**
@@ -155,14 +166,15 @@ data"; "cancellation cannot undo delivered input" stated explicitly; tab handles
 - §8 open questions stand; this review adds a fourth: does the device-channel pattern own
   the browser driver too (F2), and in which stage?
 
-## 4. Proposed unified shape (for the user's verdict)
+## 4. Proposed unified shape (rewritten after verdict 3)
 
-One **device-channel pattern**, two skills with their own vocabularies:
+One **independent device-daemon pattern** — the approved LSP daemon's shape — two skills
+with their own vocabularies; every harness, gongga included, is a client:
 
 | Shared mechanism | Desktop (`computer_use`) | Web (`browser`) |
 | --- | --- | --- |
-| channel-owned service, survives restarts | CU channel (new) | resident driver channel (promote `browse.py`) |
-| lease: one writer, readers free | desktop lease | browser lease (attach: the human is outside it — say so) |
+| independent system daemon, outlives every harness | desktop daemon (new) | browser daemon holding CDP (promote `browse.py`) |
+| daemon-issued lease: one writer, readers free, cross-harness | desktop lease | browser lease (attach: the human is outside it — say so) |
 | durable ids, lazy validation | UIA id + signature | CDP target id (already), element refs (new) |
 | act+verify superset return | tree diff | url/title + change fact |
 | waits as subscriptions | window/tree conditions | load/dialog/navigation events |
@@ -176,8 +188,9 @@ model — session-owned browsers are exactly the compromise the CU note §2 reje
 
 ## 5. Decisions asked
 
-1. Adopt the device-channel unification? CU channel as designed; browser driver promotion
-   now, later, or never (F2).
+1. Confirm the independent device-daemon unification (verdict 3 applied): the daemon owns
+   the native connection and is the one writer (the LSP shape), not a thin lease broker
+   with per-harness workers; and does the browser daemon land now, later, or never (F2)?
 2. Browser snapshot+ref targeting (F3/F4): same stage as CU's durable ids, or earlier? It
    is independent of the channel work and fixes a documented failure mode.
 3. Fix the stale `computer_use` description now (F6, small community-source commit)?
