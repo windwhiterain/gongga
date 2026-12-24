@@ -2260,7 +2260,7 @@ impl Log {
             .copied();
         let at = match open {
             Some(at) if text.is_empty() && done => {
-                // A replaced result may have arrived as one terminal chunk: apply its row stamp before sealing, or it stays in the index-zero suffix.
+                // A terminal replacement must apply its row stamp before sealing, or it stays in the index-zero suffix.
                 let index = self.stamp(name);
                 if index > 0
                     && let Some(entry) = self.entries.get_mut(&at)
