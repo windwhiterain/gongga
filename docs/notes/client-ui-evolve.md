@@ -6,7 +6,7 @@ of the handover.
 
 ## Request path
 
-`evolve.sh swap` calls the native `request_evolve` command with the target TUI pid,
+`evolve swap` calls the native `request_evolve` command with the target TUI pid,
 selected parts, staged build, and staged client/TUI paths. The server validates the
 request and writes it through `Agent::log_event` as a free-form event-log record:
 
@@ -70,7 +70,7 @@ successor may use the staged server; otherwise `GONGGA_SERVER_BIN` pins the old 
 - A UI successor that cannot start leaves the terminal restored by the failed
   process or its supervisor; it never runs two renderers over the same raw-mode
   console.
-- `evolve.sh` still requires the server successor to be launched, heartbeat-fresh,
+- `evolve swap` still requires the server successor to be started detached, heartbeat-fresh,
   outside the cancelled job, and able to run `--dry-run` on a SQLite-consistent copy
   of the home before server cancel.
 
@@ -86,7 +86,8 @@ home and kernel-assigned UDP port. It then runs two scenarios in that lifecycle:
    successor's first frame.
 
 `scripts/server_dry_run_selftest.sh` covers the server preflight: it keeps a source
-SQLite connection open in WAL mode, snapshots the home with `copy_home.py`, runs the
+SQLite connection open in WAL mode, snapshots the home the same way `evolve/snapshot.rs`
+does (SQLite backup API plus the tree without runtime claim files), runs the
 successor's `--dry-run` twice on the copy, and checks that only the copy reaches
 version 24 with its append-only trigger restored and no `server.lock`/`server.http`.
 

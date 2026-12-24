@@ -16,7 +16,7 @@
 #              stage migrate.rs is not evaluated.
 #   (default)  the evolve stage gate and the manual verification list. It evaluates
 #              the working tree a dirty build actually compiles, against HEAD's
-#              VERSION. evolve.sh builds uncommitted trees and never runs a commit
+#              VERSION. evolve stage builds uncommitted trees and never runs a commit
 #              hook, so without this mode the gate misses the riskiest deploy path.
 #
 # The check is local: it reads the ship checkout's own HEAD and never the network.

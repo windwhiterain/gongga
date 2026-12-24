@@ -13,7 +13,7 @@ gongga-server …            <- supervisor: no runtime, no lock, no protocol
 
 Three entries run a server, and all three run the *binary*: `cli::server::start`
 for a window and for a one-shot command, the bundle's payload, and -- the one that
-decided this -- `evolve`'s successor, which the launcher starts by copying the old
+decided this -- `evolve`'s successor, which the waiter starts by copying the old
 server's argv and `exec`ing the new file with it. A wrapper that was a fourth
 program, or a mode of the command layer, would be absent exactly where it is
 needed most: after a handover.

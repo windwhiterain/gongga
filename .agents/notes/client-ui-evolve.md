@@ -6,7 +6,7 @@
 
 ## Decisions
 
-- `evolve.sh stage --parts server,client,ui`; default `server`; `ui` implies `client`.
+- `evolve stage --parts server,client,ui` (native command); default `server`; `ui` implies `client`.
 - Stage server/client/TUI/relay independently under `.dev/evolve-<stamp>/`.
 - `request_evolve` reuses `Event::Record`; no wire protocol change.
 - Client-only inherits pipes, transfers `client.lock`, preserves `--parent`, and skips server startup.

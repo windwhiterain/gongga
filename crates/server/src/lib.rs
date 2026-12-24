@@ -18,6 +18,7 @@ mod config;
 mod content_commands;
 mod diff;
 mod disk;
+pub mod evolve;
 mod explore;
 mod extensions;
 mod fork;

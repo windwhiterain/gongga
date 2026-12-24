@@ -218,6 +218,9 @@ pub fn answers_alone() -> bool {
             || arg == "--check-config"
             // A dry run answers by exiting; a supervisor would restart its refusal.
             || arg == "--dry-run"
+            // The waiter is its own process outside the old server; a
+            // supervisor would restart the wait after the takeover.
+            || arg == "--evolve-wait"
     })
 }
 

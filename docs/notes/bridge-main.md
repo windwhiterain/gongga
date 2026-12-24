@@ -92,7 +92,7 @@ versa.
 ## main (redial)
 
 Reconnecting is the bridge's job, not the platform's calling loop's: the harness
-is replaced on purpose (`.agents/skills/evolve/evolve.sh swap` in the repository it was built
+is replaced on purpose (`evolve swap` in the repository it was built
 from -- a skill that needs the source lives in the checkout, never in the home), while the platform connection
 is meant to stay up for days. A bridge that exited with the old server took the
 whole chat integration down and needed a human to start it again.

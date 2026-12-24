@@ -48,7 +48,7 @@ struct Command {
     ///
     /// # Invariant
     ///
-    /// A handover's question, not a user's: `evolve.sh swap` runs this with the
+    /// A handover's question, not a user's: `evolve swap` runs this with the
     /// successor's binary against this home's config *before* it cancels the
     /// server that config belongs to. A field one build writes and the next one
     /// dropped is not a bad build -- it is a home left with no server, and a
@@ -58,6 +58,10 @@ struct Command {
     /// Validate a disposable home through migration and database open, then exit.
     #[arg(long, conflicts_with = "check_config")]
     dry_run: bool,
+    /// Wait outside the old server for the home, then take it: the handover's
+    /// successor mode, run by `evolve swap`.
+    #[arg(long, value_name = "MANIFEST")]
+    evolve_wait: Option<PathBuf>,
 }
 
 impl From<Command> for Args {
@@ -113,6 +117,11 @@ fn main() -> anyhow::Result<()> {
     let matches = command().get_matches();
     let command =
         Command::from_arg_matches(&matches).expect("clap already rejected what it could not parse");
+    // The waiter is not a server: no runtime, no claim, no supervisor -- it
+    // starts the new one.
+    if let Some(manifest) = command.evolve_wait {
+        return gongga_server::evolve::waiter::run(&manifest);
+    }
     // A failure here is an explanation, not a crash: exit 2, which is not retried.
     match gongga_server::main(command.into()) {
         Ok(()) => Ok(()),

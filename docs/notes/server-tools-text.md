@@ -45,7 +45,7 @@ names had nothing after them.
 
 So `missing` is `#[cfg(test)]`, and the check lives where a build is checked:
 
-- `cargo test`, which `evolve.sh stage` already runs;
+- `cargo test`, which the verification gates run;
 - `scripts/hooks/pre-commit`, when the commit touches `crates/server/src/tools/` or
   `crates/server/src/config.rs` — the content is a submodule, so its edits never
   appear in this index and the code side is the only one that can trigger it.

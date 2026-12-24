@@ -39,7 +39,7 @@ const COMMAND_TIMEOUT: Duration = Duration::from_millis(crate::config::CALL_TIME
 ///
 /// `input_channel` waits as its `wait` says; `cancel` is the stop itself.
 /// A skill is bounded by the skill runner instead.
-const OWN_CLOCK: &[&str] = &["input_channel", "cancel"];
+const OWN_CLOCK: &[&str] = &["input_channel", "cancel", "evolve"];
 
 /// The required heartbeat notice from the content.
 fn keepalive_notice() -> Option<String> {
@@ -1460,6 +1460,71 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             unescape: None,
             skill: None,
             target: CommandTarget::Server,
+            name: "evolve".into(),
+            description: "Replace the running server, client, or TUI with a build of this \
+                      checkout, without reopening the window. `stage` builds and copies the \
+                      binaries aside; `swap <stamp>` proves the successor on a snapshot of the \
+                      home, starts it outside this server, then cancels -- the turn is \
+                      preserved and the successor resumes it. `status` reports what is staged \
+                      and who is waiting; `clean` ends superseded successors. ui includes \
+                      client; client/UI needs an owner TUI pid."
+                .into(),
+            args: vec![
+                pos(
+                    "verb",
+                    "stage: build and stage a handover; swap: apply a staged handover; \
+                     status: report what is staged and who is waiting; clean: end abandoned \
+                     successors.",
+                    true,
+                    Some("stage|swap|status|clean"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "stamp",
+                    "The stage to swap, as `stage` reports it. Only the newest stage may \
+                     take the home.",
+                    false,
+                    Some("stamp"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "parts",
+                    "Comma-separated selection: server,client,ui. ui includes client. \
+                     Omitted is server.",
+                    false,
+                    Some("server,client,ui"),
+                    CompletionSource::None,
+                ),
+                kind_arg(
+                    "owner",
+                    "The Windows pid of the TUI that owns the client to replace; omitted \
+                     is this server's own --parent.",
+                    false,
+                    "int",
+                    Some("pid"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "clean",
+                    "stage: the successor runs `mbx clean` after the old server is gone, \
+                     before it binds.",
+                    false,
+                    None,
+                    CompletionSource::None,
+                ),
+                arg(
+                    "artifacts",
+                    "clean: also delete the staged files of every stamp but the current one.",
+                    false,
+                    None,
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            unescape: None,
+            skill: None,
+            target: CommandTarget::Server,
             name: "request_evolve".into(),
             description: "Ask one local UI to replace the selected client/UI processes from a \
                       staged build. The request is an event-log record, so the wire protocol \
@@ -2263,7 +2328,7 @@ fn arg_spec(
 fn type_of(name: &str) -> &'static str {
     match name {
         "dream" | "harness_control" | "keep_alive" | "must_create" | "persistant" | "continue"
-        | "replay" | "enabled" | "instance" => "bool",
+        | "replay" | "enabled" | "instance" | "clean" | "artifacts" => "bool",
         "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" | "rev" => "int",
         "value" => "string | number | boolean | array | object",
         "cmd" => "Cmd",
@@ -2489,6 +2554,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "del_schedule" => del_schedule(d, args).await,
         "trigger_event" => trigger_event(d, args).await,
         "request_evolve" => request_evolve(d, args).await,
+        "evolve" => crate::evolve::command(d, args, origin).await,
         "update_providers" => update_providers(d).await,
         "update_skills" => update_skills(d).await,
         "update_config" => update_config(d).await,
@@ -2743,6 +2809,7 @@ pub(crate) fn writes_harness_state(name: &str) -> bool {
             | "del_schedule"
             | "trigger_event"
             | "request_evolve"
+            | "evolve"
             | "new_channel"
             | "input_channel"
             | "del_channel"
@@ -2847,7 +2914,7 @@ pub(crate) fn guard_harness_control(
             session_of(args, Some(caller))
         }
         "set_schedule" | "ls_schedule" | "del_schedule" | "trigger_event" | "request_evolve"
-        | "update_providers" | "update_skills" | "update_config" | "update_remotes"
+        | "evolve" | "update_providers" | "update_skills" | "update_config" | "update_remotes"
         | "update_ship" | "update_agents" | "cancel" | "set_raw_sse" => {
             return refusal("the command controls the whole harness");
         }
@@ -5704,7 +5771,7 @@ async fn trigger_event(d: &Dispatch, args: &Args) -> Outcome {
 /// wire variant. The client still validates the paths and every binary's build before
 /// it executes anything; this command only refuses malformed requests and publishes
 /// the accepted one.
-async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
+pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
     let Some(owner) = args
         .word("owner")
         .and_then(|word| word.trim().parse::<u32>().ok())
@@ -6671,7 +6738,7 @@ pub(crate) async fn stop(d: &Dispatch) {
 /// learns the server is stopping, and its `payload.by` is the only place that
 /// says who asked. The status that follows from it states the fact, not the
 /// name -- see `docs/notes/server-commands.md`.
-async fn cancel(d: &Dispatch, origin: &Origin, keep_alive: bool) -> Outcome {
+pub(crate) async fn cancel(d: &Dispatch, origin: &Origin, keep_alive: bool) -> Outcome {
     // The listen loop keeps dispatching through the notice window.
     d.shutting_down.store(true, Ordering::SeqCst);
     // SPEC: every *running* session; an idle one has nothing to interrupt.

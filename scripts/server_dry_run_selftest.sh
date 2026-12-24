@@ -44,14 +44,14 @@ key_env = "FAKE_API_KEY"
   cache_read = 0
 TOML
 
-uv run --no-project python - "$home/gongga.db" "$root/.agents/skills/evolve/copy_home.py" "$copy" <<'PY'
+uv run --no-project python - "$home/gongga.db" "$copy" <<'PY'
 import json
+import shutil
 import sqlite3
-import subprocess
 import sys
 from pathlib import Path
 
-database, copier, destination = sys.argv[1:]
+database, destination = sys.argv[1:]
 conn = sqlite3.connect(database)
 conn.execute("pragma journal_mode=wal")
 conn.execute("create table messages (id integer primary key, display text not null)")
@@ -69,7 +69,19 @@ old = {"role": "user", "text": "look", "images": [
 conn.execute("insert into messages values (1, ?)", (json.dumps(old),))
 conn.execute("insert into pending_tasks values (1, ?)", (json.dumps(old),))
 conn.commit()
-subprocess.run([sys.executable, copier, str(Path(database).parent), destination], check=True)
+# The same snapshot an evolve swap takes: SQLite's backup API on the live WAL,
+# then the tree without the runtime claim files (evolve/snapshot.rs in Rust).
+source = Path(database).parent
+dest = Path(destination)
+dest.mkdir(parents=True)
+reader = sqlite3.connect(f"file:{Path(database).as_posix()}?mode=ro", uri=True)
+writer = sqlite3.connect(dest / "gongga.db")
+reader.backup(writer)
+writer.close()
+reader.close()
+runtime = {"gongga.db", "gongga.db-wal", "gongga.db-shm", "server.lock", "server.http"}
+shutil.copytree(source, dest, dirs_exist_ok=True, symlinks=True,
+                ignore=lambda _directory, names: runtime.intersection(names))
 conn.close()
 PY
 for attempt in 1 2; do

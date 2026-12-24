@@ -1854,32 +1854,32 @@ assistant text」没有歧义 —— 这也正是 `get_trajectory` 存在的理�
 ## 10. 自我进化（选择性替换 server / client / UI）
 
 目标：agent 改完代码后，可以选择替换正在运行的 server、client 或 TUI，而不必每次都
-重开窗口。`evolve.sh --parts server,client,ui` 默认只换 server；`ui` 隐含 `client`。
+重开窗口。原生服务端命令 `evolve`（`stage --parts server,client,ui`）默认只换 server；`ui` 隐含 `client`。
 server 交接保持当前回合，client 交接保持窗口和 server，UI 交接保持终端生命周期。
 
 | 部件 | 位置 | 在进化里扮演什么 |
 |---|---|---|
 | `cancel` 留活 | `commands.rs::cancel` → `cancel_and_preserve()` | 停服但把本回合留在 `pending_tasks` |
 | 启动时拾起 | `commands.rs::resume_pending` | 新服务端起 bind 后把该回合接着跑 |
-| `bash --detached` | `tools/detached.rs` | 继任者必须活在旧进程之外，否则一起死 |
+| `evolve swap` 的 detached spawn | `evolve/swap.rs` | 继任者必须活在旧进程之外；server 自己不在任何 channel job 里，直接 spawn 即可 |
 | `server.lock` | `instance.rs` | home 是**交接**不是抢占；旧 pid 还在就拒绝启动 |
 | `server.cwd` | `instance.rs::record_dir` | 继任者要落在旧服务端跑的那个目录里 |
-| `gongga-cli`（在 `PATH` 首位） | `cli::server::place` | agent 从 bash 里给自己发 `cancel` / `request_evolve` |
+| `evolve` 命令 | `server/evolve.rs` | stage/swap/status/clean；swap 在进程内调 `cancel` / `request_evolve` |
 | `request_evolve` | `server/commands.rs` | 把目标 owner、parts、build 和 staged 路径写成 free-form event-log record |
 | `client.lock` 移交 | `lock/src/lib.rs` | client-only 继任者认领同一个 home，旧 client 只做 supervisor |
 | `RenderMessage::Evolve` | `client/render_wire.rs` | client 通知 TUI 替换自己和窗口 |
 
-server 的顺序是有原因的，`.agents/skills/evolve/evolve.sh` 把它固化成三条命令：
+server 的顺序是有原因的，`evolve` 命令把它固化成两步（旧的 `launch` 折进 `swap`：
+server 自己就能把继任者 spawn 到 job 之外，不再需要借道 relay channel）：
 
 ```
-.agents/skills/evolve/evolve.sh stage          # 测试 → 构建 → 复制 → 写 launcher（不重启任何东西）
-bash --detached: <launcher>      # 继任者在旧进程之外等端口
-.agents/skills/evolve/evolve.sh swap <stamp>   # 确认继任者真的在等，然后 cancel
+evolve stage          # 构建 → 迁移链检查 → 复制 → 写 manifest（不重启任何东西）
+evolve swap <stamp>   # 快照 dry-run → detached 拉起 waiter 并验心跳 → cancel
 ```
 
 **为什么先起继任者再 cancel**：反过来（先 cancel、再起新进程）一旦新二进制起不来，
 home 就空着，没有进程去 resume 这个回合 —— 一次失败的进化会吃掉用户的活。现在失败模式是
-「继任者起不来 → swap 检查到 launcher 不在 → 拒绝 cancel → 旧服务端照常活着」。
+「继任者起不来 → swap 检查到 waiter 不在 → 拒绝 cancel → 旧服务端照常活着」。
 
 **cancel 前还必须证明 home 能启动**：`swap` 先用 SQLite backup 把 home 快照到临时目录，
 再让 staged server 在快照上跑 `--dry-run`。dry-run 走 content/config/provider 校验、
@@ -1891,7 +1891,7 @@ bundle 的普通入口会先 retire 旧 build 再运行程序，不适合选择�
 server / client / TUI / relay 复制到 `.dev/evolve-<stamp>/`，既避开 Windows 的运行中 exe
 锁，也让未选中的部分完全不动。
 
-**launcher 的两个条件缺一不可**：旧 pid 消失 **且** 端口空出来。少了后者，新进程会抢在
+**waiter 的两个条件缺一不可**：旧 pid 消失 **且** 端口空出来。少了后者，新进程会抢在
 旧 socket 释放前 bind 失败；少了前者，`server.lock` 会认出旧 pid 还活着而拒绝启动（这是
 `instance.rs` 的正确行为，不该为进化放宽）。
 
@@ -1902,42 +1902,45 @@ is never a kill condition. The trigger is `alive=1 && listening=0` held for one 
 port is free but the old pid is stuck in process teardown. The 2026-12-23 incident was a
 non-reentrant `std::sync::Mutex` in the remote transport being locked again by the same
 thread; two blocking workers deadlocked and the Tokio runtime drop never returned (see
-`docs/notes/server-lib.md`). Before killing, CIM must report the pid image as
-`gongga-server[.exe]`, preventing a recycled pid from killing an unrelated process. The
-launcher then reads the direct parent: if that parent is a same-image supervisor, it ends
-the supervisor first so it cannot restart the worker, and only then ends the worker. Every
-`taskkill` is pid-only and never uses `/T`, because detached relay children must survive
-and be inherited by the successor. A refused image check or failed kill rearms a full grace
-instead of retrying on every tick.
+`docs/notes/server-lib.md`). Before killing, the pid's image must read as
+`gongga-server[.exe]` (a handle query, not a shell), preventing a recycled pid from
+killing an unrelated process. The waiter then reads the direct parent: if that parent
+is a same-image supervisor, it ends the supervisor first so it cannot restart the
+worker, and only then ends the worker. Every kill is pid-only and never a tree kill,
+because detached relay children must survive and be inherited by the successor. A
+refused image check or failed kill rearms a full grace instead of retrying on every tick.
 
 **继任者的目录不是 home**：`--home` 说的是数据放哪，不是新会话从哪开始。服务端继承启动者
 的目录（`cli::server::command` 不传 `current_dir`），而一个新会话的默认 cwd 就是它 —— 换到
 `cd <home>` 之后，继任者起来后新建的会话全都落在 `~/.gongga`。Windows 没有任何办法读别的
 进程的目录（`wmic` 没这个字段，原生进程也不在 `/proc` 里），所以旧服务端 claim home 时把
-它写进 `<home>/server.cwd`，`stage` 读出来写进 launcher，launcher 在 `exec` 前 `cd` 过去。
+它写进 `<home>/server.cwd`，`stage` 读出来写进 manifest，waiter 在拉起继任者前 `cd` 过去。
 没有这条记录（早于它的服务端）时继任者落在仓库根：那是换手被发起的地方，也是唯一不撒谎的
 猜法，之后每次换手都继承记录下来的那一个。
 
-**只有最新的 stage 能接管 home**：`stage` 把 stamp 写进 `.dev/evolve-current`，launcher 每轮
+**只有最新的 stage 能接管 home**：`stage` 把 stamp 写进 `.dev/evolve-current`，waiter 每轮
 读它，发现自己不是当前的就在循环里退出；`swap` 也拒绝非当前的 stamp。这不是预算（等待仍然
 没有上限，仍然是「等到它来」），是身份检查。没有它的时候，一次没被 `swap` 的 `stage` 会留下
-一个**永远在等**的继任者：每 200ms 一次 `tasklist` + `netstat`，旧服务端不死就永不退出；它
-已经被记进 `detached_jobs`，于是每个后来的服务端都收养它一次，`list_bash` 里永久挂着一条
-杀不掉的作业；更糟的是端口空出来那一刻，它可能比真正的继任者先到，把更旧的二进制顶上去。
+一个**永远在等**的继任者：旧服务端不死就永不退出，更糟的是端口空出来那一刻，它可能比真正
+的继任者先到，把更旧的二进制顶上去。
 
-**`clean` 是这条规则的兜底**：早于这条规则的 launcher 没有自退出口，只能靠
-`evolve.sh clean` 杀掉。`--artifacts` 清理旧 stamp 的 launcher 文件和暂存目录；current
+**`clean` 是这条规则的兜底**：早于这条规则的 waiter 没有自退出口，只能靠
+`evolve clean` 杀掉（pid-only）。`--artifacts` 清理旧 stamp 的 waiter 文件和暂存目录；current
 与 live stage 保留，仍被进程持有的目录会报告并留下。
 
-**launcher 生成必须用带引号的模板**：原来的 unquoted heredoc 会让模板里的反引号在**生成时**
-当命令替换执行。真实事故：注释里提到 `tasklist`，`stage` 就把整张进程表注进了 launcher，
-继任者随即死在第一行。现在模板是 `<<'LAUNCH'`，值由 `sed` 从占位符换成实参，并在写完后再
-`bash -n` 一次。
+**waiter 是 staged 二进制自己的一个模式**（`gongga-server --evolve-wait <manifest>`）：
+纯 std，无 runtime、无 lock、无 bind、无 supervisor。活性是句柄查询，端口是探针 bind，
+镜像与父进程都问操作系统，不再每 tick spawn `tasklist`/`netstat`（那正是耗尽 MSYS fork
+的形状）。manifest 是数据不是生成的脚本：bash 时代 unquoted heredoc 把注释里的
+`tasklist` 在生成时执行、整张进程表注进 launcher 的事故类别随之消失。旧 server 的
+argv/pid/home/bind 由 server 进程自己给出，不再解析 CIM CommandLine。
 
-验证过的部分：server launcher 的活/死 pid 与独立端口路径；新 server 在独立 home 上
-接得住客户端。client/UI 的真实进程验证见 `scripts/client_ui_evolve_selftest.sh`：同一个
-临时 home 先 client-only，再 UI-only，检查 TUI/client/server pid、`client.lock`、server
-`--parent` 和未选 server 时的二进制路径。
+验证过的部分：`scripts/evolve_selftest.sh` 在真实进程上跑 clean 的保命形状（死 pid、
+server 自身 pid、活 supervisor、superseded waiter）、waiter 的镜像守卫与 hung 升级，
+以及一次真实的 stage+swap 交接：旧 worker/supervisor 消失、继任者跑 staged 二进制、
+同一 home 的命令门重新应答。client/UI 的真实进程验证见 `scripts/client_ui_evolve_selftest.sh`：
+同一个临时 home 先 client-only，再 UI-only，检查 TUI/client/server pid、`client.lock`、
+server `--parent` 和未选 server 时的二进制路径。
 
 ### client 与 UI 的交接契约
 
@@ -1969,15 +1972,15 @@ server 二进制，不是 staged 副本。远程或无主 server 不被 UI 交�
 
 ### 仍然存在的风险（**未做**，需要你定）
 
-1. **杀自己的那条路已经堵上，但只堵了「祖先」这一种形状**：launcher 用 `exec` 时，行里的
-   pid 就是新服务端自己，`adopt()` 丢弃它；launcher 改成 `spawn` 加等待时，行里记的是服务端
-   的**父进程**，`taskkill /T` 会把服务端连根拔掉。现在 `adopt()` 拒绝收养任何「自己或自己的
-   祖先」，`stop()` 落刀前再挡一次。剩下的缺口是 **pid 复用**：行里的 pid 只验活性、不验
-   「是不是当年那个进程」，被回收的 pid 仍可能被当成作业收养，代价由显式的 `del_bash` 兜底。
+1. **杀自己的那条路已经堵上，但只堵了「祖先」这一种形状**：waiter 用 `exec` 时（unix），行里的
+   pid 就是新服务端自己，`adopt()` 丢弃它；Windows 的 waiter spawn 继任者后退出，不留行。
+   原生 waiter 不再写 `detached_jobs`，所以进化不再产生被收养的作业；通用的收养/`del_bash`
+   路径仍有 **pid 复用**缺口：行里的 pid 只验活性、不验「是不是当年那个进程」，被回收的
+   pid 仍可能被当成作业收养，代价由显式的 `del_bash` 兜底。
    The hung-handover escalation in §10 narrows this for its own kill path with an image-name
    check, but the generic adoption/`del_bash` path described here still has the recycled-pid gap.
 2. **没有回滚**：新二进制起来了但行为是坏的（比如 LLM 配置读错），`swap` 无从知道。
-   要不要让 `swap` 等新服务端 hello 之后再删旧 launcher，或保留「上一版 exe」一个指针，
+   要不要让 `swap` 等新服务端 hello 之后再删旧 waiter 的产物，或保留「上一版 exe」一个指针，
    让下一回合的 agent 能一键退回？
 3. **`swap` 之后本回合的叙事会被打断**：`cancel` 让当前 turn 以 `Cancelled` 收尾，新服务端
    是**再发一次请求继续**，不是无缝续写。用户会看到一段输出缺口，且这一次续写要重新付一次
@@ -2006,7 +2009,7 @@ gongga-server …            <- supervisor：不建 runtime、不拿 server.lock
 
 **为什么是二进制自己，而不是新 crate / cli / bundle 的一层。** 三个入口都直接跑服务端
 二进制：`cli::server::start`（窗口与一次性命令）、bundle 的 payload、以及 **evolve 的继任者**
-（launcher 抄旧服务端的 argv 再 `exec` 新文件）。第四种程序或命令层的一个模式，恰好会在最
+（waiter 抄旧服务端的 argv 再 spawn/exec 新文件）。第四种程序或命令层的一个模式，恰好会在最
 需要它的地方缺席——换手之后。所以「被监督」是二进制的固有性质；开关用环境变量，因为 evolve
 抄 argv 不抄 env：写成 flag 会被抄进继任者的 argv，继任者于是成了自己的 supervisor。
 
@@ -2017,7 +2020,7 @@ gongga-server …            <- supervisor：不建 runtime、不拿 server.lock
 **生命周期只由 `--parent` 决定。** 曾经还有一条 `signal::adopt`：第一个连上来的窗口可以
 「认领」一个无主服务端，靠的是换手之后继任者没人看着。代价是任何**手动起的**服务端
 （`serve`、bundle 的 `server`）都会在第一个连接它的窗口关闭时被 cancel——2026-11-04 用户
-报的就是这个。换手本身已经由 launcher 抄 `--parent` 解决，所以认领整条路径删掉了：连接
+报的就是这个。换手本身已经由 waiter 抄 `--parent` 解决，所以认领整条路径删掉了：连接
 只是读，不是获得所有权。
 
 **退出码是它唯一要懂的语言。** 0 被叫停、130 第二次坚持、**2 说出了理由**（启动拒绝、
@@ -2036,7 +2039,7 @@ gongga-server …            <- supervisor：不建 runtime、不拿 server.lock
 
 **不动的部分**：`server.lock` 仍归服务端（`evolve` 的 `running_pid` / `status` / 陈旧锁接管
 全不变）、`--parent`、`bin/` 的两个名字、bundle 的 payload、`serve` 的控制台与退出码契约、
-evolve launcher 的等待与 supersede 守卫。
+evolve waiter 的等待与 supersede 守卫。
 
 细节与实测见 `docs/notes/server-supervise.md`。
 

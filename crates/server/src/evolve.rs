@@ -1,0 +1,429 @@
+//! Self-evolution: the `evolve` command and the waiter mode. See `DESIGN.md` §10
+//! and `docs/notes/server-evolve.md`.
+//!
+//! # Invariant
+//!
+//! The safe order never changes: a successor is proved on a disposable snapshot
+//! of the home (`--dry-run`) and proven alive outside this server's job *before*
+//! anything cancels the old server. A failed handover costs nothing; the old
+//! server keeps the home and the turn keeps running.
+//!
+//! # Invariant
+//!
+//! One handover at a time. The lease is a directory made by an atomic `mkdir`,
+//! held from `stage` until the successor binds; only the newest stage (the
+//! `evolve-current` pointer) may take the home, and a superseded waiter leaves
+//! its loop instead of racing for the port.
+
+pub mod waiter;
+
+mod os;
+mod snapshot;
+mod stage;
+mod status;
+mod swap;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::commands::{Dispatch, Origin, Outcome};
+
+/// The handover's scratch beside a checkout: stages, manifests, the pointer,
+/// the lease.
+///
+/// # Invariant
+///
+/// Per worktree, never shared: two checkouts on one machine must not share a
+/// pointer or a lease (`AGENTS.md`: each worktree keeps its own home). The
+/// `GONGGA_EVOLVE_RUN` seam exists for the self-test, which drives `clean`
+/// against a directory of its own.
+pub(crate) struct Run {
+    dir: PathBuf,
+}
+
+impl Run {
+    fn new(root: &Path) -> Self {
+        let dir = std::env::var_os("GONGGA_EVOLVE_RUN")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join(".dev"));
+        Self { dir }
+    }
+
+    /// The scratch a manifest lives in: the waiter reads it from the
+    /// manifest's path, not the environment.
+    pub(crate) fn at(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn current(&self) -> PathBuf {
+        self.dir.join("evolve-current")
+    }
+
+    fn lease(&self) -> PathBuf {
+        self.dir.join("evolve-lease")
+    }
+
+    fn manifest(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}.txt"))
+    }
+
+    fn stage_dir(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}"))
+    }
+
+    fn args_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-args"))
+    }
+
+    fn pid_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-launch.pid"))
+    }
+
+    fn beat_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-launch.beat"))
+    }
+
+    fn log_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-launch.log"))
+    }
+
+    fn outside_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-launch.outside"))
+    }
+
+    fn served_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-launch.served"))
+    }
+
+    fn check_home(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-check-home"))
+    }
+
+    fn dry_log(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-dry-run.log"))
+    }
+
+    fn read_current(&self) -> Option<String> {
+        std::fs::read_to_string(self.current())
+            .ok()
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty())
+    }
+}
+
+/// A stage manifest: `key=value` lines, bash-era compatible, so `clean` reaps
+/// both eras.
+#[derive(Default)]
+pub(crate) struct Manifest {
+    fields: BTreeMap<String, String>,
+}
+
+impl Manifest {
+    fn read(path: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut fields = BTreeMap::new();
+        for line in text.lines() {
+            // Values may contain `=`; only the first one separates.
+            if let Some((key, value)) = line.split_once('=') {
+                fields.insert(key.to_string(), value.to_string());
+            }
+        }
+        Some(Self { fields })
+    }
+
+    fn write(&self, path: &Path) -> std::io::Result<()> {
+        let mut text = String::new();
+        for (key, value) in &self.fields {
+            text.push_str(key);
+            text.push('=');
+            text.push_str(value);
+            text.push('\n');
+        }
+        std::fs::write(path, text)
+    }
+
+    fn set(&mut self, key: &str, value: impl Into<String>) {
+        self.fields.insert(key.to_string(), value.into());
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.fields.get(key).map(String::as_str)
+    }
+
+    fn pid(&self, key: &str) -> Option<u32> {
+        self.get(key)?.trim().parse().ok().filter(|pid| *pid != 0)
+    }
+
+    fn text(&self) -> String {
+        let mut text = String::new();
+        for (key, value) in &self.fields {
+            text.push_str(&format!("{key}={value}\n"));
+        }
+        text
+    }
+}
+
+/// Which processes a handover replaces. `ui` includes `client`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Parts {
+    server: bool,
+    client: bool,
+    ui: bool,
+}
+
+impl Parts {
+    fn parse(stated: &str) -> Result<Self, String> {
+        let mut parts = Self::default();
+        for part in stated.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            match part {
+                "server" => parts.server = true,
+                "client" => parts.client = true,
+                "ui" => {
+                    parts.ui = true;
+                    parts.client = true;
+                }
+                other => {
+                    return Err(format!(
+                        "evolve does not know part {other:?}; choose server,client,ui"
+                    ));
+                }
+            }
+        }
+        if !parts.server && !parts.client {
+            return Err("evolve --parts must select at least one part".into());
+        }
+        Ok(parts)
+    }
+
+    fn selected(&self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        if self.server {
+            names.push("server");
+        }
+        if self.client {
+            names.push("client");
+        }
+        if self.ui {
+            names.push("ui");
+        }
+        names
+    }
+
+    fn stated(&self) -> String {
+        self.selected().join(",")
+    }
+}
+
+/// The repo root above a directory: the first `Cargo.toml` found walking up.
+///
+/// # Invariant
+///
+/// Found by walking, never by counting `../`: a session's cwd may sit at any
+/// depth inside its checkout, and a depth written into code breaks the first
+/// time the layout moves.
+fn root_of(start: &Path) -> Option<PathBuf> {
+    let mut dir = start.to_path_buf();
+    loop {
+        if dir.join("Cargo.toml").is_file() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+/// The checkout a handover builds: the session's cwd, else the server's own
+/// directory.
+fn checkout_of(d: &Dispatch, origin: &Origin) -> Option<PathBuf> {
+    let start = origin
+        .session()
+        .and_then(|name| d.sessions.get(name).ok())
+        .map(|session| session.cwd())
+        .or_else(|| std::env::current_dir().ok())?;
+    root_of(&start)
+}
+
+/// A stage's name: `YYYYmmdd-HHMMSS` in UTC, sortable and human-readable.
+fn stamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let (year, month, day) = civil_from_days((secs / 86_400) as i64);
+    let rem = secs % 86_400;
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// The civil date of days since 1970-01-01 (Hinnant's `civil_from_days`,
+/// proleptic Gregorian).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (year + i64::from(month <= 2), month, day)
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Whether a lease is still somebody's: a live holder, or a stage awaiting
+/// its swap.
+///
+/// # Invariant
+///
+/// The window between `stage` and `swap` is worth guarding, and the *absence*
+/// of anything the waiter writes is what makes it that window. Once a waiter's
+/// pid, beat or outside claim is on disk, the question is whether the process
+/// is alive; a lease whose holders are all gone is abandoned, not waiting.
+fn lease_live(run: &Run) -> bool {
+    let holder = std::fs::read_to_string(run.lease().join("stamp"))
+        .ok()
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default();
+    let pid = std::fs::read_to_string(run.lease().join("pid"))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    let waiter = std::fs::read_to_string(run.pid_file(&holder))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    if os::alive(pid) || os::alive(waiter) {
+        return true;
+    }
+    !holder.is_empty()
+        && run.read_current().as_deref() == Some(holder.as_str())
+        && run.manifest(&holder).is_file()
+        && !run.outside_file(&holder).exists()
+        && !run.pid_file(&holder).exists()
+        && !run.beat_file(&holder).exists()
+}
+
+/// Takes the lease for `stamp`, or says who holds it.
+///
+/// # Invariant
+///
+/// One handover at a time. A holder is whoever is alive for it -- the staging
+/// call, or the successor it left waiting -- and a lease whose holders are all
+/// gone is taken over with a word rather than blocking a later agent forever.
+fn take_lease(run: &Run, stamp: &str) -> Result<(), String> {
+    std::fs::create_dir_all(run.dir())
+        .map_err(|e| format!("creating {}: {e}", run.dir().display()))?;
+    match std::fs::create_dir(run.lease()) {
+        Ok(()) => {}
+        Err(_) => {
+            let holder = std::fs::read_to_string(run.lease().join("stamp"))
+                .ok()
+                .map(|text| text.trim().to_string())
+                .unwrap_or_default();
+            if lease_live(run) {
+                return Err(format!(
+                    "another handover is in flight: stage {holder}. Two agents must not \
+                     evolve at once -- `evolve status` shows it, `evolve swap {holder}` \
+                     applies it if it is yours, `evolve clean` ends it if abandoned"
+                ));
+            }
+            let _ = std::fs::remove_dir_all(run.lease());
+            std::fs::create_dir(run.lease()).map_err(|e| format!("taking the lease: {e}"))?;
+        }
+    }
+    std::fs::write(run.lease().join("stamp"), format!("{stamp}\n"))
+        .map_err(|e| format!("writing the lease stamp: {e}"))?;
+    std::fs::write(run.lease().join("pid"), format!("{}\n", std::process::id()))
+        .map_err(|e| format!("writing the lease pid: {e}"))?;
+    Ok(())
+}
+
+fn lease_holder(run: &Run) -> Option<String> {
+    std::fs::read_to_string(run.lease().join("stamp"))
+        .ok()
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// Whether a candidate pid is the server, or the process it hangs from.
+///
+/// # Invariant
+///
+/// A kill aimed at either takes the server with it, so no verb here may choose
+/// one. On Windows the waiter spawns the successor and exits, so the server's
+/// parent is usually gone; on unix `exec` keeps the waiter's pid as the
+/// server's own. Both shapes are covered by the two facts that are answerable.
+fn same_as_server(candidate: u32, server_pid: u32) -> bool {
+    server_pid != 0
+        && (candidate == server_pid || crate::process::parent_of(server_pid) == Some(candidate))
+}
+
+/// The pid holding the home's claim, when it is alive.
+fn running_pid(home: &Path) -> Option<u32> {
+    let pid = std::fs::read_to_string(home.join("server.lock"))
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()?;
+    os::alive(pid).then_some(pid)
+}
+
+/// Free space on the volume holding a directory. Every verb reports it before
+/// the build.
+fn disk_line(label: &str, dir: &Path) -> String {
+    match os::disk_free(dir) {
+        Some((free, total)) if total > 0 => format!(
+            "{label} (free {} of {}, {}% used)",
+            humansize(free),
+            humansize(total),
+            (total - free) * 100 / total
+        ),
+        _ => label.to_string(),
+    }
+}
+
+fn humansize(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "K", "M", "G", "T"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes}{}", UNITS[unit])
+    } else {
+        format!("{value:.1}{}", UNITS[unit])
+    }
+}
+
+/// The `evolve` command: one verb, the handover's whole vocabulary.
+pub(crate) async fn command(d: &Dispatch, args: &protocol::Args, origin: &Origin) -> Outcome {
+    let verb = args.word("verb").unwrap_or("").trim();
+    match verb {
+        "stage" => stage::run(d, args, origin).await,
+        "swap" => swap::run(d, args, origin).await,
+        "status" => status::report(d, args, origin),
+        "clean" => status::clean(d, args, origin),
+        "" => Outcome::err("evolve needs a verb: stage, swap, status or clean"),
+        other => Outcome::err(format!(
+            "evolve does not know verb {other:?}; choose stage, swap, status or clean"
+        )),
+    }
+}

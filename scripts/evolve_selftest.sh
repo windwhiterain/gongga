@@ -1,67 +1,72 @@
 #!/usr/bin/env bash
-# The handover's destructive paths: `clean` ends the successors nobody will swap,
-# and must never end anything a `taskkill /T` from the server would take with it;
-# the generated launcher's hung-stop escalation force-ends one exact stuck shape.
+# The handover's destructive paths and one real handover, on the native command.
 #
-# Four shapes, measured on this machine rather than imagined -- and the measurement
-# is why each one is what it is:
+# `evolve clean` must never end anything a kill from the server would take with
+# it; the waiter (`gongga-server --evolve-wait`) escalates exactly one hung
+# shape; and `evolve stage` + `evolve swap` hand a real temp home from one real
+# server to the next.
 #
-#   1. the ordinary Windows handover. `exec` of a native exe leaves the launcher bash
-#      *dead*, so `launch.pid` names a pid that is gone and the server records it only
-#      as a stale parent. Nothing to kill, and nothing may be killed.
-#   2. a launcher that kept the server's pid, which is what unix `exec` leaves. Record
-#      it as the server's own pid and `clean` must keep it -- that is the shape that
-#      made `clean` dangerous before this test existed.
-#   3. a superseded waiter that serves nothing. That one is ended.
-#   4. the hung stop (2026-12-23): the old server released its port but its pid never
-#      exits. The launcher force-ends that shape after a grace, behind an image-name
-#      guard that refuses a recycled foreign pid, and without /T so relays survive.
+# Shapes, measured on this machine rather than imagined:
 #
-# Shape 4b starts its worker directly from bash, so its parent is not a same-image
-# supervisor. The launcher consults only the direct CIM ParentProcessId for that branch;
-# it never walks an ancestor chain and never uses taskkill /T.
+#   1. a dead pid in a waiter file is no candidate, and the server is untouched.
+#   2. a waiter file naming the server's own pid (unix exec) or its live
+#      supervisor (the same-image parent) is kept -- a kill aimed at either
+#      takes the server down.
+#   3. a superseded waiter that serves nothing is ended, pid-only.
+#   4. the hung stop (2026-12-23): the port is free but the old pid lingers.
+#      4a: a recycled pid whose image is not gongga-server is never killed.
+#      4b: a gongga-server image is force-ended after the grace, supervisor
+#          first, without /T, and the successor takes the home.
+#   5. a real handover: stage builds and copies, swap proves the successor on a
+#      snapshot and cancels; the successor binds the same address, server.lock
+#      names a new pid, and the new server answers the command door.
 #
-# Every process is a stand-in started here, and every pid is read from the process
-# table by program name plus a marker in its arguments -- never `$!`, which is an
-# MSYS number `taskkill` does not take.
-#
-# One line of verdict at the end; `-v` keeps the scratch and shows each clean.
+# Every stand-in is started here and found by program name plus a marker in its
+# arguments -- never `$!`, which is an MSYS number taskkill does not take. The
+# real server's pid comes from server.lock, its supervisor from the OS parent
+# link. One line of verdict at the end; `-v` keeps the scratch.
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-evolve="$root/.agents/skills/evolve/evolve.sh"
+source "$root/scripts/selftest_bin.sh"
+bin=$(selftest_bin "$root") || exit 1
+server_bin="$bin/gongga-server"; [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server.exe"
 verbose=${1:-}
 started=$(date +%s)
 
 say() { [[ "$verbose" == "-v" ]] && printf '%s\n' "$*"; return 0; }
 fails=0
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
-[[ -f "$evolve" ]] || { echo "no $evolve" >&2; exit 1; }
 
 tag="evolve-selftest-$$"
 run="$root/.dev/$tag"
 home="$run/home"
 mkdir -p "$run" "$home"
+# Mixed spelling (C:/...): native in env vars, which MSYS does not convert,
+# and readable by every bash call below.
+run=$(cygpath -m "$run")
+home=$(cygpath -m "$home")
+key="evolve-selftest-key-$$"
 
-# The stand-in server: `sleep` under a name this run owns, so the process table can
-# be asked for it and nothing else on the machine answers.
+# The stand-in server: `sleep` under a name this run owns, so the process table
+# can be asked for it and nothing else on the machine answers.
 fake="$run/gongga-fake-server-$tag.exe"
 cp "$(command -v sleep).exe" "$fake" 2>/dev/null || cp "$(command -v sleep)" "$fake"
 
-# A pid from the process table, by program name and a marker in its arguments.
-#
-# The name is not decoration: this function's own `powershell` carries the marker in
-# its command line, so filtering on the marker alone finds the query, not the process
-# (measured: it reported an exited powershell as the launcher).
 win_pid_of() { # name marker
   powershell -NoProfile -Command \
     "Get-CimInstance Win32_Process -Filter \"Name='$1'\" | Where-Object { \$_.CommandLine -like '*$2*' } | ForEach-Object { \$_.ProcessId }" \
     2>/dev/null | tr -d '\r' | head -n 1
 }
-parent_of_win() {
+parent_of_win() { # pid
   powershell -NoProfile -Command \
     "(Get-CimInstance Win32_Process -Filter 'ProcessId=$1').ParentProcessId" \
     2>/dev/null | tr -d '\r' | grep -E '^[0-9]+$' | head -n 1
+}
+image_path_of() { # pid
+  powershell -NoProfile -Command \
+    "(Get-CimInstance Win32_Process -Filter 'ProcessId=$1').ExecutablePath" \
+    2>/dev/null | tr -d '\r' | sed '/^$/d' | head -n 1
 }
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 wait_pid() { # name marker
@@ -73,155 +78,173 @@ wait_pid() { # name marker
   done
   return 1
 }
-
-pids=()
-cleanup() {
-  for pid in "${pids[@]}"; do alive "$pid" && taskkill //PID "$pid" //T //F >/dev/null 2>&1; done
-  sleep 1
-  [[ "$verbose" == "-v" ]] || rm -rf "$run"
-}
-trap cleanup EXIT
-
-clean() { GONGGA_EVOLVE_RUN="$run" GONGGA_HOME="$home" bash "$evolve" clean 2>&1; }
-
-# ---- shape 1: the launcher is dead, and its pid is only the server's stale parent
-cat > "$run/dead-$tag.sh" <<DEAD
-#!/usr/bin/env bash
-exec "$fake" 300
-DEAD
-chmod +x "$run/dead-$tag.sh"
-bash "$run/dead-$tag.sh" >/dev/null 2>&1 </dev/null &
-sleep 2
-server_pid=$(win_pid_of "gongga-fake-server-$tag.exe" "gongga-fake-server-$tag.exe")
-[[ -n "${server_pid:-}" ]]
-ok "a stand-in server is running (pid ${server_pid:-none})" $?
-pids+=("$server_pid")
-stale=$(parent_of_win "$server_pid")
-[[ -n "$stale" ]] && ! alive "$stale"
-ok "its launcher is dead and recorded only as a stale parent (pid ${stale:-none})" $?
-echo "$stale" > "$run/evolve-20200101-000000-launch.pid"
-echo "$server_pid" > "$home/server.lock"
-echo "20200101-999999" > "$run/evolve-current"
-
-out=$(clean); say "$out"
-grep -q "0 killed" <<<"$out"
-ok "a dead launcher is no candidate" $?
-alive "$server_pid"
-ok "and the server it started is untouched" $?
-
-# Shape 1 has said what it had to say; end its stand-in so shape 2 has one server to
-# find by name (the query takes the first match, and an older one is a different test).
-taskkill //PID "$server_pid" //T //F >/dev/null 2>&1
-sleep 1
-! alive "$server_pid"
-ok "the stand-in is ended by this script, not by clean" $?
-
-# ---- shape 2a: the launcher kept the server's pid (unix `exec`)
-cat > "$run/kept-$tag.sh" <<KEPT
-#!/usr/bin/env bash
-sleep 300
-KEPT
-chmod +x "$run/kept-$tag.sh"
-bash "$run/kept-$tag.sh" >/dev/null 2>&1 </dev/null &
-kept_pid=$(wait_pid bash.exe "kept-$tag.sh")
-[[ -n "${kept_pid:-}" ]]
-ok "a stand-in server is running (pid ${kept_pid:-none})" $?
-pids+=("$kept_pid")
-echo "$kept_pid" > "$home/server.lock"
-echo "$kept_pid" > "$run/evolve-20200101-000001-launch.pid"
-echo "20200101-999999" > "$run/evolve-current"
-
-out=$(clean); say "$out"
-grep -q "keep    20200101-000001 (pid $kept_pid is the server or the process it hangs from)" <<<"$out"
-ok "clean keeps the launcher that holds the server's pid" $?
-alive "$kept_pid"; ok "that process is still running" $?
-
-# ---- shape 2b: a live parent, which is the branch `p = server_pid` cannot cover.
-#
-# Both ends native, because that is the only parent link this platform records
-# truthfully: a `powershell` that starts the stand-in and waits for it is the same
-# shape a bundle leaves when it spawns the program it carries -- and `taskkill /T` on
-# it takes the server with it.
-cat > "$run/parent-$tag.ps1" <<'PS1'
-param([string]$Exe)
-$child = Start-Process -FilePath $Exe -ArgumentList 300 -PassThru
-Wait-Process -Id $child.Id
-PS1
-powershell -NoProfile -ExecutionPolicy Bypass -File "$run/parent-$tag.ps1" -Exe "$fake" >/dev/null 2>&1 </dev/null &
-parent_pid=$(wait_pid powershell.exe "parent-$tag.ps1")
-[[ -n "${parent_pid:-}" ]]
-ok "a launcher is alive (pid ${parent_pid:-none})" $?
-pids+=("$parent_pid")
-child_pid=$(win_pid_of "gongga-fake-server-$tag.exe" "gongga-fake-server-$tag.exe")
-[[ -n "${child_pid:-}" && "$child_pid" != "$parent_pid" ]]
-ok "with a server below it (pid ${child_pid:-none})" $?
-pids+=("$child_pid")
-[[ "$(parent_of_win "$child_pid")" == "$parent_pid" ]]
-ok "and it is that server's parent" $?
-echo "$child_pid" > "$home/server.lock"
-echo "$parent_pid" > "$run/evolve-20200101-000001-launch.pid"
-
-out=$(clean); say "$out"
-grep -q "keep    20200101-000001 (pid $parent_pid is the server or the process it hangs from)" <<<"$out"
-ok "clean keeps a launcher the server hangs from" $?
-alive "$parent_pid"; ok "that launcher is still running" $?
-alive "$child_pid"; ok "and so is the server below it" $?
-
-# ---- shape 3: a superseded waiter, serving nothing
-cat > "$run/waiter-$tag.sh" <<WAIT
-#!/usr/bin/env bash
-sleep 300
-WAIT
-chmod +x "$run/waiter-$tag.sh"
-bash "$run/waiter-$tag.sh" >/dev/null 2>&1 </dev/null &
-waiter_pid=$(wait_pid bash.exe "waiter-$tag.sh")
-[[ -n "${waiter_pid:-}" ]]
-ok "a superseded waiter is running (pid ${waiter_pid:-none})" $?
-pids+=("$waiter_pid")
-echo "$waiter_pid" > "$run/evolve-20200101-000002-launch.pid"
-
-out=$(clean); say "$out"
-grep -q "killed  20200101-000002" <<<"$out"
-ok "clean ends a waiter nobody will swap" $?
-sleep 1
-! alive "$waiter_pid"
-ok "that waiter is gone" $?
-alive "$child_pid"
-ok "the server is still running after it" $?
-grep -q "1 killed, 0 left running, 1 kept" <<<"$out"
-ok "and the summary counts what it kept" $?
-
-# ---- shape 4: a hung stop frees the port but leaves the server pid alive.
-#
-# The wait keeps no time budget while the port stays bound; once it is free, a
-# pid that lingers past the grace is the runtime-drop hang (2026-12-23), and
-# the generated launcher force-ends it -- behind the image-name guard and
-# without /T, so detached relays survive. The grace is shortened through the
-# GONGGA_EVOLVE_HUNG_GRACE seam the generated launcher documents.
-# Bind a throwaway UDP socket to an ephemeral port and report it. The obvious
-# `New-Object UdpClient([IPAddress]::Loopback, 0)` does not bind the local port
-# it suggests under Windows PowerShell 5.1: overload resolution leaves a
-# connected ephemeral socket instead, so netstat never sees the chosen port as
-# a local address. Bind an explicit IPEndPoint.
 free_port() {
   powershell -NoProfile -Command \
     '$u = New-Object System.Net.Sockets.UdpClient; $u.Client.Bind((New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Loopback, 0))); $u.Client.LocalEndPoint.Port' \
     2>/dev/null | tr -d '\r' | grep -E '^[0-9]+$' | head -n 1
 }
 
-# Render one launcher through the real write_launcher without paying for a
-# stage build: source evolve.sh in a subshell (its dispatch is direct-exec
-# guarded) and call the writer. Args: stamp old_pid bind old_dir exe.
-render_launcher() {
-  GONGGA_EVOLVE_RUN="$run" GONGGA_HOME="$home" GONGGA_SERVER="$3" bash -c '
-    source "$1"
-    write_launcher "$2" "$6" "$3" 0 "" "$5"
-  ' _ "$evolve" "$1" "$2" "$3" "$4" "$5"
+pids=()
+kill_server_tree() { # home -- supervisor first: it restarts a worker that dies by a signal
+  local worker supervisor
+  worker=$(tr -d '\r\n ' < "$1/server.lock" 2>/dev/null || true)
+  [[ "$worker" =~ ^[0-9]+$ ]] || return 0
+  supervisor=$(parent_of_win "$worker")
+  if [[ -n "$supervisor" ]] && alive "$supervisor"; then
+    taskkill //PID "$supervisor" //F >/dev/null 2>&1
+  fi
+  alive "$worker" && taskkill //PID "$worker" //F >/dev/null 2>&1
+}
+cleanup() {
+  kill_server_tree "$home"
+  for pid in "${pids[@]:-}"; do
+    [[ -n "$pid" ]] && alive "$pid" && taskkill //PID "$pid" //F >/dev/null 2>&1
+  done
+  sleep 1
+  [[ "$verbose" == "-v" ]] || rm -rf "$run"
+}
+trap cleanup EXIT
+
+cli() { # json -- the home's own command door, readiness and answers alike
+  bash "$home/bin/gongga-cli" --home "$home" \
+    --server "$(tr -d '\r\n' < "$home/server.http")" --key "$key" "$1" 2>&1
+}
+wait_cli() {
+  for _ in $(seq 1 100); do
+    if [[ -f "$home/bin/gongga-cli" && -s "$home/server.http" ]]; then
+      cli '{"name":"ls_session","args":{"path":"/"}}' >/dev/null 2>&1 && return 0
+    fi
+    sleep 0.2
+  done
+  return 1
+}
+
+# ---- one real server on a temp home: the clean shapes read its real pid chain
+ship_src="$root/ship"
+if [[ ! -d "$ship_src" || -z "$(ls -A "$ship_src" 2>/dev/null)" ]]; then
+  common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
+  ship_src="$(dirname "$common")/ship"
+fi
+git clone -q --shared "$ship_src" "$home/ship"
+cat > "$run/roster.toml" <<'TOML'
+[[provider]]
+id = "fake"
+name = "Fake"
+key_env = "EVOLVE_SELFTEST_KEY"
+
+  [[provider.endpoint]]
+  id = "openai"
+  api = "openai-responses"
+  base_url = "http://127.0.0.1:1/v1"
+
+  [[provider.model]]
+  id = "flash-fake"
+  name = "Fake Flash"
+  context = 100000
+  modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
+TOML
+port=$(free_port)
+[[ -n "$port" ]]
+ok "a kernel-assigned port is selected ($port)" $?
+
+(cd "$root" && env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV \
+  GONGGA_HOME="$home" GONGGA_KEY="$key" \
+  GONGGA_PROVIDERS_CATALOG="$run/roster.toml" GONGGA_MODEL="fake/flash-fake" \
+  EVOLVE_SELFTEST_KEY="sk-fake" GONGGA_EVOLVE_RUN="$run" \
+  "$server_bin" --home "$home" --bind "127.0.0.1:$port" >"$run/server-a.log" 2>&1 &)
+wait_cli
+ok "the temp-home server answers its command door" $?
+server_pid=$(tr -d '\r\n ' < "$home/server.lock")
+[[ "$server_pid" =~ ^[0-9]+$ ]]
+ok "server.lock names the worker (pid $server_pid)" $?
+supervisor_pid=$(parent_of_win "$server_pid")
+[[ -n "$supervisor_pid" ]] && alive "$supervisor_pid"
+ok "its supervisor is alive (pid ${supervisor_pid:-none})" $?
+
+clean() { cli '{"name":"evolve","args":{"verb":"clean"}}'; }
+
+# ---- shape 1: a dead pid in a waiter file is no candidate
+"$fake" 300 >/dev/null 2>&1 </dev/null &
+dead_pid=$(wait_pid "gongga-fake-server-$tag.exe" "gongga-fake-server-$tag.exe")
+[[ -n "${dead_pid:-}" ]]
+ok "a stand-in ran (pid ${dead_pid:-none})" $?
+taskkill //PID "$dead_pid" //F >/dev/null 2>&1
+sleep 0.5
+echo "$dead_pid" > "$run/evolve-20200101-000000-launch.pid"
+echo "$server_pid" > "$home/server.lock"
+echo "20200101-999999" > "$run/evolve-current"
+out=$(clean); say "$out"
+grep -q "0 killed" <<<"$out"
+ok "a dead waiter pid is no candidate" $?
+alive "$server_pid"
+ok "and the server is untouched" $?
+
+# ---- shape 2a: the waiter file holds the server's own pid (unix exec)
+echo "$server_pid" > "$run/evolve-20200101-000001-launch.pid"
+out=$(clean); say "$out"
+grep -q "keep    20200101-000001 (pid $server_pid is the server or the process it hangs from)" <<<"$out"
+ok "clean keeps the file that holds the server's pid" $?
+alive "$server_pid"; ok "the server is still running" $?
+
+# ---- shape 2b: the waiter file holds the live supervisor the server hangs from
+echo "$supervisor_pid" > "$run/evolve-20200101-000001-launch.pid"
+out=$(clean); say "$out"
+grep -q "keep    20200101-000001 (pid $supervisor_pid is the server or the process it hangs from)" <<<"$out"
+ok "clean keeps a waiter file naming the server's supervisor" $?
+alive "$supervisor_pid"; ok "the supervisor is still running" $?
+alive "$server_pid"; ok "and so is the server below it" $?
+
+# ---- shape 3: a superseded waiter, serving nothing
+waiter_exe="$run/waiter-$tag.exe"
+cp "$(command -v sleep).exe" "$waiter_exe" 2>/dev/null || cp "$(command -v sleep)" "$waiter_exe"
+"$waiter_exe" 300 >/dev/null 2>&1 </dev/null &
+waiter_pid=$(wait_pid "waiter-$tag.exe" "waiter-$tag.exe")
+[[ -n "${waiter_pid:-}" ]]
+ok "a superseded waiter is running (pid ${waiter_pid:-none})" $?
+pids+=("$waiter_pid")
+echo "$waiter_pid" > "$run/evolve-20200101-000002-launch.pid"
+out=$(clean); say "$out"
+grep -q "killed  20200101-000002" <<<"$out"
+ok "clean ends a waiter nobody will swap" $?
+sleep 1
+! alive "$waiter_pid"
+ok "that waiter is gone" $?
+alive "$server_pid"
+ok "the server is still running after it" $?
+grep -q "1 killed, 0 left running, 1 kept" <<<"$out"
+ok "and the summary counts what it kept" $?
+
+out=$(cli '{"name":"evolve","args":{"verb":"status"}}'); say "$out"
+grep -q "current: 20200101-999999" <<<"$out"
+ok "status reports the current pointer" $?
+grep -q "server.lock: $server_pid" <<<"$out"
+ok "status reports the home's claim" $?
+
+# ---- shape 4: the waiter's hung-stop escalation, driven directly.
+# The manifest is the waiter's whole world; paths are spelled for Windows.
+runw=$(cygpath -w "$run")
+write_manifest() { # stamp old_pid port exe
+  printf 'stamp=%s\nserver=%s\nold_pid=%s\nold_bind=127.0.0.1:%s\nold_home=%s\nold_dir=%s\nold_args=%s/args-%s.txt\nclean=0\n' \
+    "$1" "$4" "$2" "$3" "$runw" "$runw" "$runw" "$1" \
+    > "$run/evolve-$1.txt"
+}
+start_waiter() { # stamp grace -> the waiter's pid from its own pid file
+  rm -f "$run/evolve-$1-launch.pid" "$run/evolve-$1-launch.beat"
+  GONGGA_EVOLVE_HUNG_GRACE="$2" "$server_bin" --evolve-wait "$run/evolve-$1.txt" \
+    >"$run/waiter-$1.log" 2>&1 &
+  local pid=""
+  for _ in $(seq 1 60); do
+    pid=$(tr -d '\r\n ' < "$run/evolve-$1-launch.pid" 2>/dev/null || true)
+    [[ "$pid" =~ ^[0-9]+$ ]] && { printf '%s' "$pid"; return 0; }
+    sleep 0.2
+  done
+  return 1
 }
 
 # -- shape 4a: a recycled pid whose image is not the server is never killed.
 guard_stamp="20200101-000004"
-guard_port="$(free_port)"
+guard_port=$(free_port)
 [[ -n "$guard_port" ]]
 ok "a free port is selected for the image-guard case" $?
 guard_victim="$run/guard-victim-$tag.exe"
@@ -232,32 +255,28 @@ guard_pid=$(wait_pid "guard-victim-$tag.exe" "guard-victim-$tag.exe")
 ok "a recycled-pid stand-in is running (pid ${guard_pid:-none})" $?
 pids+=("$guard_pid")
 echo "$guard_stamp" > "$run/evolve-current"
-mkdir -p "$run/evolve-lease"
-guard_launcher="$(render_launcher "$guard_stamp" "$guard_pid" "127.0.0.1:$guard_port" "$run" "$guard_victim")"
-[[ -s "$guard_launcher" ]]
-ok "the guard-case launcher was generated and parses" $?
-GONGGA_EVOLVE_HUNG_GRACE=1 bash "$guard_launcher" >"$run/guard-out.log" 2>&1 &
-guard_launcher_pid=$(wait_pid bash.exe "evolve-$guard_stamp-launch.sh")
-[[ -n "${guard_launcher_pid:-}" ]]
-pids+=("$guard_launcher_pid")
+guard_victim_w=$(cygpath -w "$guard_victim")
+write_manifest "$guard_stamp" "$guard_pid" "$guard_port" "$guard_victim_w"
+printf '300\n' > "$run/args-$guard_stamp.txt"
+guard_waiter=$(start_waiter "$guard_stamp" 1)
+[[ -n "${guard_waiter:-}" ]]
+ok "the guard-case waiter is in its loop (pid ${guard_waiter:-none})" $?
+pids+=("$guard_waiter")
 sleep 4
 alive "$guard_pid"
 ok "the image-name guard refuses to kill a non-server pid" $?
-grep -q "is not gongga-server" "$run/guard-out.log"
+grep -q "is not gongga-server" "$run/waiter-$guard_stamp.log"
 ok "and the refusal is logged" $?
-taskkill //PID "$guard_launcher_pid" //T //F >/dev/null 2>&1 || true
-taskkill //PID "$guard_pid" //T //F >/dev/null 2>&1 || true
+taskkill //PID "$guard_waiter" //F >/dev/null 2>&1
+taskkill //PID "$guard_pid" //F >/dev/null 2>&1
 
-# -- shape 4b: port stays bound -> no kill; port released and pid lingers ->
-# -- the launcher force-ends it and takes the home.
+# -- shape 4b: port bound -> no kill; port released and pid lingers -> force-end.
 hung_stamp="20200101-000005"
-hung_port="$(free_port)"
+hung_port=$(free_port)
 [[ -n "$hung_port" && "$hung_port" != "$guard_port" ]]
 ok "a second free port is selected for the hung-stop case" $?
 hung_server="$run/gongga-server.exe"
 cp "$(command -v sleep).exe" "$hung_server" 2>/dev/null || cp "$(command -v sleep)" "$hung_server"
-# The holder records its own Windows pid: wait_pid for a powershell marker can
-# match the query process itself (its command line carries the same marker).
 cat > "$run/hold-$tag.ps1" <<PS
 param([int]\$Port)
 Set-Content -Path (Join-Path \$PSScriptRoot 'holder.pid') -Value \$PID -Encoding ascii
@@ -271,72 +290,107 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$run/hold-$tag.ps1" -Port "
   >/dev/null 2>&1 </dev/null &
 holder_pid=""
 for _ in $(seq 1 50); do
-  if [ -s "$run/holder.pid" ]; then holder_pid="$(tr -d '\r ' < "$run/holder.pid")"; break; fi
+  if [[ -s "$run/holder.pid" ]]; then holder_pid=$(tr -d '\r ' < "$run/holder.pid"); break; fi
   sleep 0.2
 done
 [[ "$holder_pid" =~ ^[0-9]+$ ]]
 ok "the socket holder started (pid ${holder_pid:-none})" $?
 pids+=("$holder_pid")
-# Cold PowerShell plus a loaded machine can take several seconds to bind; the
-# readiness budget is time-based, not a fixed small number of fast ticks.
 bound=0
 for _ in $(seq 1 80); do
   bound=$(netstat -ano 2>/dev/null | awk -v port=":$hung_port" '$2 ~ (port "$") { n++ } END { print n + 0 }')
-  [ "$bound" -ge 1 ] && break
+  [[ "$bound" -ge 1 ]] && break
   sleep 0.25
 done
-[ "$bound" -ge 1 ]
+[[ "$bound" -ge 1 ]]
 ok "a stand-in socket holds port $hung_port while the shutdown is healthy" $?
 "$hung_server" 300 >/dev/null 2>&1 </dev/null &
-# The marker is this run's unique tag, never the bare image name: a real
-# gongga-server.exe can be live on this machine from another worktree, and a
-# bare-name lookup could resolve to it.
-hung_pid=$(wait_pid gongga-server.exe "$tag")
+# The marker is this run's stand-in path, never the bare image name: the real
+# temp-home server is also gongga-server.exe with this tag in its command line,
+# and a real server from another worktree could be live on this machine.
+hung_marker="$tag\\gongga-server.exe"
+hung_pid=$(wait_pid gongga-server.exe "$hung_marker")
 [[ -n "${hung_pid:-}" ]]
 ok "a hung old server stand-in is running (pid ${hung_pid:-none})" $?
 hung_cmd=$(powershell -NoProfile -Command \
   "(Get-CimInstance Win32_Process -Filter 'ProcessId=$hung_pid').CommandLine" \
   2>/dev/null | tr -d '\r')
-if [[ "$hung_cmd" != *"$tag"* ]]; then
-  # Hard stop before any generated launcher holds this pid: its escalation
-  # force-ends a gongga-server image, so a wrong resolution could kill the real one.
+if [[ "$hung_cmd" != *"$hung_marker"* ]]; then
   printf 'refusing: resolved pid %s command line is not this stand-in:\n%s\n' "$hung_pid" "$hung_cmd" >&2
   exit 1
 fi
 pids+=("$hung_pid")
 echo "$hung_stamp" > "$run/evolve-current"
-hung_launcher="$(render_launcher "$hung_stamp" "$hung_pid" "127.0.0.1:$hung_port" "$run" "$hung_server")"
-[[ -s "$hung_launcher" ]]
-ok "the hung-stop launcher was generated and parses" $?
-GONGGA_EVOLVE_HUNG_GRACE=2 bash "$hung_launcher" >"$run/hung-out.log" 2>&1 &
-hung_launcher_pid=$(wait_pid bash.exe "evolve-$hung_stamp-launch.sh")
-[[ -n "${hung_launcher_pid:-}" ]]
-pids+=("$hung_launcher_pid")
+hung_server_w=$(cygpath -w "$hung_server")
+write_manifest "$hung_stamp" "$hung_pid" "$hung_port" "$hung_server_w"
+# The successor sleeps briefly and exits on its own: nothing to clean up.
+printf '3\n' > "$run/args-$hung_stamp.txt"
+hung_waiter=$(start_waiter "$hung_stamp" 2)
+[[ -n "${hung_waiter:-}" ]]
+ok "the hung-stop waiter is in its loop (pid ${hung_waiter:-none})" $?
+pids+=("$hung_waiter")
 sleep 4
 alive "$hung_pid"
 ok "the server is not force-ended while its port stays bound" $?
 # The release: the socket is gone but the frozen pid remains, the incident shape.
-taskkill //PID "$holder_pid" //F >/dev/null 2>&1 || true
+taskkill //PID "$holder_pid" //F >/dev/null 2>&1
 served="$run/evolve-$hung_stamp-launch.served"
 for _ in $(seq 1 30); do
-  [ -f "$served" ] && break
+  [[ -f "$served" ]] && break
   sleep 1
 done
-[ -f "$served" ]
+[[ -f "$served" ]]
 ok "the successor takes the home after the hung pid is force-ended" $?
 sleep 1
 ! alive "$hung_pid"
 ok "the hung server pid is gone" $?
-grep -q "stayed alive for 2s" "$run/hung-out.log"
+grep -q "stayed alive for 2s" "$run/waiter-$hung_stamp.log"
 ok "the escalation logs the hung shape and its grace" $?
-grep -q "force-ended hung old server pid $hung_pid" "$run/hung-out.log"
-ok "and the launcher force-ended that worker" $?
+grep -q "force-ended hung old server pid $hung_pid" "$run/waiter-$hung_stamp.log"
+ok "and the waiter force-ended that worker" $?
+grep -q "successor started as pid" "$run/waiter-$hung_stamp.log"
+ok "the successor was started with the old argv" $?
+
+# ---- shape 5: a real handover on the temp home.
+out=$(cli '{"name":"evolve","args":{"verb":"stage"}}'); say "$out"
+stamp=$(grep -oE 'next: evolve swap [0-9]{8}-[0-9]{6}' <<<"$out" | awk '{print $4}')
+[[ -n "${stamp:-}" ]]
+ok "stage built, copied and wrote a manifest (stamp ${stamp:-none})" $?
+[[ -f "$run/evolve-$stamp/gongga-server.exe" ]]
+ok "the staged binaries are beside the manifest" $?
+out=$(cli '{"name":"evolve","args":{"verb":"swap","stamp":"'"$stamp"'"}}'); say "$out"
+grep -q "cancelling" <<<"$out"
+ok "swap proved the successor and cancelled" $?
+new_pid=""
+for _ in $(seq 1 100); do
+  new_pid=$(cat "$home/server.lock" 2>/dev/null | tr -d '\r\n ' || true)
+  [[ "$new_pid" =~ ^[0-9]+$ && "$new_pid" != "$server_pid" ]] && alive "$new_pid" && break
+  new_pid=""
+  sleep 0.2
+done
+[[ -n "$new_pid" ]]
+ok "server.lock names the successor (pid ${new_pid:-none})" $?
+! alive "$server_pid"
+ok "the old worker is gone" $?
+! alive "$supervisor_pid"
+ok "the old supervisor left with it" $?
+new_image=$(image_path_of "$new_pid")
+staged_image=$(cygpath -w "$run/evolve-$stamp/gongga-server.exe")
+[[ "$(printf '%s' "$new_image" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$staged_image" | tr '[:upper:]' '[:lower:]')" ]]
+ok "the successor runs the staged binary ($new_image)" $?
+wait_cli
+ok "the successor answers the command door on the same home" $?
+[[ ! -d "$run/evolve-lease" ]]
+ok "the lease went with the handover" $?
+out=$(cli '{"name":"evolve","args":{"verb":"status"}}'); say "$out"
+grep -q "server.lock: $new_pid" <<<"$out"
+ok "status on the successor reports the new claim" $?
 
 elapsed=$(( $(date +%s) - started ))
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [[ $fails == 0 ]]; then
-  printf 'PASS · %ss · %s\n' "$elapsed" "$sha"
+  printf 'PASS · evolve · %ss · %s\n' "$elapsed" "$sha"
 else
-  printf 'FAIL · %s check(s) red · %ss · %s\n' "$fails" "$elapsed" "$sha"
+  printf 'FAIL · evolve · %s check(s) red · %ss · %s\n' "$fails" "$elapsed" "$sha"
 fi
 [[ $fails == 0 ]]
