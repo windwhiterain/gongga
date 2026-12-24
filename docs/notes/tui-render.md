@@ -445,6 +445,12 @@ No row exists before the first reading, so the frame is exactly what it was befo
 feature for a server that has nothing to report, and for a provider whose roster entry
 publishes no reader.
 
+The reset bracket is a front-end-local rendering of the wire instant. The protocol and
+server keep the provider's ISO 8601 stamp and its offset; `short_reset` parses an
+explicit-offset instant and converts it with the front-end machine's zone, so a UTC
+`10:52Z` stamp is drawn as `18:52` on a UTC+8 machine. A stamp the display parser cannot
+read, including a zoneless wall-clock stamp, is omitted rather than guessed as UTC.
+
 ## Chrome
 
 The rows that exist only when something is drawn in them -- the command line and the

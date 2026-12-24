@@ -36,6 +36,8 @@ anstyle-parse = "1"
 jsonc-parser = "0.34"
 # The toast's script travels as `-EncodedCommand` wants it: UTF-16LE, base64.
 base64 = "0.23"
+# Quota reset instants are converted to the front-end machine's local zone for display.
+time = { version = "0.3.55", features = ["local-offset", "parsing"] }
 # The client's state is a copy of the server's, in the same tables: sqlite here is
 # the store the deltas are applied to, not a cache of rendered rows.
 rusqlite = { version = "0.40", features = ["bundled"] }

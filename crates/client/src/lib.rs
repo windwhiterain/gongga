@@ -3810,28 +3810,26 @@ fn newest_turn_first(a: &SessionInfo, b: &SessionInfo) -> std::cmp::Ordering {
     ended(b).cmp(&ended(a)).then_with(|| b.name.cmp(&a.name))
 }
 
-/// An LLM reset as `MM-DD HH:MM` UTC. An unrecognised spelling stays unstated rather than printing an untrusted time.
+/// An LLM reset as `MM-DD HH:MM` in the front-end machine's local zone.
+///
+/// # Invariant
+///
+/// The wire stamp is an absolute ISO 8601 instant; the zone is applied only at
+/// display time. A stamp without an explicit offset names no instant and stays
+/// unstated rather than being guessed as UTC. See `docs/notes/tui-render.md`.
 fn short_reset(stamp: &str) -> Option<String> {
-    let bytes = stamp.as_bytes();
-    if bytes.len() < 16
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || (bytes[10] != b'T' && bytes[10] != b' ')
-        || bytes[13] != b':'
-    {
-        return None;
-    }
-    let month = std::str::from_utf8(&bytes[5..7]).ok()?;
-    let day = std::str::from_utf8(&bytes[8..10]).ok()?;
-    let hour = std::str::from_utf8(&bytes[11..13]).ok()?;
-    let minute = std::str::from_utf8(&bytes[14..16]).ok()?;
-    if [month, day, hour, minute]
-        .iter()
-        .any(|s| !s.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return None;
-    }
-    Some(format!("{month}-{day} {hour}:{minute}"))
+    let instant =
+        time::OffsetDateTime::parse(stamp.trim(), &time::format_description::well_known::Rfc3339)
+            .ok()?;
+    let offset = time::UtcOffset::local_offset_at(instant).ok()?;
+    let local = instant.to_offset(offset);
+    Some(format!(
+        "{:02}-{:02} {:02}:{:02}",
+        u8::from(local.month()),
+        local.day(),
+        local.hour(),
+        local.minute(),
+    ))
 }
 
 /// One of SPEC's `active_quota` rows: the provider, then the figures it reported.
