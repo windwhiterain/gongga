@@ -135,6 +135,20 @@ impl Tail<'_> {
 /// What a channel owes the session waiting on it: an end, or the marker a call asked
 /// for while the program runs on.
 #[derive(Debug, Clone)]
+/// A channel's end, however it became known.
+///
+/// # Invariant
+///
+/// `exit` is what the relay recorded; `None` is a death verified by pid that left no
+/// exit -- the relay died before it could write one, and nothing else will.
+pub(crate) struct End {
+    pub exit: Option<i32>,
+}
+
+/// The words a death without a recorded exit adds, so `exit: null` is not read as
+/// "still running".
+const DEAD_NO_EXIT: &str = "\n\n[the channel's relay is gone; it ended without recording an exit]";
+
 pub struct ChannelEnd {
     pub session: String,
     pub id: String,
@@ -662,10 +676,16 @@ impl Channels {
                 relay.display()
             ),
         })?;
-        // In this server's tree, so a kill takes the channel with it: only a
-        // `cancel` lets them go.
+        // In this server's tree: only a `cancel` lets it go. A failed arm is said below.
         #[cfg(windows)]
-        crate::tools::job::arm(job.pid);
+        if !crate::tools::job::arm(job.pid) {
+            tracing::warn!(
+                pid = job.pid,
+                program = %words.program,
+                "a channel's relay has no job object: it ends with this server whether \
+                 or not a cancel asked to keep it"
+            );
+        }
         let (pid, started_at) = (job.pid, job.started_at);
         let held = job.take_child().map(Held::Child).unwrap_or(Held::None);
         Ok((pid, started_at, held))
@@ -1274,6 +1294,12 @@ impl Channels {
     /// `Ok` means the row is gone, and that is the whole answer: a channel whose program
     /// had already exited is still a row this forgets, so there is no "was running" to
     /// report -- the name a caller reads afterwards is gone either way.
+    ///
+    /// # Invariant
+    ///
+    /// The wait ends on a verified end -- the exit the relay wrote, or a relay verified
+    /// dead -- so a relay that died with its program cannot hold the row past the
+    /// deadline.
     pub async fn stop(&self, session: &str, id: &str) -> Result<(), String> {
         let row = self.row_of(session, id)?;
         if row.dir.is_empty() {
@@ -1285,12 +1311,10 @@ impl Channels {
         let place = self.place(&row).await?;
         place.append("in", "kill\n").await?;
         let deadline = Instant::now() + START_DEADLINE;
-        while place
-            .status()
-            .await
-            .and_then(|status| status.exit)
-            .is_none()
-        {
+        let ended = loop {
+            if let Some(end) = self.end_of(&row, &place).await {
+                break Some(end);
+            }
             if Instant::now() >= deadline {
                 return Err(format!(
                     "channel {id:?} was told to end and did not; its relay log is in \
@@ -1299,6 +1323,19 @@ impl Channels {
                 ));
             }
             tokio::time::sleep(LOOK).await;
+        };
+        // An end the kill found already dead is news a wait flag is owed; the claim
+        // lets the watcher and this stop say it once.
+        if let Some(end) = ended
+            && row.wait_marker.is_some()
+        {
+            let bytes = place.read_from("out", row.upto).await.unwrap_or_default();
+            let mut printed = String::from_utf8_lossy(&bytes).into_owned();
+            if end.exit.is_none() {
+                printed.push_str(DEAD_NO_EXIT);
+            }
+            self.notice_end(&row, printed, row.upto, end.exit, false, true)
+                .await;
         }
         self.store.delete_channel(session, id).map_err(quiet)?;
         // The files were the row's; a peer's directory is not this machine's to remove.
@@ -1579,35 +1616,80 @@ impl Channels {
         adopted
     }
 
-    /// Ends one channel whose program is already gone, and says the status it ended with.
+    /// Ends one channel whose end is verified -- a recorded exit, or a relay verified
+    /// dead -- and says how it ended.
     ///
     /// # Invariant
     ///
     /// Removing the row is the claim, so one end is told once, and the name it held is
-    /// free afterwards. `None` is a program that is still there: the name is not the
-    /// caller's to take.
-    pub async fn reap(&self, row: &ChannelRow) -> Option<i32> {
+    /// free afterwards. `None` is an end not verified: the name is not the caller's to
+    /// take. A death with no recorded exit is told as such, never as a code invented
+    /// for it.
+    pub async fn reap(&self, row: &ChannelRow) -> Option<End> {
         // A start that failed is not a program: the row goes, and no exit is answered.
         if row.start_error.is_some() {
             let _ = self.store.claim_channel_end(row.id);
             return None;
         }
         let place = self.place(row).await.ok()?;
-        let exit = place.status().await.and_then(|status| status.exit)?;
+        let end = self.end_of(row, &place).await?;
         let printed = place.read_from("out", row.upto).await.unwrap_or_default();
-        self.notice_end(
-            row,
-            format!(
+        let said = match end.exit {
+            Some(exit) => format!(
                 "{}\n\n[its program had already ended, with exit {exit}; nothing was left to keep alive]",
                 String::from_utf8_lossy(&printed)
             ),
-            row.upto,
-            Some(exit),
-            false,
-            true,
-        )
-        .await;
-        Some(exit)
+            None => format!(
+                "{}\n\n[its relay is gone and no exit was recorded; nothing was left to keep alive]",
+                String::from_utf8_lossy(&printed)
+            ),
+        };
+        self.notice_end(row, said, row.upto, end.exit, false, true)
+            .await;
+        Some(end)
+    }
+
+    /// Reads whether one channel has ended: the exit its relay wrote, else a verified
+    /// death of the relay that held it.
+    ///
+    /// # Invariant
+    ///
+    /// The one reading of "did it end", shared by the watcher, the adoption, the stop
+    /// and the name a new call asks for: a relay that died with its program writes no
+    /// exit, and no exit alone must not read as "still running".
+    ///
+    /// # Invariant
+    ///
+    /// Only a relay verified dead ends a channel this way: while it lives it records
+    /// the program's exit, so a program death it has not yet written is not a death
+    /// without an exit. A pid is trusted only with its start time, so a recycled pid
+    /// never claims a death; an unverifiable relay leaves the channel as it was. A
+    /// peer's channel ends by the status its own relay writes.
+    async fn end_of(&self, row: &ChannelRow, place: &Where) -> Option<End> {
+        if let Some(exit) = place.status().await.and_then(|status| status.exit) {
+            return Some(End { exit: Some(exit) });
+        }
+        if !matches!(place, Where::Here(_)) {
+            return None;
+        }
+        let relay = row.relay_pid.and_then(|pid| u32::try_from(pid).ok());
+        match (relay, row.relay_started_at) {
+            (Some(relay), Some(started)) => {
+                match crate::tools::detached::names_process(relay, started) {
+                    Ok(false) => Some(End { exit: None }),
+                    // Alive: it will write the exit. Unknown: not a death to claim.
+                    Ok(true) | Err(_) => None,
+                }
+            }
+            // A row with no relay to verify: the program's own pid is the best witness.
+            _ => {
+                let pid = u32::try_from(row.pid).ok()?;
+                match crate::tools::detached::names_process(pid, row.started_at) {
+                    Ok(false) => Some(End { exit: None }),
+                    _ => None,
+                }
+            }
+        }
     }
 
     /// Ends every channel of one session, for `del_session`.
@@ -1763,7 +1845,7 @@ impl Channels {
                     let Ok(place) = channels.place(&row).await else {
                         continue;
                     };
-                    let ended = place.status().await.and_then(|status| status.exit);
+                    let ended = channels.end_of(&row, &place).await;
                     // The window is not taken here: a notice that consumed it would be
                     // the one way to lose it.
                     let fresh = place.read_from("out", row.upto).await.unwrap_or_default();
@@ -1777,12 +1859,17 @@ impl Channels {
                     if ended.is_none() && !looked.matched {
                         continue;
                     }
+                    let mut window = looked.window;
+                    let exit = ended.as_ref().and_then(|end| end.exit);
+                    if ended.is_some() && exit.is_none() {
+                        window.push_str(DEAD_NO_EXIT);
+                    }
                     channels
                         .notice_end(
                             &row,
-                            looked.window,
+                            window,
                             looked.upto,
-                            ended,
+                            exit,
                             looked.matched,
                             ended.is_some(),
                         )
