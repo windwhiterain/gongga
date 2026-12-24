@@ -89,6 +89,7 @@ key_env = "HEAD_REFILL_SELFTEST_KEY"
   name = "Fake Flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 TOML
 
 export GONGGA_HOME="$home" GONGGA_CLIENT_HOME="$client_home"
@@ -102,14 +103,15 @@ fake_pid=$(tr -d '\r\n' < "$work/head-refill-fake.pid" 2>/dev/null)
 env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV \
   -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
   "$server_bin" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
-for _ in $(seq 1 300); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
+for _ in $(seq 1 300); do [[ -s "$home/server.lock" && -s "$home/server.http" ]] && break; sleep 0.2; done
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
 server_pid=$(child_pid)
 say "server pid=$server_pid fake pid=$fake_pid port=$port"
 
+# The CLI speaks the HTTP door; the UDP port is the daemon's.
 cli="$home/bin/gongga-cli"
-bash "$cli" --home "$home" --server "127.0.0.1:$port" --key "$key" \
-  '{"name":"set_session","args":{"id":"probe","model":"fake/flash-fake"}}' >/dev/null 2>&1
+bash "$cli" --home "$home" --server "$(tr -d '\r\n' < "$home/server.http")" --key "$key" \
+  '{"name":"set_session","args":{"id":"probe","config":{"model_config":{"model":"fake/flash-fake"}}}}' >/dev/null 2>&1
 
 # The client shows probe, so its refill loop fetches the transcript (and the head).
 cat > "$client_home/client.toml" <<'TOML'
@@ -129,8 +131,10 @@ def ok(name, passed, detail=""):
     print("  %s %s%s" % ("ok  " if passed else "FAIL", name, ("  " + detail) if detail and not passed else ""))
 
 def cli(payload):
+    # The CLI speaks the HTTP door; `addr` is the daemon's UDP endpoint.
+    http = open(os.path.join(home, "server.http")).read().strip()
     return subprocess.run(["bash", os.path.join(home, "bin", "gongga-cli"),
-                           "--home", home, "--server", addr, "--key", key, json.dumps(payload)],
+                           "--home", home, "--server", http, "--key", key, json.dumps(payload)],
                           capture_output=True, text=True, timeout=30)
 
 class Client:
@@ -175,6 +179,15 @@ class Client:
             try: self.frames.append(json.loads(line))
             except ValueError: pass
 
+    def intent(self, obj):
+        self.p.stdin.write((json.dumps(obj) + "\n").encode())
+        self.p.stdin.flush()
+
+    def geometry(self):
+        # A real UI reports its pane; the refill is draw-triggered.
+        self.intent({"intent": "room", "windows": [["probe", 40]]})
+        self.intent({"intent": "viewport", "windows": [["probe", 0, 0, True]]})
+
     def close(self):
         if self.p.poll() is None:
             self.p.terminate()
@@ -191,7 +204,10 @@ def ended(name):
     return lambda f: f.get("type") == "stopped" and f.get("session") == name
 
 def head_older(f):
-    if f.get("type") != "older" or f.get("window") != "probe":
+    # The head reaches the loaded window as a page: an Insert ("insert") when the
+    # window kept its interval, a Replace ("replace") when the cut forgot it and
+    # the owed range opens the new run. Both carry the re-stamped rows.
+    if f.get("type") not in ("insert", "replace") or f.get("window") != "probe":
         return False
     indexes = {r.get("index") for r in f.get("rows", []) if isinstance(r, dict)}
     indexes |= {r.get("from") for r in f.get("rows", []) if isinstance(r, dict)}
@@ -199,6 +215,7 @@ def head_older(f):
 
 ui = Client()
 try:
+    ui.geometry()
     # First turn: the head is stamped (generation 0). Wait for it to end.
     since = len(ui.frames)
     cli({"name": "send_message", "args": {"session": "probe", "message": "first turn, say one word"}})
@@ -224,7 +241,19 @@ try:
     # window must fetch index 1..5 as an Older page -- the head it had lost.
     since = len(ui.frames)
     cli({"name": "send_message", "args": {"session": "probe", "message": "continuation note, say one word"}})
+    # The cut's announcement forgets the window, so the viewport must be reported
+    # again after it, the way a redrawing TUI does: keep reporting while waiting.
+    import threading
+    stop_geom = threading.Event()
+    def geom_loop():
+        while not stop_geom.is_set():
+            ui.geometry()
+            stop_geom.wait(0.3)
+    geom_thread = threading.Thread(target=geom_loop, daemon=True)
+    geom_thread.start()
     page = ui.wait(head_older, 60, since)
+    stop_geom.set()
+    geom_thread.join(1)
     end = ui.wait(ended("probe"), 60, since); ui.drain()
     ok("the continuation turn ran", end is not None)
     ok("a loaded window fetched the re-stamped head as an Older page (index 1,2,4,5)",

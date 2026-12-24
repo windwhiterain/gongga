@@ -551,6 +551,18 @@ pub fn command_result_key(index: i64) -> String {
 /// The one command/result pair the non-session command area holds.
 const NON_SESSION_CALL_ID: &str = "cmd:non-session";
 
+/// Whether a result key is a command answer, not a tool result awaiting its verdict.
+///
+/// # Invariant
+///
+/// A sealed command answer is finished history; a tool result sealed without a
+/// verdict is running state. The front-end's drop guard reads this one predicate,
+/// so both spellings — the command area's own and a stored command row's — survive.
+pub fn is_command_answer(key: &str) -> bool {
+    key.strip_prefix(RESULT_KEY)
+        .is_some_and(|row| row.starts_with(COMMAND_ROW_PREFIX) || row == NON_SESSION_CALL_ID)
+}
+
 /// Everything the client can ask a front-end to show; neither implementation
 /// knows what produced the text.
 pub trait Sink {

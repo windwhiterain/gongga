@@ -114,6 +114,7 @@ cache_ttl_tiers = { "5m" = 300, "1h" = 3600 }
   name = "Fake Flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 TOML
 
 # The file the old default left: one session drawn, two only looked at, and no
@@ -137,15 +138,15 @@ export GONGGA_PROVIDERS_CATALOG="$roster" GONGGA_KEY="notice-selftest" NOTICE_SE
 env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV \
   -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD \
   "$server_bin" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
-for _ in $(seq 1 300); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
+for _ in $(seq 1 300); do [[ -s "$home/server.lock" && -s "$home/server.http" ]] && break; sleep 0.2; done
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
 server_pid=$(child_pid)
 
-# Sessions the server holds, none created in a window.
+# Sessions the server holds, none created in a window. The CLI speaks the HTTP door.
 cli="$home/bin/gongga-cli"
 for name in own sub/agent @monitor/disk; do
-  bash "$cli" --home "$home" --server "127.0.0.1:$port" \
-    "{\"name\":\"set_session\",\"args\":{\"id\":\"$name\",\"model\":\"fake/flash-fake\"}}" >/dev/null 2>&1
+  bash "$cli" --home "$home" --server "$(tr -d '\r\n' < "$home/server.http")" \
+    "{\"name\":\"set_session\",\"args\":{\"id\":\"$name\",\"config\":{\"model_config\":{\"model\":\"fake/flash-fake\"}}}}" >/dev/null 2>&1
 done
 
 cat > "$work/notice-drive.py" <<'PY'
@@ -240,10 +241,23 @@ class Client:
         self.err.close()
 
 def ended(name):
+    # The roster is the current contract: a session's status rides its layout row.
+    # The title must differ from the one at submit time (it carries the message
+    # count and usage), so a stale idle layout cannot answer for the new turn.
+    before_title = None
+    for f in reversed(ui.frames):
+        if f.get("type") == "layout":
+            row = next((r for r in f.get("layout", {}).get("listed", [])
+                        if r.get("name") == name), None)
+            if row is not None:
+                before_title = row.get("title")
+            break
     def pred(f):
-        return (f.get("type") == "line" and f.get("window") == name
-                and f.get("kind") == "system"
-                and ("idle" in f.get("text", "") or "error" in f.get("text", "")))
+        if f.get("type") != "layout":
+            return False
+        return any(r.get("name") == name and r.get("status") in ("idle", "error")
+                   and r.get("title") != before_title
+                   for r in f.get("layout", {}).get("listed", []))
     return pred
 
 ui = Client()
@@ -256,9 +270,10 @@ try:
        json.dumps(marks()))
 
     subprocess.run(["bash", os.path.join(home, "bin", "gongga-cli"), "--home", home,
-                    "--server", addr,
+                    "--server", open(os.path.join(home, "server.http")).read().strip(),
                     json.dumps({"name": "set_session",
-                                "args": {"id": "server-made", "model": "fake/flash-fake"}})],
+                                "args": {"id": "server-made",
+                                         "config": {"model_config": {"model": "fake/flash-fake"}}}})],
                    capture_output=True)
     ui.submit('/set_session --id "server-made" --config \'{"model_config":{"model":"fake/flash-fake"}}\'')
     ui.wait(lambda f: f.get("type") == "line" and "server-made" in f.get("text", ""), 15)
@@ -298,9 +313,10 @@ try:
 
     # A client command takes the sticky session, and a spaced JSON config reads whole.
     subprocess.run(["bash", os.path.join(home, "bin", "gongga-cli"), "--home", home,
-                    "--server", addr,
+                    "--server", open(os.path.join(home, "server.http")).read().strip(),
                     json.dumps({"name": "set_session",
-                                "args": {"id": "sticky-mark", "model": "fake/flash-fake"}})],
+                                "args": {"id": "sticky-mark",
+                                         "config": {"model_config": {"model": "fake/flash-fake"}}}})],
                    capture_output=True)
     ui.submit('/set_sticky --type session --value sticky-mark')
     ui.wait(lambda f: f.get("type") == "line" and "sticky-mark" in f.get("text", ""), 10)
@@ -317,8 +333,15 @@ try:
     ui.submit('/del_sticky --type session')
     ui.drain(0.5)
     ui.submit('/set_client_session --config {"client": true}')
-    err = ui.wait(lambda f: f.get("type") == "line" and f.get("kind") == "error"
-                  and "name a session" in f.get("text", ""), 10)
+    def refusal(f):
+        # The answer is a line, or the command window's result block when a
+        # command row is still open: both carry the refusal's own words.
+        if f.get("type") == "line" and f.get("kind") == "error" \
+                and "name a session" in f.get("text", ""):
+            return True
+        return f.get("type") in ("stream", "relabel") \
+            and "name a session" in (f.get("prefix", "") + f.get("tag", ""))
+    err = ui.wait(refusal, 10)
     ok("no session and no sticky is refused, not marked empty",
        err is not None and "" not in marks(), json.dumps(marks()))
 finally:

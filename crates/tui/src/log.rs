@@ -2576,14 +2576,10 @@ impl Log {
     /// Seals a block's rows without touching a journal.
     fn seal_quiet(&mut self, at: BlockId) -> bool {
         if self.entries.get(&at).is_some_and(|entry| {
-            // Invariant: an index-keyed command result is one finished transcript object.
-            let command_result = entry
-                .key
-                .strip_prefix(RESULT_KEY)
-                .is_some_and(|row| row.starts_with(client::COMMAND_ROW_PREFIX));
+            // Invariant: a command answer is finished history; only a verdict-less tool result is running state.
             entry.key.starts_with(RESULT_KEY)
                 && !matches!(entry.kind, LineKind::ToolOutput | LineKind::ToolError)
-                && !command_result
+                && !client::is_command_answer(&entry.key)
         }) {
             // A result without its verdict is still running state, never history.
             self.drop_blocks(vec![at]);

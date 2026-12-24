@@ -62,7 +62,7 @@ contain spaces. `#` starts a comment.
     clipboard                read the clipboard now, and write it into the frame file
     sleep-until-frame [n] [ms]   wait for n more frames (default 1), giving up after ms
     settle [timeout_ms]      wait until the client stops writing
-    expect <text> [ms]       wait until the grid contains <text>
+    expect <text> [ms]       wait until the grid (or any drawn frame) contains <text>
     gone <text> [ms]         wait until the grid no longer contains <text>
     label <text>             write a marker into the frame file
 
@@ -1369,6 +1369,9 @@ class FrameWriter:
         self.index = 0
         self.last_emit = root
         self.records = []
+        # Every drawn grid, so a presence check can find what a fast turn drew
+        # and scrolled away between two polls. Absence checks read now only.
+        self.grids = []
 
     def note(self, text):
         self.stream.write("\n--- note t=+%.0fms %s\n" % ((time.perf_counter() - self.root) * 1000.0, text))
@@ -1407,8 +1410,10 @@ class FrameWriter:
                 modes,
             )
         )
-        for line in terminal.rows_text():
+        rows = terminal.rows_text()
+        for line in rows:
             self.stream.write(line + "\n")
+        self.grids.append("\n".join(rows))
         if self.attrs:
             self.stream.write("-- attrs\n")
             for row, line in enumerate(terminal.attribute_runs()):
@@ -1754,8 +1759,12 @@ class Driver:
         while not self.stop.is_set() and time.perf_counter() < deadline:
             with self.lock:
                 shown = "\n".join(self.terminal.rows_text())
-            if (needle in shown) is want:
-                return
+                if (needle in shown) is want:
+                    return
+                # Presence may have been drawn and scrolled away between polls:
+                # a fast turn must not race the script. Absence is about now.
+                if want and any(needle in grid for grid in self.writer.grids):
+                    return
             self.wait_ms(30)
         raise RuntimeError(
             "timed out after %dms waiting for %s%r on screen"

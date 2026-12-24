@@ -42,7 +42,7 @@ sys.path.insert(0, sys.argv[1])
 import gongga
 c = gongga.connect(timeout=1.0)
 c.call("ls_session")
-c.close()' "$home/ship/skills/gongga" >/dev/null 2>&1
+c.close()' "$home/ship/python" >/dev/null 2>&1
 }
 
 verbose="${1:-}"
@@ -301,7 +301,7 @@ say "$created"
 ok "a session stands in the checkout holding the async skill" $?
 
 # The command layer answers now, and its refusal is the door a caller must take.
-out=$(GONGGA_SESSION=reader GONGGA_HOME="$home" GONGGA_SERVER="127.0.0.1:$port" \
+out=$(GONGGA_SESSION=reader GONGGA_HOME="$home" GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")" \
   "$root/scripts/uv-python.sh" -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import gongga
@@ -309,7 +309,7 @@ c = gongga.connect()
 r = c.call("slow", skill="asink", text="refused", seconds=0)
 print("ok=" + str(r.ok))
 print(r.message)
-c.close()' "$home/ship/skills/gongga" 2>&1)
+c.close()' "$home/ship/python" 2>&1)
 say "$out"
 [[ "$out" == *"ok=False"* && "$out" == *"asink.slow is async"* && "$out" == *'bin="gongga_cli"'* ]]
 ok "the command layer refuses an async function and names the exec door" $?
