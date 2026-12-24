@@ -797,7 +797,10 @@ def fake_roster(port, model, run_dir):
 
     blocks = [block(provider or "fake", name or "stream-model")]
     # The default a session takes when the run names none: without it, creating
-    # one is refused before the stand-in is ever asked.
+    # one is refused before the stand-in is ever asked. The name is the server's
+    # own DEFAULT_SESSION_MODEL constant, not a guess.
+    if (provider or "fake") != "gongga-official":
+        blocks.append(block("gongga-official", "minicpm5-2b"))
     if (provider or "fake") != "deepseek-official":
         blocks.append(block("deepseek-official", "deepseek-flash"))
     return "\n".join(blocks)
