@@ -61,6 +61,12 @@ groups those calls into one assistant message with multiple `tool_use` blocks be
 emits the result messages. A reasoning item or provider-side tool item this face cannot
 send is rendered as prose and stays in the transcript.
 
+A tool result whose `output` the body resolved into parts sends those parts as
+`tool_result.content`'s blocks: the text, and each attachment as the inline `image` block
+above. A part this face has no block for, or an `output` that is neither text nor parts,
+**fails the request** — flattening it into prose would send a request that says less than
+the row did, and a picture would reach the model as the text of its own base64.
+
 That is the one place `body.rs`'s "a row is copied as stored" no longer holds, and it
 holds per face rather than per row: the Responses face still copies.
 

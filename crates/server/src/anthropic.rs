@@ -208,23 +208,14 @@ fn is_error_result(result: &Value) -> bool {
             .is_some_and(|items| items.iter().any(named_error))
 }
 
-/// What a row's `output` says as text: a string as it is, a document as its JSON.
-fn text_of(output: Option<&Value>) -> String {
-    match output {
-        Some(Value::String(text)) => text.clone(),
-        Some(other) if !other.is_null() => other.to_string(),
-        _ => String::new(),
-    }
-}
-
 /// A stored row, as this face sends it.
 ///
 /// # Invariant
 ///
 /// Every row reaches the request: SPEC's "everything must store and send" is not a
-/// promise about the rows this face likes. A shape it has no block for -- one another
-/// face produced -- is rendered as what it said, and a row that cannot be read at all
-/// fails the request instead of vanishing from it.
+/// promise about the rows this face likes. A part keeps its modality, and a shape this
+/// face has no block for fails the request rather than flattening into prose. See
+/// `docs/notes/server-anthropic.md`.
 pub fn item(stored: &Value) -> Result<Value, String> {
     match stored.get("type").and_then(Value::as_str) {
         Some("function_call") => {
@@ -249,7 +240,7 @@ pub fn item(stored: &Value) -> Result<Value, String> {
             "content": [{
                 "type": "tool_result",
                 "tool_use_id": stored.get("call_id").and_then(Value::as_str).unwrap_or_default(),
-                "content": text_of(stored.get("output")),
+                "content": tool_result_content(stored.get("output"))?,
             }],
         })),
         // This face's own thought, replayed byte for byte: a tool loop is not accepted
@@ -294,7 +285,7 @@ pub fn item(stored: &Value) -> Result<Value, String> {
             let Some(content) = stored.get("content") else {
                 return Err(format!("a {role} row with no content"));
             };
-            let blocks = blocks_of(content);
+            let blocks = blocks_of(content)?;
             if blocks.is_empty() {
                 return Err(format!("a {role} row with no content"));
             }
@@ -326,23 +317,59 @@ fn summary_of(stored: &Value) -> String {
         .to_string()
 }
 
+/// What a tool result's `output` says on this face: its text, or the blocks its parts name.
+///
+/// # Invariant
+///
+/// An attachment the body resolved is the block of its own modality, so a picture a tool
+/// returned reaches the model as a picture. A value this face cannot express fails the
+/// request rather than being stringified into it. See `docs/notes/server-anthropic.md`.
+fn tool_result_content(output: Option<&Value>) -> Result<Value, String> {
+    match output {
+        None | Some(Value::Null) => Ok(json!("")),
+        Some(Value::String(text)) => Ok(json!(text)),
+        Some(Value::Array(parts)) => Ok(json!(blocks(parts)?)),
+        Some(other) => Err(format!(
+            "a tool result's output is neither text nor parts: {other}"
+        )),
+    }
+}
+
 /// This face's content blocks for a stored `content` field, which may be text or parts.
-fn blocks_of(content: &Value) -> Vec<Value> {
+fn blocks_of(content: &Value) -> Result<Vec<Value>, String> {
     match content {
-        Value::String(text) => vec![json!({"type": "text", "text": text})],
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| match part.get("type").and_then(Value::as_str) {
-                Some("input_text") | Some("output_text") | Some("text") => {
-                    Some(json!({"type": "text", "text": part.get("text").and_then(Value::as_str).unwrap_or_default()}))
-                }
-                Some("image") => Some(part.clone()),
-                // A Responses picture names a file this face cannot use: the body
-                // resolves pictures into this face's own block first.
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
+        Value::String(text) => Ok(vec![json!({"type": "text", "text": text})]),
+        Value::Array(parts) => blocks(parts),
+        other => Err(format!(
+            "a row's content is neither text nor parts: {other}"
+        )),
+    }
+}
+
+/// The blocks of a parts array.
+fn blocks(parts: &[Value]) -> Result<Vec<Value>, String> {
+    parts.iter().map(block).collect()
+}
+
+/// One stored part as the block of its own modality.
+///
+/// # Invariant
+///
+/// Text is a text block and an image keeps the `source` its attachment was resolved to;
+/// a part this face has no block for fails the request, because dropping it would send a
+/// request that says less than the row did. See `docs/notes/server-anthropic.md`.
+fn block(part: &Value) -> Result<Value, String> {
+    match part.get("type").and_then(Value::as_str) {
+        Some("input_text") | Some("output_text") | Some("text") => Ok(json!({
+            "type": "text",
+            "text": part.get("text").and_then(Value::as_str).unwrap_or_default(),
+        })),
+        Some("image") => match part.get("source") {
+            Some(source) if source.is_object() => Ok(part.clone()),
+            _ => Err(format!("an image part with no source: {part}")),
+        },
+        Some(other) => Err(format!("a content part this face cannot send: {other}")),
+        None => Err(format!("a content part with no type: {part}")),
     }
 }
 
