@@ -1000,8 +1000,10 @@ impl Agent {
         if let Some(kept) = self.store.tool_set(id)? {
             return Ok(kept);
         }
+        // This model's aliases annotate the head being stamped; a head in force is never re-rendered.
+        let aliases = self.store.model_aliases(model)?;
         let tool_set = crate::store::ToolSet {
-            tools: llm.wire_tools(&self.tools().stamp()),
+            tools: llm.wire_tools(&self.tools().stamp(&aliases)),
             parameters: self.shared_arguments(),
             model: Some(model.to_string()),
             remote: session.remote_name(),
@@ -2137,6 +2139,24 @@ impl Agent {
         self.publish_status(id, name, SessionStatus::Wait);
         let arguments: serde_json::Value =
             serde_json::from_str(&arguments_given).unwrap_or_else(|_| json!({}));
+        // Read this model's argument aliases; the stored call keeps its own words.
+        // See `docs/notes/model-aliases.md`.
+        let mut arguments = arguments;
+        let mut alias_refusal = None;
+        if self.tools().get(&tool).is_some() {
+            match self.store.model_aliases(llm.model()) {
+                Ok(aliases) => {
+                    if let Err(why) = crate::tools::alias::apply(&aliases, &tool, &mut arguments) {
+                        alias_refusal = Some(why);
+                    }
+                }
+                Err(e) => {
+                    alias_refusal = Some(format!(
+                        "`{tool}` did not run: the model's argument aliases could not be read: {e}"
+                    ));
+                }
+            }
+        }
 
         // Forward streamed tool output onto the bus, tagging each chunk with
         // the tool name the context does not know.
@@ -2190,7 +2210,9 @@ impl Agent {
         let printed_on = self.tools().machine_of(&tool, &arguments, &ctx);
         // Held for the whole run: the table a call started in is the one it finishes in.
         let table = self.tools();
-        let outcome = if table.get(&tool).is_none() && llm.handed_back(&tool) {
+        let outcome = if let Some(why) = alias_refusal {
+            crate::tools::ToolOutcome::err(why)
+        } else if table.get(&tool).is_none() && llm.handed_back(&tool) {
             // The provider owns this unrun tool. Refuse; never assemble a successful result. See `docs/notes/server-tools.md`.
             crate::tools::ToolOutcome::err(format!(
                 "provider builtin `{tool}` was handed back to this server, not run: the provider declared it and did not execute it"

@@ -4,6 +4,7 @@
 
 mod agent;
 mod agents;
+mod aliases;
 mod anthropic;
 pub(crate) use ::relay::base64;
 mod blobs;

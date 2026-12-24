@@ -1059,6 +1059,99 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             unescape: None,
             skill: None,
             target: CommandTarget::Server,
+            name: "set_alias".into(),
+            description: "Register one model's habitual argument name for one tool's \
+                      parameter: a call by that model stating the alias is read as the \
+                      parameter. One alias per (model, tool, parameter); registering \
+                      again overwrites. The alias must not be a name the tool already \
+                      declares. A new session's tool schema notes the alias; a session \
+                      already running accepts it through the call layer at once."
+                .into(),
+            args: vec![
+                pos(
+                    "model",
+                    "The model the habit belongs to, `provider/model` as the session \
+                     row spells it.",
+                    true,
+                    Some("provider/model"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "tool",
+                    "The tool whose parameter is aliased.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "parameter",
+                    "The parameter the tool declares.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "alias",
+                    "The habitual name to accept for it; must not be a parameter the \
+                     tool already declares.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            unescape: None,
+            skill: None,
+            target: CommandTarget::Server,
+            name: "ls_alias".into(),
+            description: "List the argument aliases one model holds, or every alias this \
+                      home holds when no model is named."
+                .into(),
+            args: vec![arg(
+                "model",
+                "The model whose aliases to list; omitted lists every model's.",
+                false,
+                Some("provider/model"),
+                CompletionSource::None,
+            )],
+        },
+        CommandSpec {
+            unescape: None,
+            skill: None,
+            target: CommandTarget::Server,
+            name: "del_alias".into(),
+            description: "Drop one model's alias for one tool's parameter. Later calls \
+                      must state the parameter's own name again."
+                .into(),
+            args: vec![
+                pos(
+                    "model",
+                    "The model the alias belongs to, `provider/model`.",
+                    true,
+                    Some("provider/model"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "tool",
+                    "The tool whose parameter's alias goes.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "parameter",
+                    "The parameter whose alias goes.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            unescape: None,
+            skill: None,
+            target: CommandTarget::Server,
             name: "cancel".into(),
             description: "Interrupt every running turn and shut the server down at once. SPEC: \
                       every running session that is not waiting is flagged, and the next start 
@@ -2410,6 +2503,9 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "get_state" => crate::state::get_state(d, args, origin).await,
         "ls_state" => crate::state::ls_state(d, args, origin).await,
         "del_state" => crate::state::del_state(d, args, origin).await,
+        "set_alias" => crate::aliases::set_alias(d, args).await,
+        "ls_alias" => crate::aliases::ls_alias(d, args).await,
+        "del_alias" => crate::aliases::del_alias(d, args).await,
         // Checkpoints are server cmds; the command commits and stores its own row.
         "live_compact" => crate::checkpoint_cmd::live_compact(d, args, origin).await,
         "memorize" => crate::checkpoint_cmd::memorize(d, args, origin).await,

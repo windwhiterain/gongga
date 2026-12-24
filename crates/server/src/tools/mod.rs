@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::session::{Machine, Workspace};
 use crate::store::Store;
 
+pub mod alias;
 pub mod channel;
 pub mod destructive;
 pub mod detached;
@@ -974,16 +975,27 @@ impl ToolRegistry {
     ///
     /// Every session is offered the same set, `remote` included: a call may name
     /// any machine, and one the server does not know is refused when it runs.
-    pub fn stamp(&self) -> Vec<crate::llm::ToolDefinition> {
+    ///
+    /// # Invariant
+    ///
+    /// The model's registered argument aliases are annotated here, into a head
+    /// being stamped for the first time: an existing session's stored head is
+    /// never re-rendered (`Store::write_head_once`), so an alias registered later
+    /// reaches that session through the call layer's reading, not its schema.
+    pub fn stamp(&self, aliases: &[crate::aliases::Alias]) -> Vec<crate::llm::ToolDefinition> {
         self.tools
             .iter()
             .filter(|t| t.offered())
-            .map(|t| Self::definition_of(t))
+            .map(|t| Self::definition_of(t, aliases))
             .collect()
     }
 
-    fn definition_of(tool: &Arc<dyn Tool>) -> crate::llm::ToolDefinition {
-        let parameters = general_parameters(tool.as_ref());
+    fn definition_of(
+        tool: &Arc<dyn Tool>,
+        aliases: &[crate::aliases::Alias],
+    ) -> crate::llm::ToolDefinition {
+        let mut parameters = general_parameters(tool.as_ref());
+        annotate_aliases(tool.name(), &mut parameters, aliases);
         crate::llm::ToolDefinition {
             name: tool.name().to_string(),
             description: tool.spec().summary.clone().unwrap_or_default(),
@@ -1330,7 +1342,40 @@ fn argument_error_for(name: &str, schema: &Value, args: &Value) -> Option<String
         message.push_str(&format!("  unexpected: {}\n", unexpected.join(", ")));
     }
     message.push_str(&format!("  `{name}` takes: {}", signature(schema)));
+    if !unexpected.is_empty() {
+        // The durable fix for a habitual wrong name, named where the mistake is.
+        message.push_str(
+            "\n  if this model keeps writing one of these names for a parameter it means, \
+             register it once with the `set_alias` command {model, tool, parameter, alias}; \
+             later calls may use it",
+        );
+    }
     Some(message)
+}
+
+/// Appends each registered alias to its parameter's description in a schema.
+///
+/// # Invariant
+///
+/// Only a parameter the schema still declares is annotated: an alias whose
+/// parameter a later build dropped annotates nothing, and the call layer's
+/// reading of it is likewise inert. The annotation says the alias is accepted,
+/// which is what `tools::alias::apply` does with it.
+fn annotate_aliases(tool: &str, parameters: &mut Value, aliases: &[crate::aliases::Alias]) {
+    let Some(properties) = parameters["properties"].as_object_mut() else {
+        return;
+    };
+    for alias in aliases.iter().filter(|a| a.tool == tool) {
+        let Some(property) = properties.get_mut(&alias.parameter) else {
+            continue;
+        };
+        let description = property["description"].as_str().unwrap_or_default();
+        property["description"] = Value::String(format!(
+            "{description}{}(alias: {})",
+            if description.is_empty() { "" } else { " " },
+            alias.alias
+        ));
+    }
 }
 
 /// The tool's whole argument list, one line: name, type, required or not.

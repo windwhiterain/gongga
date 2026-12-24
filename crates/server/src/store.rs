@@ -4189,6 +4189,72 @@ impl Store {
         )?;
         Ok(deleted)
     }
+
+    // -- model aliases -----------------------------------------------------
+
+    /// Registers one model's habitual argument name for one tool's parameter.
+    ///
+    /// # Invariant
+    ///
+    /// One alias per (model, tool, parameter): a second registration overwrites
+    /// the first, never accumulates. The table's UNIQUE (model, tool, alias) is
+    /// the second belt -- one name cannot point at two parameters of one tool --
+    /// and a collision surfaces as an error the command answers, not a row.
+    pub fn set_model_alias(
+        &self,
+        model: &str,
+        tool: &str,
+        parameter: &str,
+        alias: &str,
+    ) -> anyhow::Result<()> {
+        self.lock().execute(
+            "INSERT INTO model_aliases (model, tool, parameter, alias)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (model, tool, parameter) DO UPDATE SET alias = excluded.alias",
+            params![model, tool, parameter, alias],
+        )?;
+        Ok(())
+    }
+
+    /// Every alias registered for one model, in tool then parameter order.
+    pub fn model_aliases(&self, model: &str) -> anyhow::Result<Vec<crate::aliases::Alias>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT model, tool, parameter, alias FROM model_aliases
+              WHERE model = ?1 ORDER BY tool, parameter",
+        )?;
+        let rows = statement
+            .query_map(params![model], alias_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Every alias this home holds, in model then tool then parameter order.
+    pub fn all_model_aliases(&self) -> anyhow::Result<Vec<crate::aliases::Alias>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare(
+            "SELECT model, tool, parameter, alias FROM model_aliases
+              ORDER BY model, tool, parameter",
+        )?;
+        let rows = statement
+            .query_map([], alias_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Drops one (model, tool, parameter) registration; answers whether a row went.
+    pub fn del_model_alias(
+        &self,
+        model: &str,
+        tool: &str,
+        parameter: &str,
+    ) -> anyhow::Result<bool> {
+        let deleted = self.lock().execute(
+            "DELETE FROM model_aliases WHERE model = ?1 AND tool = ?2 AND parameter = ?3",
+            params![model, tool, parameter],
+        )?;
+        Ok(deleted > 0)
+    }
 }
 
 /// One state row, as both readings of the table map it.
@@ -4200,6 +4266,16 @@ fn state_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::state::Row> {
         value: row.get(3)?,
         rev: row.get(4)?,
         updated_at: row.get(5)?,
+    })
+}
+
+/// One model alias row, as both readings of the table map it.
+fn alias_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::aliases::Alias> {
+    Ok(crate::aliases::Alias {
+        model: row.get(0)?,
+        tool: row.get(1)?,
+        parameter: row.get(2)?,
+        alias: row.get(3)?,
     })
 }
 

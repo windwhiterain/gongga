@@ -446,6 +446,21 @@ CREATE TABLE IF NOT EXISTS state (
     PRIMARY KEY (namespace, session, key)
 );
 
+-- A model's habitual argument name, read as the parameter it aliases: one row per
+-- (model, tool, parameter), and a second registration overwrites the first. The
+-- alias is unique per (model, tool) so one name never points at two parameters,
+-- and the command that writes a row refuses an alias that is already a parameter
+-- the tool declares -- a shadowed parameter could never be named again.
+-- See `docs/notes/model-aliases.md`.
+CREATE TABLE IF NOT EXISTS model_aliases (
+    model     TEXT NOT NULL,
+    tool      TEXT NOT NULL,
+    parameter TEXT NOT NULL,
+    alias     TEXT NOT NULL,
+    PRIMARY KEY (model, tool, parameter),
+    UNIQUE (model, tool, alias)
+);
+
 -- The window's interval is runtime, not state: a window is a thing the client
 -- draws, and a restart begins with none. Older copies kept a sync ledger here;
 -- nothing reads it now, so it goes with the build that stopped using it.
