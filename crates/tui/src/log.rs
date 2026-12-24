@@ -1470,10 +1470,7 @@ impl Log {
                         let existing = self.entries[block].index;
                         existing > 0 && existing <= index
                     });
-                    desired
-                        .checked_sub(1)
-                        .and_then(|at| ledger.blocks.get(at))
-                        == Some(&at)
+                    desired.checked_sub(1).and_then(|at| ledger.blocks.get(at)) == Some(&at)
                 });
             if ordered {
                 self.finish_attach(at);
@@ -1492,19 +1489,20 @@ impl Log {
         {
             ledger.blocks.remove(old);
         }
-        let desired = self.views.get(&window).map_or(0, |ledger| match index == 0 {
-            true => ledger.blocks.len(),
-            false => ledger.blocks.partition_point(|block| {
-                let existing = self.entries[block].index;
-                existing > 0 && existing <= index
-            }),
-        });
+        let desired = self
+            .views
+            .get(&window)
+            .map_or(0, |ledger| match index == 0 {
+                true => ledger.blocks.len(),
+                false => ledger.blocks.partition_point(|block| {
+                    let existing = self.entries[block].index;
+                    existing > 0 && existing <= index
+                }),
+            });
         if self.width_of(&window) > 0 {
             let height = self.entries[&at].rows() as i64;
             let moved_down = old.is_some_and(|old| old < desired);
-            if moved_down
-                && let Some(ledger) = self.views.get_mut(&window)
-            {
+            if moved_down && let Some(ledger) = self.views.get_mut(&window) {
                 let old = old.unwrap_or(0);
                 for block in &ledger.blocks[old..desired] {
                     if let Some(entry) = self.entries.get_mut(block) {
@@ -1526,9 +1524,7 @@ impl Log {
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;
             }
-            if !moved_down
-                && let Some(ledger) = self.views.get_mut(&window)
-            {
+            if !moved_down && let Some(ledger) = self.views.get_mut(&window) {
                 for block in &ledger.blocks[desired..] {
                     if let Some(entry) = self.entries.get_mut(block) {
                         entry.top += height;
