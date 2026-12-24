@@ -1450,36 +1450,82 @@ impl Log {
     }
 
     /// Shares the window's name and records a sealed block in history.
+    ///
+    /// # Invariant
+    ///
+    /// Indexed blocks remain a transcript-ordered prefix. A block that receives
+    /// its positive index after entering history moves into that prefix; index-zero
+    /// blocks stay in arrival order in the suffix. Physical `top` order follows the
+    /// same move without opening a gap or overlap.
     fn attach(&mut self, at: BlockId) {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
-        if self.entries[&at].in_history {
-            if let Some(ledger) = self.views.get_mut(&window) {
-                if ledger.streaming.is_some_and(|view| view.block == at) {
-                    ledger.streaming = None;
-                }
-                ledger.open_inner.remove(&at);
-            }
-            return;
+        let index = self.entries[&at].index;
+        let old = self
+            .views
+            .get(&window)
+            .and_then(|ledger| ledger.blocks.iter().position(|block| *block == at));
+        if let Some(old) = old
+            && let Some(ledger) = self.views.get_mut(&window)
+        {
+            ledger.blocks.remove(old);
         }
-        // Place a measured block once at the run's end. An unmeasured run is
-        // positioned by its first layout.
-        if self.width_of(&window) > 0 {
-            let top = self.end_top(&window);
+        let desired = self
+            .views
+            .get(&window)
+            .map_or(0, |ledger| match index == 0 {
+                true => ledger.blocks.len(),
+                false => ledger.blocks.partition_point(|block| {
+                    let existing = self.entries[block].index;
+                    existing > 0 && existing <= index
+                }),
+            });
+        let unchanged = old == Some(desired);
+        if !unchanged && self.width_of(&window) > 0 {
+            let height = self.entries[&at].rows() as i64;
+            if let Some(old) = old
+                && old < desired
+                && let Some(ledger) = self.views.get_mut(&window)
+            {
+                for block in &ledger.blocks[old..desired] {
+                    if let Some(entry) = self.entries.get_mut(block) {
+                        entry.top -= height;
+                    }
+                }
+            }
+            let top = self
+                .views
+                .get(&window)
+                .and_then(|ledger| {
+                    ledger
+                        .blocks
+                        .get(desired)
+                        .map(|block| self.entries[block].top)
+                })
+                .unwrap_or_else(|| self.end_top(&window));
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;
             }
+            if let Some(ledger) = self.views.get_mut(&window) {
+                for block in &ledger.blocks[desired..] {
+                    if let Some(entry) = self.entries.get_mut(block) {
+                        entry.top += height;
+                    }
+                }
+            }
         }
+        let ledger = self.views.entry(window.clone()).or_default();
+        ledger.blocks.insert(desired, at);
         if let Some(entry) = self.entries.get_mut(&at) {
             entry.in_history = true;
         }
-        let ledger = self.views.entry(window).or_default();
-        if ledger.streaming.is_some_and(|view| view.block == at) {
-            ledger.streaming = None;
+        if let Some(ledger) = self.views.get_mut(&window) {
+            if ledger.streaming.is_some_and(|view| view.block == at) {
+                ledger.streaming = None;
+            }
+            ledger.open_inner.remove(&at);
         }
-        ledger.open_inner.remove(&at);
-        ledger.blocks.push(at);
-        self.reindex_window(&self.entries[&at].window.clone());
+        self.reindex_window(&window);
     }
 
     /// Shares the window's name and points the reservation at an open block.
@@ -2068,6 +2114,7 @@ impl Log {
         let before = self.entries[&at].rows();
         let width = self.width_of(&self.entries[&at].window);
         let index = self.stamp(name);
+        let in_history = self.entries[&at].in_history;
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
@@ -2083,7 +2130,7 @@ impl Log {
         self.remeasure(at, before);
         self.close(name, key);
         // An inactive open call was never in history; a sealed one already was.
-        if was_open || self.is_streaming(at) {
+        if in_history || was_open || self.is_streaming(at) {
             self.attach(at);
         }
         self.complete_key(name, key);
@@ -2332,6 +2379,9 @@ impl Log {
         entry.layout(width);
         if in_history {
             self.place_after_resize(name);
+            if index > 0 {
+                self.attach(at);
+            }
         } else {
             self.remeasure(at, before);
         }

@@ -19,7 +19,9 @@ alone, so a growing block cannot move the row an operator is reading. Page
 insertion moves only hidden blocks around unchanged visible tops; it never moves
 a visible suffix together with the pane's `offset`.
 
-* `attach` places a new finished block at the end of its window.
+* `attach` places a sealed indexed block in transcript order before the
+  index-zero live suffix. Index-zero blocks append to that suffix. This is the
+  ordering invariant `visible_history` uses when it counts client ordinals.
 * `insert_page` applies the client's ordered page before its canonical
   transcript index and skips a duplicate index already in history. Visible blocks
   keep their positions; hidden blocks on the other side move to avoid overlap.
