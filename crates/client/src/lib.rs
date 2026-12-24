@@ -2387,6 +2387,8 @@ impl Client {
         sink: &mut dyn Sink,
         _source: EventSource,
     ) {
+        // A result is its own transcript object: stamp it before the stream opens so it joins the indexed prefix in order.
+        sink.row(&e.session, e.index);
         let command = e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX);
         let key = if command {
             command_result_key(e.index)
