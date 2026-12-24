@@ -33,7 +33,10 @@ so a missing tool verdict cannot leave an idle window animating.
 
 ## Input and view state
 
-The sticky session is the target of PageUp/PageDown and Ctrl+Down. A click selects
+A plain left click on a link glyph inside a pane opens that link and never toggles
+the row under it (`docs/notes/tui-links.md`); clicks elsewhere in a pane keep their
+fold or selection behavior. The sticky session is the target of PageUp/PageDown
+and Ctrl+Down. A click selects
 a session; Ctrl+Click toggles one; Shift/Alt+Click selects a visible range. The
 session list and shown set belong to the front-end. Folding, header expansion and
 unseen marks are view state and never delete blocks.

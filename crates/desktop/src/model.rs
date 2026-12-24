@@ -620,6 +620,8 @@ impl Model {
                     selected: 0,
                 });
             }
+            // Fetch chunks belong to the requesting TUI's pipe state, never a desktop model.
+            RenderMessage::PathChunk { .. } => {}
         }
         Effect::None
     }

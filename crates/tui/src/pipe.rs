@@ -33,10 +33,30 @@ async fn send(input: &mut ChildStdin, intent: &UiIntent) -> anyhow::Result<()> {
 /// still draws nothing it was not sent.
 const CLOCK: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// Whether a server address is loopback on this process's own machine.
+///
+/// # Invariant
+///
+/// An omitted address is the server this client starts locally; a non-loopback
+/// address is never assumed local, so its paths take the R3 fetch path.
+fn server_is_local(server: &Option<String>) -> bool {
+    let Some(text) = server.as_deref().map(str::trim) else {
+        return true;
+    };
+    if text.starts_with("localhost:") || text.starts_with("[::1]:") {
+        return true;
+    }
+    text.parse::<std::net::SocketAddr>()
+        .map(|addr| addr.ip().is_loopback())
+        .unwrap_or(false)
+}
+
 /// Runs the window over the two pipes until either end goes away.
 pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     // A terminal that cannot open must not leave a child or a reader behind.
     let mut tui = Tui::for_pipe(!args.no_cover)?;
+    let (open_tx, mut open_rx) = mpsc::unbounded_channel::<crate::OpenFinished>();
+    tui.configure_links(open_tx, server_is_local(&args.conn.server));
     crate::handoff::restore_input(&mut tui);
     tui.draw()?;
     let client::child::Child {
@@ -104,6 +124,14 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                     // child's stdout would make a slow exit look like a stuck key.
                     if quit {
                         break Ok(());
+                    }
+                }
+            }
+            done = open_rx.recv() => {
+                if let Some(done) = done {
+                    tui.open_finished(done);
+                    if let Err(e) = tui.draw() {
+                        break Err(e);
                     }
                 }
             }

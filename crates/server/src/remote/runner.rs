@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::remote::protocol::{Event, Op, PROTOCOL, Reply, Request, Stream};
 
 /// How many bytes one `read` reply carries: one line, however large the file.
-const READ_CHUNK: usize = 256 * 1024;
+pub(crate) const READ_CHUNK: usize = 256 * 1024;
 /// TERM is a request: KILL follows only after this grace has passed.
 #[cfg(unix)]
 const TERM_GRACE: Duration = Duration::from_secs(1);

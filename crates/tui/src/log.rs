@@ -105,6 +105,10 @@ struct Entry {
     /// made in `reflow` from the same text a frame draws: a `(line)` is cut, a block
     /// wraps. Nothing here is measured again per frame. See `docs/notes/tui-log.md`.
     fold: Vec<String>,
+    /// Link intervals per unlabelled body row; draw and click share these rows.
+    body_links: Vec<Vec<crate::link::LinkRange>>,
+    /// Link intervals per folded summary row, without its mark column.
+    fold_links: Vec<Vec<crate::link::LinkRange>>,
 }
 
 /// A structured call as the one body an opened call reads.
@@ -162,6 +166,8 @@ impl Entry {
             styled: Vec::new(),
             code_blocks: Vec::new(),
             fold: Vec::new(),
+            body_links: Vec::new(),
+            fold_links: Vec::new(),
             top: 0,
         };
         // Width 0 means "not measured yet": the first draw reflows at its own width.
@@ -324,6 +330,11 @@ impl Entry {
             true => self.summary_rows(),
             false => Vec::new(),
         };
+        self.fold_links = self
+            .fold
+            .iter()
+            .map(|s| crate::link::plain_ranges(s))
+            .collect();
     }
 
     /// Outcome first: long arguments cannot hide the elapsed time.
@@ -355,6 +366,7 @@ impl Entry {
             // Not measured yet: the first draw reflows at its own width.
             self.starts = vec![0];
             self.styled = vec![Line::default()];
+            self.body_links = vec![Vec::new()];
             return;
         }
         let width = width.max(1);
@@ -369,6 +381,9 @@ impl Entry {
             if self.styled.is_empty() {
                 self.styled.push(Line::default());
             }
+            while self.body_links.len() < self.styled.len() {
+                self.body_links.push(Vec::new());
+            }
             return;
         }
         self.starts.clear();
@@ -378,6 +393,9 @@ impl Entry {
         let Self { text, starts, .. } = self;
         wrap.feed(text, 0, starts);
         self.col = wrap.col;
+        self.body_links = (0..self.starts.len())
+            .map(|row| crate::link::plain_ranges(self.row(row)))
+            .collect();
     }
 
     /// Appends to the body the block is drawn from.
@@ -401,6 +419,7 @@ impl Entry {
         }
         let width = width.max(1);
         let base = self.text.len();
+        let first_rebuilt = self.starts.len().saturating_sub(1);
         self.width = width;
         if width > 0 {
             let mut wrap = Wrap {
@@ -411,6 +430,11 @@ impl Entry {
             self.col = wrap.col;
         }
         self.text.push_str(text);
+        let rebuilt: Vec<Vec<crate::link::LinkRange>> = (first_rebuilt..self.starts.len())
+            .map(|row| crate::link::plain_ranges(self.row(row)))
+            .collect();
+        self.body_links.truncate(first_rebuilt);
+        self.body_links.extend(rebuilt);
         // A sealed block is drawn folded, so its summary follows the body it grew.
         if self.sealed {
             self.refold();
@@ -471,6 +495,11 @@ impl Entry {
     /// of its own ink and takes the mark ahead of the first, so an answer drawn as
     /// markdown is labelled by the same rule a plain-text block is.
     fn marked(&self, row: usize, labelled: bool, full: bool) -> Shown<'_> {
+        if !self.document
+            && let Some(spans) = self.plain_link_spans(row, labelled, full)
+        {
+            return Shown::StyledOwned(spans);
+        }
         let button = self.width >= COPY_WIDTH
             && self
                 .code_blocks
@@ -540,21 +569,67 @@ impl Entry {
             };
             return Cow::Owned(format!("{label}{summary}"));
         }
-        // A structured-call body already carries its fields, so it never repeats the tag.
+        let row = self.row(row);
+        if !labelled {
+            return Cow::Borrowed(row);
+        }
+        Cow::Owned(format!("{}{}", self.label_prefix(true), row))
+    }
+
+    fn label_prefix(&self, labelled: bool) -> String {
+        if !labelled {
+            return String::new();
+        }
         let tag = match self.call.is_some() {
             true => "",
             false => self.tag.as_str(),
         };
-        let row = self.row(row);
-        match labelled {
-            false => Cow::Borrowed(row),
-            true => Cow::Owned(format!(
-                "{}{}{}",
-                self.kind.mark(),
-                cut(tag, self.width.saturating_sub(self.kind.mark().width())),
-                row
-            )),
+        format!(
+            "{}{}",
+            self.kind.mark(),
+            cut(tag, self.width.saturating_sub(self.kind.mark().width()))
+        )
+    }
+
+    fn link_label_width(&self, labelled: bool, full: bool) -> usize {
+        if !full && self.folded() {
+            return self.kind.mark().width();
         }
+        crate::link::text_width(&self.label_prefix(labelled))
+    }
+
+    fn plain_link_spans(
+        &self,
+        row: usize,
+        labelled: bool,
+        full: bool,
+    ) -> Option<Vec<Span<'static>>> {
+        let ranges = if !full && self.folded() {
+            self.fold_links.get(row)?
+        } else {
+            self.body_links.get(row)?
+        };
+        if ranges.is_empty() {
+            return None;
+        }
+        let text = self.view_row(row, labelled, full);
+        let shift = self.link_label_width(labelled, full);
+        Some(crate::link::highlight_text(self.kind, &text, ranges, shift))
+    }
+
+    fn link_at_index(
+        &self,
+        row: usize,
+        full: bool,
+        labelled: bool,
+        column: usize,
+    ) -> Option<client::render_wire::LinkTarget> {
+        let ranges = if !full && self.folded() {
+            self.fold_links.get(row)?
+        } else {
+            self.body_links.get(row)?
+        };
+        crate::link::lookup(ranges, self.link_label_width(labelled, full), column)
     }
 }
 
@@ -1229,10 +1304,9 @@ impl Log {
                 entry.key = key.clone();
                 // A page's answer arrives fitted, as the document of a streamed one does.
                 if !rows.is_empty() {
-                    entry.styled = rows
-                        .iter()
-                        .map(|row| Line::from(row.iter().map(document_span).collect::<Vec<_>>()))
-                        .collect();
+                    let (lines, links) = crate::link::document_lines(rows);
+                    entry.styled = lines;
+                    entry.body_links = links;
                     entry.document = true;
                     entry.code_blocks = code_blocks.clone();
                 }
@@ -1585,6 +1659,46 @@ impl Log {
     ) -> Option<BlockId> {
         self.hit(window, width, height, scroll, row, column)
             .map(|hit| hit.block)
+    }
+
+    /// The link under one history cell, if the glyph there is a link's.
+    pub fn link_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        scroll: i64,
+        row: usize,
+        column: usize,
+    ) -> Option<client::render_wire::LinkTarget> {
+        let hit = self.hit(window, width, height, scroll, row, column)?;
+        self.entries
+            .get(&hit.block)
+            .and_then(|entry| entry.link_at_index(hit.index, false, hit.index == 0, column))
+    }
+
+    /// The link under one streaming reservation content cell.
+    pub fn streaming_link_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        tail_height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<client::render_wire::LinkTarget> {
+        self.lay_out(window, width);
+        if row >= tail_height {
+            return None;
+        }
+        let view = self.active_view(window)?;
+        let entry = self.entries.get(&view.block)?;
+        let travel = entry.full_rows().saturating_sub(tail_height);
+        let start = if view.inner == usize::MAX {
+            travel
+        } else {
+            view.inner.min(travel)
+        };
+        entry.link_at_index(row.checked_add(start)?, true, row == 0, column)
     }
 
     /// The code block whose copy button covers this history cell.
@@ -2082,10 +2196,9 @@ impl Log {
         entry.kind = kind;
         entry.tag = tag.to_string();
         entry.document = true;
-        entry.styled = rows
-            .iter()
-            .map(|row| Line::from(row.iter().map(document_span).collect::<Vec<_>>()))
-            .collect();
+        let (lines, links) = crate::link::document_lines(rows);
+        entry.styled = lines;
+        entry.body_links = links;
         entry.code_blocks = code_blocks.to_vec();
         if entry.styled.is_empty() {
             entry.styled.push(Line::default());
@@ -2196,6 +2309,7 @@ impl Log {
         } else {
             entry.starts = vec![0];
             entry.styled = vec![Line::default()];
+            entry.body_links = vec![Vec::new()];
         }
         self.remeasure(at, before);
     }
@@ -2845,7 +2959,7 @@ struct ShownBlock {
 ///
 /// The class decides, never the text: `code` is the mono ink whatever it holds, and a
 /// marker is quiet so the words beside it stay the loudest thing on the row.
-fn document_span(span: &client::render_wire::DocumentSpan) -> Span<'static> {
+pub(crate) fn document_span(span: &client::render_wire::DocumentSpan) -> Span<'static> {
     use client::render_wire::SpanClass;
     // SPEC draws an answer in the brightest ink it has.
     let base = Style::default().fg(Color::White);

@@ -42,7 +42,12 @@ font8x8 = "0.3"
 # 0.25.10 raises its minimum Rust above this workspace's 1.86; only the cover's PNG is decoded.
 image = { version = "=0.25.9", default-features = false, features = ["png"] }
 unicode-width = "0.2"
-pulldown-cmark = { version = "0.13.6", default-features = false }
+# Default-application opening without pulling a GUI toolkit or invoking a shell.
+open = { version = "5.4", features = ["shellexecute-on-windows"] }
+# Decodes the server `read_path` chunk payloads.
+base64 = "0.23"
+# Converts `file:` link targets through the URL crate rather than string slicing.
+url = "2.5"
 
 [target.'cfg(windows)'.dependencies]
 # A console that closes asks this window to leave, and only this handler hears

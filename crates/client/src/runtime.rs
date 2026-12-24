@@ -366,6 +366,30 @@ pub async fn run(
                     client.note_view(&name, first, last, follows);
                 }
             }
+            Step::Input(FrontendEvent::Intent(UiIntent::FetchPath {
+                request,
+                path,
+                offset,
+            })) => match client.ask_read_path(request, &path, offset) {
+                Ok(message) => {
+                    let sent = match link.as_ref() {
+                        Some(open) => open.send(message).await.is_ok(),
+                        None => false,
+                    };
+                    if !sent {
+                        link = None;
+                        ui.set_server(None);
+                        attempts = 0;
+                        waiting = None;
+                        let unanswered = client.set_offline(0, ui.sink().as_mut());
+                        give_back(&mut *ui, unanswered);
+                    }
+                }
+                Err(reason) => {
+                    ui.sink()
+                        .path_chunk(request, String::new(), offset, false, Some(reason));
+                }
+            },
             Step::Input(FrontendEvent::Intent(UiIntent::Quit)) => break Ok(()),
             // The console is going away: it asked, and the way out is the same
             // one Alt-Q takes. See `docs/notes/tui-closing.md`.

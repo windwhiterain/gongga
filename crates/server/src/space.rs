@@ -392,6 +392,42 @@ impl Space {
         }
     }
 
+    /// One existing-sized file chunk and the offset after it.
+    ///
+    /// # Invariant
+    ///
+    /// `next` is strictly past `offset` unless `eof` is true, so a caller reading until
+    /// `eof` never spins on a peer that stopped advancing. A regular file's size is
+    /// never a caller-supplied budget.
+    pub async fn read_chunk(
+        &self,
+        path: &str,
+        offset: u64,
+    ) -> anyhow::Result<(Vec<u8>, u64, bool)> {
+        if self.is_local() {
+            use tokio::io::{AsyncReadExt, AsyncSeekExt};
+            let mut file = tokio::fs::File::open(path).await?;
+            file.seek(std::io::SeekFrom::Start(offset)).await?;
+            let size = crate::remote::runner::READ_CHUNK;
+            let mut buffer = vec![0u8; size];
+            let mut filled = 0;
+            while filled < size {
+                match file.read(&mut buffer[filled..]).await? {
+                    0 => break,
+                    read => filled += read,
+                }
+            }
+            buffer.truncate(filled);
+            return Ok((buffer, offset + filled as u64, filled < size));
+        }
+        let chunk = self.link().await?.read(path, offset).await?;
+        let eof = chunk.eof || chunk.data.is_empty();
+        if !eof && chunk.next <= offset {
+            anyhow::bail!("the endpoint's file chunk did not advance its offset");
+        }
+        Ok((chunk.data, chunk.next, eof))
+    }
+
     /// The names in one directory here, and the directory that was read, both by a
     /// spelling [`Space::spell`] gave the path.
     ///

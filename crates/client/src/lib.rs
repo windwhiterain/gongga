@@ -450,6 +450,12 @@ pub struct Listed {
     pub status: String,
     /// SPEC's `full` pane title: the measurements, then what the session runs on.
     pub title: String,
+    /// The session's directory in its own machine's spelling, when a server row holds one.
+    #[serde(default)]
+    pub cwd: String,
+    /// The peer this session's shells run on; `None` is the server's machine.
+    #[serde(default)]
+    pub remote: Option<String>,
 }
 
 /// Everything the window needs to lay itself out, as SPEC's UI section has it.
@@ -630,6 +636,17 @@ pub trait Sink {
     /// The session the sticky `session` names: what the keys scroll and what a
     /// click sets. See `docs/notes/client-lib.md`.
     fn sticky_session(&mut self, _name: Option<&str>) {}
+    /// One quiet `read_path` chunk answer, or its failure.
+    fn path_chunk(
+        &mut self,
+        _request: u64,
+        _data: String,
+        _offset: u64,
+        _eof: bool,
+        _error: Option<String>,
+    ) {
+    }
+
     /// A command's terminal outcome, by id.
     ///
     /// # Invariant
@@ -950,6 +967,13 @@ pub struct Client {
     quiet: HashMap<u64, String>,
     /// The same for a skill listing, keyed by the session that asked.
     quiet_skills: HashMap<u64, String>,
+    /// Path-chunk reads in flight, by server command id: `(front-end request, asked offset)`.
+    ///
+    /// # Invariant
+    ///
+    /// One chunk is outstanding per front-end request, so draining this map on a
+    /// lost link reports each failed fetch at most once.
+    quiet_reads: HashMap<u64, (u64, u64)>,
     /// Whether a link is open right now; while false, all server knowledge is
     /// stale.
     connected: bool,
@@ -1359,6 +1383,8 @@ impl Client {
                 }
                 .to_string(),
                 title: title_note(s),
+                cwd: s.cwd.clone(),
+                remote: s.remote.clone(),
             })
             .collect();
         for row in &self.seeded {
@@ -1536,6 +1562,7 @@ impl Client {
             next_id: Self::seed_command_id(),
             quiet: HashMap::new(),
             quiet_skills: HashMap::new(),
+            quiet_reads: HashMap::new(),
             connected: false,
             attempts: 0,
             draining: false,
@@ -2034,7 +2061,10 @@ impl Client {
             Event::Cmd { id, name, args, .. } => {
                 // Neither the completion's questions nor a refill is the operator's
                 // line: the window does not print what healed it.
-                if self.quiet.contains_key(&id) || self.is_fill(id) {
+                if self.quiet.contains_key(&id)
+                    || self.quiet_reads.contains_key(&id)
+                    || self.is_fill(id)
+                {
                     return;
                 }
                 // Every command is the operator's line, answered on the row it was typed on. A session window holds only its transcript.
@@ -2051,6 +2081,36 @@ impl Client {
                 self.unconfirmed.retain(|(other, _)| *other != id);
                 // A request's answer says which rows it carries, nothing else.
                 if self.settle_fill(id, ok, &message, data.as_ref(), sink) {
+                    return;
+                }
+                if let Some((request, asked_offset)) = self.quiet_reads.remove(&id) {
+                    let answer = if !ok {
+                        (String::new(), asked_offset, false, Some(message))
+                    } else {
+                        let base64 = data
+                            .as_ref()
+                            .and_then(|d| d.get("data"))
+                            .and_then(|v| v.as_str());
+                        let next = data
+                            .as_ref()
+                            .and_then(|d| d.get("offset"))
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(asked_offset);
+                        let eof = data
+                            .as_ref()
+                            .and_then(|d| d.get("eof"))
+                            .and_then(|v| v.as_bool());
+                        match (base64, eof) {
+                            (Some(chunk), Some(done)) => (chunk.to_string(), next, done, None),
+                            _ => (
+                                String::new(),
+                                asked_offset,
+                                false,
+                                Some("read_path answer was not a chunk".to_string()),
+                            ),
+                        }
+                    };
+                    sink.path_chunk(request, answer.0, answer.1, answer.2, answer.3);
                     return;
                 }
                 // Before the row: an accepted command's news reaches the front-end.
@@ -2805,6 +2865,17 @@ impl Client {
     pub fn set_offline(&mut self, attempts: u32, sink: &mut dyn Sink) -> Vec<String> {
         self.connected = false;
         self.outstanding.clear();
+        let interrupted: Vec<(u64, u64)> =
+            self.quiet_reads.drain().map(|(_, value)| value).collect();
+        for (request, offset) in interrupted {
+            sink.path_chunk(
+                request,
+                String::new(),
+                offset,
+                false,
+                Some("the server link closed while reading a path".to_string()),
+            );
+        }
         self.attempts = attempts;
         // Nothing that was in flight will be answered: the stream it was read
         // from is gone, and the next dial starts a new one.
@@ -2896,6 +2967,43 @@ impl Client {
         Some(ClientMessage::Command {
             id,
             name: "list_paths".to_string(),
+            args,
+            skill: None,
+        })
+    }
+
+    /// Asks for one chunk of `path` through quiet `read_path`, never echoing a row.
+    ///
+    /// # Invariant
+    ///
+    /// A returned message has its `(request, offset)` recorded in `quiet_reads`, so
+    /// every sent request ends in exactly one `Sink::path_chunk` call.
+    pub fn ask_read_path(
+        &mut self,
+        request: u64,
+        path: &str,
+        offset: u64,
+    ) -> Result<ClientMessage, String> {
+        if !self.connected {
+            return Err("not connected to a server".to_string());
+        }
+        if self.catalog.command("read_path").is_none() {
+            return Err("this server does not publish read_path".to_string());
+        }
+        if path.is_empty() {
+            return Err("cannot read an empty path".to_string());
+        }
+        let id = self.next_id();
+        if self.quiet_reads.contains_key(&id) {
+            return Err("read_path command id collided with an open read".to_string());
+        }
+        let mut args = protocol::Args::new();
+        args.insert("path".to_string(), path.to_string());
+        args.insert("offset".to_string(), serde_json::json!(offset));
+        self.quiet_reads.insert(id, (request, offset));
+        Ok(ClientMessage::Command {
+            id,
+            name: "read_path".to_string(),
             args,
             skill: None,
         })

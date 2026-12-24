@@ -541,6 +541,19 @@ impl Panes {
             .code_block_at(window, width, height, scroll, row, column)
     }
 
+    /// The link whose glyph covers this history cell.
+    pub fn link_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        height: usize,
+        scroll: i64,
+        row: usize,
+        column: usize,
+    ) -> Option<client::render_wire::LinkTarget> {
+        self.log.link_at(window, width, height, scroll, row, column)
+    }
+
     /// Replaces a window's whole run while preserving a scrolled reader's row.
     ///
     /// # Invariant
@@ -1077,6 +1090,19 @@ impl Panes {
     ) -> Option<String> {
         self.log
             .streaming_code_block_at(window, width, tail_height, row, column)
+    }
+
+    /// The link whose glyph covers this streaming content cell.
+    pub fn streaming_link_at(
+        &mut self,
+        window: &str,
+        width: usize,
+        tail_height: usize,
+        row: usize,
+        column: usize,
+    ) -> Option<client::render_wire::LinkTarget> {
+        self.log
+            .streaming_link_at(window, width, tail_height, row, column)
     }
 
     /// The opened active block under a content cell of the streaming tail.

@@ -1,0 +1,194 @@
+//! Resolving a raw link target against its window's session place.
+
+use std::path::{Path, PathBuf};
+
+use url::Url;
+
+use super::{LinkPlace, LinkTarget, scan};
+
+#[derive(Debug)]
+pub(crate) enum ResolvedLink {
+    OpenUrl {
+        url: String,
+        label: String,
+    },
+    OpenPath {
+        path: PathBuf,
+        label: String,
+    },
+    FetchPath {
+        canonical: String,
+        file_name: String,
+        label: String,
+    },
+}
+
+struct PlacedPath {
+    remote: Option<String>,
+    path: String,
+    local: bool,
+}
+
+/// Resolves one raw target without touching disk or opening anything itself.
+///
+/// # Invariant
+///
+/// `ResolvedLink::OpenPath` is produced only for `local == true`, where the target
+/// machine is proven to be the TUI process's own machine. Every other machine's
+/// path is a `FetchPath` carrying a canonical `remote://` spelling.
+pub(crate) fn resolve(
+    target: &LinkTarget,
+    place: Option<&LinkPlace>,
+    server_local: bool,
+    local_cwd: &Path,
+) -> Result<ResolvedLink, String> {
+    match target {
+        LinkTarget::Url { url } => {
+            let parsed = Url::parse(url.trim()).map_err(|e| format!("bad link URL: {e}"))?;
+            match parsed.scheme() {
+                "http" | "https" | "mailto" => Ok(ResolvedLink::OpenUrl {
+                    url: url.trim().to_string(),
+                    label: url.trim().to_string(),
+                }),
+                scheme => Err(format!(
+                    "links with scheme {scheme:?} cannot be opened here"
+                )),
+            }
+        }
+        LinkTarget::Path { path } => {
+            let unwrapped = unwrap_destination(path);
+            let path_text = if unwrapped
+                .get(..5)
+                .is_some_and(|head| head.eq_ignore_ascii_case("file:"))
+            {
+                let parsed = Url::parse(unwrapped)
+                    .map_err(|e| format!("bad file link {unwrapped:?}: {e}"))?;
+                let local_path = parsed
+                    .to_file_path()
+                    .map_err(|_| format!("file link has no local path: {unwrapped:?}"))?;
+                local_path.to_string_lossy().into_owned()
+            } else {
+                unwrapped.to_string()
+            };
+            let (clean_path, _) = scan::split_position(&path_text);
+            let placed = place_path(clean_path, place, server_local, local_cwd)?;
+            let label = path_text;
+            if placed.local {
+                Ok(ResolvedLink::OpenPath {
+                    path: PathBuf::from(placed.path),
+                    label,
+                })
+            } else {
+                let machine = placed.remote.as_deref().unwrap_or("local");
+                let canonical = format!("remote://{machine}/{}", placed.path);
+                Ok(ResolvedLink::FetchPath {
+                    canonical,
+                    file_name: safe_file_name(&placed.path),
+                    label,
+                })
+            }
+        }
+    }
+}
+
+fn unwrap_destination(raw: &str) -> &str {
+    let text = raw.trim();
+    text.strip_prefix('<')
+        .and_then(|inner| inner.strip_suffix('>'))
+        .unwrap_or(text)
+}
+
+fn place_path(
+    clean: &str,
+    place: Option<&LinkPlace>,
+    server_local: bool,
+    local_cwd: &Path,
+) -> Result<PlacedPath, String> {
+    if let Some(rest) = clean.strip_prefix("remote://") {
+        let Some((name, tail)) = rest.split_once('/') else {
+            return Err(format!("remote path names no machine or file: {clean:?}"));
+        };
+        if !scan::is_absolute_path(tail) {
+            return Err(format!("remote:// path must be absolute: {clean:?}"));
+        }
+        let local_name = name.is_empty()
+            || name.eq_ignore_ascii_case("local")
+            || name.eq_ignore_ascii_case("none");
+        return Ok(if local_name {
+            PlacedPath {
+                remote: None,
+                path: tail.to_string(),
+                local: server_local,
+            }
+        } else {
+            PlacedPath {
+                remote: Some(name.to_string()),
+                path: tail.to_string(),
+                local: false,
+            }
+        });
+    }
+
+    let remote = place.and_then(|p| p.remote.clone());
+    let local = remote.is_none() && server_local;
+    if scan::is_absolute_path(clean) {
+        return Ok(PlacedPath {
+            remote,
+            path: clean.to_string(),
+            local,
+        });
+    }
+    let base = place
+        .map(|p| p.cwd.trim())
+        .filter(|cwd| !cwd.is_empty())
+        .map(str::to_string)
+        .or_else(|| local.then(|| local_cwd.to_string_lossy().into_owned()));
+    let Some(base) = base else {
+        return Err(format!(
+            "relative path {clean:?} has no session directory to resolve against"
+        ));
+    };
+    Ok(PlacedPath {
+        remote,
+        path: join_in_spelling(&base, clean),
+        local,
+    })
+}
+
+/// Joins two strings in the target directory's spelling, never host `PathBuf`.
+fn join_in_spelling(base: &str, relative: &str) -> String {
+    let base = base.trim_end_matches(['/', '\\']);
+    if base.is_empty() {
+        return format!("/{relative}");
+    }
+    let separator = if base.contains('\\') && !base.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    format!("{base}{separator}{relative}")
+}
+
+fn safe_file_name(path: &str) -> String {
+    let name = path
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .next_back()
+        .unwrap_or("download");
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_end_matches(['.', ' ']).to_string();
+    if cleaned.is_empty() {
+        "download".to_string()
+    } else {
+        cleaned
+    }
+}

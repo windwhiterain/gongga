@@ -9,7 +9,7 @@
 
 use unicode_width::UnicodeWidthChar;
 
-use crate::render_wire::{CodeBlock, DocumentSpan, SpanClass};
+use crate::render_wire::{CodeBlock, DocumentSpan, LinkTarget, SpanClass};
 
 /// The columns one nesting level adds in front of a list item.
 const STEP: usize = 2;
@@ -400,9 +400,10 @@ fn inline(text: &str) -> Vec<DocumentSpan> {
         }
         if let Some((words, url, after)) = link(rest) {
             flush(&mut plain, &mut spans);
-            spans.push(DocumentSpan::of(words, SpanClass::Text));
+            let target = markdown_target(url);
+            spans.push(DocumentSpan::of(words, SpanClass::Text).with_target(target.clone()));
             // The address is what the reader needs, and the terminal prints it too.
-            spans.push(DocumentSpan::of(format!(" ({url})"), SpanClass::Link));
+            spans.push(DocumentSpan::of(format!(" ({url})"), SpanClass::Link).with_target(target));
             rest = after;
             continue;
         }
@@ -440,6 +441,21 @@ fn link(text: &str) -> Option<(&str, &str, &str)> {
         &body[close + 2..close + 2 + url_end],
         &body[close + 2 + url_end + 1..],
     ))
+}
+
+fn markdown_target(destination: &str) -> LinkTarget {
+    let destination = destination.trim();
+    let lower = destination.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
+    {
+        LinkTarget::Url {
+            url: destination.to_string(),
+        }
+    } else {
+        LinkTarget::Path {
+            path: destination.to_string(),
+        }
+    }
 }
 
 fn flush(plain: &mut String, spans: &mut Vec<DocumentSpan>) {

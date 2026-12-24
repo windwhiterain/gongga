@@ -1325,6 +1325,28 @@ impl SessionManager {
         Ok((read, entries))
     }
 
+    /// One chunk of a regular file on the machine `remote` names.
+    ///
+    /// # Invariant
+    ///
+    /// A directory or other non-regular file is refused before any byte is read.
+    pub async fn read_path(
+        &self,
+        remote: Option<&str>,
+        path: &str,
+        offset: u64,
+    ) -> anyhow::Result<(Vec<u8>, u64, bool)> {
+        let space = self.space_for(remote)?;
+        let stat = space
+            .stat(path)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("no file at {path:?} on {remote:?}"))?;
+        if !stat.is_file {
+            anyhow::bail!("{path:?} is not a regular file");
+        }
+        space.read_chunk(path, offset).await
+    }
+
     /// Refuses a directory the destination does not have.
     ///
     /// # Invariant

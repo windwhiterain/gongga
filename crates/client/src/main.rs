@@ -645,6 +645,22 @@ impl Sink for PipeSink<'_> {
     fn settled(&mut self, id: u64, ok: bool) {
         self.wire.settled(id, ok);
     }
+    fn path_chunk(
+        &mut self,
+        request: u64,
+        data: String,
+        offset: u64,
+        eof: bool,
+        error: Option<String>,
+    ) {
+        self.wire.push(RenderMessage::PathChunk {
+            request,
+            data,
+            offset,
+            eof,
+            error,
+        });
+    }
     fn insert_page(&mut self, window: &str, rows: &[PastRow], before: i64) {
         let rows = self.front.page_rows(window, rows);
         self.wire.insert_page(window, &rows, before);

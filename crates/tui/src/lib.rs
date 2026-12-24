@@ -10,6 +10,7 @@ mod closing;
 mod cover;
 mod handoff;
 mod input;
+mod link;
 mod log;
 mod panes;
 pub mod pipe;
@@ -18,9 +19,9 @@ mod render;
 pub mod run;
 mod vt_input;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, Stdout, Write, stdout};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use client::clipboard;
@@ -473,6 +474,36 @@ impl Screen {
         }
     }
 
+    /// The window and raw link target whose glyph covers this cell.
+    pub fn link_at(
+        &mut self,
+        width: u16,
+        height: u16,
+        column: u16,
+        row: u16,
+    ) -> Option<(String, link::LinkTarget)> {
+        let cell = self.cell_at(width, height, column, row)?;
+        let target = if cell.in_stream {
+            self.panes.streaming_link_at(
+                &cell.name,
+                cell.width,
+                cell.tail_height,
+                cell.tail_row?,
+                cell.column,
+            )
+        } else {
+            self.panes.link_at(
+                &cell.name,
+                cell.width,
+                cell.height,
+                cell.scroll,
+                cell.row,
+                cell.column,
+            )
+        }?;
+        Some((cell.name, target))
+    }
+
     /// The opened block holding this cell, which is what a wheel there scrolls.
     ///
     /// # Invariant
@@ -722,6 +753,25 @@ fn wall_millis() -> i64 {
         .unwrap_or(0)
 }
 
+/// One R3 download writing sequential chunks into its own snapshot file.
+///
+/// # Invariant
+///
+/// At most one chunk of a given `request` is in flight; `offset` is the byte
+/// position the next chunk must follow immediately.
+struct ActiveFetch {
+    file: std::fs::File,
+    path: PathBuf,
+    canonical: String,
+    label: String,
+    offset: u64,
+}
+
+pub(crate) struct OpenFinished {
+    pub(crate) label: String,
+    pub(crate) result: io::Result<()>,
+}
+
 pub struct Tui {
     terminal: Terminal<CrosstermBackend<Stdout>>,
     /// What the backend was last told, so only the cover transition changes it.
@@ -755,6 +805,24 @@ pub struct Tui {
     /// A click on a session, as the command line it asks for, waiting for the loop
     /// to take it. See `docs/notes/tui-lib.md`.
     clicked: Option<client::protocol::Operation>,
+    /// Relative-path places by session window, refreshed from each `Layout`.
+    link_places: HashMap<String, link::LinkPlace>,
+    /// Whether a path on the server's own machine is also this process's machine.
+    server_local: bool,
+    local_cwd: PathBuf,
+    /// The one cache directory this TUI instance may create or remove.
+    ///
+    /// # Invariant
+    ///
+    /// Named `tui-links-*` directly inside a `.dev/opened-links` directory under
+    /// the local project root; cleanup never removes any other path.
+    link_cache_root: PathBuf,
+    links_live: bool,
+    open_sender: Option<tokio::sync::mpsc::UnboundedSender<OpenFinished>>,
+    queued_intents: VecDeque<UiIntent>,
+    fetches: HashMap<u64, ActiveFetch>,
+    next_fetch_id: u64,
+    last_link: Option<(String, link::LinkTarget)>,
     /// The input box as the last frame drew it: a click has to find it.
     input_area: Rect,
     /// Where a drag began, while the button is still down.
@@ -1049,6 +1117,7 @@ impl Tui {
                 return Err(error);
             }
         };
+        let local_cwd = std::env::current_dir().unwrap_or_default();
         let mut window = Self {
             terminal,
             cursor_hidden: false,
@@ -1068,6 +1137,16 @@ impl Tui {
             history_pos: None,
             input_seen: None,
             clicked: None,
+            link_places: HashMap::new(),
+            server_local: true,
+            link_cache_root: link_run_root(&local_cwd),
+            local_cwd,
+            links_live: false,
+            open_sender: None,
+            queued_intents: VecDeque::new(),
+            fetches: HashMap::new(),
+            next_fetch_id: 0,
+            last_link: None,
             input_area: Rect::default(),
             dragging: None,
             note_window: client::COMMAND_WINDOW.to_string(),
@@ -1244,6 +1323,16 @@ impl Tui {
 
     /// How the events area is divided, as the command layer last said.
     pub fn set_layout(&mut self, layout: &Layout) {
+        self.link_places.clear();
+        for row in &layout.listed {
+            self.link_places.insert(
+                row.name.clone(),
+                link::LinkPlace {
+                    cwd: row.cwd.clone(),
+                    remote: row.remote.clone(),
+                },
+            );
+        }
         if !layout.command.is_empty() {
             self.note_window = layout.command.clone();
         }
@@ -1615,6 +1704,9 @@ impl Tui {
     /// Waits for the operator, painting a frame before every wait.
     pub async fn next_event(&mut self) -> Option<UiEvent> {
         loop {
+            if let Some(intent) = self.queued_intents.pop_front() {
+                return Some(UiEvent::Intent(intent));
+            }
             // A click is a command, and commands go through the loop that already
             // knows how to send one.
             if let Some(operation) = self.clicked.take() {
@@ -2077,6 +2169,14 @@ impl Tui {
                     self.copy_code_block(&code);
                     return;
                 }
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && let Some((window, target)) =
+                        self.screen
+                            .link_at(size.width, size.height, mouse.column, mouse.row)
+                {
+                    self.open_link(window, target);
+                    return;
+                }
                 if let Some(name) =
                     self.screen
                         .streaming_at(size.width, size.height, mouse.column, mouse.row)
@@ -2383,6 +2483,203 @@ impl Tui {
         self.screen.input.insert_str(line);
     }
 
+    /// Enables real OS opening and the project-local R3 cache for the pipe loop.
+    pub(crate) fn configure_links(
+        &mut self,
+        open_sender: tokio::sync::mpsc::UnboundedSender<OpenFinished>,
+        server_local: bool,
+    ) {
+        self.open_sender = Some(open_sender);
+        self.server_local = server_local;
+        self.links_live = true;
+        self.link_cache_root = link_run_root(&self.local_cwd);
+    }
+
+    /// The last raw link this window accepted, for front-end observation.
+    pub fn last_link(&self) -> Option<&client::render_wire::LinkTarget> {
+        self.last_link.as_ref().map(|(_, target)| target)
+    }
+
+    pub(crate) fn open_finished(&mut self, done: OpenFinished) {
+        match done.result {
+            Ok(()) => {
+                self.set_status_kind(LineKind::System);
+                self.set_status(format!("opened {}", done.label));
+            }
+            Err(error) => {
+                self.set_status_kind(LineKind::Error);
+                self.set_status(format!("open {}: {error}", done.label));
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Accepts one chunk answer and, while the file continues, asks for the next.
+    pub(crate) fn receive_path_chunk(
+        &mut self,
+        request: u64,
+        data: &str,
+        next_offset: u64,
+        eof: bool,
+        error: Option<&str>,
+    ) -> Option<UiIntent> {
+        let mut fetch = self.fetches.remove(&request)?;
+        if let Some(reason) = error {
+            return self.fail_fetch(fetch, reason.to_string());
+        }
+        use base64::Engine as _;
+        let bytes = match base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) {
+            Ok(bytes) => bytes,
+            Err(error) => return self.fail_fetch(fetch, format!("bad chunk encoding: {error}")),
+        };
+        let expected = fetch.offset.saturating_add(bytes.len() as u64);
+        if next_offset != expected || (!eof && bytes.is_empty()) {
+            return self.fail_fetch(fetch, "file chunks did not advance cleanly".to_string());
+        }
+        if let Err(error) = fetch.file.write_all(&bytes) {
+            return self.fail_fetch(fetch, format!("write snapshot: {error}"));
+        }
+        if !eof {
+            fetch.offset = next_offset;
+            let canonical = fetch.canonical.clone();
+            self.fetches.insert(request, fetch);
+            self.dirty = true;
+            return Some(UiIntent::FetchPath {
+                request,
+                path: canonical,
+                offset: next_offset,
+            });
+        }
+        if let Err(error) = fetch.file.flush() {
+            return self.fail_fetch(fetch, format!("flush snapshot: {error}"));
+        }
+        drop(fetch.file);
+        let path = fetch.path.clone();
+        let label = fetch.label.clone();
+        self.spawn_open(path.into_os_string(), label);
+        None
+    }
+
+    fn open_link(&mut self, window: String, target: link::LinkTarget) {
+        self.last_link = Some((window.clone(), target.clone()));
+        if !self.links_live {
+            self.set_status_kind(LineKind::System);
+            self.set_status("link clicked".to_string());
+            self.dirty = true;
+            return;
+        }
+        match link::resolve(
+            &target,
+            self.link_places.get(&window),
+            self.server_local,
+            &self.local_cwd,
+        ) {
+            Ok(link::ResolvedLink::OpenUrl { url, label }) => {
+                self.spawn_open(url.into(), label);
+            }
+            Ok(link::ResolvedLink::OpenPath { path, label }) => {
+                self.spawn_open(path.into_os_string(), label);
+            }
+            Ok(link::ResolvedLink::FetchPath {
+                canonical,
+                file_name,
+                label,
+            }) => self.start_fetch(canonical, file_name, label),
+            Err(reason) => {
+                self.set_status_kind(LineKind::Error);
+                self.set_status(format!("open link: {reason}"));
+            }
+        }
+        self.dirty = true;
+    }
+
+    fn spawn_open(&mut self, target: std::ffi::OsString, label: String) {
+        self.set_status_kind(LineKind::System);
+        self.set_status(format!("opening {label}"));
+        self.dirty = true;
+        let sender = self.open_sender.clone();
+        drop(tokio::task::spawn_blocking(move || {
+            let result = open::that_detached(target);
+            if let Some(sender) = sender {
+                let _ = sender.send(OpenFinished { label, result });
+            }
+        }));
+    }
+
+    fn start_fetch(&mut self, canonical: String, file_name: String, label: String) {
+        if let Err(error) = std::fs::create_dir_all(&self.link_cache_root) {
+            self.set_status_kind(LineKind::Error);
+            self.set_status(format!("open {}: cache directory: {error}", label));
+            self.dirty = true;
+            return;
+        }
+        self.next_fetch_id = self.next_fetch_id.saturating_add(1);
+        let request = self.next_fetch_id;
+        let path = link::snapshot_path(&self.link_cache_root, request, &file_name);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path);
+        let Ok(file) = file else {
+            if let Err(error) = file {
+                self.set_status_kind(LineKind::Error);
+                self.set_status(format!("open {}: snapshot file: {error}", label));
+            }
+            self.dirty = true;
+            return;
+        };
+        self.fetches.insert(
+            request,
+            ActiveFetch {
+                file,
+                path,
+                canonical: canonical.clone(),
+                label: label.clone(),
+                offset: 0,
+            },
+        );
+        self.set_status_kind(LineKind::System);
+        self.set_status(format!("fetching {label} from {}…", canonical));
+        self.queued_intents.push_back(UiIntent::FetchPath {
+            request,
+            path: canonical,
+            offset: 0,
+        });
+        self.dirty = true;
+    }
+
+    fn fail_fetch(&mut self, fetch: ActiveFetch, reason: String) -> Option<UiIntent> {
+        drop(fetch.file);
+        let _ = std::fs::remove_file(&fetch.path);
+        self.set_status_kind(LineKind::Error);
+        self.set_status(format!("fetch {}: {reason}", fetch.label));
+        self.dirty = true;
+        None
+    }
+
+    fn clean_link_cache(&mut self) {
+        self.fetches.clear();
+        let safe_name = self
+            .link_cache_root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("tui-links-"));
+        let safe_parent = self
+            .link_cache_root
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "opened-links");
+        let safe_grandparent = self
+            .link_cache_root
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == ".dev");
+        if safe_name && safe_parent && safe_grandparent {
+            let _ = std::fs::remove_dir_all(&self.link_cache_root);
+        }
+    }
+
     /// Puts the terminal back. Idempotent, and also run on drop.
     pub fn restore(&mut self) -> anyhow::Result<()> {
         if self.restored {
@@ -2398,9 +2695,20 @@ impl Tui {
 
 impl Drop for Tui {
     fn drop(&mut self) {
+        self.clean_link_cache();
         // A panicking caller must not leave the terminal in raw mode.
         let _ = self.restore();
     }
+}
+
+fn link_run_root(cwd: &Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    cwd.join(".dev")
+        .join("opened-links")
+        .join(format!("tui-links-{}-{nanos}", std::process::id()))
 }
 
 /// Paints `screen` and leaves the console caret on the prompt.

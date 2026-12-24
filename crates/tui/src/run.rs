@@ -143,6 +143,13 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             tui.set_row_index(&window, index);
             None
         }
+        RenderMessage::PathChunk {
+            request,
+            data,
+            offset,
+            eof,
+            error,
+        } => tui.receive_path_chunk(request, &data, offset, eof, error.as_deref()),
         RenderMessage::Insert {
             window,
             rows,
@@ -224,6 +231,7 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
         | RenderMessage::Trim { .. }
         | RenderMessage::Row { .. }
         | RenderMessage::Replace { .. }
+        | RenderMessage::PathChunk { .. }
         | RenderMessage::StickySession { .. }
         | RenderMessage::Evolve { .. } => {}
     }

@@ -1069,7 +1069,7 @@ fn item_row(kind: LineKind, text: &str) -> Line<'static> {
 /// answer -- are white; every other body is the kind's mark over the quiet gray. A
 /// streamed answer brings its own ink in a document, a paged one is plain text, so
 /// the ink is here. See `docs/notes/tui-render.md`.
-fn content_for(kind: LineKind) -> Style {
+pub(crate) fn content_for(kind: LineKind) -> Style {
     match kind {
         LineKind::User | LineKind::Assistant => Style::default().fg(Color::White),
         _ => dim(),

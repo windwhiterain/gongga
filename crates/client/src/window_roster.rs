@@ -42,6 +42,8 @@ impl Row {
             name: self.name.clone(),
             status: self.status.clone(),
             title: self.title.clone(),
+            cwd: String::new(),
+            remote: None,
         }
     }
 }
@@ -168,6 +170,8 @@ mod tests {
             name: "one".to_string(),
             status: "running".to_string(),
             title: "hello".to_string(),
+            cwd: String::new(),
+            remote: None,
         }];
         {
             let mut roster = Roster::new(&root, "endpoint");

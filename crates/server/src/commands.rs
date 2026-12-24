@@ -719,6 +719,32 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             unescape: None,
             skill: None,
             target: CommandTarget::Server,
+            name: "read_path".into(),
+            description: "Read one chunk of a regular file for a front-end opening a path. \
+                      The path names its machine, as every path does. Never echoed into \
+                      the command pane."
+                .into(),
+            args: vec![
+                arg(
+                    "path",
+                    "The absolute path to read, spelled as that machine spells it.",
+                    true,
+                    Some("path"),
+                    CompletionSource::None,
+                ),
+                arg(
+                    "offset",
+                    "Byte offset to read from; omitted reads from the beginning.",
+                    false,
+                    Some("int"),
+                    CompletionSource::None,
+                ),
+            ],
+        },
+        CommandSpec {
+            unescape: None,
+            skill: None,
+            target: CommandTarget::Server,
             name: "del_session".into(),
             description: "Delete a session and everything under that path: its shells, its \
                       channels and its transcript. A path that names a directory deletes 
@@ -2336,6 +2362,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         }
         "del_session" => del_session(d, args).await,
         "list_paths" => list_paths(d, args).await,
+        "read_path" => read_path(d, args).await,
         "list_skills" => list_skills(d, args, origin.session()).await,
         "interrupt_session" => interrupt_session(d, args).await,
         "cancel" => {
@@ -2522,16 +2549,45 @@ impl Dispatch {
     }
 }
 
-async fn list_paths(d: &Dispatch, args: &Args) -> Outcome {
-    let stated = args.word("path").unwrap_or("").trim();
-    // The path names its machine, as every path does: a bare one is this one.
-    let (remote, path) = if stated.is_empty() {
-        (None, String::new())
-    } else {
-        match crate::space::stated(stated) {
-            Ok(stated) => (stated.peer().map(str::to_string), stated.tail().to_string()),
-            Err(why) => return Outcome::err(why),
+fn stated_remote_path(text: &str) -> Result<(Option<String>, String), String> {
+    let stated = text.trim();
+    if stated.is_empty() {
+        return Ok((None, String::new()));
+    }
+    let stated = crate::space::stated(stated)?;
+    Ok((stated.peer().map(str::to_string), stated.tail().to_string()))
+}
+
+async fn read_path(d: &Dispatch, args: &Args) -> Outcome {
+    let (remote, path) = match stated_remote_path(args.word("path").unwrap_or("")) {
+        Ok((remote, path)) if !path.is_empty() => (remote, path),
+        Ok(_) => return Outcome::err("read_path needs a file path"),
+        Err(why) => return Outcome::err(why),
+    };
+    let offset = args
+        .word("offset")
+        .and_then(|word| word.parse::<u64>().ok())
+        .unwrap_or(0);
+    match d.sessions.read_path(remote.as_deref(), &path, offset).await {
+        Ok((bytes, next, eof)) => {
+            let count = bytes.len();
+            Outcome::ok_with(
+                format!("read {count} bytes"),
+                json!({
+                    "data": crate::base64::encode(&bytes),
+                    "offset": next,
+                    "eof": eof,
+                }),
+            )
         }
+        Err(error) => Outcome::err(error.to_string()),
+    }
+}
+
+async fn list_paths(d: &Dispatch, args: &Args) -> Outcome {
+    let (remote, path) = match stated_remote_path(args.word("path").unwrap_or("")) {
+        Ok(placed) => placed,
+        Err(why) => return Outcome::err(why),
     };
     match d.sessions.list_paths(remote.as_deref(), &path).await {
         Ok((read, entries)) => {

@@ -18,6 +18,21 @@ use crate::{Item, Layout, LineKind, Sink, protocol};
 pub struct DocumentSpan {
     pub text: String,
     pub class: SpanClass,
+    /// The semantic destination behind this run, when it is a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<LinkTarget>,
+}
+
+/// Where a clickable run points, before a session's place resolves relative paths.
+///
+/// # Invariant
+///
+/// The destination is never recovered by re-parsing a row's printed text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LinkTarget {
+    Url { url: String },
+    Path { path: String },
 }
 
 /// One fenced code block in a document, kept whole for a front-end copy action.
@@ -34,7 +49,14 @@ impl DocumentSpan {
         Self {
             text: text.into(),
             class,
+            target: None,
         }
+    }
+
+    /// The same words, carrying their destination.
+    pub fn with_target(mut self, target: LinkTarget) -> Self {
+        self.target = Some(target);
+        self
     }
 
     /// The same words, drawn as a heading.
@@ -255,6 +277,19 @@ pub enum RenderMessage {
         subject: Option<String>,
         items: Vec<Item>,
     },
+    /// One chunk answer for a front-end's `FetchPath`, carried outside the transcript.
+    ///
+    /// # Invariant
+    ///
+    /// `error` set means the fetch failed and `data` is empty; otherwise `offset` is
+    /// the offset of the next chunk when `eof` is false.
+    PathChunk {
+        request: u64,
+        data: String,
+        offset: u64,
+        eof: bool,
+        error: Option<String>,
+    },
 }
 
 impl RenderMessage {
@@ -392,6 +427,12 @@ pub enum UiIntent {
     Columns { windows: Vec<(String, usize)> },
     /// The client answers with candidates, so syntax stays out of the UI.
     Complete { line: String, cursor: usize },
+    /// Reads one chunk of `path` through the server for a front-end opening it.
+    FetchPath {
+        request: u64,
+        path: String,
+        offset: u64,
+    },
     /// Ctrl+Q: leave.
     Quit,
 }
