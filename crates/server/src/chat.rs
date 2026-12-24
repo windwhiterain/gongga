@@ -137,7 +137,9 @@ fn message(role: &str, content: &str) -> Value {
 /// # Invariant
 ///
 /// Every row reaches the request: a shape this face has no block for is rendered as
-/// what it said, and a row that cannot be read fails instead of vanishing.
+/// what it said, and a row that cannot be read fails instead of vanishing. A row's parts
+/// keep their modality; a picture is never a sentence naming itself. See
+/// `docs/notes/server-llm.md`.
 pub fn item(stored: &Value) -> Result<Value, String> {
     match stored.get("type").and_then(Value::as_str) {
         Some("function_call") => {
@@ -158,7 +160,7 @@ pub fn item(stored: &Value) -> Result<Value, String> {
         Some("function_call_output") => Ok(json!({
             "role": "tool",
             "tool_call_id": stored["call_id"].as_str().unwrap_or_default(),
-            "content": output_text(&stored["output"]),
+            "content": tool_content(&stored["output"])?,
         })),
         Some("reasoning") => Ok(json!({
             "role": "assistant",
@@ -221,25 +223,29 @@ fn summary_of(stored: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn output_text(output: &Value) -> String {
+/// What a tool result's `output` says on this face: its text, or the parts it names.
+///
+/// # Invariant
+///
+/// An attachment the body resolved reaches the model as its own part, never as a
+/// placeholder sentence; a value this face cannot express fails the request.
+fn tool_content(output: &Value) -> Result<Value, String> {
     match output {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| match part.get("type").and_then(Value::as_str) {
-                Some("text" | "input_text" | "output_text") => {
-                    part["text"].as_str().map(str::to_string)
-                }
-                Some(
-                    "image" | "input_image" | "image_url" | "input_audio" | "video_url"
-                    | "input_video",
-                ) => Some("[attachment]".to_string()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Value::Null => String::new(),
-        other => other.to_string(),
+        Value::Null => Ok(Value::String(String::new())),
+        Value::String(text) => Ok(Value::String(text.clone())),
+        Value::Array(parts) => {
+            let converted = parts
+                .iter()
+                .map(content_part)
+                .collect::<Result<Vec<_>, _>>()?;
+            if converted.is_empty() {
+                return Err("a tool result with no content".to_string());
+            }
+            Ok(Value::Array(converted))
+        }
+        other => Err(format!(
+            "a tool result's output is neither text nor parts: {other}"
+        )),
     }
 }
 
@@ -247,7 +253,10 @@ fn content_of(content: &Value) -> Result<Value, String> {
     match content {
         Value::String(text) => Ok(Value::String(text.clone())),
         Value::Array(parts) => {
-            let converted = parts.iter().map(content_part).collect::<Vec<_>>();
+            let converted = parts
+                .iter()
+                .map(content_part)
+                .collect::<Result<Vec<_>, _>>()?;
             if converted.is_empty() {
                 return Err("a message with no content".to_string());
             }
@@ -257,32 +266,35 @@ fn content_of(content: &Value) -> Result<Value, String> {
     }
 }
 
-fn content_part(part: &Value) -> Value {
+/// One stored part as this face's own content part.
+///
+/// # Invariant
+///
+/// A part keeps its modality: text is a text part and a picture is the `image_url` this
+/// face reads, never a placeholder sentence. A part this face has no form for fails the
+/// request instead of being stringified into it. See `docs/notes/server-llm.md`.
+fn content_part(part: &Value) -> Result<Value, String> {
     match part.get("type").and_then(Value::as_str) {
-        Some("text" | "input_text" | "output_text") => json!({
+        Some("text" | "input_text" | "output_text") => Ok(json!({
             "type": "text",
             "text": part["text"].as_str().unwrap_or_default(),
-        }),
-        Some("image_url" | "input_audio" | "video_url") => part.clone(),
-        Some("input_image") => {
-            if let Some(url) = part["image_url"].as_str() {
-                json!({"type": "image_url", "image_url": {"url": url}})
-            } else if let Some(file_id) = part["file_id"].as_str() {
-                json!({"type": "text", "text": format!("[image file {file_id}]")})
-            } else {
-                json!({"type": "text", "text": "[image]"})
-            }
-        }
+        })),
+        Some("image_url" | "input_audio" | "video_url") => Ok(part.clone()),
         Some("image") => {
             let source = &part["source"];
             let media_type = source["media_type"].as_str().unwrap_or("image/png");
             let data = source["data"].as_str().unwrap_or_default();
-            json!({
+            Ok(json!({
                 "type": "image_url",
                 "image_url": {"url": format!("data:{media_type};base64,{data}")},
-            })
+            }))
         }
-        _ => json!({"type": "text", "text": part.to_string()}),
+        Some("input_image") => part["image_url"]
+            .as_str()
+            .map(|url| json!({"type": "image_url", "image_url": {"url": url}}))
+            .ok_or_else(|| format!("an input_image part with no url: {part}")),
+        Some(other) => Err(format!("a content part this face cannot send: {other}")),
+        None => Err(format!("a content part with no type: {part}")),
     }
 }
 
