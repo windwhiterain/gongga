@@ -292,8 +292,8 @@ provided by a shipped uv python package.
 
 ```python
 Skill := path # abstract naming space
-fn ls_skill(path: path, session: Sesssion = caller())
-fn get_trajectory(sesssion: Sesssion, range: Range)
+fn ls_skill(path: path, session: Session = caller())
+fn get_trajectory(session: Session, range: Range)
 fn clone_session(source: path, dest: path, dream_of: bool = false)
   # dream_of=true marks a disposable dreamer: its true turn end discards it.
 ```

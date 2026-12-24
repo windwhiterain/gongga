@@ -2321,25 +2321,11 @@ fn arg_spec(
 ///
 /// # Invariant
 ///
-/// One table for the whole catalog: a name means one argument wherever it appears, the
-/// same way a `kind` means one sticky entry. `protocol::argtype` maps the spelling.
-/// Every boolean or count argument is named here: the fallback is a string, and a
-/// missed name publishes a type the command refuses.
+/// One declaration: `crate::arg_types` holds SPEC's own signatures, written at build
+/// time, so this reads it rather than restating it. The build script refuses a catalog
+/// argument no declaration covers, so the string fallback answers for none of them.
 fn type_of(name: &str) -> &'static str {
-    match name {
-        "dream" | "harness_control" | "keep_alive" | "must_create" | "persistant" | "continue"
-        | "replay" | "enabled" | "instance" | "clean" | "artifacts" => "bool",
-        "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" | "rev" => "int",
-        "value" => "string | number | boolean | array | object",
-        "cmd" => "Cmd",
-        "cmds" => "string | object | array",
-        "when" => "object",
-        "ids" => "list[str]",
-        "config" => "SessionConfig",
-        "event" => "Event",
-        "range" | "trajectory" => "Range",
-        _ => "str",
-    }
+    crate::arg_types::of(name).unwrap_or("str")
 }
 
 /// The arguments a session is created or re-tuned with: SPEC's `SessionConfig`.
