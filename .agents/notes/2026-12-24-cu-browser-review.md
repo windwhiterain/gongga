@@ -188,14 +188,10 @@ model — session-owned browsers are exactly the compromise the CU note §2 reje
 
 ## 5. Decisions asked
 
-1. Confirm the independent device-daemon unification (verdict 3 applied): the daemon owns
-   the native connection and is the one writer (the LSP shape), not a thin lease broker
-   with per-harness workers; and does the browser daemon land now, later, or never (F2)?
-2. Browser snapshot+ref targeting (F3/F4): same stage as CU's durable ids, or earlier? It
-   is independent of the channel work and fixes a documented failure mode.
-3. Fix the stale `computer_use` description now (F6, small community-source commit)?
-4. CU staging A/B/C (CU note §8) still open; if B, include the browser lease in its scope —
-   it is the same mechanism (F1).
+Verdict 4 confirmed the full form (the daemon owns the native connection and is the one
+writer). The remaining open questions are consolidated in the CU note §8 — stage first,
+level policy source, browser daemon timing/order, browser snapshot+ref targeting, and the
+stale `computer_use` description fix — so there is one list, not two.
 
 ## Process note
 
