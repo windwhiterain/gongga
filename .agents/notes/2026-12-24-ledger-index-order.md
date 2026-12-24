@@ -2,7 +2,7 @@
 
 Date: 2026-12-24
 Branch: `main`
-Status: implemented and verified; commit, merge, and live evolve pending.
+Status: implemented, verified, and evolved live at `c196e7a2`.
 
 ## Report
 
@@ -54,7 +54,16 @@ blocks' `top` values so physical order has neither a gap nor an overlap.
   `scripts/submodule_clean_check.sh`, `scripts/git_check.sh`,
   `scripts/server_dry_run_selftest.sh`, and `scripts/skill_contract.sh`: exit 0.
 
-## Remaining
+## Live evolve
 
-Commit the verified fix, evolve the live TUI/client, and record final process and
-commit evidence under `.dev/verify/<sha>-ledger-index-order.json`.
+- Stamp: `20261224-200532`; parts: `client,ui`; build: `c196e7a27d01`.
+- Old TUI/client/server: `59656` / `76384` / `70344`.
+- Successor TUI/client: `73088` / `55988`; `client.lock=55988`.
+- Successor server parent: `73088`; `server.lock=63536`.
+- Staged TUI and client both report `c196e7a27d01`; the server binary remains
+  `C:/resource/gongga/target/debug/gongga-server.exe`.
+
+## Delivery
+
+The fix is committed on `main` and the live UI/client run it. Final evidence is
+at `.dev/verify/c196e7a2-ledger-index-order.json`.
