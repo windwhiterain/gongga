@@ -801,6 +801,14 @@ the wrong kind is refused with the kinds it takes; a stated `null` is the empty 
 the type (no remote, no directory, no count), which is a different instruction from
 leaving the argument out, and leaving it out is what takes the default.
 
+String-only arguments are the one coercible exception to that refusal: after the catalog
+resolves a command and before its handler runs, `json_schema::coerce_strings` converts a
+non-string value to its compact JSON text. Strings stay unchanged, optional `null` stays
+`null`, and a union with another non-null kind keeps that kind. The walk is recursive, so
+`list[str]` elements and string leaves in a structured argument follow the same rule as a
+top-level string. Clients see the coercible contract: a string-only argument is published
+as `any`, and a string list as `list[any]`.
+
 `session` is a default and not an extra argument: SPEC writes `session: Session =
 caller()`, and `commands::session_of` reads it -- a stated session wins, an omitted one is
 the session the call runs from (`Origin::session`, which a client fills from `$GONGGA_SESSION`).

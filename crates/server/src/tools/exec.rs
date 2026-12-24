@@ -118,15 +118,9 @@ impl Cmd for ExecTool {
                 Some(Value::Array(words)) => {
                     let mut out = Vec::with_capacity(words.len());
                     for word in words {
-                        match word.as_str() {
-                            Some(word) => out.push(word.to_string()),
-                            None => {
-                                return ToolOutcome::err(format!(
-                                    "`args` is a list of words, and one of them is {}",
-                                    crate::tools::json_type(word)
-                                ));
-                            }
-                        }
+                        // Invariant: one array element is one process word; a non-string
+                        // element reaches the program as its compact JSON text.
+                        out.push(crate::json_schema::string_word(word));
                     }
                     out
                 }

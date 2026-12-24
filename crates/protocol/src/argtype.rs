@@ -19,8 +19,9 @@ pub fn given<'a>(args: &'a Value, key: &str) -> crate::Given<'a> {
 /// # Invariant
 ///
 /// One table, three readers: the schema a model is offered, the check a call is held
-/// to, and the value an operator's typed line becomes. A spelling this table does not
-/// know is an error, never a silent `string`.
+/// to, and the value an operator's typed line becomes. `any` is the published shape
+/// of a coercible string argument; a spelling this table does not know is an error,
+/// never a silent `string`.
 pub fn schema_types(spec: &str) -> Result<Vec<&'static str>, String> {
     let mut found: Vec<&'static str> = Vec::new();
     for part in union(spec) {
@@ -37,6 +38,9 @@ pub fn schema_types(spec: &str) -> Result<Vec<&'static str>, String> {
 
 /// Whether a stated `null` is a value this type admits.
 pub fn admits_null(spec: &str) -> Result<bool, String> {
+    if spec.trim() == "any" {
+        return Ok(true);
+    }
     Ok(schema_types(spec)?.contains(&"null"))
 }
 
@@ -57,6 +61,9 @@ pub fn item_type(spec: &str) -> Option<&'static str> {
 /// line's: a word an integer argument cannot hold is an error here rather than a string
 /// that reaches the command as the wrong type.
 pub fn value_of(spec: &str, word: &str) -> Result<Value, String> {
+    if spec.trim() == "any" {
+        return Ok(Value::String(word.to_string()));
+    }
     let types = schema_types(spec)?;
     let text = word.trim();
     if types.contains(&"object") && text.starts_with('{')
@@ -132,6 +139,7 @@ fn base(spec: &str) -> Result<Vec<&'static str>, String> {
         "int" | "integer" | "time" => vec!["integer"],
         "float" | "number" => vec!["number"],
         "bool" | "boolean" => vec!["boolean"],
+        "any" => vec![],
         "dict" | "dict[str, any]" | "object" | "Cmd" | "Event" | "SessionConfig" => vec!["object"],
         "Model" | "ModelConfig" | "Workspace" | "LiveCompact" | "ClientSessionConfig" => {
             vec!["object"]
@@ -141,7 +149,7 @@ fn base(spec: &str) -> Result<Vec<&'static str>, String> {
         other => {
             return Err(format!(
                 "{other:?} is not a type SPEC names: write one of str, int, number, bool, \
-                 path, list[...], dict[...], optional[...], or a `|` of them"
+                 path, any, list[...], dict[...], optional[...], or a `|` of them"
             ));
         }
     };

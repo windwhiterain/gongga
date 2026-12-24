@@ -1035,7 +1035,10 @@ impl ToolRegistry {
             return capped(ctx, name, &shared, cap, outcome);
         };
         // Before the check and before the tool: a typed line and a `hint = "json"` are text.
-        let args = spelled_values(tool.as_ref(), args);
+        let mut args = spelled_values(tool.as_ref(), args);
+        // Invariant: coerce string-only values before validation, recursively.
+        let schema = tool.spec().schema();
+        crate::json_schema::coerce_strings(&mut args, &schema);
         // The name this call was made under, as the row spells it now.
         let mut named = ctx.clone();
         named.tool = name.to_string();
@@ -1176,7 +1179,8 @@ pub(crate) fn spelled_values(tool: &dyn Tool, mut args: Value) -> Value {
 /// here and nowhere else: [`laws`] holds the list, and every tool gets it whether its
 /// row knows the names or not. See `docs/notes/server-tools-mod.md`.
 pub(crate) fn general_parameters(tool: &dyn Tool) -> Value {
-    laws::schema(tool.spec().schema())
+    let schema = laws::schema(tool.spec().offered_schema());
+    crate::json_schema::offered_schema(&schema)
 }
 
 /// The JSON kind of one value, in a schema's own vocabulary.

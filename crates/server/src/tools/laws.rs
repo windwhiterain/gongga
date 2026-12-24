@@ -119,11 +119,11 @@ impl Given {
                         .map(|max| max as usize)
                 }
                 _ => {
-                    given.description = value
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|text| !text.is_empty())
-                        .map(str::to_string)
+                    // Invariant: a title is a string-only argument, so its JSON text is
+                    // the title when the caller stated another kind.
+                    let text = crate::json_schema::string_word(&value);
+                    given.description =
+                        Some(text.trim().to_string()).filter(|text| !text.is_empty());
                 }
             }
         }

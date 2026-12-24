@@ -1562,13 +1562,14 @@ fn spec_arg(
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArgSpec {
-    /// SPEC's type for this argument, e.g. `optional[path]`.
+    /// The published type for this argument, e.g. `optional[path]` or coercible `any`.
     ///
     /// # Invariant
     ///
-    /// The SPEC spelling, never its JSON image: `crate::argtype` is the one table that
+    /// The wire spelling, never its JSON image: `crate::argtype` is the one table that
     /// maps one to the other, so the schema a model reads, the value a typed line
-    /// becomes and the check a call is held to cannot disagree.
+    /// becomes and the check a call is held to cannot disagree. `any` is the published
+    /// type of a string-only argument the server coerces before validation.
     #[serde(rename = "type")]
     pub type_of: String,
     /// Name without leading dashes, e.g. `message`. The binding key on the wire.

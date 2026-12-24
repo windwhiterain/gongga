@@ -130,7 +130,7 @@ async fn route(
 }
 
 async fn hello(state: Arc<State>) -> Response<Full<Bytes>> {
-    let commands = state.dispatch.catalog().await;
+    let commands = state.dispatch.offered_catalog().await;
     json_response(
         StatusCode::OK,
         &json!({

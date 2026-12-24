@@ -259,7 +259,7 @@ impl ToolSpec {
         Self { parameters, ..self }
     }
 
-    /// The model-facing schema: what the row declares, and nothing else.
+    /// The canonical schema: what the row declares, used for coercion and validation.
     pub fn schema(&self) -> Value {
         let mut properties = serde_json::Map::new();
         let mut required: Vec<String> = Vec::new();
@@ -273,6 +273,7 @@ impl ToolSpec {
             // SPEC's spelling, mapped once. A kind nothing named is a property with no type.
             let mut property = match protocol::argtype::schema_types(kind) {
                 _ if kind.trim().is_empty() => json!({}),
+                Ok(types) if types.is_empty() => json!({}),
                 Ok(types) if types.len() == 1 => json!({ "type": types[0] }),
                 Ok(types) => json!({ "type": types }),
                 Err(why) => panic!("the row for {name:?} says {why}"),
@@ -300,6 +301,11 @@ impl ToolSpec {
             schema["required"] = json!(required);
         }
         schema
+    }
+
+    /// The model-facing schema: coercible string-only arguments are offered as `any`.
+    pub fn offered_schema(&self) -> Value {
+        crate::json_schema::offered_schema(&self.schema())
     }
 
     /// The call's arguments with the row's own supplied, before the command reads them.

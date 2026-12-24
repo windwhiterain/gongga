@@ -234,6 +234,16 @@ An argument's type is SPEC's own spelling, published per argument as `ArgSpec.ty
 mapping it to the JSON Schema type, to the value a typed line becomes, and to the kind a
 call is held to -- so a schema, a line and a refusal cannot disagree about a type.
 
+The server accepts a coercible superset of that canonical type: before validation or a
+handler runs, every value whose schema requires only a string is converted to one string.
+An existing string stays verbatim; a number, boolean, object, array or non-admitted `null`
+becomes its compact JSON text. The same walk converts string items in `list[str]` and
+string leaves inside structured arguments, including local `$ref` shapes. An optional
+string keeps an admitted `null`, and a union that also accepts a non-null non-string kind
+keeps that kind. Tools, native commands, scripts and skill functions share this rule.
+The published type says so: a string-only parameter is `any`, and `list[str]` is published
+as `list[any]`; the canonical type stays inside the server for coercion and validation.
+
 ## ArgSpec::kind
 
 A sticky entry keys on the argument's *type*, never its name: SPEC's `<session>`

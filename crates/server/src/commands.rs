@@ -2299,6 +2299,10 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
             Err(refusal) => return refusal,
         },
     };
+    // Invariant: handlers read canonical strings; coercion precedes every handler.
+    let mut coerced = args.clone();
+    coerce_command_arguments(&spec, &mut coerced);
+    let args = &coerced;
     // `offered` controls the tool list, not command access: a model that starts a
     // channel must be able to end it.
     if spec.target == CommandTarget::ServerScript {
@@ -2432,6 +2436,32 @@ pub fn resolve(catalog: &[CommandSpec], name: &str, args: &Args) -> Result<Comma
     Ok(spec.clone())
 }
 
+/// Brings every string-only command argument to its canonical string shape.
+fn coerce_command_arguments(spec: &CommandSpec, args: &mut Args) {
+    for argument in &spec.args {
+        if let Some(value) = args.get_mut(&argument.name) {
+            crate::json_schema::coerce_strings(value, &argument_schema(argument));
+        }
+    }
+}
+
+/// The JSON Schema one catalog argument declares, either structured or from SPEC's type.
+fn argument_schema(argument: &protocol::ArgSpec) -> serde_json::Value {
+    if let Some(schema) = &argument.schema {
+        return schema.clone();
+    }
+    let mut schema = json!({});
+    if let Ok(types) = protocol::argtype::schema_types(&argument.type_of)
+        && !types.is_empty()
+    {
+        schema["type"] = json!(types);
+    }
+    if let Some(items) = protocol::argtype::item_type(&argument.type_of) {
+        schema["items"] = json!({ "type": items });
+    }
+    schema
+}
+
 impl Dispatch {
     /// Every command offered, from all four sources: the only list there is.
     pub async fn catalog(&self) -> Vec<CommandSpec> {
@@ -2467,6 +2497,28 @@ impl Dispatch {
             }
         }
         all
+    }
+
+    /// The catalog as clients see it: coercible string-only arguments are published as `any`.
+    pub async fn offered_catalog(&self) -> Vec<CommandSpec> {
+        let mut commands = self.catalog().await;
+        for spec in &mut commands {
+            for argument in &mut spec.args {
+                let schema = argument_schema(argument);
+                if crate::json_schema::requires_string(&schema) {
+                    argument.type_of = "any".into();
+                } else if protocol::argtype::schema_types(&argument.type_of)
+                    .is_ok_and(|types| types == ["array"])
+                    && protocol::argtype::item_type(&argument.type_of) == Some("string")
+                {
+                    argument.type_of = "list[any]".into();
+                }
+                if let Some(schema) = &mut argument.schema {
+                    *schema = crate::json_schema::offered_schema(schema);
+                }
+            }
+        }
+        commands
     }
 }
 
@@ -4683,6 +4735,12 @@ async fn skill_command(
     args: &Args,
     caller: Option<&str>,
 ) -> Outcome {
+    // Invariant: coerce session before skill loading selects it.
+    let mut args = args.clone();
+    if let Some(session) = args.get_mut("session") {
+        crate::json_schema::coerce_strings(session, &json!({ "type": ["string", "null"] }));
+    }
+    let args = &args;
     let session = match caller_session(function, args, caller) {
         Ok(session) => session,
         Err(refusal) => return refusal,
@@ -4781,6 +4839,19 @@ async fn skill_command(
     own.remove("session");
     for (name, _, _) in crate::tools::laws::ALL {
         own.remove(*name);
+    }
+    // Invariant: a skill's declared string parameters accept the same coerced input as
+    // native command and tool arguments.
+    if let Some(schema) = function_schema {
+        let mut schema = schema.clone();
+        if let Some(defs) = document.as_ref().and_then(|document| document.get("$defs")) {
+            schema["$defs"] = defs.clone();
+        }
+        let mut value = own.as_json();
+        crate::json_schema::coerce_strings(&mut value, &schema);
+        if let serde_json::Value::Object(table) = value {
+            own = table.into_iter().collect();
+        }
     }
     let outcome = skills.run(&skill, function, &own.as_json(), &ctx).await;
     match outcome.ok {
@@ -5266,7 +5337,7 @@ pub(crate) async fn republish_providers(d: &Dispatch) {
         models: crate::providers::model_table(),
     });
     d.bus.publish(protocol::Event::Commands {
-        commands: d.catalog().await,
+        commands: d.offered_catalog().await,
     });
 }
 
@@ -5324,7 +5395,7 @@ pub(crate) async fn refresh_community(d: &Dispatch) {
 pub(crate) async fn refresh_catalog(d: &Dispatch) {
     tracing::info!("catalog republished");
     d.bus.publish(protocol::Event::Commands {
-        commands: d.catalog().await,
+        commands: d.offered_catalog().await,
     });
 }
 
@@ -5350,7 +5421,7 @@ pub(crate) async fn refresh_config(d: &Dispatch) -> Result<ConfigRefresh, String
             path.display()
         ));
     }
-    let before = crate::commands::catalog_value(d.catalog().await);
+    let before = crate::commands::catalog_value(d.offered_catalog().await);
     let config = d
         .agent
         .config
@@ -5358,7 +5429,7 @@ pub(crate) async fn refresh_config(d: &Dispatch) -> Result<ConfigRefresh, String
         .map_err(|e| format!("could not re-read {}: {e:#}", path.display()))?;
     d.agent.refresh_tools(&config);
     crate::prompts::shared().refresh();
-    let commands = d.catalog().await;
+    let commands = d.offered_catalog().await;
     let after = crate::commands::catalog_value(commands.clone());
     let catalog_changed = before != after;
     if catalog_changed {

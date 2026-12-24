@@ -328,7 +328,7 @@ async fn handle_connection(
             ship: crate::ship::link().protocol,
             server: server_info(&cfg, &d),
             // The one list: built-ins, client commands, and a script's.
-            commands: d.catalog().await,
+            commands: d.offered_catalog().await,
             // One picture of a row, shared with the list and the per-step update.
             sessions: d
                 .sessions
