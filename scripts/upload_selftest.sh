@@ -187,7 +187,7 @@ wait_tcp "$http_port" || { echo "FAIL · the server HTTP door never answered"; e
 
 export GONGGA_HTTP="127.0.0.1:$http_port"
 unset GONGGA_KEY GONGGA_SESSION GONGGA_REMOTE GONGGA_REMOTE_CWD
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
+cli=("$home/bin/gongga-cli" --home "$home")
 created=$("${cli[@]}" '{"name":"set_session","args":{"id":"viewer","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$work")"'"}}}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]] || { echo "FAIL · session not created: $created" >&2; exit 1; }
 
