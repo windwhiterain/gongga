@@ -4772,11 +4772,10 @@ async fn del_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
 ///
 /// # Invariant
 ///
-/// SPEC's `Cmd.skill`, and the one runner there is: the name is resolved here, because
-/// a name two roots spell is two skills, and what a skill *is* is decided in one place,
-/// [`skill::Skills::run`]. The session is the one the call names, else the caller's; the
-/// shared arguments are the call layer's own, taken off before the function binds its
-/// keyword arguments.
+/// SPEC's `Cmd.skill`, and the one runner there is: the name is resolved here (a name
+/// two roots spell is two skills), and what a skill *is* is decided in one place,
+/// [`skill::Skills::run`]. The session argument is taken off before the function binds
+/// its keyword arguments; universal tool arguments never reach this command door.
 ///
 /// # Safety
 ///
@@ -4889,13 +4888,9 @@ async fn skill_command(
         Ok(ctx) => ctx,
         Err(why) => return Outcome::err(why),
     };
-    // The shared arguments are the call layer's: a function has no parameter of those
-    // names, and this is the command door.
+    // `session` is the caller's sticky argument, never the function's own.
     let mut own = args.clone();
     own.remove("session");
-    for (name, _, _) in crate::tools::laws::ALL {
-        own.remove(*name);
-    }
     // Invariant: a skill's declared string parameters accept the same coerced input as
     // native command and tool arguments.
     if let Some(schema) = function_schema {

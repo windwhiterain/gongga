@@ -115,8 +115,8 @@ answer recomputes the projection from the capped answer, never from the discarde
 text, so the notice is readable while old text cannot bypass `max_output`.
 
 Native tools declare the same optional path through `Cmd::unescape`. `exec` uses
-`/output` relative to its own result object, and the registry applies that projection
-after the shared cap has run. A channel end notice keeps the ordinary `Result`
+`/output` relative to its own result object, and the tool call layer applies that
+projection after the shared cap has run. A channel end notice keeps the ordinary `Result`
 envelope as its canonical injection text. Optional `ToolResultRender` metadata
 carries the projected text and verdict head. The provider wire item and the UI both
 use that projection, while `display.text` stays unchanged; older raw channel envelopes
@@ -240,26 +240,27 @@ a name this build implements.
 Implemented with a boxed future rather than `async_trait` so the crate keeps
 one fewer macro dependency; the signature is the same either way.
 
-## laws: the arguments every call carries
+## laws: the arguments every tool call carries
 
 SPEC gives every tool call `description` and `max_output` beside the arguments its own
-row lists. They belong to the call layer, and `tools::laws` is where that is written
-down: one list of names, kinds and sentences, and every door reads it.
+row lists. They belong to the tool call, and `tools::laws` is where that is written
+down: one list of names, kinds and sentences, read by every part of the tool call and
+by no command. The tool call is a wrapper (`ToolRegistry::call`) around the command it
+names (`ToolRegistry::run`, the runner the command door `tool_cmd::run` reaches).
 
 - **The schema a model is offered.** `general_parameters` renders a tool's schema by
   handing it to `laws::schema`, so a row that declares neither name still offers both. It
   is one call rather than a per-tool block, which is the whole point: a tool added
   tomorrow cannot forget them, and nothing in `tools/*.rs` names either one.
-- **The check a call is held to.** `argument_error` passes a shared name over, because the
-  schema it is judged against was rendered by the same list.
-- **The reader that takes them off.** `Registry::run` calls `Given::take` before anything
-  else sees the arguments, and applies `max_output` itself. A command would answer for a
-  name its handler has no parameter for, and a skill's function cannot bind one at all,
-  so taking them is what lets a new tool be added without knowing they exist.
+- **The reader that takes them off.** `ToolRegistry::call` calls `Given::take` before the
+  command the call wraps reads the arguments. A command would answer for a name its
+  handler has no parameter for, and a skill's function cannot bind one at all, so taking
+  them is what lets a new tool be added without knowing they exist. The check that
+  follows judges the tool's own arguments only: a shared name handed to a command is
+  reported as an argument the tool does not take.
 - **One cap, one place.** `Given::cap(home_default)` is the whole rule: the call's own
-  number, or the home's `[tools] max_output_chars`. It is read before the two branches
-  split and applied to whichever answer comes back, so a call routed as a command is held
-  to it as well -- that branch returns before any tool would have seen the number.
+  number, or the home's `[tools] max_output_chars`. It is read at the tool call layer and
+  applied to whichever answer the call names -- a row's, a command's, a skill's.
   **No tool caps**, because a tool that also capped would be a second answer to the
   same question and the smaller number would win: measured, a 12000-character answer
   with `max_output = 20000` came back at 8347 characters, the tool's own 8000-byte
@@ -269,9 +270,13 @@ down: one list of names, kinds and sentences, and every door reads it.
   And what is spilled is the **whole** output: an answer that spilled its own cut would
   name a file that had already lost the text the notice counts. The file holds the
   output itself, not the `Result` that carries it, and it is written on this machine
-  whatever machine the call ran on.
-- **The operator's line.** `tool_cmd::catalog` appends them to every tool command, so a
-  person types what a model spells.
+  whatever machine the call ran on. A command door does not pass the cap: its answer is
+  not going into a model's context. Nor do the commands a tool makes inside itself --
+  `ptc`'s `run_code` calling `exec` through `gongga.connect()`, `gongga_cli`'s route, a
+  skill's own `Cmd` -- so the outer tool call's `max_output` is the one that applies and
+  the home default cannot cut first.
+- **The operator's line.** `tool_cmd::catalog` lists only the tool's own arguments: a
+  command line has no universal argument, and its answer is not capped.
 - **The command door keeps a document a document.** `run_command` builds SPEC's `Result`
   for a command or skill; when the command's answer is a JSON object or array it rides in
   `output` as that value, never as text inside a string. A page answer is therefore
@@ -283,9 +288,6 @@ down: one list of names, kinds and sentences, and every door reads it.
   document becomes text again (`tools::answer_text`), because a function call's output
   is a string there. `live_compact`'s checkpoint and memory rows hold their document as
   a document too.
-- **The command doors.** `gongga_cli`'s route and `declared_command` are the two other
-  ways a call reaches a handler, and each reads the same list for the same reason: a
-  declared command's function is a Python signature that never declared the name.
 
 Why not a parameter on each tool: the failure being fixed is that a new tool is written
 against its own row and silently drops the two names SPEC says every call takes -- the

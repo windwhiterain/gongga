@@ -31,7 +31,7 @@ asked politely to give it back.
 `program = "uv"` with `args = ["run", "python"]`. `GONGGA_PYTHON` overrides the
 program, and with neither set the server takes `python3`, then `python`, from
 PATH. `timeout_ms` is the same knob as bash's. There is no per-tool cap: one
-`[tools] max_output_chars` holds every call, whatever tool answered it.
+`[tools] max_output_chars` holds every tool call, whatever answer it carries.
 
 ## background, and why the counters live outside the lock
 

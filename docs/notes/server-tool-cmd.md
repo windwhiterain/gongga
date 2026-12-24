@@ -38,15 +38,16 @@ the wire carries values, so the operator line and the agent call reach the same
 implementation with the same shapes -- the line converts its words through the argument
 type it published (`protocol::argtype`), and both are held to the same kind.
 
-The schema here is `general_parameters`, not `Tool::parameters`: an operator can spell
-the tunnel's arguments too, `--timeout_ms` and `--detached` included. Reading the raw
-schema was right while the general arguments were a title and a cap; once they became
-the tunnel's, refusing them on this path would mean the model may detach a call and the
-operator may not, on one implementation with one schema.
+The catalog entry carries the tool's own arguments only (`tool_cmd::catalog`). The
+universal tool arguments (`description`, `max_output`) belong to a tool call and are not
+on a command line: `ToolRegistry::call` takes them off and caps the answer, while
+`ToolRegistry::run` -- the runner this door reaches -- reads neither and caps nothing.
 
 ## One runner
 
-`tool_cmd::run` builds the `ToolContext` a command names and runs the tool.
+`tool_cmd::run` builds the `ToolContext` a command names and runs the tool through
+`ToolRegistry::run`: this is the command door, not the tool call wrapper
+(`ToolRegistry::call`), so nothing universal is read and the answer is not capped.
 Three callers share it: the cmd dispatch (`bash <session> <command>`), a
 subscription's `--bash`/`--python` action, and -- through the same registry --
 the model's own call inside a turn. Keeping one builder is what keeps the three

@@ -14,6 +14,13 @@ use crate::store::Store;
 ///
 /// # Invariant
 ///
+/// This is the command door: the tool's own arguments and nothing universal. The
+/// universal tool arguments (`description`, `max_output`) and the cap belong to a tool
+/// call, wrapped outside this by `ToolRegistry::call`; a command's answer is not
+/// capped.
+///
+/// # Invariant
+///
 /// Nothing here streams: `events` is `None` and the whole outcome is the
 /// answer. The session's own shells are used, keyed as the tools key them, so
 /// a command and the model meet in the same persistent shell.
@@ -146,24 +153,8 @@ pub fn catalog(tools: &crate::tools::ToolRegistry) -> Vec<protocol::CommandSpec>
                     update: false,
                 });
             }
-            // The shared arguments, from the one list: an operator's line and the model's
-            // schema cannot disagree.
-            for (name, kind, sentence) in crate::tools::laws::ALL {
-                args.push(protocol::ArgSpec {
-                    type_of: (*kind).into(),
-                    name: (*name).into(),
-                    description: (*sentence).into(),
-                    required: false,
-                    positional: false,
-                    kind: None,
-                    value_hint: None,
-                    completions: protocol::CompletionSource::None,
-                    accepts: None,
-                    sticky_to: None,
-                    schema: None,
-                    update: false,
-                });
-            }
+            // The tool's own arguments only: the universal tool arguments belong to a
+            // tool call and are not on a command line.
             protocol::CommandSpec {
                 skill: None,
                 unescape: None,

@@ -991,38 +991,67 @@ impl ToolRegistry {
         }
     }
 
-    /// Runs one tool, and reads a failure as what it may be: a full disk.
+    /// Runs one tool call: the model's call, which wraps the command it names.
     ///
     /// # Invariant
     ///
-    /// Every tool call, from whatever door, goes through here.
+    /// The universal tool arguments (`description`, `max_output`) belong to the tool
+    /// call and are taken off here, outside the command it names: no tool and no
+    /// command door sees them. The one cap is read here too -- the call's
+    /// `max_output`, else the home's `[tools] max_output_chars` -- and held to whichever
+    /// answer the call names.
     ///
     /// # Invariant
     ///
-    /// One place runs a tool, so it is the one place the shared arguments are taken off a
-    /// call: a model's, a script's and a command layer's are read the same way, and a new
-    /// tool gets them without knowing their names. It is also where a failing tool is
-    /// noticed -- what it notices is not the tool's own words but the room left where the
-    /// harness writes: see `docs/notes/server-disk.md`.
+    /// A command door ([`Self::run`], through `tool_cmd::run`) does not pass here:
+    /// capping belongs to the tool call, and a command's answer is not capped.
+    pub async fn call(self: &Arc<Self>, name: &str, args: Value, ctx: &ToolContext) -> ToolOutcome {
+        // The shared names come off before anything reads the arguments, so no handler
+        // answers for what it never declared.
+        let mut args = args;
+        let shared = laws::Given::take(&mut args);
+        let cap = shared.cap(self.settings.max_output_chars);
+        let mut named = ctx.clone();
+        named.output_cap = cap;
+        let ctx = &named;
+        let mut outcome = self.run(name, args, ctx).await;
+        outcome = capped(ctx, name, &shared, cap, outcome);
+        // A projection below the JSON is rebuilt from the capped answer, never the old.
+        if outcome.wire_output.is_none()
+            && let Some(path) = outcome.unescape.as_deref()
+            && let Some(projected) = unescaped_result(&outcome.output, path)
+        {
+            outcome = outcome.with_wire_output(projected);
+        }
+        outcome
+    }
+
+    /// Runs one tool as a command does: the row's arguments and work, or the command layer
+    /// for a name that is not a row.
+    ///
+    /// # Invariant
+    ///
+    /// Every tool run, from whatever door, goes through here: the tool call
+    /// ([`Self::call`]) wraps it and the command door (`tool_cmd::run`) reaches it
+    /// directly. It is where the mode refusals, the argument check and the look after
+    /// the call happen -- the room left where the harness writes: see
+    /// `docs/notes/server-disk.md`.
+    ///
+    /// # Invariant
+    ///
+    /// No universal tool argument is read here and nothing is capped: the tool call's.
     pub async fn run(self: &Arc<Self>, name: &str, args: Value, ctx: &ToolContext) -> ToolOutcome {
         // Chat refuses before lookup: an unregistered name would otherwise reach the command layer.
         if ctx.mode == crate::explore::Mode::Chat {
             return ToolOutcome::err(crate::explore::chat_refusal(crate::prompts::shared(), name));
         }
-        // Shared names come off before anything reads the arguments, so no handler
-        // answers for what it never declared.
-        let mut args = args;
-        let shared = laws::Given::take(&mut args);
-        // The one cap, read here so a command call is held to it too: its branch returns
-        // before any tool sees it.
-        let cap = shared.cap(self.settings.max_output_chars);
         let Some(tool) = self.get(name) else {
             // SPEC `fn <tool>(**args)`: an unregistered name is a cmd a skill taught; the command layer runs it.
             let words = match args.as_object() {
                 Some(table) => named_words(table),
                 None => protocol::Args::new(),
             };
-            let outcome = run_command(
+            return run_command(
                 &ctx.session,
                 protocol::Cmd {
                     name: name.to_string(),
@@ -1032,7 +1061,6 @@ impl ToolRegistry {
                 &ctx.call_id,
             )
             .await;
-            return capped(ctx, name, &shared, cap, outcome);
         };
         // Before the check and before the tool: a typed line and a `hint = "json"` are text.
         let mut args = spelled_values(tool.as_ref(), args);
@@ -1042,7 +1070,6 @@ impl ToolRegistry {
         // The name this call was made under, as the row spells it now.
         let mut named = ctx.clone();
         named.tool = name.to_string();
-        named.output_cap = cap;
         let ctx = &named;
         // Refuse before reading arguments: no refused call reaches the tool or spawns, and its words never run.
         if tool.writes() && ctx.mode == crate::explore::Mode::Read {
@@ -1060,13 +1087,6 @@ impl ToolRegistry {
         let mut outcome = invoke(name, tool, args, ctx).await;
         if let Some(path) = unescape.as_ref() {
             outcome = outcome.with_unescape(Some(path.clone()));
-        }
-        let mut outcome = capped(ctx, name, &shared, cap, outcome);
-        if outcome.wire_output.is_none()
-            && let Some(path) = unescape
-            && let Some(projected) = unescaped_result(&outcome.output, &path)
-        {
-            outcome = outcome.with_wire_output(projected);
         }
         // The call ended; the look is a task of its own, so nothing waits on it.
         crate::explore::after_job(ctx, name);
@@ -1265,10 +1285,7 @@ fn argument_error_for(name: &str, schema: &Value, args: &Value) -> Option<String
     let declared = string_list(&schema["properties"]);
     let unexpected: Vec<String> = given
         .keys()
-        .filter(|k| {
-            !declared.contains(&k.as_str())
-                && !laws::ALL.iter().any(|(name, _, _)| *name == k.as_str())
-        })
+        .filter(|k| !declared.contains(&k.as_str()))
         .map(
             |wrong| match declared.iter().find(|d| is_shorthand_of(d, wrong)) {
                 Some(right) => format!("`{wrong}` (did you mean `{right}`?)"),
@@ -1428,14 +1445,15 @@ fn spill_label(session: &str, shell: &str, description: Option<&str>, call_id: &
     }
 }
 
-/// The one cap, applied to what a call answered.
+/// The one cap, applied to what a tool call answered.
 ///
 /// # Invariant
 ///
-/// One cap, one place, one unit. Every answer a call gives passes through here -- a
-/// tool's, a command's, a skill's -- so a call cannot be capped twice and the smaller
-/// number cannot win. `max_output` states it; the home's `[tools] max_output_chars` is
-/// the default; `0` either way is no cap.
+/// One cap, one place, one unit: the tool call's ([`ToolRegistry::call`]). Every answer
+/// a tool call gives passes through here, so a call cannot be capped twice and the
+/// smaller number cannot win. `max_output` states it; the home's `[tools]
+/// max_output_chars` is the default; `0` either way is no cap. A command door is not
+/// capped: capping belongs to the tool call.
 ///
 /// # Invariant
 ///
