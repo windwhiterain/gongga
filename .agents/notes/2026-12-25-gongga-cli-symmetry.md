@@ -102,4 +102,4 @@ symmetric design to implement:
   write `<device root>/bin/gongga-cli`, and the peer skill and PTC kernel environments
   push `GONGGA_CLI` (the kernel also gets `GONGGA_SKILL_LIB`); docs and
   `scripts/remote_skill_selftest.sh` updated (a peer `cli_call` function runs the shim).
-- Verification: `.dev/verify/15b41076-gongga-cli-symmetry.json` (all gates exit 0).
+- Verification: `.dev/verify/0c93403c-gongga-cli-symmetry.json` (all gates exit 0; merge 6e31e7f3).
