@@ -1,5 +1,5 @@
 
-**WRITING RUST TEST IS NOT ALLOWED**
+**WRITING NEW RUST TEST IS NOT ALLOWED**
 **CODE THAT WILL PANIC IS NOT ALLOWED**
 **Compatibility Fallback IS NOT ALLOWED**
 **ALL Invariants Must Be Written In Comments**

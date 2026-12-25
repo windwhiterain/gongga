@@ -1,0 +1,165 @@
+client_session = []
+
+[[sticky_cmd_arguments]]
+name = "config"
+value = '{"model_config":{"model":"deepseek-official/deepseek-flash","thinking":"high","ctx_limit":"70%"},"workspace":{"cwd":"C:\\resource\\agent-painter\\.worktrees\\m26-resample"},"dream":false,"harness_control":true}'
+
+[[sticky_cmd_arguments]]
+name = "model"
+value = "deepseek-official/deepseek-flash"
+
+[[sticky_cmd_arguments]]
+name = "model_config"
+value = '{"model":"deepseek-official/deepseek-flash","thinking":"high","ctx_limit":"70%"}'
+
+[[sticky_cmd_arguments]]
+name = "session"
+value = "agent-painter/resample-fit"
+
+[[sticky_cmd_arguments]]
+name = "workspace"
+value = '{"cwd":"C:\\resource\\agent-painter\\.worktrees\\m26-resample"}'
+
+[[used_cmd_arguments]]
+name = "config"
+value = '{"model_config":{"model":"deepseek-official/deepseek-flash","thinking":"high","ctx_limit":"70%"},"workspace":{"cwd":"C:\\resource\\agent-painter\\.worktrees\\m26-resample"},"dream":false,"harness_control":true}'
+
+[[used_cmd_arguments]]
+name = "config"
+value = '{"model_config":{"model":"qwen-token-plan/qwen4-max","thinking":"high"},"workspace":{"cwd":"c:\\resource\\gongga\\"},"dream":false,"harness_control":true}'
+
+[[used_cmd_arguments]]
+name = "config"
+value = '{"model_config":{"model":"qwen-token-plan/qwen4-max"},"workspace":{"cwd":"c:\\resource\\agent-painter\\"},"dream":false,"harness_control":true}'
+
+[[used_cmd_arguments]]
+name = "config"
+value = '{"model_config":{"model":"kimi-coding/k3.2-flash","thinking":"high"},"workspace":{"cwd":"C:\\resource\\gongga\\gongga-agents\\.worktrees\\browser-refs"},"dream":false,"harness_control":true}'
+
+[[used_cmd_arguments]]
+name = "config"
+value = '{"model_config":{"model":"kimi-coding/k3.2-flash","thinking":"high"},"workspace":{"cwd":"C:\\resource\\gongga\\gongga-agents\\.worktrees\\device-framework"},"dream":false,"harness_control":true}'
+
+[[used_cmd_arguments]]
+name = "config"
+value = '{"model_config":{"model":"deepseek-official/deepseek-flash"},"workspace":{"cwd":"c:\\resource\\gongga\\"},"dream":false,"harness_control":true}'
+
+[[used_cmd_arguments]]
+name = "config"
+value = '{"model_config":{"model":"stepfun-plan/step-5","thinking":"high"},"workspace":{"cwd":"c:\\resource\\gongga\\"},"dream":false,"harness_control":true}'
+
+[[used_cmd_arguments]]
+name = "model"
+value = "deepseek-official/deepseek-flash"
+
+[[used_cmd_arguments]]
+name = "model"
+value = "qwen-token-plan/qwen4-max"
+
+[[used_cmd_arguments]]
+name = "model"
+value = "kimi-coding/k3.2-flash"
+
+[[used_cmd_arguments]]
+name = "model"
+value = "stepfun-plan/step-5"
+
+[[used_cmd_arguments]]
+name = "model_config"
+value = '{"model":"deepseek-official/deepseek-flash","thinking":"high","ctx_limit":"70%"}'
+
+[[used_cmd_arguments]]
+name = "model_config"
+value = '{"model":"qwen-token-plan/qwen4-max","thinking":"high"}'
+
+[[used_cmd_arguments]]
+name = "model_config"
+value = '{"model":"qwen-token-plan/qwen4-max"}'
+
+[[used_cmd_arguments]]
+name = "model_config"
+value = '{"model":"kimi-coding/k3.2-flash","thinking":"high"}'
+
+[[used_cmd_arguments]]
+name = "model_config"
+value = '{"model":"deepseek-official/deepseek-flash"}'
+
+[[used_cmd_arguments]]
+name = "model_config"
+value = '{"model":"stepfun-plan/step-5","thinking":"high"}'
+
+[[used_cmd_arguments]]
+name = "session"
+value = "agent-painter/resample-fit"
+
+[[used_cmd_arguments]]
+name = "session"
+value = "cu"
+
+[[used_cmd_arguments]]
+name = "session"
+value = "agent-painter/mentor"
+
+[[used_cmd_arguments]]
+name = "session"
+value = "cu/browser-refs"
+
+[[used_cmd_arguments]]
+name = "session"
+value = "cu/device-framework"
+
+[[used_cmd_arguments]]
+name = "session"
+value = "cu/mentor"
+
+[[used_cmd_arguments]]
+name = "session"
+value = "wait"
+
+[[used_cmd_arguments]]
+name = "workspace"
+value = '{"cwd":"C:\\resource\\agent-painter\\.worktrees\\m26-resample"}'
+
+[[used_cmd_arguments]]
+name = "workspace"
+value = '{"cwd":"c:\\resource\\gongga\\"}'
+
+[[used_cmd_arguments]]
+name = "workspace"
+value = '{"cwd":"c:\\resource\\agent-painter\\"}'
+
+[[used_cmd_arguments]]
+name = "workspace"
+value = '{"cwd":"C:\\resource\\gongga\\gongga-agents\\.worktrees\\browser-refs"}'
+
+[[used_cmd_arguments]]
+name = "workspace"
+value = '{"cwd":"C:\\resource\\gongga\\gongga-agents\\.worktrees\\device-framework"}'
+
+[[render_session]]
+name = "agent-painter/mentor"
+value = "false"
+
+[[render_session]]
+name = "agent-painter/resample-fit"
+value = "true"
+
+[[render_session]]
+name = "cu"
+value = "false"
+
+[[render_session]]
+name = "cu/browser-refs"
+value = "false"
+
+[[render_session]]
+name = "cu/device-framework"
+value = "false"
+
+[[render_session]]
+name = "cu/mentor"
+value = "false"
+
+[[render_session]]
+name = "wait"
+value = "false"

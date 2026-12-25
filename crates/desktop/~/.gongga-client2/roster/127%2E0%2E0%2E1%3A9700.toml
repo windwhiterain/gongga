@@ -1,0 +1,677 @@
+[[session]]
+id = 655
+name = "research/dispatch/mentor"
+status = "idle"
+title = 'idle · deepseek-official/deepseek-flash · limit 70% · C:\resource\gongga · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 528 · session_key gongga-be92e4f6e0fe8f1e038b93cb04262fb8 · 2156 messages · index 2161'
+
+[[session]]
+id = 528
+name = "research/dispatch"
+status = "idle"
+title = 'ctx 382613 · cached 99% · tps 231.7 · ttft 1.2s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\gongga · dream off · mode all · answer_headers_ms 3029181 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 65881 · live_compact_origin_index 101 · session_key gongga-528 · tape_tokens 382613 · 894 messages · index 894'
+
+[[session]]
+id = 667
+name = "skill-cmd"
+status = "idle"
+title = 'ctx 158013 · cached 98% · tps 163.4 · ttft 1.9s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 12050 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 9201 · live_compact_origin_index 11 · session_key gongga-d90a5d99ce6de7c5203aac4c91355a44 · tape_tokens 158013 · 418 messages · index 418'
+
+[[session]]
+id = 675
+name = "comments"
+status = "idle"
+title = 'ctx 109273 · cached 97% · tps 157.2 · ttft 1.6s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 7518 · canceled 0 · harness_control 1 · session_key gongga-05c2c9edcb9621bdd2db6b01fc5aec91 · tape_tokens 109273 · 313 messages · index 313'
+
+[[session]]
+id = 676
+name = "skill-in-db"
+status = "idle"
+title = 'ctx 322685 · cached 99% · tps 317.1 · ttft 3.4s · idle · deepseek-official/deepseek-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 1629 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 74697 · live_compact_origin_index 134 · session_key gongga-21c71db22097e379bf024512ecec3b2e · tape_tokens 322685 · 730 messages · index 730'
+
+[[session]]
+id = 677
+name = "wait_symbol"
+status = "idle"
+title = 'ctx 194547 · cached 99% · tps 169.6 · ttft 2.1s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 6806 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 54994 · live_compact_origin_index 72 · session_key gongga-494b1a29ec2fc8e71e9bac4ec474349c · tape_tokens 194547 · 756 messages · index 756'
+
+[[session]]
+id = 678
+name = "sticky"
+status = "idle"
+title = 'ctx 195756 · cached 99% · tps 169.0 · ttft 1.7s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 5778 · canceled 0 · harness_control 1 · session_key gongga-2c8c6c57cebbfa703f510a8336f227b0 · tape_tokens 195756 · 734 messages · index 734'
+
+[[session]]
+id = 683
+name = "subagent-role/server"
+status = "idle"
+title = 'ctx 221677 · cached 99% · tps 275.0 · ttft 687ms · idle · deepseek-official/deepseek-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 1264 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 9494 · live_compact_origin_index 0 · session_key gongga-64d427abc14123aaa2ef2b32691b7c59 · tape_tokens 221677 · 385 messages · index 385'
+
+[[session]]
+id = 682
+name = "trajectory_missing"
+status = "idle"
+title = 'ctx 429238 · cached 99% · tps 216.8 · ttft 1.3s · idle · deepseek-official/deepseek-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 2559 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 133723 · live_compact_origin_index 243 · session_key gongga-cbce8ca24efb9327d49c4fb69e87fea5 · tape_tokens 429238 · 867 messages · index 867'
+
+[[session]]
+id = 685
+name = "probe"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · max · limit 70% · C:\resource\gongga · dream off · mode all · canceled 0 · harness_control 1 · session_key gongga-d57f87b2db4dbd1423ab321636651239 · 2 messages · index 7'
+
+[[session]]
+id = 696
+name = "probe_subagent/smoke_subagent"
+status = "idle"
+title = 'idle · gongga-official/minicpm5-2b · high · limit 70% · C:\resource\gongga · dream off · mode all · canceled 0 · harness_control 1 · session_key gongga-90258b035b38f4d1fd06670e9b1137fb · 0 messages · index 0'
+
+[[session]]
+id = 695
+name = "probe_subagent"
+status = "idle"
+title = 'ctx 22278 · cached 83% · tps 105.8 · ttft 1.6s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 6050 · canceled 0 · extensions {"subagent_config":{"config":{}}} · harness_control 1 · session_key gongga-049ab105a3dec7e683629dd667aeb28c · tape_tokens 22278 · 40 messages · index 40'
+
+[[session]]
+id = 680
+name = "subagent-role"
+status = "idle"
+title = 'ctx 478206 · cached 99% · tps 288.6 · ttft 1.6s · idle · deepseek-official/deepseek-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 2312 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 17949 · live_compact_origin_index 20 · session_key gongga-94a737ce22d60ab42ad4996d343d7606 · tape_tokens 478206 · 1242 messages · index 1242'
+
+[[session]]
+id = 694
+name = "wait"
+status = "idle"
+title = 'ctx 174407 · cached 99% · tps 137.4 · ttft 1.9s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 8371 · canceled 0 · harness_control 1 · session_key gongga-4ed26467a88045cf4f491de65697da5d · tape_tokens 174407 · 540 messages · index 540'
+
+[[session]]
+id = 687
+name = "toocall_wait"
+status = "idle"
+title = 'ctx 340265 · cached 99% · tps 150.6 · ttft 3.1s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 8937 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 82937 · live_compact_origin_index 107 · session_key gongga-8404821c25845d6f233c6421e67583af · tape_tokens 340265 · 1278 messages · index 1278'
+
+[[session]]
+id = 691
+name = "structure_read"
+status = "idle"
+title = 'ctx 369308 · cached 99% · tps 174.7 · ttft 2.8s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 13710 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 9173 · live_compact_origin_index 10 · session_key gongga-c28046df94b192c4308622b96721ac34 · tape_tokens 369308 · 1397 messages · index 1397'
+
+[[session]]
+id = 669
+name = "cap"
+status = "idle"
+title = 'ctx 331283 · cached 99% · tps 233.8 · ttft 1.2s · idle · deepseek-official/deepseek-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 1600 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 57623 · live_compact_origin_index 146 · session_key gongga-ffdcf6ff853e2d24dd6fea0df08524bb · tape_tokens 331283 · 1089 messages · index 1089'
+
+[[session]]
+id = 697
+name = "native-desktop"
+status = "idle"
+title = 'ctx 563729 · cached 99% · tps 166.9 · ttft 3.4s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 9863 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 68699 · live_compact_origin_index 134 · session_key gongga-0a567dac0555c559e9cea8b47e6a7088 · tape_tokens 563729 · 2345 messages · index 2345'
+
+[[session]]
+id = 713
+name = "missing_toolresult/mentor"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 710 · session_key gongga-30b33fb3d7782658b3241b39068a0fd2 · 985 messages · index 990'
+
+[[session]]
+id = 715
+name = "recomend_endpoint/mentor"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 712 · session_key gongga-a1103760aec3007d4ac736babe420990 · 460 messages · index 465'
+
+[[session]]
+id = 712
+name = "recomend_endpoint"
+status = "idle"
+title = 'ctx 35621 · cached 99% · tps 125.7 · ttft 894ms · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream on · mode all · answer_headers_ms 11663 · canceled 0 · harness_control 1 · keepalive_handoff_at 1797922060989 · session_key gongga-d56b0915e4ddd911a86086d2ada57a10 · tape_tokens 35621 · 19 messages · index 19'
+
+[[session]]
+id = 711
+name = "review"
+status = "idle"
+title = 'ctx 468450 · cached 99% · tps 101.4 · ttft 11.1s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream on · mode all · answer_headers_ms 12209 · canceled 0 · harness_control 1 · keepalive_handoff_at 1797922512220 · live_compact_baseline_tokens 164405 · live_compact_origin_index 240 · session_key gongga-e5f804ee689b9ead537933615e189ad0 · tape_tokens 468450 · 1985 messages · index 1985'
+
+[[session]]
+id = 706
+name = "agent-painter/spline-edit"
+status = "idle"
+title = 'ctx 283501 · cached 99% · tps 159.1 · ttft 1.7s · idle · stepfun-plan/step-5 · max · limit 70% · C:\resource\gongga · dream on · mode all · answer_headers_ms 7418 · canceled 0 · harness_control 1 · keepalive_handoff_at 1797924725758 · live_compact_baseline_tokens 5159 · live_compact_origin_index 0 · session_key gongga-6f95b72e9635cb8dc91062a03fe552dc · tape_tokens 283501 · 547 messages · index 547'
+
+[[session]]
+id = 716
+name = "agent-painter/points-stamp/mentor"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · C:\resource\agent-painter\.worktrees\points-stamp · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 707 · session_key gongga-9df5c20496bbf06f87ab46eb8f551b7b · 1426 messages · index 1431'
+
+[[session]]
+id = 709
+name = "client_evolve"
+status = "idle"
+title = 'ctx 508180 · cached 99% · tps 151.6 · ttft 7.0s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream on · mode all · answer_headers_ms 13148 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 153468 · live_compact_origin_index 145 · session_key gongga-86f02fdb18e60f5ee98262222947c44a · tape_tokens 508180 · 1234 messages · index 1234'
+
+[[session]]
+id = 720
+name = "agent-painter/points-stamp/mentor/2"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · C:\resource\agent-painter\.worktrees\points-stamp · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 707 · session_key gongga-48c8a6acb5f977b61d1fa22c6eb5b1af · 441 messages · index 446'
+
+[[session]]
+id = 718
+name = "handoff"
+status = "idle"
+title = 'ctx 133747 · cached 99% · tps 120.6 · ttft 6.7s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 10764 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 27363 · live_compact_origin_index 60 · session_key gongga-f37ffb6ed213308fe2b8db7bd0e109f5 · tape_tokens 133747 · 450 messages · index 450'
+
+[[session]]
+id = 723
+name = "missing_toolresult/mentor/2"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 710 · session_key gongga-662611c787d14d5d3ee63b0ab30ed9f1 · 700 messages · index 705'
+
+[[session]]
+id = 725
+name = "missing_toolresult/mentor/3"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 710 · session_key gongga-4a0b92da5db7f43bf50565ce025c5def · 58 messages · index 63'
+
+[[session]]
+id = 727
+name = "agent-painter/points-stamp/mentor/3"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · C:\resource\agent-painter\.worktrees\points-stamp · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 707 · session_key gongga-c5eb052052ef8bcc6b9c1ea107a5b481 · 863 messages · index 868'
+
+[[session]]
+id = 728
+name = "agent-painter/mentor"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · c:\resource\agent-painter\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 703 · session_key gongga-0858bdc7715658136ac360ed0554393c · 848 messages · index 853'
+
+[[session]]
+id = 717
+name = "agent-animation/mentor"
+status = "idle"
+title = 'ctx 553225 · cached 99% · tps 135.6 · ttft 5.7s · idle · qwen-token-plan/qwen4-max · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 2776 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 530422 · live_compact_origin_index 1045 · mentor_of 704 · session_key gongga-cd50e37b63af2658ddd3f255a6ca25fa · tape_tokens 553225 · 1102 messages · index 1102'
+
+[[session]]
+id = 729
+name = "chat_mode/mentor"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 724 · session_key gongga-45e7106276aa8bbbd6028532a91f4ab9 · 878 messages · index 883'
+
+[[session]]
+id = 724
+name = "chat_mode"
+status = "idle"
+title = 'tps 158.4 · ttft 2.3s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream on · mode all · answer_headers_ms 9961 · canceled 0 · harness_control 1 · keepalive_handoff_at 1797933793463 · session_key gongga-6be5d9e9e0d3a925f623234ce3845486 · tape_tokens 381120 · 3 messages · index 8'
+
+[[session]]
+id = 730
+name = "ptc/mentor"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · C:\resource\gongga · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 726 · session_key gongga-61b7f6963c2a344ace60620d5ac4d8b1 · 467 messages · index 472'
+
+[[session]]
+id = 731
+name = "dream"
+status = "idle"
+title = 'ctx 60413 · cached 99% · tps 110.4 · ttft 952ms · idle · stepfun-plan/step-5 · high · limit 70% · C:\resource\gongga · dream off · mode all · answer_headers_ms 8280 · canceled 0 · harness_control 1 · session_key gongga-59b587903b2a60b5b185db2324aaaed5 · tape_tokens 60413 · 107 messages · index 107'
+
+[[session]]
+id = 704
+name = "agent-animation"
+status = "idle"
+title = 'ctx 139091 · cached 99% · tps 76.1 · ttft 6.1s · idle · qwen-token-plan/qwen4-max · high · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 7879 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 11651 · live_compact_origin_index 11 · session_key gongga-5d0106e2d5faf2e354367463b9e96adf · tape_tokens 139091 · 344 messages · index 344'
+
+[[session]]
+id = 735
+name = "missing_toolresult/mentor/4"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 710 · session_key gongga-6ef87af3588ec791bef35d83ff7087e4 · 115 messages · index 120'
+
+[[session]]
+id = 737
+name = "missing_toolresult/mentor/5"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 710 · session_key gongga-9d92215ab60bd999eace23c5d03e6a79 · 43 messages · index 48'
+
+[[session]]
+id = 734
+name = "subagent-config"
+status = "idle"
+title = 'ctx 85180 · cached 97% · tps 104.0 · ttft 2.8s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 6825 · canceled 0 · harness_control 1 · session_key gongga-1f097b441b244eb66042a4a39c2b79f7 · tape_tokens 85180 · 342 messages · index 342'
+
+[[session]]
+id = 707
+name = "agent-painter/points-stamp"
+status = "idle"
+title = 'ctx 16333 · cached 65% · tps 100.7 · ttft 3.1s · idle · stepfun-plan/step-5 · max · limit 70% · C:\resource\agent-painter\.worktrees\points-stamp · dream on · mode all · answer_headers_ms 24365 · canceled 0 · harness_control 1 · keepalive_handoff_at 1797943897936 · live_compact_baseline_tokens 4534 · live_compact_origin_index 8 · session_key gongga-614b8d8f78bbfcd1c4ef13f41af981b2 · tape_tokens 16333 · 49 messages · index 49'
+
+[[session]]
+id = 741
+name = "missing_toolresult/mentor/6"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 710 · session_key gongga-fbe99f3487317ce8f3e01d5fbaa8fec0 · 89 messages · index 94'
+
+[[session]]
+id = 743
+name = "model_switch"
+status = "idle"
+title = 'ctx 285774 · cached 99% · tps 150.8 · ttft 3.1s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 7884 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 176754 · live_compact_origin_index 159 · session_key gongga-c2ca06b11cafaf78660d7e24bdc46ae9 · tape_tokens 285774 · 696 messages · index 696'
+
+[[session]]
+id = 739
+name = "providers"
+status = "idle"
+title = 'ctx 639861 · cached 99% · tps 157.2 · ttft 3.9s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 17354 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 149692 · live_compact_origin_index 189 · session_key gongga-2f5b89c73e5ec0ca79e8b667a8753080 · tape_tokens 639861 · 1946 messages · index 1946'
+
+[[session]]
+id = 749
+name = "conitnue"
+status = "idle"
+title = 'ctx 32944 · cached 96% · tps 87.4 · ttft 1.4s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 2301 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 10422 · live_compact_origin_index 31 · session_key gongga-b87b79ccf155a432ec0ecbfe389ee3ad · tape_tokens 32944 · 131 messages · index 131'
+
+[[session]]
+id = 747
+name = "enter"
+status = "idle"
+title = 'ctx 239474 · cached 99% · tps 129.1 · ttft 2.1s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 8917 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 65448 · live_compact_origin_index 105 · session_key gongga-836180d8962d49c9a6f40e412058730d · tape_tokens 239474 · 594 messages · index 594'
+
+[[session]]
+id = 710
+name = "missing_toolresult"
+status = "idle"
+title = 'ctx 599172 · cached 99% · tps 179.5 · ttft 4.6s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream on · mode all · answer_headers_ms 82504 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 20994 · live_compact_origin_index 8 · session_key gongga-e50f75bbc14c75d0c6f7c66359012659 · tape_tokens 599172 · 2221 messages · index 2221'
+
+[[session]]
+id = 750
+name = "mentor_notice"
+status = "idle"
+title = 'ctx 207499 · cached 99% · tps 151.6 · ttft 2.6s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 142153 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 111279 · live_compact_origin_index 223 · session_key gongga-acdcae1798916add8a14cea5c4ff72a3 · tape_tokens 207499 · 445 messages · index 445'
+
+[[session]]
+id = 721
+name = "agent-painter/spline-erase"
+status = "idle"
+title = 'ctx 527710 · cached 99% · tps 333.3 · ttft 1.7s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\templates · dream on · mode all · answer_headers_ms 1818 · canceled 0 · harness_control 1 · keepalive_handoff_at 1797956120880 · live_compact_baseline_tokens 7411 · live_compact_origin_index 0 · session_key gongga-6da4a5fccbc918b9da2b9f89afb6148c · tape_tokens 527710 · 684 messages · index 684'
+
+[[session]]
+id = 753
+name = "agent-painter/mentor/2"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · c:\resource\agent-painter\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 703 · session_key gongga-12028661f529233aa765f42e6544d26e · 178 messages · index 183'
+
+[[session]]
+id = 755
+name = "ptc/mentor/2"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · C:\resource\gongga · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 726 · session_key gongga-171710c58fcd4dce2a937820c73650dd · 1047 messages · index 1052'
+
+[[session]]
+id = 754
+name = "home"
+status = "idle"
+title = 'ctx 13627 · cached 94% · tps 126.0 · ttft 785ms · idle · stepfun-plan/step-5 · high · limit 70% · C:\resource\gongga · dream off · mode all · answer_headers_ms 180006 · canceled 0 · extensions {"subagent_config":{"config":{"model_config":{"model":{"provider":"stepfun-plan","model":"step-5"}}}}} · harness_control 1 · session_key gongga-d3ce2c0d5f181392aa79d083ac289084 · tape_tokens 13627 · 26 messages · index 26'
+
+[[session]]
+id = 751
+name = "session_skill"
+status = "idle"
+title = 'ctx 215368 · cached 99% · tps 85.0 · ttft 2.0s · idle · qwen-token-plan/qwen4-max · high · limit 70% · C:\resource\gongga · dream off · mode all · answer_headers_ms 1753 · canceled 0 · extensions {"subagent_config":{"config":{"model_config":{"model":{"provider":"stepfun-plan","model":"step-5"}}}}} · harness_control 1 · live_compact_baseline_tokens 47078 · live_compact_origin_index 71 · session_key gongga-2273b135fc187a00d9aaca81b70cad81 · tape_tokens 215368 · 594 messages · index 594'
+
+[[session]]
+id = 756
+name = "why"
+status = "idle"
+title = 'ctx 82585 · cached 99% · tps 181.6 · ttft 2.8s · idle · stepfun-plan/step-5 · high · limit 70% · C:\resource\gongga · dream off · mode all · answer_headers_ms 7319 · canceled 0 · extensions {"subagent_config":{"config":{"model_config":{"model":{"provider":"stepfun-plan","model":"step-5"}}}}} · harness_control 1 · live_compact_baseline_tokens 17076 · live_compact_origin_index 39 · session_key gongga-19cdc60e67a467c5029fe20371f9e743 · tape_tokens 82585 · 292 messages · index 292'
+
+[[session]]
+id = 759
+name = "projection_ui/mentor"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 745 · session_key gongga-5f1df32568439abbc4493308e2959889 · 3345 messages · index 3350'
+
+[[session]]
+id = 726
+name = "ptc"
+status = "idle"
+title = 'ctx 455659 · cached 99% · tps 246.3 · ttft 1.7s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\gongga · dream off · mode all · answer_headers_ms 2202 · canceled 0 · extensions {"subagent_config":{"config":{"model_config":{"model":{"provider":"stepfun-plan","model":"step-5"}}}}} · harness_control 1 · live_compact_baseline_tokens 15602 · live_compact_origin_index 8 · session_key gongga-aadd637c39a2b513b5fb9ff523c3609d · tape_tokens 455659 · 1146 messages · index 1146'
+
+[[session]]
+id = 740
+name = "history"
+status = "idle"
+title = 'ctx 377386 · cached 99% · tps 184.7 · ttft 2.3s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 19980 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 197593 · live_compact_origin_index 326 · session_key gongga-560357832689bfc4c278bff46f579c47 · tape_tokens 377386 · 575 messages · index 575'
+
+[[session]]
+id = 748
+name = "recursive_dejson/mentor"
+status = "idle"
+title = 'ctx 744242 · cached 99% · tps 137.7 · ttft 8.6s · idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 39908 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 739537 · live_compact_origin_index 2026 · mentor_of 736 · session_key gongga-ba7271321676943b3b9a6923f4bcf894 · tape_tokens 744242 · 2066 messages · index 2066'
+
+[[session]]
+id = 761
+name = "skill-ref"
+status = "idle"
+title = 'ctx 236280 · cached 99% · tps 150.0 · ttft 2.9s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 95766 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 51980 · live_compact_origin_index 126 · session_key gongga-66a4f0f08271f5ff6e0b579bbcb25b13 · tape_tokens 236280 · 712 messages · index 712'
+
+[[session]]
+id = 762
+name = "agent-animation/benchmark/harness-control-test"
+status = "idle"
+title = 'ctx 7601 · cached 95% · tps 170.7 · ttft 1.8s · idle · stepfun-plan/step-5 · high · limit 70% · C:\resource\agent-animation · dream off · mode all · answer_headers_ms 6959 · canceled 0 · harness_control 0 · live_compact_baseline_tokens 3574 · live_compact_origin_index 0 · session_key gongga-3954334170fc7f091d99064add0d76be · tape_tokens 7601 · 39 messages · index 39'
+
+[[session]]
+id = 763
+name = "harness prompt bug/mentor"
+status = "idle"
+title = 'ctx 754920 · cached 99% · tps 198.4 · ttft 1.6s · idle · deepseek-official/deepseek-flash · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 3221 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 732606 · live_compact_origin_index 1190 · mentor_of 760 · session_key gongga-75ee1d5b82f5f575a365219df22dfdec · tape_tokens 754920 · 1222 messages · index 1222'
+
+[[session]]
+id = 765
+name = "agent-animation/benchmark/matrix/20261223T042532/step-5/backflip"
+status = "idle"
+title = 'ctx 106204 · cached 99% · tps 155.7 · ttft 3.4s · idle · stepfun-plan/step-5 · high · limit 70% · C:\resource\agent-animation · dream off · mode all · answer_headers_ms 36453 · canceled 0 · harness_control 0 · live_compact_baseline_tokens 8305 · live_compact_origin_index 0 · session_key gongga-f7e5e92228074f6b1baf487fee843329 · tape_tokens 106204 · 223 messages · index 223'
+
+[[session]]
+id = 760
+name = "harness prompt bug"
+status = "idle"
+title = 'ctx 530228 · cached 99% · tps 227.2 · ttft 1.5s · idle · deepseek-official/deepseek-flash · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 2850 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 21204 · live_compact_origin_index 40 · session_key gongga-ce582717c037050d0e0b67fa97b6564f · tape_tokens 530228 · 1335 messages · index 1335'
+
+[[session]]
+id = 766
+name = "agent-animation/benchmark/mentor"
+status = "idle"
+title = 'idle · stepfun-plan/step-5 · limit 70% · c:\resource\agent-animation\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 742 · session_key gongga-eac4e1f6a45599d99ae4750d0cde909a · 3799 messages · index 3804'
+
+[[session]]
+id = 745
+name = "projection_ui"
+status = "idle"
+title = 'ctx 580251 · cached 99% · tps 154.6 · ttft 4.4s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 241273 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 16243 · live_compact_origin_index 8 · session_key gongga-04ec4838698cbd4338fddeb08df736f4 · tape_tokens 580251 · 1724 messages · index 1724'
+
+[[session]]
+id = 770
+name = "corruption/mentor"
+status = "idle"
+title = 'ctx 517451 · cached 99% · tps 234.9 · ttft 1.5s · idle · deepseek-official/deepseek-flash · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 1307 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 511897 · live_compact_origin_index 884 · mentor_of 732 · session_key gongga-3e81a36975e4bf9ac224939ead4608dc · tape_tokens 517451 · 892 messages · index 892'
+
+[[session]]
+id = 771
+name = "agent-painter/spline-perf"
+status = "idle"
+title = 'ctx 313549 · cached 99% · tps 108.2 · ttft 1.3s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\spline-perf · dream on · mode all · answer_headers_ms 4813 · canceled 0 · harness_control 1 · keepalive_handoff_at 1798009573835 · live_compact_baseline_tokens 10961 · live_compact_origin_index 0 · session_key gongga-84e457a5cdaa1a935bb5964a0b57c181 · tape_tokens 313549 · 482 messages · index 482'
+
+[[session]]
+id = 773
+name = "agent-painter/mentor/3"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · c:\resource\agent-painter\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 703 · session_key gongga-846dc218f17f87baab2982f62d3dbdc3 · 354 messages · index 359'
+
+[[session]]
+id = 774
+name = "desktop/cool/mentor"
+status = "idle"
+title = 'idle · kimi-coding/k3.2-flash · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 768 · session_key gongga-247e9aa49b594bf3eaf5fd116d50ad12 · 1026 messages · index 1031'
+
+[[session]]
+id = 777
+name = "who"
+status = "idle"
+title = 'ctx 124523 · cached 97% · tps 192.1 · ttft 1.1s · idle · deepseek-official/deepseek-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 906 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 9881 · live_compact_origin_index 11 · session_key gongga-2c09f3855b81d753b1a15610fa15ce10 · tape_tokens 124523 · 287 messages · index 287'
+
+[[session]]
+id = 778
+name = "agent-animation/benchmark/matrix/20261223T075542/MiniMax-M4/backflip"
+status = "idle"
+title = "ctx 40344 · cached 98% · tps 84.6 · ttft 3.3s · idle · minimax-cn-plan/MiniMax-M4 · high · limit 70% · /workspace · remote whiting_main · dream off · mode all · answer_headers_ms 41459 · canceled 0 · harness_control 0 · keepalive_handoff_at 1798013514358 · live_compact_baseline_tokens 8178 · live_compact_origin_index 0 · session_key gongga-279b78f7ec144d261f8f58fd95dfc35a · tape_tokens 40344 · 75 messages · index 75"
+
+[[session]]
+id = 742
+name = "agent-animation/benchmark"
+status = "idle"
+title = 'ctx 61373 · cached 0% · tps 151.1 · ttft 94.0s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 194382 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 17303 · live_compact_origin_index 63 · session_key gongga-f51e01be802a3656732ec5c3a9138aa3 · skills [{"name":"animation-benchmark","path":"remote://local/C:\\resource\\agent-animation\\.agents\\skills\\animation-benchmark"}] · tape_tokens 61373 · 250 messages · index 250'
+
+[[session]]
+id = 768
+name = "desktop/cool"
+status = "idle"
+title = 'ctx 199183 · cached 99% · tps 140.7 · ttft 2.6s · idle · kimi-coding/k3.2-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 8545 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 129924 · live_compact_origin_index 249 · session_key gongga-3e3d21df27407b18191f8842a9f7daee · tape_tokens 199183 · 454 messages · index 454'
+
+[[session]]
+id = 779
+name = "resume"
+status = "idle"
+title = 'ctx 128390 · cached 99% · tps 218.3 · ttft 553ms · idle · deepseek-official/deepseek-flash · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 1102 · canceled 0 · harness_control 1 · session_key gongga-adfd55a6727e471607b3dbce01dedf55 · tape_tokens 128390 · 280 messages · index 280'
+
+[[session]]
+id = 767
+name = "xml tollcall"
+status = "idle"
+title = 'ctx 482070 · cached 99% · tps 169.0 · ttft 4.4s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 292293 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 87520 · live_compact_origin_index 145 · session_key gongga-554abaddeec70774fa4be5a7050e74b2 · tape_tokens 482070 · 1475 messages · index 1475'
+
+[[session]]
+id = 776
+name = "streaming"
+status = "idle"
+title = 'ctx 497394 · cached 99% · tps 198.7 · ttft 1.7s · idle · deepseek-official/deepseek-flash · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 3700 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 241037 · live_compact_origin_index 479 · session_key gongga-f13f697147c71efee0587821dc6afeaf · tape_tokens 497394 · 989 messages · index 989'
+
+[[session]]
+id = 775
+name = "agent-painter/param-stamp"
+status = "idle"
+title = 'ctx 405887 · cached 99% · tps 148.9 · ttft 1.2s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\param-stamp · dream on · mode all · answer_headers_ms 4762 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 11215 · live_compact_origin_index 0 · session_key gongga-47f54385be902211bd2b9f23fa02618b · tape_tokens 405887 · 851 messages · index 851'
+
+[[session]]
+id = 781
+name = "recursive_dejson/mentor/2"
+status = "idle"
+title = 'ctx 714253 · cached 0% · tps 136.1 · ttft 65.7s · idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 65656 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 712574 · live_compact_origin_index 2684 · mentor_of 736 · session_key gongga-912d7e54e45c7d31046c71846b3aaeca · tape_tokens 714253 · 2709 messages · index 2709'
+
+[[session]]
+id = 782
+name = "bridge"
+status = "idle"
+title = 'ctx 19170 · cached 96% · tps 127.6 · ttft 2.1s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 52308 · canceled 0 · harness_control 1 · session_key gongga-f99625b425e1d1fb21ced2a5561872d1 · tape_tokens 19170 · 34 messages · index 34'
+
+[[session]]
+id = 780
+name = "agent-painter/uniform-source"
+status = "idle"
+title = 'ctx 530245 · cached 99% · tps 150.1 · ttft 1.4s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\uniform-source · dream off · mode all · answer_headers_ms 3856 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 11231 · live_compact_origin_index 0 · session_key gongga-126fd4b3e2c6b325d7419e6e2e076e8c · tape_tokens 530245 · 899 messages · index 899'
+
+[[session]]
+id = 783
+name = "agent-painter/gpu-spline"
+status = "idle"
+title = 'ctx 260192 · cached 99% · tps 233.8 · ttft 1.2s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\gpu-spline · dream off · mode all · answer_headers_ms 1384 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 10818 · live_compact_origin_index 0 · session_key gongga-39c17d672257f80729b5945b06b78049 · tape_tokens 260192 · 552 messages · index 552'
+
+[[session]]
+id = 784
+name = "agent-painter/draw-edit"
+status = "idle"
+title = 'ctx 305934 · cached 99% · tps 175.7 · ttft 832ms · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\draw-edit · dream off · mode all · answer_headers_ms 1267 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 10990 · live_compact_origin_index 0 · session_key gongga-5cfde434022ed0854a5789decd52b467 · tape_tokens 305934 · 489 messages · index 489'
+
+[[session]]
+id = 785
+name = "agent-painter/mentor/4"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · c:\resource\agent-painter\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 703 · session_key gongga-4d22a8591b3fa109a3534c4139204ef9 · 913 messages · index 918'
+
+[[session]]
+id = 786
+name = "agent-painter/mentor/5"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · c:\resource\agent-painter\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 703 · session_key gongga-644a37d012e2940782c06dd9a7ad5c1d · 44 messages · index 49'
+
+[[session]]
+id = 791
+name = "music2"
+status = "idle"
+title = 'ctx 14917 · cached 98% · tps 131.9 · ttft 794ms · idle · kimi-coding/k3.2-flash · high · limit 70% · C:\ · dream off · mode all · answer_headers_ms 1767 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 3125 · live_compact_origin_index 17 · session_key gongga-be3429593a00d4b2c2337f730214ad10 · tape_tokens 14917 · 47 messages · index 47'
+
+[[session]]
+id = 752
+name = "channel-interrupt"
+status = "idle"
+title = 'ctx 406259 · cached 99% · tps 97.6 · ttft 4.6s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 54188 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 4826 · live_compact_origin_index 29 · session_key gongga-109c4c8051a244669a79022052087150 · tape_tokens 406259 · 1147 messages · index 1147'
+
+[[session]]
+id = 764
+name = "multimodal"
+status = "idle"
+title = 'ctx 694026 · cached 99% · tps 254.9 · ttft 5.8s · idle · stepfun-plan/step-5 · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 84920 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 90363 · live_compact_origin_index 128 · session_key gongga-b0e9869f216ab5e12682ef22221b6aee · tape_tokens 694026 · 2150 messages · index 2150'
+
+[[session]]
+id = 722
+name = "@monitor/disk"
+status = "idle"
+title = 'ctx 59143 · cached 97% · tps 344.4 · ttft 655ms · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\gongga · dream on · mode all · answer_headers_ms 968 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 13357 · live_compact_origin_index 0 · session_key gongga-a521dc9491609d7a6180861a8463e7a8 · tape_tokens 59143 · 146 messages · index 146'
+
+[[session]]
+id = 792
+name = "desktop/refine"
+status = "idle"
+title = 'ctx 352966 · cached 99% · tps 124.3 · ttft 1.7s · idle · kimi-coding/k3.2-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 5243 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 59475 · live_compact_origin_index 109 · session_key gongga-ba3441592eec55e8de4de2d19e25a640 · tape_tokens 352966 · 798 messages · index 798'
+
+[[session]]
+id = 795
+name = "agent-painter/mentor/6"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · c:\resource\agent-painter\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 703 · session_key gongga-68b2d0d020da826f2447a6e174629cc1 · 145 messages · index 150'
+
+[[session]]
+id = 794
+name = "recursive_dejson/mentor/3"
+status = "idle"
+title = 'ctx 732788 · cached 99% · tps 152.5 · ttft 5.0s · idle · stepfun-plan/step-5 · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 32058 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 728427 · live_compact_origin_index 2603 · mentor_of 736 · session_key gongga-0785b5183e3867a30c4209abe491c7c8 · tape_tokens 732788 · 2619 messages · index 2619'
+
+[[session]]
+id = 736
+name = "recursive_dejson"
+status = "idle"
+title = 'ctx 300532 · cached 99% · tps 152.6 · ttft 2.4s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 114194 · canceled 0 · extensions {"reviewer_config":{"auto":true}} · harness_control 1 · live_compact_baseline_tokens 93196 · live_compact_origin_index 204 · session_key gongga-a807106a03317b18f2d03f0a77fb15ab · tape_tokens 300532 · 983 messages · index 983'
+
+[[session]]
+id = 793
+name = "agent-painter/connections"
+status = "idle"
+title = 'ctx 628723 · cached 99% · tps 305.6 · ttft 1.7s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\m22-connections · dream off · mode all · answer_headers_ms 1854 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 4615 · live_compact_origin_index 0 · session_key gongga-e940e04f42172ecba20390b2c38e5757 · tape_tokens 628723 · 773 messages · index 773'
+
+[[session]]
+id = 796
+name = "agent-painter/mentor/7"
+status = "idle"
+title = 'idle · qwen-token-plan/qwen4-max · limit 70% · c:\resource\agent-painter\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 703 · session_key gongga-1a2a4d5be4f73e3fa17cd8a11e43bdfb · 172 messages · index 177'
+
+[[session]]
+id = 772
+name = "unescape"
+status = "idle"
+title = 'ctx 615116 · cached 99% · tps 269.2 · ttft 1.6s · idle · deepseek-official/deepseek-flash · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 2720 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 187157 · live_compact_origin_index 251 · session_key gongga-12361017401baaf04bb381b458bbb748 · tape_tokens 615116 · 1646 messages · index 1646'
+
+[[session]]
+id = 797
+name = "agent-painter/optimal-fit"
+status = "idle"
+title = 'ctx 330739 · cached 99% · tps 282.8 · ttft 1.2s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\m23-optimal-fit · dream off · mode all · answer_headers_ms 4208 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 4737 · live_compact_origin_index 0 · session_key gongga-93efe87d45806a190ed5247067f4cd7f · tape_tokens 330739 · 469 messages · index 469'
+
+[[session]]
+id = 798
+name = "desktop/format"
+status = "idle"
+title = 'ctx 196443 · cached 99% · tps 141.3 · ttft 4.6s · idle · kimi-coding/k3.2-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 8894 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 44337 · live_compact_origin_index 66 · session_key gongga-7363e6eec3e83ece39fc7eea5f4ca8a5 · tape_tokens 196443 · 357 messages · index 357'
+
+[[session]]
+id = 801
+name = "corruption/mentor/2"
+status = "idle"
+title = 'idle · deepseek-official/deepseek-flash · limit 70% · c:\resource\agent-animation\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 732 · session_key gongga-c7a4fbf40df9559b2a9760aaa249c3a2 · 1187 messages · index 1192'
+
+[[session]]
+id = 802
+name = "edit"
+status = "idle"
+title = 'ctx 163317 · cached 99% · tps 130.5 · ttft 1.7s · idle · kimi-coding/k3.2-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 2192 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 88621 · live_compact_origin_index 24 · session_key gongga-5ad9aab1ab143b79b4f85bebcc355793 · tape_tokens 163317 · 163 messages · index 163'
+
+[[session]]
+id = 769
+name = "self-control"
+status = "idle"
+title = 'ctx 599498 · cached 99% · tps 184.9 · ttft 3.0s · idle · stepfun-plan/step-5 · max · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 259104 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 54859 · live_compact_origin_index 76 · session_key gongga-4e2efa52286b100300a599c2718a0fa6 · tape_tokens 599498 · 2002 messages · index 2002'
+
+[[session]]
+id = 799
+name = "tui"
+status = "idle"
+title = 'ctx 289536 · cached 98% · tps 145.3 · ttft 1.8s · idle · kimi-coding/k3.2-flash · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 3562 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 10047 · live_compact_origin_index 16 · session_key gongga-0345ad4f03e9504cd56ee10fc7d9d8c8 · tape_tokens 289536 · 571 messages · index 571'
+
+[[session]]
+id = 800
+name = "agent-painter/splines-container"
+status = "idle"
+title = 'ctx 579230 · cached 99% · tps 251.5 · ttft 1.9s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\m24-splines · dream off · mode all · answer_headers_ms 1878 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 5610 · live_compact_origin_index 0 · session_key gongga-dd2ec022debdb2231f309bde58edabce · tape_tokens 579230 · 617 messages · index 617'
+
+[[session]]
+id = 732
+name = "corruption"
+status = "idle"
+title = 'ctx 356842 · cached 99% · tps 237.7 · ttft 1.0s · idle · deepseek-official/deepseek-flash · high · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 3843 · canceled 0 · extensions {"reviewer_config":{"config":{"model_config":{"model":{"provider":"kimi-coding","model":"k3.2-flash"}}}}} · harness_control 1 · live_compact_baseline_tokens 9930 · live_compact_origin_index 8 · session_key gongga-c10d750a4c8b10610fc492f372bb4636 · tape_tokens 356842 · 622 messages · index 622'
+
+[[session]]
+id = 746
+name = "@monitor/providers"
+status = "idle"
+title = 'ctx 688023 · cached 99% · tps 243.9 · ttft 1.9s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\gongga · dream on · mode all · answer_headers_ms 2771 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 14050 · live_compact_origin_index 0 · session_key gongga-5df3690e34bdb4f62a28317d4e8b3d06 · tape_tokens 688023 · 1798 messages · index 1798'
+
+[[session]]
+id = 805
+name = "cu/mentor"
+status = "idle"
+title = 'idle · deepseek-official/deepseek-flash · limit 70% · c:\resource\gongga\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 804 · session_key gongga-25d3acadf2bcef1a1c54cdf52b74c134 · 229 messages · index 234'
+
+[[session]]
+id = 806
+name = "agent-animation/opt/mentor"
+status = "idle"
+title = 'idle · kimi-coding/k3.2-flash · limit 70% · c:\resource\agent-animation\ · dream off · mode all · canceled 0 · harness_control 1 · mentor_of 803 · session_key gongga-8c7d30370180caf2cd2ec0d18082dbba · 469 messages · index 474'
+
+[[session]]
+id = 807
+name = "agent-painter/live-spline"
+status = "idle"
+title = 'ctx 296232 · cached 99% · tps 280.3 · ttft 1.2s · idle · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\m25-live-spline · dream off · mode all · answer_headers_ms 896 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 5281 · live_compact_origin_index 0 · session_key gongga-f1a97142e5034cff1315a0e0fc4331c9 · tape_tokens 296232 · 529 messages · index 529'
+
+[[session]]
+id = 803
+name = "agent-animation/opt"
+status = "idle"
+title = 'ctx 148294 · cached 99% · tps 217.2 · ttft 1.1s · idle · kimi-coding/k3.2-flash · high · limit 70% · c:\resource\agent-animation\ · dream off · mode all · answer_headers_ms 7366 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 146289 · live_compact_origin_index 329 · session_key gongga-78edb6102af6176e716cdcf0d00a98c2 · tape_tokens 148294 · 340 messages · index 340'
+
+[[session]]
+id = 808
+name = "agent-painter/resample-fit"
+status = "wait"
+title = 'ctx 316382 · cached 99% · tps 231.9 · ttft 1.1s · wait · deepseek-official/deepseek-flash · high · limit 70% · C:\resource\agent-painter\.worktrees\m26-resample · dream off · mode all · answer_headers_ms 889 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 5271 · live_compact_origin_index 0 · session_key gongga-5384fd39855b8226439529d812acbb8d · tape_tokens 279631 · 216 messages · index 277'
+
+[[session]]
+id = 703
+name = "agent-painter"
+status = "idle"
+title = 'ctx 208756 · cached 98% · tps 99.8 · ttft 2.8s · idle · qwen-token-plan/qwen4-max · high · limit 70% · c:\resource\agent-painter\ · dream off · mode all · answer_headers_ms 4606 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 17282 · live_compact_origin_index 10 · session_key gongga-d6416a02296cd07bcd11cc3b0301b4b9 · tape_tokens 208756 · 437 messages · index 437'
+
+[[session]]
+id = 804
+name = "cu"
+status = "wait"
+title = 'ctx 142452 · cached 98% · tps 80.8 · ttft 2.6s · wait · qwen-token-plan/qwen4-max · high · limit 70% · c:\resource\gongga\ · dream off · mode all · answer_headers_ms 918 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 13472 · live_compact_origin_index 10 · session_key gongga-a0135b18167524246f3586e09b72e886 · tape_tokens 140696 · 279 messages · index 283'
+
+[[session]]
+id = 809
+name = "cu/browser-refs"
+status = "running"
+title = 'ctx 30593 · cached 98% · tps 238.8 · ttft 1.2s · running · kimi-coding/k3.2-flash · high · limit 70% · C:\resource\gongga\gongga-agents\.worktrees\browser-refs · dream off · mode all · answer_headers_ms 1845 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 6532 · live_compact_origin_index 0 · session_key gongga-eab413dc33133313b50680caee34fb47 · tape_tokens 6532 · 25 messages · index 65'
+
+[[session]]
+id = 810
+name = "cu/device-framework"
+status = "running"
+title = 'ctx 56347 · cached 86% · tps 201.7 · ttft 1.2s · running · kimi-coding/k3.2-flash · high · limit 70% · C:\resource\gongga\gongga-agents\.worktrees\device-framework · dream off · mode all · answer_headers_ms 1656 · canceled 0 · harness_control 1 · live_compact_baseline_tokens 8674 · live_compact_origin_index 0 · session_key gongga-e6313b4333c3f41d245c479947fac5f9 · tape_tokens 8674 · 19 messages · index 68'
