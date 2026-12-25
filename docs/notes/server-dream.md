@@ -28,7 +28,7 @@ dropped: a busy session never receives it as an inbox injection mid-turn. It nam
 the choices and nothing else happens server-side; what the agent calls is its own
 decision. Doing nothing re-arms the timer, so the notice explicitly tells the model to
 mute before continuing short or important unfinished work. Handing off passes
-`continue = false`, as SPEC's dream contract requires.
+`resume = false`, as SPEC's dream contract requires.
 
 ## Mute
 
@@ -37,7 +37,7 @@ mute before continuing short or important unfinished work. Handing off passes
 `interrupt_session` writes it before stopping the turn so the epilogue cannot
 re-arm the timer. The same command with `mute=false` clears it. A delivered message
 that starts or continues a turn clears the mute in the transaction that writes the
-row. A context-only first prompt -- `handoff(continue=false)` -- writes the mute in
+row. A context-only first prompt -- `handoff(resume=false)` -- writes the mute in
 that transaction instead, because no continuation request will warm the cache. Queue
 acceptance changes neither: a notice queued behind a running turn spends the mute
 only when that turn's step boundary actually injects it, so a mute written after
@@ -63,12 +63,12 @@ is abandoned at 120s.
 
 ## continue=false
 
-`send_message` and the `handoff` skill both take `continue`, default `true`.
-With `false`, the message is expanded and written into the session's context but
-no turn is opened. An ordinary context-only message does not interrupt a running
+`send_message` takes `continue` (default `true`); the `handoff` skill takes
+`resume` (required). With `false`, the message is expanded and written into the
+session's context but no turn is opened. An ordinary context-only message does not interrupt a running
 turn: if the session is busy, the row waits in the inbox and the running turn reads
 it at its next step; if no turn remains, the inbox sweep writes it without starting
-one. `handoff(continue=false)` still archives, verifies and empties the transcript.
+one. `handoff(resume=false)` still archives, verifies and empties the transcript.
 Its note is the emptied session's first prompt, so the next step boundary writes it
 and ends the current turn there; the agent loop does not make a continuation request.
 The turn and its context remain, and other inbox rows wait for the next turn.

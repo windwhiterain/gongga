@@ -75,7 +75,7 @@ literal and the file body would be missing from the plan. With the `text` row in
 place, `prefix_cache::plan` runs on the note exactly as it runs after `new_session`
 and one `send_message`.
 
-`handoff(continue=false)` takes the busy-session inject path instead. The inject
+`handoff(resume=false)` takes the busy-session inject path instead. The inject
 carries `first_prompt` and `continue=false`; the next step boundary writes the note
 as the first `text` row and then ends the current turn without another model request.
 Other inbox rows stay pending for the next turn. If no turn remains, the inbox sweep
@@ -85,7 +85,7 @@ make the continuation request `continue=false` forbade.
 
 The note goes back to the session through `gongga-cli`, so on the wire it is a
 `Client` origin, not a tool's. Origin therefore cannot decide the keepalive mute.
-`handoff(continue=false)` is identified by its `first_prompt` and `continue=false`:
+`handoff(resume=false)` is identified by its `first_prompt` and `continue=false`:
 writing that terminal context mutes keepalive in the same transaction. A message
 that starts or continues a turn clears the mute. There is no window/RPC distinction
 on the greeting; see `server-dream.md`.
