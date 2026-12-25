@@ -13,9 +13,10 @@ See `.agents/notes/2026-12-23-offset-invariant.md`.
 
 ## One integer position per block
 
-A block's position (`Entry.top`) is set when it enters the run, and a frame draws
-`position - offset`. Ordinary appends, seals and labels leave every position
-alone, so a growing block cannot move the row an operator is reading.
+A block's position (`Entry.position`) is written once, when the block enters the
+run, and a frame draws `position - offset`. Ordinary appends, seals, labels and
+`trim` write no position, so a growing block cannot move the row an operator is
+reading.
 
 * `attach` places a sealed block once, at its transcript index: indexed blocks
   form the ascending prefix and index-zero live blocks the suffix, and a run that
@@ -24,11 +25,14 @@ alone, so a growing block cannot move the row an operator is reading.
   invariant `visible_history` uses when it counts client ordinals.
 * `insert_page` applies the client's ordered, deduplicated page at the row
   `before` names, whole.
-* In both, an insertion at or above the first visible block moves only the blocks
-  above it, and an insertion below it moves only the blocks below it. The first
-  visible block therefore keeps its screen row, and no interval change writes
-  `offset`. A width change re-places the run from the first block's position: that
-  is `place_after_resize`, the only other writer of a position.
+* An insertion writes only the new blocks' positions: above the head it ends where
+  the head begins, below the tail it begins where the tail ends.
+* `place_run` is the only writer of a position after entry. It re-lays the run from
+  the oldest block's own position, and is called on a width change (every row count
+  changed) and on a block or page landing between two blocks (no room between them).
+  The pane restores the reader's row from its anchor -- the block at the top of its
+  viewport and that block's screen row -- after either. No interval change writes
+  `offset`.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
   captures the old visible object's ordinal and screen row first, then restores that
   row against the new run when the ordinal still exists. A following pane still
