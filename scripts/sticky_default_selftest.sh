@@ -66,14 +66,18 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u G
   "$server_bin" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 wait_listening || { echo "the server never listened on 127.0.0.1:$port" >&2; exit 1; }
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '
+' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
 server_pid=$(child_pid)
 
 w_client=$(cygpath -m "$client_bin"); w_cli=$(cygpath -m "$cli_py")
 w_home=$(cygpath -m "$home"); w_work=$(cygpath -m "$work")
-"$root/scripts/uv-python.sh" - "$w_client" "$w_cli" "$w_home" "$w_work" "127.0.0.1:$port" "$key" "$server_pid" <<'PY'
+"$root/scripts/uv-python.sh" - "$w_client" "$w_cli" "$w_home" "$w_work" "127.0.0.1:$port" "$http_endpoint" "$key" "$server_pid" <<'PY'
 import json, os, queue, sqlite3, subprocess, sys, threading, time, tomllib
 
-client_bin, cli_py, home, work, addr, key, server_pid = sys.argv[1:8]
+client_bin, cli_py, home, work, addr, http, key, server_pid = sys.argv[1:9]
 checks = []
 def ok(name, passed, detail=""):
     checks.append(bool(passed))
@@ -81,7 +85,7 @@ def ok(name, passed, detail=""):
 
 def cli(*args):
     uv = os.environ.get("UV") or "uv"
-    return subprocess.run([uv, "run", "--no-project", "python", cli_py, "--home", home, "--server", addr, "--key", key, *args],
+    return subprocess.run([uv, "run", "--no-project", "python", cli_py, "--home", home, "--server", http, "--key", key, *args],
                           capture_output=True, text=True, timeout=20)
 
 def probe(name, tries=40):

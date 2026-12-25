@@ -106,9 +106,13 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u G
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 for _ in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && break; sleep 0.2; done
 grep -q "listening (UDP) local=127.0.0.1:$port" "$log" || { echo "the server never listened" >&2; tail -20 "$log" >&2; exit 1; }
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '
+' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
 server_pid=$(read_pid "$home/server.lock")
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
-[[ -x "${cli[0]}" ]] || cli=("$home/bin/gongga-cli.exe" --home "$home" --server "127.0.0.1:$port")
+# The command line reaches the server over its HTTP door (`--server` is GONGGA_HTTP).
+cli=(bash "$home/bin/gongga-cli" --home "$home" --server "$http_endpoint")
 
 created=$("${cli[@]}" '{"name":"set_session","args":{"id":"fresh","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'$(native "$root")'"}}}}' 2>&1)
 [[ "$created" == *'"ok":true'* ]]; ok "a session is created" $?

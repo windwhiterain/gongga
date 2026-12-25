@@ -58,6 +58,7 @@ port=$(free_port)
 good_port=$(free_port)
 bad_port=$(free_port)
 key="goal-key"
+http_endpoint=""
 server_pid=""
 sup=""
 fake_pids=""
@@ -98,6 +99,7 @@ key_env = "FAKE_API_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0, cache_read = 0, output = 0 }
 
 [[provider]]
 id = "broken"
@@ -115,6 +117,7 @@ key_env = "FAKE_API_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0, cache_read = 0, output = 0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$roster"
 export FAKE_API_KEY=sk-fake
@@ -133,7 +136,8 @@ start_fake() { # pidfile, port, extra env...
 start_fake "$work/goal-fake-good.pid" "$good_port"
 start_fake "$work/goal-fake-bad.pid" "$bad_port" FAKE_LLM_FAIL_MODEL=goal-broken
 
-cli() { bash "$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" --key "$key" "$1"; }
+# The command line reaches the server over its HTTP door (`--server` is GONGGA_HTTP).
+cli() { bash "$home/bin/gongga-cli" --home "$home" --server "$http_endpoint" --key "$key" "$1"; }
 
 start_server() { # home, port, log
   local home=$1 port=$2 log=$3 i
@@ -143,6 +147,10 @@ start_server() { # home, port, log
     "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
   for i in $(seq 1 300); do grep -q "listening (UDP) local=127.0.0.1:$port" "$log" && break; sleep 0.2; done
   grep -q "listening (UDP) local=127.0.0.1:$port" "$log" || return 1
+  for i in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+  http_endpoint=$(tr -d '
+' < "$home/server.http" 2>/dev/null || true)
+  [[ -n "$http_endpoint" ]] || return 1
   server_pid=$(child_pid); sup=$(parent_of "$server_pid")
   for i in $(seq 1 100); do cli '{"name":"ls_session","args":{}}' >/dev/null 2>&1 && return 0; sleep 0.2; done
   return 1
@@ -165,7 +173,7 @@ settle() {
 }
 
 # --- (a) a running goal keeps starting turns ---
-cli '{"name":"set_session","args":{"id":"goal/a","model":"fake/goal-flash"}}' >/dev/null
+cli '{"name":"set_session","args":{"id":"goal/a","config":{"model_config":{"model":"fake/goal-flash"}}}}' >/dev/null
 cli '{"name":"set_goal","args":{"session":"goal/a","prompt":"count to ten, one number per turn"}}' >/dev/null
 # A fake endpoint answers instantly, so this goal would spin; watch for the second turn
 # and pause it at once -- that is the whole claim of (a).
@@ -226,7 +234,7 @@ cli '{"name":"del_goal","args":{"session":"goal/a"}}' >/dev/null
 ok "(e) del_goal removed the row" $?
 
 # --- (f) a failed turn pauses the goal ---
-cli '{"name":"set_session","args":{"id":"goal/b","model":"broken/goal-broken"}}' >/dev/null
+cli '{"name":"set_session","args":{"id":"goal/b","config":{"model_config":{"model":"broken/goal-broken"}}}}' >/dev/null
 cli '{"name":"set_goal","args":{"session":"goal/b","prompt":"do the work"}}' >/dev/null
 for _ in $(seq 1 60); do [[ "$(pauses goal/b)" -ge 1 ]] && break; sleep 0.5; done
 [[ "$(goal_state goal/b)" == "paused" ]]
@@ -238,7 +246,7 @@ before=$(goal_turns goal/b); sleep 4; after=$(goal_turns goal/b)
 ok "(f) and the goal stopped ($before stayed $after)" $?
 
 # --- (g) a restart continues a goal that was left running ---
-cli '{"name":"set_session","args":{"id":"goal/c","model":"fake/goal-flash"}}' >/dev/null
+cli '{"name":"set_session","args":{"id":"goal/c","config":{"model_config":{"model":"fake/goal-flash"}}}}' >/dev/null
 cli '{"name":"set_goal","args":{"session":"goal/c","prompt":"keep counting"}}' >/dev/null
 for _ in $(seq 1 60); do [[ "$(goal_turns goal/c)" -ge 1 ]] && break; sleep 0.3; done
 cli '{"name":"set_goal","args":{"session":"goal/c","paused":true}}' >/dev/null

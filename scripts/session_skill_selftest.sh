@@ -21,7 +21,7 @@
 #   del_skill removes one           | name=aliased                           | ok; the call refuses
 #   del_skill of a stranger refuses | name=never-imported                    | refusal
 #   restart keeps the imports       | ls_skill session, session=probe        | the rows survive
-#   migration adds the column       | a version-20 copy without skills       | version 21, column back
+#   migration adds the column       | a version-20 copy without skills       | this build's version, column back
 #
 # One line of verdict at the end; `-v` prints each command's answer.
 set -uo pipefail
@@ -285,8 +285,10 @@ listed=$(plain "$(answer ls-restart '{"name":"ls_skill","args":{"path":"session"
 [[ "$listed" == *'"name":"echo-probe"'* && "$listed" == *'"name":"gongga"'* && "$listed" != *'"name":"aliased"'* ]]
 ok "a restart reads the imports back from the rows" $?
 
-# Migration: a version-20 home whose sessions table has no skills column.
+# Migration: a version-20 home whose sessions table has no skills column is brought
+# to this build's version, and the 20-to-21 step puts the column back.
 kill_home "$home" || { echo "the server would not stop for the migration copy" >&2; exit 1; }
+current=$(tr -d '\r\n' < "$home/version")
 cp -r "$home" "$mhome"
 "$root/scripts/uv-python.sh" - "$mhome" <<'INNER'
 import sqlite3, sys
@@ -300,11 +302,11 @@ c.close()
 INNER
 start_server "$mhome" "$mport" "$mlog" || { echo "the migrated server never listened on 127.0.0.1:$mport" >&2; exit 1; }
 mserver_pid=$(child_pid "$mhome")
-"$root/scripts/uv-python.sh" - "$mhome" <<'INNER'
+"$root/scripts/uv-python.sh" - "$mhome" "$current" <<'INNER'
 import sqlite3, sys
 from pathlib import Path
 home = Path(sys.argv[1])
-assert (home / "version").read_text().strip() == "21", "the version did not move"
+assert (home / "version").read_text().strip() == sys.argv[2], "the version did not move"
 c = sqlite3.connect(f"file:{home}/gongga.db?mode=ro", uri=True)
 cols = {row[1] for row in c.execute("pragma table_info(sessions)")}
 assert "skills" in cols, "the migrator did not add the column"

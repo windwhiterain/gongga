@@ -7,10 +7,7 @@ use crate::memory::{grown_limit, halved_limit};
 #[test]
 fn a_stated_capacity_refusal_counts() {
     assert!(capacity_refusal(
-        "HTTP 503 from http://127.0.0.1:8312/v1/responses: too many queued requests"
-    ));
-    assert!(capacity_refusal(
-        "HTTP 507 from http://127.0.0.1:8312/v1/responses"
+        "HTTP 503 from http://127.0.0.1:8312/v1/responses: CUDA out of memory"
     ));
     assert!(capacity_refusal(
         "model request failed: CUDA out of memory. Tried to allocate 20.00 MiB"
@@ -18,10 +15,20 @@ fn a_stated_capacity_refusal_counts() {
     assert!(capacity_refusal(
         "the engine reported: not enough device memory for the kv cache"
     ));
+    assert!(capacity_refusal(
+        "the request exceeds the context length of this model"
+    ));
 }
 
 #[test]
 fn other_minutes_do_not_count() {
+    // A bare 503/507 is a proxy page or a model swap: only words naming capacity count.
+    assert!(!capacity_refusal(
+        "HTTP 503 from http://127.0.0.1:8312/v1/responses: too many queued requests"
+    ));
+    assert!(!capacity_refusal(
+        "HTTP 507 from http://127.0.0.1:8312/v1/responses"
+    ));
     assert!(!capacity_refusal("HTTP 500 from http://x: boom"));
     assert!(!capacity_refusal("HTTP 429 from http://x: slow down"));
     assert!(!capacity_refusal(
