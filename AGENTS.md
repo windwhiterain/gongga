@@ -21,6 +21,10 @@
 
 - 每个 session 在自己的 worktree 里干活，默认 `./.worktrees`；一件 feature 一个分支。
 - 每个检查点把 feature 分支合回 main；最终合并后删掉 feature 分支，子 session 的 worktree 由 parent 删。
+- **不许在主 checkout 里 build。** 主 checkout 的 `target/debug` 正是用户窗口正在跑的二进制：在那里 `mbx build` 既会和别的 session 抢同一个 target，也会撞上运行中 exe 的文件锁（`failed to remove file … (os error 5)`）。要构建就在自己的 worktree 里 build，每个 checkout 有自己的 target。
+- **不许把锁住的 exe 改名让位**（`gongga-tui.exe.old-locked*`）。镜像文件名一变，`evolve` 的 owner 校验（按镜像名认 `gongga-tui[.exe]`）就拒绝这个窗口，`parts: ["ui"]` 从此换不了它，还留下一个半掉的树。锁是信号：这个二进制该由 `evolve` 换，不是由 build 换。
+- **正在跑的 server / client / TUI 只由 `evolve` 换**：在自己的 worktree 里 `mbx build`，再从那个 worktree 的会话里 `evolve stage`（`parts` 默认 `server`；换窗口加 `parts: ["ui"]`，`ui` 隐含 `client`）→ 等结果 notice → `evolve swap <stamp>`。staged 副本落在 `.dev/evolve-<stamp>/`，与 `target/debug` 里正在跑的 exe 不冲突；`parts: ["ui"]` 由窗口自己交接重启，不用手动关窗，也不用你手动跑新二进制。
+- `evolve` 按**调用它的 session 的 cwd** 往上找 `Cargo.toml` 定 checkout：要让换手用 worktree 里的构建，就在那个 worktree 里调它；在 cwd 指向主 checkout 的会话里调，它 build 并暂存的是主 checkout 的 `target/debug`。
 
 ## Verification
 
