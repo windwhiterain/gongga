@@ -1101,10 +1101,15 @@ pub fn on_scripted_models(publish: impl Fn() + Send + Sync + 'static) {
 
 /// Starts the discovery scripts the roster names, once per generation.
 fn spawn_scripts(catalog: &Arc<Catalog>) {
-    let work: Vec<(String, PathBuf)> = catalog
+    let work: Vec<(String, PathBuf, Option<(String, String)>)> = catalog
         .providers()
         .iter()
-        .filter_map(|p| p.models_script.clone().map(|s| (p.id.clone(), s)))
+        .filter_map(|p| {
+            let script = p.models_script.clone()?;
+            let env = credential(p, &lookup_env, catalog.keys.get(&p.id))
+                .and_then(|(key, name)| name.map(|name| (name, key)));
+            Some((p.id.clone(), script, env))
+        })
         .collect();
     if work.is_empty() {
         return;
@@ -1118,8 +1123,8 @@ fn spawn_scripts(catalog: &Arc<Catalog>) {
     };
     // An older run merges into the catalog in force, so leave it to finish.
     *slot = Some(std::thread::spawn(move || {
-        for (provider, script) in work {
-            match run_models_script(&script) {
+        for (provider, script, credential) in work {
+            match run_models_script(&script, credential.as_ref()) {
                 Ok(scripted) => merge_scripted(&provider, scripted),
                 Err(problem) => tracing::warn!(
                     provider = %provider,
@@ -1195,10 +1200,20 @@ pub fn settle_scripts() -> Arc<Catalog> {
 }
 
 /// Runs one discovery script and parses the `FileModel` array it prints.
-fn run_models_script(script: &Path) -> Result<Vec<Model>, String> {
+///
+/// # Invariant
+///
+/// The script gets the credential a request to this provider would use, in the
+/// variable `key_env` names, so the keystore beats the process's inherited copy of
+/// it and a rotated key reaches discovery. A provider with no credential gets none,
+/// and the script answers for itself. See `docs/notes/server-providers.md`.
+fn run_models_script(
+    script: &Path,
+    credential: Option<&(String, String)>,
+) -> Result<Vec<Model>, String> {
     let program =
         crate::config::detect_uv().ok_or_else(|| "no uv to run the model script".to_string())?;
-    let output = run_bounded(&program, script)?;
+    let output = run_bounded(&program, script, credential)?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if said.is_empty() {
@@ -1220,7 +1235,11 @@ fn run_models_script(script: &Path) -> Result<Vec<Model>, String> {
 /// The streams are pumped on their own threads so a full pipe cannot deadlock
 /// the child while this thread waits. The watchdog kills a child that overruns;
 /// a child that finishes in time sets the flag and the watchdog stands down.
-fn run_bounded(program: &Path, script: &Path) -> Result<std::process::Output, String> {
+fn run_bounded(
+    program: &Path,
+    script: &Path,
+    credential: Option<&(String, String)>,
+) -> Result<std::process::Output, String> {
     let mut command = std::process::Command::new(program);
     command
         .args(crate::config::uv_python_args())
@@ -1228,6 +1247,11 @@ fn run_bounded(program: &Path, script: &Path) -> Result<std::process::Output, St
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    if let Some((name, key)) = credential {
+        // The key goes in the environment, which is where the script reads it: argv
+        // is readable by every process on the machine.
+        command.env(name, key);
+    }
     let mut child = command
         .spawn()
         .map_err(|e| format!("cannot run the model script: {e}"))?;

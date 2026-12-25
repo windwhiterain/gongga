@@ -149,7 +149,10 @@ with the subscription. Such a provider names a `models_script` instead of a list
 of static `[[provider.model]]` rows: the script GETs the relay's own catalogue
 and prints a `FileModel` array on stdout, which is read exactly like a static
 row. The key is never an argument -- the script reads the variable the entry's
-`key_env` names, the same contract the quota scripts use.
+`key_env` names, the same contract the quota scripts use, and the server sets
+that variable to the credential a request would use (keystore first, `key_env`
+as the fallback), so the process's inherited copy can never shadow a key rotated
+in `keys.toml`.
 
 `merge_scripted` joins the scripted rows to whatever static rows exist. A
 scripted id a static row already names fills that row's gaps instead of adding a
