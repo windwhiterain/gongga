@@ -99,6 +99,7 @@ the environment that names `<set root>` as `GONGGA_PTC_SKILLS` and the environme
 `UV_PROJECT_ENVIRONMENT` (which is how `gongga_repl.py` finds the install failures
 file). On this machine the environment is the session's own plus that; on a peer it is
 only `GONGGA_PTC_SKILLS`, `GONGGA_AGENTS_HOME=<device root>` (its `skills/` does not
-exist, so the kernel imports from the set root alone), `GONGGA_SESSION` and
-`UV_PROJECT_ENVIRONMENT` -- no home, key or HTTP endpoint crosses, so `gongga.connect()`
-on a peer has no server to reach.
+exist, so the kernel imports from the set root alone), `GONGGA_SESSION`,
+`GONGGA_HTTP`/`GONGGA_KEY` (the runner's loopback HTTP door, as for a peer skill call)
+and `UV_PROJECT_ENVIRONMENT` -- no home or this server's key crosses, and
+`gongga.connect()` on a peer reaches this server through the door.

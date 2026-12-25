@@ -108,6 +108,17 @@ pub enum Origin {
         session: String,
         call_id: Option<String>,
     },
+    /// A program on a peer asked, through the runner's loopback HTTP door.
+    ///
+    /// # Invariant
+    ///
+    /// It is the same command layer as a local HTTP client: the session travels in
+    /// `X-Gongga-Session`, the label is that client's own, and only the socket is
+    /// missing (the runner's connection carries no address of the peer's).
+    Peer {
+        label: String,
+        session: Option<String>,
+    },
 }
 
 impl Origin {
@@ -124,6 +135,9 @@ impl Origin {
                 session.as_deref().filter(|name| !name.trim().is_empty())
             }
             Origin::Tool { session, .. } => Some(session.as_str()),
+            Origin::Peer { session, .. } => {
+                session.as_deref().filter(|name| !name.trim().is_empty())
+            }
             Origin::Signal { .. } => None,
         }
     }
@@ -159,6 +173,12 @@ impl Origin {
             }
             Origin::Signal { reason } => reason.clone(),
             Origin::Tool { session, .. } => format!("a tool in session {session}"),
+            Origin::Peer { label, session } => match session.as_deref().map(str::trim) {
+                Some(session) if !session.is_empty() => {
+                    format!("{label} over a peer HTTP door, from session {session}")
+                }
+                _ => format!("{label} over a peer HTTP door"),
+            },
         }
     }
 }

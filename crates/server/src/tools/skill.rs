@@ -102,6 +102,14 @@ impl Skills {
         };
         let contract = format!("{}/gongga_skill.py", prepared.gongga);
         let request = ::skill::request_at(plain, function, &arguments);
+        // The peer's loopback HTTP door is how a peer skill reaches this server.
+        let door = match space.is_local() {
+            true => None,
+            false => match prepared.device.space.http_door().await {
+                Ok(door) => Some(door),
+                Err(why) => return ToolOutcome::err(why.to_string()),
+            },
+        };
         // The contract is the skill set's copy; locally community packages stay importable.
         let mut env: Vec<(String, String)> = match space.is_local() {
             true => {
@@ -113,7 +121,14 @@ impl Skills {
                 ));
                 env
             }
-            false => vec![("PYTHONPATH".to_string(), prepared.gongga.clone())],
+            false => {
+                let mut env = vec![("PYTHONPATH".to_string(), prepared.gongga.clone())];
+                if let Some(door) = door {
+                    env.push(("GONGGA_HTTP".to_string(), door.endpoint));
+                    env.push(("GONGGA_KEY".to_string(), door.key));
+                }
+                env
+            }
         };
         env.retain(|(name, _)| name != "GONGGA_SKILL_LIB" && name != "GONGGA_SKILL");
         env.push(("GONGGA_SKILL_LIB".to_string(), prepared.gongga.clone()));

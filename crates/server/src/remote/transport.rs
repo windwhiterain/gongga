@@ -13,7 +13,7 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::remote::protocol::{Event, Frame, Op, PROTOCOL, Reply, Request};
+use crate::remote::protocol::{Event, Frame, HttpDoor, Op, PROTOCOL, Reply, Request};
 
 /// Frames in flight per shell, and requests waiting for the writer.
 ///
@@ -263,6 +263,8 @@ struct Inner {
     /// One greeting is the only source: a caller that needs the peer home refuses
     /// when this is `None`, never substituting this machine's own home.
     home: StdMutex<Option<String>>,
+    /// The peer-side loopback HTTP door the greeting named, when it named one.
+    http: StdMutex<Option<HttpDoor>>,
     /// The longest this peer may stay silent, at its greeting and at every answer.
     answer: std::time::Duration,
     /// Cancelled by the last owner, which is what ends the child process.
@@ -366,6 +368,7 @@ impl Runner {
             next_shell: AtomicU64::new(1),
             pid: AtomicU32::new(0),
             home: StdMutex::new(None),
+            http: StdMutex::new(None),
             answer,
             shutdown: shutdown.clone(),
         });
@@ -400,6 +403,7 @@ impl Runner {
             protocol,
             pid,
             home,
+            http,
         } = first
         else {
             anyhow::bail!("the endpoint's runner greeted with something else");
@@ -414,7 +418,24 @@ impl Runner {
         inner.pid.store(pid, Ordering::SeqCst);
         *inner.home.lock().unwrap_or_else(|e| e.into_inner()) =
             home.filter(|home| !home.trim().is_empty());
+        *inner.http.lock().unwrap_or_else(|e| e.into_inner()) =
+            http.filter(|door| !door.endpoint.trim().is_empty() && !door.key.trim().is_empty());
         Ok(Self { inner })
+    }
+
+    /// The peer-side loopback HTTP door this connection's runner opened.
+    ///
+    /// # Invariant
+    ///
+    /// Its key is minted for this connection only and its endpoint is the peer's own
+    /// loopback spelling. A runner that named none (or a malformed one) is `None`, never
+    /// this machine's own HTTP endpoint.
+    pub fn http_door(&self) -> Option<HttpDoor> {
+        self.inner
+            .http
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The runner behind one of its own shells, for a caller that only kept the shell.
@@ -995,6 +1016,32 @@ async fn read_loop(
                             }
                         }
                         Event::Hello { .. } => {}
+                        Event::HttpRequest {
+                            request,
+                            method,
+                            path,
+                            headers,
+                            body,
+                        } => {
+                            if let Some(answer) =
+                                crate::net_http::submit_peer(method, path, headers, body)
+                            {
+                                let runner = Runner {
+                                    inner: state.clone(),
+                                };
+                                tokio::spawn(async move {
+                                    if let Ok((status, text)) = answer.await {
+                                        let _ = runner
+                                            .request(Op::HttpReply {
+                                                request,
+                                                status,
+                                                body: text,
+                                            })
+                                            .await;
+                                    }
+                                });
+                            }
+                        }
                     },
                     Frame::Broken(why) => {
                         close(&inner, &why);

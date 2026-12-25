@@ -753,6 +753,7 @@ impl Space {
                         break;
                     }
                     Event::Hello { .. } => continue,
+                    Event::HttpRequest { .. } => continue,
                 }
             }
         };
@@ -780,6 +781,22 @@ impl Space {
                 Ok(run)
             }
         }
+    }
+
+    /// The peer-side loopback HTTP door this space's runner opened for its connection.
+    ///
+    /// # Invariant
+    ///
+    /// Only a peer has one: this machine's programs use `GONGGA_HTTP` from their own
+    /// session environment, and a peer door is the peer's own spelling of its loopback.
+    pub(crate) async fn http_door(&self) -> anyhow::Result<crate::remote::protocol::HttpDoor> {
+        if self.is_local() {
+            anyhow::bail!("this machine has no peer HTTP door");
+        }
+        let runner = self.link().await?;
+        runner
+            .http_door()
+            .ok_or_else(|| anyhow::anyhow!("the peer's runner named no HTTP door"))
     }
 
     /// The kept connection, dialled if there is none or the old one has died.

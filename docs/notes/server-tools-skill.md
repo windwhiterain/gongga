@@ -120,16 +120,15 @@ configured `Space`, and copies its tree to the peer through that space. The peer
 `<peer home>/.gongga/bin/uv(.exe)`), and `GONGGA_UV` names it to the content script,
 because uv does not put its own directory on a child's PATH. The request is the same
 one JSON line on stdin. The child receives the peer's ordinary environment plus only
-`GONGGA_SKILL`, `GONGGA_SKILL_LIB=<set root>/gongga`, `PYTHONPATH=<set root>/gongga`
-and the session name; inherited `GONGGA_*` variables are removed so no harness home,
-key or HTTP endpoint crosses. The remote process stands in the session's directory
+`GONGGA_SKILL`, `GONGGA_SKILL_LIB=<set root>/gongga`, `PYTHONPATH=<set root>/gongga`,
+the session name and the runner's loopback HTTP door (`GONGGA_HTTP`, `GONGGA_KEY`);
+inherited `GONGGA_*` variables are removed so no harness home or this server's key
+crosses. The door is the runner's own 127.0.0.1 listener with a key minted for that
+connection: `gongga.connect()` in a peer process reaches this server's command layer
+through it exactly as a local client does. The remote process stands in the session's directory
 when the session is on that peer, else in the peer runner's starting directory. Its
 timeout is the skill runner's clock, and on expiry the peer shell is closed; stdout,
 stderr and the exit status are reported exactly as locally.
-
-A remote skill cannot call this server back: the HTTP door is loopback-only and the key
-never leaves this machine, so `gongga.connect()` inside a peer process has no server
-endpoint.
 
 The PTC kernel is a channel like any other: its `cwd` picks the machine and directory
 it starts in (`remote://<machine>/<abs>` runs it there, a bare path follows the
@@ -230,6 +229,8 @@ adding `sessions.skills` to a real version-20 home.
 with its own peer home: the project skill's function runs in the peer's cwd, its schema
 is read there and types its arguments, its async function is refused like a local one,
 its exit status is returned, its body is refused with the peer path, the runtime is
-placed under the peer home, and no harness home or HTTP endpoint reaches the child. A
-separate probe against the runner with `uv` removed from `PATH` shows the runner fetching
-the standalone release into `<peer home>/.gongga/bin/uv.exe` and answering that path.
+placed under the peer home, its `GONGGA_HTTP`/`GONGGA_KEY` is the runner's loopback door
+and a peer function calls `ls_skill` back through it, and no harness home or this
+server's HTTP endpoint reaches the child. A separate probe against the runner with `uv`
+removed from `PATH` shows the runner fetching the standalone release into
+`<peer home>/.gongga/bin/uv.exe` and answering that path.

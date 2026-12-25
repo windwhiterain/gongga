@@ -3,19 +3,26 @@
 //! See `docs/notes/server-remote.md`.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming as IncomingBody;
+use hyper::service::service_fn;
+use hyper::{Request as HttpRequest, Response as HttpResponse, StatusCode, header};
+use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::remote::protocol::{Event, Op, PROTOCOL, Reply, Request, Stream};
+use crate::remote::protocol::{Event, HttpDoor, Op, PROTOCOL, Reply, Request, Stream};
 
 /// How many bytes one `read` reply carries: one line, however large the file.
 pub(crate) const READ_CHUNK: usize = 256 * 1024;
@@ -122,6 +129,9 @@ struct Runner {
     shells: Mutex<HashMap<u64, Arc<Shell>>>,
     /// The interpreter a peer-side skill runtime runs under, once found or fetched.
     uv: Mutex<Option<PathBuf>>,
+    /// HTTP requests the peer-side loopback door received, waiting for `Op::HttpReply`.
+    http_requests: std::sync::Mutex<HashMap<u64, oneshot::Sender<(u16, String)>>>,
+    http_next: AtomicU64,
     /// Cancelled when the client can no longer be written to.
     ///
     /// # Invariant
@@ -193,8 +203,29 @@ impl Runner {
             Op::Space { path } => space(&path),
             Op::Append { path, data } => append(&path, &data),
             Op::Relay { cwd, words } => relay(cwd.as_deref(), &words),
+            Op::HttpReply {
+                request,
+                status,
+                body,
+            } => self.http_reply(request, status, body),
         };
         self.reply(id, result).await;
+    }
+
+    /// Hands an `Op::HttpReply` to the peer-side HTTP request that is waiting for it.
+    fn http_reply(&self, request: u64, status: u16, body: String) -> Result<Value, String> {
+        let waiter = self
+            .http_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&request);
+        match waiter {
+            Some(sender) => {
+                let _ = sender.send((status, body));
+                Ok(json!({"delivered": true}))
+            }
+            None => Err(format!("no HTTP request {request} is waiting")),
+        }
     }
 
     /// The peer's `uv`, fetching the standalone release when no copy is found.
@@ -908,6 +939,122 @@ fn list(path: &str) -> Result<Value, String> {
     Ok(json!({"path": spelling(&root), "entries": rows}))
 }
 
+fn door_json(status: StatusCode, value: &Value) -> HttpResponse<Full<Bytes>> {
+    let body = serde_json::to_vec(value).unwrap_or_default();
+    HttpResponse::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .unwrap_or_else(|_| HttpResponse::new(Full::new(Bytes::new())))
+}
+
+fn door_body(status: u16, body: String) -> HttpResponse<Full<Bytes>> {
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    HttpResponse::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .unwrap_or_else(|_| HttpResponse::new(Full::new(Bytes::new())))
+}
+
+/// One HTTP request the peer-side loopback door received, answered through the runner.
+async fn door_route(
+    request: HttpRequest<IncomingBody>,
+    runner: Arc<Runner>,
+    key: String,
+) -> HttpResponse<Full<Bytes>> {
+    let authorized = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|given| given == key);
+    if !authorized {
+        return door_json(
+            StatusCode::UNAUTHORIZED,
+            &json!({"ok": false, "message": "wrong key"}),
+        );
+    }
+    let method = request.method().as_str().to_string();
+    let path = request.uri().path().to_string();
+    let headers: Vec<(String, String)> = request
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_string(), value.to_string()))
+        })
+        .collect();
+    let body = match request.into_body().collect().await {
+        Ok(body) => String::from_utf8_lossy(&body.to_bytes()).into_owned(),
+        Err(e) => {
+            return door_json(
+                StatusCode::BAD_REQUEST,
+                &json!({"ok": false, "message": format!("could not read command body: {e}")}),
+            );
+        }
+    };
+    let request_id = runner.http_next.fetch_add(1, Ordering::SeqCst);
+    let (sender, receiver) = oneshot::channel();
+    runner
+        .http_requests
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(request_id, sender);
+    let sent = runner
+        .emit(&Event::HttpRequest {
+            request: request_id,
+            method,
+            path,
+            headers,
+            body,
+        })
+        .await;
+    if !sent {
+        return door_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"ok": false, "message": "the runner connection is closed"}),
+        );
+    }
+    match receiver.await {
+        Ok((status, body)) => door_body(status, body),
+        Err(_) => door_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"ok": false, "message": "the HTTP reply was lost"}),
+        ),
+    }
+}
+
+async fn serve_http_door(listener: tokio::net::TcpListener, runner: Arc<Runner>, key: String) {
+    loop {
+        let (stream, _) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                tracing::warn!(error = %e, "the peer HTTP door stopped accepting");
+                return;
+            }
+        };
+        let runner = runner.clone();
+        let key = key.clone();
+        tokio::spawn(async move {
+            let io = TokioIo::new(stream);
+            let service = service_fn(move |request: HttpRequest<IncomingBody>| {
+                let runner = runner.clone();
+                let key = key.clone();
+                async move { Ok::<_, Infallible>(door_route(request, runner, key).await) }
+            });
+            if let Err(e) = hyper::server::conn::http1::Builder::new()
+                .serve_connection(io, service)
+                .await
+            {
+                tracing::debug!(error = %e, "peer HTTP door connection closed");
+            }
+        });
+    }
+}
+
 /// Runs until the client's channel closes, then leaves nothing running.
 ///
 /// # Invariant
@@ -915,17 +1062,31 @@ fn list(path: &str) -> Result<Value, String> {
 /// A connection that can no longer be written to ends the run: shells are stopped
 /// rather than left running where their output has nowhere to go.
 pub async fn serve_stdio() -> anyhow::Result<()> {
+    let door_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let door_addr = door_listener.local_addr()?.to_string();
+    let door_key = uuid::Uuid::new_v4().to_string();
     let runner = Arc::new(Runner {
         out: Mutex::new(tokio::io::stdout()),
         shells: Mutex::new(HashMap::new()),
         uv: Mutex::new(None),
+        http_requests: std::sync::Mutex::new(HashMap::new()),
+        http_next: AtomicU64::new(1),
         broken: CancellationToken::new(),
     });
+    tokio::spawn(serve_http_door(
+        door_listener,
+        runner.clone(),
+        door_key.clone(),
+    ));
     runner
         .emit(&Event::Hello {
             protocol: PROTOCOL,
             pid: std::process::id(),
             home: crate::remote::uv::home_spelling(),
+            http: Some(HttpDoor {
+                endpoint: door_addr,
+                key: door_key,
+            }),
         })
         .await;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
