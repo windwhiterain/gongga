@@ -9,12 +9,24 @@ use serde_json::Value;
 ///
 /// # Invariant
 ///
-/// Raised when a request gains a meaning an older runner would ignore (2 `Open.args`,
-/// 3 `Append`, 4 `Relay`, 5 `Relay.words`, 6 `Open.env`, `Uv` and `Hello.home`),
-/// and when a channel directory's shape changes:
-/// both ends read it, so a number that stayed would promise a layout the other build does
-/// not keep. A peer's payload is named by it too: `<home>/.gongga/payload/<protocol>/`.
-pub const PROTOCOL: u32 = 6;
+/// Every change that an older runner would ignore moves it: 2 `Open.args`, 3 `Append`,
+/// 4 `Relay`, 5 `Relay.words`, 6 `Open.env`, `Uv`, `Hello.home`, 7 `Hello.http`,
+/// `Event::HttpRequest`, `Op::HttpReply`. A channel directory's shape change moves it
+/// too: both ends read it. A peer's payload is named by it: `<home>/.gongga/payload/<protocol>/`.
+pub const PROTOCOL: u32 = 7;
+
+/// The loopback HTTP door a runner opens for this connection.
+///
+/// # Invariant
+///
+/// The endpoint is the peer's own loopback spelling and the key is minted for this
+/// connection only: the door reaches this server's command layer through the runner,
+/// never by listening beyond the peer's loopback or by naming this server's key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpDoor {
+    pub endpoint: String,
+    pub key: String,
+}
 
 /// One request; `id` is the client's, and the reply repeats it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +129,17 @@ pub enum Op {
         path: String,
         data: String,
     },
+    /// Answers one `Event::HttpRequest`, by the runner's request number.
+    ///
+    /// # Invariant
+    ///
+    /// `status` and `body` are the HTTP response the ordinary command door would
+    /// give; the runner writes them to the peer-side client unchanged.
+    HttpReply {
+        request: u64,
+        status: u16,
+        body: String,
+    },
 }
 
 impl Op {
@@ -141,6 +164,7 @@ impl Op {
             Op::Append { .. } => "append",
             Op::Relay { .. } => "relay",
             Op::Uv => "uv",
+            Op::HttpReply { .. } => "http_reply",
         }
     }
 }
@@ -189,6 +213,9 @@ pub enum Event {
         pid: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         home: Option<String>,
+        /// The peer-side loopback HTTP door for this connection, when the runner has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        http: Option<HttpDoor>,
     },
     Out {
         shell: u64,
@@ -198,6 +225,19 @@ pub enum Event {
     },
     /// The shell's pipes ended. `code` is its own status, when the endpoint can know it.
     End { shell: u64, code: Option<i32> },
+    /// One HTTP request the runner's loopback door received from a peer-side client.
+    ///
+    /// # Invariant
+    ///
+    /// `request` is the runner's own number for this request; `Op::HttpReply` repeats
+    /// it. `headers` are the request's own, which carry the caller's session and label.
+    HttpRequest {
+        request: u64,
+        method: String,
+        path: String,
+        headers: Vec<(String, String)>,
+        body: String,
+    },
 }
 
 impl Event {

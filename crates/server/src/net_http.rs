@@ -4,8 +4,8 @@
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -35,6 +35,39 @@ struct State {
     next_command_id: AtomicU64,
 }
 
+/// One request a peer runner forwarded, waiting for its answer.
+pub(crate) struct PeerRequest {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: String,
+    answer: tokio::sync::oneshot::Sender<(u16, String)>,
+}
+
+/// The queue a peer runner's request waits in: the transport reader never waits for a command.
+static PEER_QUEUE: OnceLock<tokio::sync::mpsc::UnboundedSender<PeerRequest>> = OnceLock::new();
+
+/// Hands one peer runner request to the answer queue and returns its answer's receiver.
+pub(crate) fn submit_peer(
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: String,
+) -> Option<tokio::sync::oneshot::Receiver<(u16, String)>> {
+    let queue = PEER_QUEUE.get()?;
+    let (answer, receiver) = tokio::sync::oneshot::channel();
+    queue
+        .send(PeerRequest {
+            method,
+            path,
+            headers,
+            body,
+            answer,
+        })
+        .ok()?;
+    Some(receiver)
+}
+
 pub async fn serve_http(
     cfg: Arc<Config>,
     listener: TcpListener,
@@ -48,6 +81,25 @@ pub async fn serve_http(
         dispatch: dispatch.clone(),
         http,
         next_command_id: AtomicU64::new(1 << 63),
+    });
+    let (peer_queue, mut peer_requests) = tokio::sync::mpsc::unbounded_channel::<PeerRequest>();
+    let _ = PEER_QUEUE.set(peer_queue);
+    let answer_state = state.clone();
+    tokio::spawn(async move {
+        while let Some(request) = peer_requests.recv().await {
+            let state = answer_state.clone();
+            tokio::spawn(async move {
+                let answer = answer_peer(
+                    &state,
+                    &request.method,
+                    &request.path,
+                    &request.headers,
+                    &request.body,
+                )
+                .await;
+                let _ = request.answer.send(answer);
+            });
+        }
     });
 
     loop {
@@ -98,7 +150,7 @@ async fn route(
     request: Request<Incoming>,
     peer: Option<SocketAddr>,
     state: Arc<State>,
-    dispatch: Arc<Dispatch>,
+    _dispatch: Arc<Dispatch>,
 ) -> Response<Full<Bytes>> {
     let authorized = request
         .headers()
@@ -118,7 +170,7 @@ async fn route(
 
     match (request.method(), request.uri().path()) {
         (&Method::GET, "/hello") => hello(state).await,
-        (&Method::POST, "/cmd") => command(request, peer, state, dispatch).await,
+        (&Method::POST, "/cmd") => command(request, peer, state).await,
         _ => json_response(
             StatusCode::NOT_FOUND,
             &json!({
@@ -129,24 +181,24 @@ async fn route(
     }
 }
 
-async fn hello(state: Arc<State>) -> Response<Full<Bytes>> {
+async fn hello_value(state: &State) -> serde_json::Value {
     let commands = state.dispatch.offered_catalog().await;
-    json_response(
-        StatusCode::OK,
-        &json!({
-            "ok": true,
-            "server": crate::net::server_info(&state.cfg, &state.dispatch),
-            "commands": commands,
-            "http": state.http.to_string(),
-        }),
-    )
+    json!({
+        "ok": true,
+        "server": crate::net::server_info(&state.cfg, &state.dispatch),
+        "commands": commands,
+        "http": state.http.to_string(),
+    })
+}
+
+async fn hello(state: Arc<State>) -> Response<Full<Bytes>> {
+    json_response(StatusCode::OK, &hello_value(&state).await)
 }
 
 async fn command(
     request: Request<Incoming>,
     peer: Option<SocketAddr>,
     state: Arc<State>,
-    dispatch: Arc<Dispatch>,
 ) -> Response<Full<Bytes>> {
     let Some(peer) = peer else {
         return json_response(
@@ -199,41 +251,113 @@ async fn command(
             );
         }
     };
-    let cmd = protocol::Cmd {
-        name: request.name,
-        args: request.args,
-        skill: request.skill,
-    };
     let origin = Origin::Client {
         label,
         peer,
         session,
         parent: None,
     };
-    let outcome = run_command(&dispatch, &cmd, &origin).await;
+    let answer = command_answer(&state, request, origin).await;
+    json_response(StatusCode::OK, &answer)
+}
+
+/// Runs one parsed command from an HTTP command door and answers its JSON body.
+///
+/// # Invariant
+///
+/// The one place an HTTP command runs, so the local door and the peer's runner door
+/// cannot answer differently: the same dispatch, the same persisted command row, the
+/// same `{ok, message, data, rows}` object.
+async fn command_answer(
+    state: &State,
+    request: CommandRequest,
+    origin: Origin,
+) -> serde_json::Value {
+    let cmd = protocol::Cmd {
+        name: request.name,
+        args: request.args,
+        skill: request.skill,
+    };
+    let outcome = run_command(&state.dispatch, &cmd, &origin).await;
     let command_id = state.next_command_id.fetch_add(1, Ordering::Relaxed);
-    crate::net::persist_command(&dispatch, command_id, &cmd, &origin, &outcome);
+    crate::net::persist_command(&state.dispatch, command_id, &cmd, &origin, &outcome);
     let rows = outcome
         .events
         .into_iter()
         .map(|(index, event)| json!({"index": index, "event": event}))
         .collect::<Vec<_>>();
     tracing::info!(
-        peer = %peer,
+        origin = %origin.describe(),
         command = %cmd.name,
         session = cmd.args.word("session").unwrap_or("-"),
         ok = outcome.ok,
         "HTTP command ran"
     );
-    json_response(
-        StatusCode::OK,
-        &json!({
-            "ok": outcome.ok,
-            "message": outcome.message,
-            "data": outcome.data,
-            "rows": rows,
-        }),
-    )
+    json!({
+        "ok": outcome.ok,
+        "message": outcome.message,
+        "data": outcome.data,
+        "rows": rows,
+    })
+}
+
+/// Answers one HTTP request a peer runner forwarded from its loopback door.
+///
+/// # Invariant
+///
+/// The runner already checked the door's connection token; these are the same two
+/// routes and answer objects the local door gives. A malformed request is the JSON
+/// 400, an unknown route the JSON 404, and a server whose door never started 503.
+async fn answer_peer(
+    state: &State,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: &str,
+) -> (u16, String) {
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+    };
+    match (method, path) {
+        ("GET", "/hello") => (
+            StatusCode::OK.as_u16(),
+            serde_json::to_string(&hello_value(state).await).unwrap_or_default(),
+        ),
+        ("POST", "/cmd") => {
+            let request: CommandRequest = match serde_json::from_str(body) {
+                Ok(request) => request,
+                Err(e) => {
+                    return (
+                        StatusCode::BAD_REQUEST.as_u16(),
+                        serde_json::to_string(&json!({
+                            "ok": false,
+                            "message": format!("malformed command: {e}"),
+                        }))
+                        .unwrap_or_default(),
+                    );
+                }
+            };
+            let label = header("x-gongga-label").unwrap_or_else(|| "http".to_string());
+            let session = header("x-gongga-session").filter(|value| !value.trim().is_empty());
+            let origin = Origin::Peer { label, session };
+            let answer = command_answer(state, request, origin).await;
+            (
+                StatusCode::OK.as_u16(),
+                serde_json::to_string(&answer).unwrap_or_default(),
+            )
+        }
+        _ => (
+            StatusCode::NOT_FOUND.as_u16(),
+            serde_json::to_string(&json!({
+                "ok": false,
+                "message": "no HTTP command route",
+            }))
+            .unwrap_or_default(),
+        ),
+    }
 }
 
 fn header_word(request: &Request<Incoming>, name: &str) -> Result<Option<String>, String> {

@@ -766,6 +766,12 @@ pub async fn ptc_kernel(ctx: &ToolContext, machine: Option<&str>) -> Result<Kern
             env
         }
         Some(_) => {
+            let door = prepared
+                .device
+                .space
+                .http_door()
+                .await
+                .map_err(|e| e.to_string())?;
             let mut env = vec![
                 ("GONGGA_PTC_SKILLS".to_string(), prepared.set_root.clone()),
                 (
@@ -776,6 +782,8 @@ pub async fn ptc_kernel(ctx: &ToolContext, machine: Option<&str>) -> Result<Kern
             if let Some((_, session)) = ctx.env.iter().find(|(name, _)| name == "GONGGA_SESSION") {
                 env.push(("GONGGA_SESSION".to_string(), session.clone()));
             }
+            env.push(("GONGGA_HTTP".to_string(), door.endpoint));
+            env.push(("GONGGA_KEY".to_string(), door.key));
             env
         }
     };

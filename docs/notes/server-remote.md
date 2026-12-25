@@ -30,6 +30,18 @@ exactly that map), `Event::Hello` carries the peer's `home` in slash spelling, a
 `Op::Uv` ensures `uv` exists on the peer and answers its path. The version check is
 what keeps an older runner from starting a skill without its contract environment.
 
+Protocol 7 added the peer-side loopback HTTP door a peer-resident `gongga.connect()`
+needs: `Event::Hello` carries an optional `HttpDoor { endpoint, key }` (the runner's own
+`127.0.0.1` listener and a token minted for this connection), a request to it arrives
+as `Event::HttpRequest`, and the server answers with `Op::HttpReply`. The server hands
+the door's `GONGGA_HTTP` and `GONGGA_KEY` to the peer skill's env (`tools/skill.rs`,
+`tools/skill_env.rs`), never its own HTTP endpoint or key.
+
+A runner's door only answers `GET /hello` and `POST /cmd` under that connection's
+token, and its request path is the same `net_http::answer_peer` as the local HTTP
+door's (same catalog, same `{ok, message, data, rows}`). The request is handed through
+`net_http::submit_peer` and a queue: the transport's reader never waits for a command.
+
 One JSON object per line, in both directions, tagged so a frame says what it is:
 
 - a **request** has an `id` and an `op`;
@@ -46,8 +58,9 @@ from a quiet job; `Event::End` carries the exit status the peer itself observed.
 
 ## `remote::runner` (`gongga-runner`)
 
-Launched by `ssh <peer> gongga runner`: it listens on no port, holds no session,
-and knows nothing about models. Its runtime is the peer's own.
+Launched by `ssh <peer> gongga runner`: it holds no session, and knows nothing about
+models. Its one listener is the loopback HTTP door (protocol 7); its runtime is the
+peer's own.
 
 - every request runs on its own task, so a signal, a stat or a file read is
   answered while a shell is inside a long command;
