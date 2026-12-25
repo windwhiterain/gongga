@@ -127,6 +127,7 @@ impl Skills {
                     env.push(("GONGGA_HTTP".to_string(), door.endpoint));
                     env.push(("GONGGA_KEY".to_string(), door.key));
                 }
+                env.push(("GONGGA_CLI".to_string(), prepared.gongga_cli()));
                 env
             }
         };

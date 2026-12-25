@@ -169,8 +169,17 @@ it cannot speak to instead of discovering it mid-command.
 `Op::Uv` is the one operation that may fetch a program: the runner looks for `uv` on its
 PATH, then at `<peer home>/.gongga/bin/uv(.exe)`, and if neither exists downloads the
 official standalone release for its own OS and architecture, verifies the published
-sha256, checks `uv --version`, and atomically renames it into that path. It never edits
-`PATH`; a failed download leaves no runnable copy, and the refusal names the failure.
+sha256, checks `uv --version`, and atomically renames it into that path. A failed download
+leaves no runnable copy, and the refusal names the failure. Every `Op::Open` child gets
+the directory of that `uv` first on its `PATH`, ahead of what the runner inherited (the
+platform's own separator; the same precedence the local `shell_command::path` gives
+`<home>/bin`). Only the child's environment is built anew; the runner's own is not
+changed.
+
+The same find-or-fetch runs on this machine: the startup warms `crate::uv` for
+`<home>/bin/uv(.exe)` before the config is read, so a local `uv` no longer has to be
+preinstalled. `config::detect_uv` answers that path, or PATH's own when the warm did
+not run.
 
 ## Getting the runner onto a peer: this build places it
 

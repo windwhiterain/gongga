@@ -61,6 +61,11 @@ impl Prepared {
     fn gongga_skill(&self) -> String {
         join_path(&self.gongga, "gongga_skill.py")
     }
+
+    /// The `gongga-cli` name the device root's `bin` holds for every peer skill.
+    pub fn gongga_cli(&self) -> String {
+        join_path(&join_path(&self.device.root, "bin"), "gongga-cli")
+    }
 }
 
 /// The program a PTC channel starts as, its leading words, and its environment.
@@ -411,6 +416,52 @@ async fn exists(space: &Space, path: &str) -> bool {
     }
 }
 
+/// Writes the `gongga-cli` pair into a peer device root's `bin`.
+///
+/// # Invariant
+///
+/// Every peer skill and kernel gets the same command as this home's shell: the
+/// builder's two texts, rooted in the set's runtime directory through
+/// `GONGGA_SKILL_LIB`. One device root holds the pair for all its sets.
+async fn install_command(device: &Device, timeout: Duration) -> Result<(), String> {
+    if device.space.is_local() {
+        return Ok(());
+    }
+    let directory = join_path(&device.root, "bin");
+    let (sh, cmd) = crate::shell_command::peer_cli();
+    for (name, body) in [("gongga-cli", sh), ("gongga-cli.cmd", cmd)] {
+        let path = join_path(&directory, name);
+        device
+            .space
+            .write_bytes(&path, body.as_bytes(), Some(timeout))
+            .await
+            .map_err(|e| format!("could not place {path} on {}: {e}", device.space.describe()))?;
+    }
+    let path = join_path(&directory, "gongga-cli");
+    let args = vec![
+        "-c".to_string(),
+        "chmod +x \"$1\"".to_string(),
+        "gongga-cli".to_string(),
+        path.clone(),
+    ];
+    match device
+        .space
+        .run_remote(Path::new(""), "bash", &args, None, &[], Some(timeout))
+        .await
+    {
+        Ok(run) if run.succeeded() => Ok(()),
+        Ok(run) => Err(format!(
+            "could not make {path} executable on {}: {}",
+            device.space.describe(),
+            String::from_utf8_lossy(&run.stderr).trim()
+        )),
+        Err(why) => Err(format!(
+            "could not make {path} executable on {}: {why}",
+            device.space.describe()
+        )),
+    }
+}
+
 /// Removes one directory on the device; a directory that is already gone is no failure.
 async fn remove_dir(space: &Space, path: &str, timeout: Duration) -> Result<(), String> {
     if space.is_local() {
@@ -723,6 +774,7 @@ pub async fn prepare(
         }
     }
     sync(&device, &set_root, &runtime, &sources, timeout).await?;
+    install_command(&device, timeout).await?;
     let environment = build(&device, &set_root, timeout).await?;
     let python = interpreter(&device, &environment).await?;
     let prepared = Prepared {
@@ -784,6 +836,8 @@ pub async fn ptc_kernel(ctx: &ToolContext, machine: Option<&str>) -> Result<Kern
             }
             env.push(("GONGGA_HTTP".to_string(), door.endpoint));
             env.push(("GONGGA_KEY".to_string(), door.key));
+            env.push(("GONGGA_SKILL_LIB".to_string(), prepared.gongga.clone()));
+            env.push(("GONGGA_CLI".to_string(), prepared.gongga_cli()));
             env
         }
     };

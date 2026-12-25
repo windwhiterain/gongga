@@ -1,7 +1,7 @@
 # GONGGA_CLI symmetry and local uv auto-install
 
 Session `remote_skill_cmd`, branch `feature/gongga-cli-symmetry` in worktree
-`.worktrees/remote-skill-cmd`. Status: user approved the direction, no code written yet.
+`.worktrees/remote-skill-cmd`. Status: implemented; all gates exit 0.
 
 ## Context (what is already on main, f5fce1cf)
 
@@ -95,11 +95,11 @@ symmetric design to implement:
 
 ## State / next action
 
-- Main is at `c66b7bd6` (Merge branch 'feature/gongga-cli-symmetry', note `eda3ae37`)
-  clean; worktree `.worktrees/remote-skill-cmd` is at c66b7bd6 on branch
-  `feature/gongga-cli-symmetry` (no file changes yet).
-- Next: implement the three pieces above, update docs/selftests (`remote_skill_selftest.sh`
-  should add a peer function that invokes `$GONGGA_CLI` via subprocess; also maybe test no-uv
-  PATH auto install), run the full gates, write `.dev/verify/<sha>-...json`, commit, merge.
-- No code for this task has been written yet. The last build/test state is from
-  `ce34bfbf` (all gates exit 0; record `.dev/verify/ce34bfbf-remote-gongga-cmd.json`).
+- Implemented on `feature/gongga-cli-symmetry` from `15b41076`: `crates/server/src/uv.rs`
+  is the shared find-or-fetch (the startup `uv::warm` runs before the config is read and
+  `config::detect_uv` answers its path); the runner's `Op::Open` puts the uv directory
+  first on the child PATH; `shell_command::peer_cli` and `skill_env::install_command`
+  write `<device root>/bin/gongga-cli`, and the peer skill and PTC kernel environments
+  push `GONGGA_CLI` (the kernel also gets `GONGGA_SKILL_LIB`); docs and
+  `scripts/remote_skill_selftest.sh` updated (a peer `cli_call` function runs the shim).
+- Verification: `.dev/verify/15b41076-gongga-cli-symmetry.json` (all gates exit 0).
