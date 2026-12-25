@@ -167,5 +167,5 @@ no answer" to `total = 17, blocks = 6` -- every row of the turn, in row order.
 
 The front-end receives finished render objects and canonical interval operations.
 Changes cross as `Replace`, `Insert` and `Trim`; the front-end answers with viewport
-ordinals in its own run. `RenderMessage::Row` remains only a live-object stamp. See
+ordinals in its own run. Every drawing frame carries its own transcript row. See
 `client-render-wire.md`.

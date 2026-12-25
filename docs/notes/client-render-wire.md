@@ -19,8 +19,10 @@ A finished run changes as whole objects:
 | `Trim { lo, hi }` | keep only indexed objects in the closed interval `[lo, hi]` |
 
 `PastRow` is one finished render object: a structured call, a line, or a block.
-Every variant carries its transcript `index`. Live objects receive the same index
-from a `Row { window, index }` stamp before their first frame. The client orders,
+Every variant carries its transcript `index`, and so does every drawing frame --
+`Line`, `Stream`, `Document` and `ToolCall` each name the row they are written as,
+zero for a live object with no row yet. A front-end therefore places an object
+once, at its own index, with no stamp frame to pair it with. The client orders,
 deduplicates, and anchors every page; the front-end only inserts before `before`.
 Index-zero live objects are newer than a finished page and stay after it. A markdown block carries the same `code_blocks` metadata
 as a live `Document`, refitted with its rows when the pane width changes. The
@@ -47,5 +49,6 @@ link's destination on both its label and its printed address.
 `CursorMessage` has only `Settled`: an accepted command is the one cursor answer
 the front-end applies to its sticky state.
 
-`Row` is a control frame: it changes no content and only stamps the next live
-object in its window. See `client-lib.md` and `tui-log.md`.
+A frame carries its own row, so no control frame says which row comes next: the
+index cannot be lost between the frame that made an object and the one that placed
+it. See `client-lib.md` and `tui-log.md`.

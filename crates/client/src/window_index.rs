@@ -36,6 +36,17 @@ pub struct OpenView {
 pub struct Ledger {
     /// Stable identities of this window's blocks, in render order.
     pub blocks: Vec<u64>,
+    /// How many leading blocks carry a transcript index; the rest are index-zero
+    /// live objects.
+    ///
+    /// # Invariant
+    ///
+    /// Indexed rows are a contiguous prefix in ascending transcript order and live
+    /// objects are the suffix, so a block joins the run from one of its two ends:
+    /// above the head when its row is older, below the last indexed block when it
+    /// is newer. Placement reads these two ends only -- never a search, never a
+    /// reordering. See `docs/notes/tui-log.md`.
+    pub indexed: usize,
     /// The one active streaming block and its reservation row.
     pub streaming: Option<OpenView>,
     /// The row every open streaming block keeps while another stream is shown.

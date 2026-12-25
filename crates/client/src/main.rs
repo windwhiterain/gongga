@@ -89,6 +89,14 @@ struct Answer {
     tag: String,
     text: String,
     done: bool,
+    /// The transcript row this answer is written as; a refit restates the same one.
+    ///
+    /// # Invariant
+    ///
+    /// Kept here because a width change restates a body with no live event behind
+    /// it: the row is what the front-end places the object by, and it can only come
+    /// from the frame that wrote the body. See `docs/notes/client-render-wire.md`.
+    index: i64,
 }
 
 fn terminal_head(head: &protocol::Head) -> protocol::Head {
@@ -145,6 +153,7 @@ impl PipeFrontend {
         tag: &str,
         delta: &str,
         done: bool,
+        index: i64,
     ) -> Option<RenderMessage> {
         if kind != LineKind::Assistant {
             self.drop_answer(window, key);
@@ -160,7 +169,11 @@ impl PipeFrontend {
                 tag: tag.to_string(),
                 text: String::new(),
                 done,
+                index,
             });
+        if index > 0 {
+            entry.index = index;
+        }
         entry.tag = tag.to_string();
         entry.text.push_str(delta);
         entry.done = done;
@@ -218,6 +231,7 @@ impl PipeFrontend {
                                 tag: tag.clone(),
                                 text: text.clone(),
                                 done: true,
+                                index: *index,
                             },
                         );
                         let document = gongga_client::document::parse(&text, width);
@@ -310,6 +324,7 @@ impl PipeFrontend {
             rows: document.rows,
             code_blocks: document.code_blocks,
             done: entry.done,
+            index: entry.index,
         })
     }
 
@@ -542,10 +557,7 @@ impl Drop for PipeSink<'_> {
 
 impl Sink for PipeSink<'_> {
     fn row(&mut self, window: &str, index: i64) {
-        self.wire.push(RenderMessage::Row {
-            window: window.to_string(),
-            index,
-        });
+        self.wire.set_row(window, index);
     }
 
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
@@ -568,10 +580,14 @@ impl Sink for PipeSink<'_> {
     ) {
         let text = self.front.plain_stream(window, key, text, done);
         let prefix = terminal_text(prefix);
+        let index = self.wire.row_of(window);
         self.wire.stream(window, key, kind, &prefix, &text, done);
         // The same words twice: text drawn before, rows drawn now, queued after the
         // stream so a `Clear` still comes first.
-        if let Some(message) = self.front.answer(window, key, kind, &prefix, &text, done) {
+        if let Some(message) = self
+            .front
+            .answer(window, key, kind, &prefix, &text, done, index)
+        {
             self.wire.push(message);
         }
     }

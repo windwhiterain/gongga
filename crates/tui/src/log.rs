@@ -49,7 +49,12 @@ struct LinkContext {
 /// line carried, and `at` is where the block sits inside that window's own rows.
 struct Entry {
     kind: LineKind,
-    /// The transcript index this object represents; zero until a row stamp arrives.
+    /// The transcript index this object is written as; zero for a live object with no row yet.
+    ///
+    /// # Invariant
+    ///
+    /// It comes with the frame that made the object and never changes afterwards: a
+    /// block is placed once, by this number, and nothing looks a block up by key.
     index: i64,
     /// The virtual row this block's first row is drawn at, in its own window.
     ///
@@ -1011,12 +1016,8 @@ pub struct Log {
     next_id: BlockId,
     /// One ledger per window name a line has carried, each at its own width.
     views: HashMap<Arc<str>, Ledger>,
-    /// The transcript index stamped for the next live object in each window.
-    stamps: HashMap<Arc<str>, i64>,
     /// Open streams by window, then key; values are stable block identities.
     open: HashMap<Arc<str>, HashMap<String, BlockId>>,
-    /// The terminal frame was consumed. A late frame cannot reopen a finished generation, even after its block leaves.
-    completed: HashMap<Arc<str>, HashSet<String>>,
     /// The path context shared with every block, replaced when places change.
     link_context: Rc<LinkContext>,
     /// How many rows one block may fill. See [`Log::set_block_size`].
@@ -1031,9 +1032,7 @@ impl Default for Log {
             entries: HashMap::new(),
             next_id: 0,
             views: HashMap::new(),
-            stamps: HashMap::new(),
             open: HashMap::new(),
-            completed: HashMap::new(),
             link_context: Rc::new(LinkContext {
                 places: Rc::new(HashMap::new()),
                 server_local: true,
@@ -1175,7 +1174,7 @@ impl Log {
     /// its own scroll, which the frame settles against the new bounds.
     pub fn replace(&mut self, window: &str, rows: &[PastRow]) -> usize {
         self.drop_window(window);
-        self.insert_page(window, rows, 1, None).0
+        self.insert_page(window, rows, 1).0
     }
 
     /// Keeps only indexed objects in the closed transcript interval `[lo, hi]`.
@@ -1224,8 +1223,6 @@ impl Log {
 
     /// Takes one window's blocks and ledger out of memory.
     fn drop_window(&mut self, window: &str) {
-        self.completed.remove(window);
-        self.stamps.remove(window);
         if let Some(streams) = self.open.remove(window) {
             for at in streams.values() {
                 self.entries.remove(at);
@@ -1250,17 +1247,50 @@ impl Log {
         self.entries.is_empty()
     }
 
-    /// Stamps the next live object in `window` with its transcript index.
-    pub fn set_row_index(&mut self, window: &str, index: i64) {
-        if index > 0 {
-            self.stamps.insert(Arc::from(window), index);
-        } else {
-            self.stamps.remove(window);
+    /// The run position a block of this transcript index joins at, or `None` when
+    /// the run already holds that row.
+    ///
+    /// # Invariant
+    ///
+    /// The run is contiguous and ordered: indexed blocks form a prefix in ascending
+    /// transcript order, index-zero live objects form the suffix. A block joins it
+    /// by its row number alone -- the binary search reads that order, never a key,
+    /// and no existing block is ever moved. One transcript index owns one object, so
+    /// an index already in the run answers `None`. See `docs/notes/tui-log.md`.
+    fn slot_of(&self, window: &str, index: i64) -> Option<usize> {
+        let Some(ledger) = self.views.get(window) else {
+            return Some(0);
+        };
+        if index == 0 {
+            return Some(ledger.blocks.len());
+        }
+        let slot = ledger.blocks.partition_point(|block| {
+            let existing = self.entries[block].index;
+            existing > 0 && existing < index
+        });
+        match ledger
+            .blocks
+            .get(slot)
+            .is_some_and(|block| self.entries[block].index == index)
+        {
+            true => None,
+            false => Some(slot),
         }
     }
 
-    fn stamp(&self, window: &str) -> i64 {
-        self.stamps.get(window).copied().unwrap_or(0)
+    /// The block the run holds for one transcript index.
+    fn block_for_index(&self, window: &str, index: i64) -> Option<BlockId> {
+        let slot = self.slot_of(window, index)?;
+        let block = *self.views.get(window)?.blocks.get(slot)?;
+        (self.entries[&block].index == index).then_some(block)
+    }
+
+    /// The block the open stream under `key` is writing, when that stream is open.
+    fn open_block(&self, window: &str, key: &str) -> Option<BlockId> {
+        self.open
+            .get(window)
+            .and_then(|streams| streams.get(key))
+            .copied()
     }
 
     /// The position a block takes when it joins the end of a window's history.
@@ -1427,21 +1457,20 @@ impl Log {
         at
     }
 
-    /// Inserts finished blocks at the client's canonical transcript anchor.
+    /// Inserts a finished page at the end of the run the client anchored it to.
     ///
     /// # Invariant
     ///
-    /// The client has already ordered and deduplicated the page. `before` is the
-    /// transcript index that must follow it; index-zero live blocks are newer.
-    /// Visible blocks keep their `top`; hidden blocks on the other side move to
-    /// make room. The pane layer must not write `offset` for this insertion. See
+    /// The client has already ordered and deduplicated the page, so the page enters
+    /// whole at the row `before` names, above the block that follows it, and no
+    /// existing block is moved or re-ordered. The blocks after the insertion move by
+    /// the page's height, so the pane keeps its `offset`. See
     /// `.agents/notes/2026-12-23-offset-invariant.md`.
     pub(crate) fn insert_page(
         &mut self,
         name: &str,
         rows: &[PastRow],
         before: i64,
-        visible_from: Option<usize>,
     ) -> (usize, i64) {
         if rows.is_empty() {
             return (0, 0);
@@ -1452,91 +1481,54 @@ impl Log {
                 PastRow::Line { .. } => None,
             };
             if let Some(key) = key {
-                self.complete_key(name, key);
+                self.retire(name, key);
             }
         }
-        let existing: HashSet<i64> = self
-            .views
-            .get(name)
-            .map(|ledger| {
-                ledger
-                    .blocks
-                    .iter()
-                    .filter_map(|at| self.entries.get(at))
-                    .map(|entry| entry.index)
-                    .filter(|index| *index > 0)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let page_rows: Vec<&PastRow> = rows
-            .iter()
-            .filter(|row| row.index() <= 0 || !existing.contains(&row.index()))
-            .collect();
-        if page_rows.is_empty() {
-            return (0, 0);
-        }
         let width = self.width_of(name);
-        let mut ids = Vec::with_capacity(page_rows.len());
-        for row in &page_rows {
-            ids.push(self.allocate(self.page_entry(name, row, width)));
-        }
-        let ledger = self.views.entry(Arc::from(name)).or_default();
-        let at = ledger
-            .blocks
+        let ids: Vec<BlockId> = rows
             .iter()
-            .position(|at| {
-                let index = self.entries[at].index;
-                index == 0 || index >= before
-            })
-            .unwrap_or(ledger.blocks.len());
+            .map(|row| self.allocate(self.page_entry(name, row, width)))
+            .collect();
+        let ledger = self.views.entry(Arc::from(name)).or_default();
+        let indexed = ids.iter().filter(|at| self.entries[at].index > 0).count();
+        // The page lands before the first block whose row is `before`, or at the end.
+        let at = ledger.blocks.partition_point(|block| {
+            let existing = self.entries[block].index;
+            existing > 0 && existing < before
+        });
         let mut top = 0;
         if width > 0 {
-            top = ledger
-                .blocks
-                .get(at)
-                .map(|at| self.entries[at].top)
-                .or_else(|| {
-                    ledger
-                        .blocks
-                        .last()
-                        .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
-                })
-                .unwrap_or(0);
-            let widths: Vec<i64> = ids
+            let heights: Vec<i64> = ids
                 .iter()
                 .map(|at| self.entries[at].rows() as i64)
                 .collect();
-            let total: i64 = widths.iter().sum();
-            let preserve_suffix =
-                !ledger.blocks.is_empty() && visible_from.is_some_and(|visible| visible >= at);
-            let page_top = match preserve_suffix {
-                true => top - total,
-                false => top,
+            let total: i64 = heights.iter().sum();
+            // Above the head the page ends where the head begins; below the last
+            // indexed block it begins where that block ends.
+            let base = match at.checked_sub(1) {
+                Some(previous) => {
+                    let block = ledger.blocks[previous];
+                    self.entries[&block].top + self.entries[&block].rows() as i64
+                }
+                None => ledger
+                    .blocks
+                    .first()
+                    .map(|block| self.entries[block].top - total)
+                    .unwrap_or(0),
             };
-            let mut cursor = page_top;
-            for (id, width) in ids.iter().zip(widths) {
+            let mut cursor = base;
+            for (id, rows) in ids.iter().zip(&heights) {
                 if let Some(entry) = self.entries.get_mut(id) {
                     entry.top = cursor;
                 }
-                cursor += width;
+                cursor += rows;
             }
-            match preserve_suffix {
-                true => {
-                    for block in ledger.blocks[..at].iter().copied() {
-                        if let Some(entry) = self.entries.get_mut(&block) {
-                            entry.top -= total;
-                        }
-                    }
-                }
-                false => {
-                    for block in ledger.blocks[at..].iter().copied() {
-                        if let Some(entry) = self.entries.get_mut(&block) {
-                            entry.top += total;
-                        }
-                    }
+            for block in ledger.blocks[at..].iter().copied() {
+                if let Some(entry) = self.entries.get_mut(&block) {
+                    entry.top += total;
                 }
             }
-            top = page_top;
+            top = base;
         }
         for at in &ids {
             if let Some(entry) = self.entries.get_mut(at) {
@@ -1544,6 +1536,7 @@ impl Log {
             }
         }
         ledger.blocks.splice(at..at, ids.iter().copied());
+        ledger.indexed += indexed;
         let added = ids.iter().map(|at| self.entries[at].rows()).sum();
         (added, top)
     }
@@ -1610,109 +1603,58 @@ impl Log {
     ///
     /// One object, at the end of the run: the client hands each row over once, so
     /// a repeated line is never searched for or replaced by position in a table.
-    pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
+    pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>, index: i64) {
         let width = self.width_of(name);
         let mut entry = Entry::new(name, kind, text.into(), width, self.link_context.clone());
-        entry.index = self.stamp(name);
+        entry.index = index;
         entry.sealed = true;
         let at = self.allocate(entry);
-        self.attach(at, None);
+        self.attach(at);
     }
 
-    /// Shares the window's name and records a sealed block in history.
+    /// Shares the window's name and places a sealed block at one end of its run.
     ///
     /// # Invariant
     ///
-    /// Indexed blocks remain a transcript-ordered prefix. A block that receives
-    /// its positive index after entering history moves into that prefix; index-zero
-    /// blocks stay in arrival order in the suffix. Physical `top` order follows the
-    /// same move without opening a gap or overlap. An already ordered block
-    /// returns without rescanning or rebuilding the ledger.
-    fn attach(&mut self, at: BlockId, visible_from: Option<usize>) {
+    /// A block joins the run once, at its transcript row, between the block before it
+    /// and the block after it; nothing is reordered and a row the run already holds is
+    /// one object too many, so the later block is dropped. The blocks after it move by
+    /// its height, and the pane never writes `offset`.
+    fn attach(&mut self, at: BlockId) {
+        if self.entries.get(&at).is_some_and(|entry| entry.in_history) {
+            return;
+        }
         self.share_window(at);
         let window = self.entries[&at].window.clone();
         let index = self.entries[&at].index;
-        let in_history = self.entries[&at].in_history;
-        if in_history {
-            let ordered = index == 0
-                || self.views.get(&window).is_some_and(|ledger| {
-                    let desired = ledger.blocks.partition_point(|block| {
-                        let existing = self.entries[block].index;
-                        existing > 0 && existing <= index
-                    });
-                    desired.checked_sub(1).and_then(|at| ledger.blocks.get(at)) == Some(&at)
-                });
-            if ordered {
-                self.finish_attach(at);
-                return;
-            }
-        }
-        let old = in_history
-            .then(|| {
-                self.views
-                    .get(&window)
-                    .and_then(|ledger| ledger.blocks.iter().position(|block| *block == at))
-            })
-            .flatten();
-        if let Some(old) = old
-            && let Some(ledger) = self.views.get_mut(&window)
-        {
-            ledger.blocks.remove(old);
-        }
-        let desired = self
-            .views
-            .get(&window)
-            .map_or(0, |ledger| match index == 0 {
-                true => ledger.blocks.len(),
-                false => ledger.blocks.partition_point(|block| {
-                    let existing = self.entries[block].index;
-                    existing > 0 && existing <= index
-                }),
-            });
+        let Some(slot) = self.slot_of(&window, index) else {
+            // One transcript index owns one object, so the row is already drawn.
+            self.drop_blocks(vec![at]);
+            return;
+        };
         if self.width_of(&window) > 0 {
             let height = self.entries[&at].rows() as i64;
-            let moved_down = old.is_some_and(|old| old < desired);
-            // A newly indexed result above the visible suffix moves only the hidden prefix, keeping answer rows fixed.
-            let preserve_suffix = old.is_none()
-                && visible_from.is_some_and(|visible| visible >= desired)
+            let above = slot == 0
                 && self
                     .views
                     .get(&window)
-                    .is_some_and(|ledger| desired < ledger.blocks.len());
-            if moved_down && let Some(ledger) = self.views.get_mut(&window) {
-                let old = old.unwrap_or(0);
-                for block in &ledger.blocks[old..desired] {
-                    if let Some(entry) = self.entries.get_mut(block) {
-                        entry.top -= height;
+                    .is_some_and(|ledger| !ledger.blocks.is_empty());
+            let top = match above {
+                true => self.entries[&self.views[&window].blocks[0]].top - height,
+                false => match slot.checked_sub(1) {
+                    Some(previous) => {
+                        let block = self.views[&window].blocks[previous];
+                        self.entries[&block].top + self.entries[&block].rows() as i64
                     }
-                }
-            }
-            let top = self
-                .views
-                .get(&window)
-                .and_then(|ledger| {
-                    ledger
-                        .blocks
-                        .get(desired)
-                        .map(|block| self.entries[block].top)
-                })
-                .map(|top| match (moved_down, preserve_suffix) {
-                    (true, _) => top - height,
-                    (false, true) => top - height,
-                    (false, false) => top,
-                })
-                .unwrap_or_else(|| self.end_top(&window));
+                    None => 0,
+                },
+            };
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;
             }
-            if preserve_suffix && let Some(ledger) = self.views.get_mut(&window) {
-                for block in &ledger.blocks[..desired] {
-                    if let Some(entry) = self.entries.get_mut(block) {
-                        entry.top -= height;
-                    }
-                }
-            } else if !moved_down && let Some(ledger) = self.views.get_mut(&window) {
-                for block in &ledger.blocks[desired..] {
+            if !above && let Some(ledger) = self.views.get_mut(&window) {
+                // Only the live suffix sits below an indexed insert; it moves as one.
+                for block in &ledger.blocks[slot..] {
                     if let Some(entry) = self.entries.get_mut(block) {
                         entry.top += height;
                     }
@@ -1720,7 +1662,10 @@ impl Log {
             }
         }
         let ledger = self.views.entry(window).or_default();
-        ledger.blocks.insert(desired, at);
+        ledger.blocks.insert(slot, at);
+        if index > 0 {
+            ledger.indexed += 1;
+        }
         self.finish_attach(at);
     }
 
@@ -1749,7 +1694,7 @@ impl Log {
     fn attach_stream(&mut self, at: BlockId) {
         // A sealed block is history and cannot be pulled back. A block still being written belongs to the region.
         if self.entries.get(&at).is_some_and(|entry| entry.sealed) {
-            self.attach(at, None);
+            self.attach(at);
             return;
         }
         self.share_window(at);
@@ -1832,19 +1777,14 @@ impl Log {
         }
     }
 
-    /// Whether this key's terminal frame has already been consumed.
-    fn is_completed(&self, window: &str, key: &str) -> bool {
-        self.completed
-            .get(window)
-            .is_some_and(|keys| keys.contains(key))
-    }
-
-    /// Marks one key finished and removes any unfinished duplicate for it.
-    fn complete_key(&mut self, window: &str, key: &str) {
-        self.completed
-            .entry(Arc::from(window))
-            .or_default()
-            .insert(key.to_string());
+    /// Drops the unfinished block of a key: a finished page has restated its row.
+    ///
+    /// # Invariant
+    ///
+    /// The page owns the row now, so the block a stream was still writing for that
+    /// key cannot reach history as a second object. A block already in the run is
+    /// left alone: it is the row, not a copy of it.
+    fn retire(&mut self, window: &str, key: &str) {
         let open = self
             .open
             .get_mut(window)
@@ -1854,21 +1794,6 @@ impl Log {
         {
             self.drop_blocks(vec![at]);
         }
-    }
-
-    /// Finds the open block for a key, else the newest block with that key.
-    fn entry_by_key(&self, window: &str, key: &str) -> Option<BlockId> {
-        if let Some(at) = self.open.get(window).and_then(|streams| streams.get(key)) {
-            return Some(*at);
-        }
-        let ledger = self.views.get(window)?;
-        ledger
-            .blocks
-            .iter()
-            .rev()
-            .chain(ledger.streaming.iter().map(|view| &view.block))
-            .find(|at| self.entries[*at].key == key)
-            .copied()
     }
 
     /// Drops every block of one window, keeping the window itself.
@@ -1914,11 +1839,6 @@ impl Log {
         self.remeasure(at, before);
     }
 
-    /// Whether a block under this key exists already.
-    pub fn has_block(&self, window: &str, key: &str) -> bool {
-        self.entry_by_key(window, key).is_some()
-    }
-
     /// Scrolls what the reservation is showing, positive into its past.
     ///
     /// # Invariant
@@ -1957,20 +1877,6 @@ impl Log {
     /// which of them it landed on, or the wrong item opens.
     pub fn toggle_at(&mut self, at: BlockId) -> bool {
         self.fold(at)
-    }
-
-    /// Opens or closes the `abstract` the block under `key` is.
-    ///
-    /// # Invariant
-    ///
-    /// The block `entry_by_key` answers -- the live one, else the newest -- so a
-    /// script addressing an item it never clicked flips the same block a lookup
-    /// names. See `Log::fold`.
-    pub fn toggle(&mut self, window: &str, key: &str) -> bool {
-        match self.entry_by_key(window, key) {
-            Some(at) => self.fold(at),
-            None => false,
-        }
     }
 
     /// Opens or closes the item at one block, in the reservation.
@@ -2297,11 +2203,11 @@ impl Log {
     /// The structured detail is materialized once into the same canonical text every
     /// other entry uses.
     /// See `docs/notes/tui-log.md`.
-    pub fn describe(&mut self, name: &str, key: &str, head: &client::protocol::Head) {
-        if self.is_completed(name, key) {
-            return;
-        }
-        let at = match self.entry_by_key(name, key) {
+    pub fn describe(&mut self, name: &str, key: &str, head: &client::protocol::Head, index: i64) {
+        let at = match self
+            .open_block(name, key)
+            .or_else(|| self.block_for_index(name, index))
+        {
             Some(at) => at,
             None => {
                 let width = self.width_of(name);
@@ -2314,10 +2220,10 @@ impl Log {
                     self.link_context.clone(),
                 );
                 entry.key = key.to_string();
-                entry.index = self.stamp(name);
+                entry.index = index;
                 entry.sealed = true;
                 let at = self.allocate(entry);
-                self.attach(at, None);
+                self.attach(at);
                 at
             }
         };
@@ -2327,7 +2233,6 @@ impl Log {
             .is_some_and(|streams| streams.get(key) == Some(&at));
         let before = self.entries[&at].rows();
         let width = self.width_of(&self.entries[&at].window);
-        let index = self.stamp(name);
         let in_history = self.entries[&at].in_history;
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
@@ -2345,9 +2250,8 @@ impl Log {
         self.close(name, key);
         // An inactive open call was never in history; a sealed one already was.
         if in_history || was_open || self.is_streaming(at) {
-            self.attach(at, None);
+            self.attach(at);
         }
-        self.complete_key(name, key);
     }
 
     /// Replaces the label of the block `key` names, once its outcome is known.
@@ -2359,9 +2263,7 @@ impl Log {
     /// window's sum corrected, which is what keeps a retro-set label from silently
     /// shifting every block after it. A key nobody opened is nothing to label.
     pub fn relabel(&mut self, window: &str, key: &str, tag: &str, kind: LineKind) {
-        // By key, not only through `open`: a verdict arrives on the chunk that
-        // ends the call, and the block is sealed by then.
-        let Some(at) = self.entry_by_key(window, key) else {
+        let Some(at) = self.open_block(window, key) else {
             return;
         };
         if self.entries[&at].tag == tag && self.entries[&at].kind == kind {
@@ -2424,16 +2326,9 @@ impl Log {
         tag: &str,
         text: &str,
         done: bool,
-        visible_from: Option<usize>,
+        index: i64,
     ) {
-        if self.is_completed(name, key) {
-            return;
-        }
-        let open = self
-            .open
-            .get(name)
-            .and_then(|streams| streams.get(key))
-            .copied();
+        let open = self.open_block(name, key);
         if let Some(at) = open
             && self.entries[&at].tag != tag
             && !tag.is_empty()
@@ -2441,19 +2336,14 @@ impl Log {
             if done && !tag.is_empty() {
                 self.relabel(name, key, tag, kind);
             } else {
-                self.seal(name, key, at, visible_from);
+                self.seal(name, key, at);
                 return;
             }
         }
-        let open = self
-            .open
-            .get(name)
-            .and_then(|streams| streams.get(key))
-            .copied();
+        let open = self.open_block(name, key);
         let at = match open {
             Some(at) if text.is_empty() && done => {
-                // A terminal replacement must apply its row stamp before sealing, or it stays in the index-zero suffix.
-                let index = self.stamp(name);
+                // A terminal frame names its row: the block takes it before it is placed.
                 if index > 0
                     && let Some(entry) = self.entries.get_mut(&at)
                 {
@@ -2462,13 +2352,12 @@ impl Log {
                 if !tag.is_empty() {
                     self.relabel(name, key, tag, kind);
                 }
-                self.seal(name, key, at, visible_from);
+                self.seal(name, key, at);
                 return;
             }
             Some(at) => {
                 let before = self.entries[&at].rows();
                 let width = self.width_of(&self.entries[&at].window);
-                let index = self.stamp(name);
                 if let Some(entry) = self.entries.get_mut(&at) {
                     if index > 0 {
                         entry.index = index;
@@ -2496,7 +2385,7 @@ impl Log {
                     self.link_context.clone(),
                 );
                 entry.key = key.to_string();
-                entry.index = self.stamp(name);
+                entry.index = index;
                 let at = self.allocate(entry);
                 self.attach_stream(at);
                 self.open
@@ -2507,7 +2396,7 @@ impl Log {
             }
         };
         if done {
-            self.seal(name, key, at, visible_from);
+            self.seal(name, key, at);
         }
     }
 
@@ -2527,6 +2416,7 @@ impl Log {
         rows: &[Vec<client::render_wire::DocumentSpan>],
         code_blocks: &[CodeBlock],
         done: bool,
+        index: i64,
     ) {
         // A terminal event may name a fresh row with no body. It closes only that key's open block, never another stream.
         if done
@@ -2534,58 +2424,39 @@ impl Log {
                 .iter()
                 .all(|row| row.iter().all(|span| span.text.is_empty()))
         {
-            if let Some(at) = self
-                .open
-                .get(name)
-                .and_then(|streams| streams.get(key))
-                .copied()
-            {
-                self.seal(name, key, at, None);
+            if let Some(at) = self.open_block(name, key) {
+                self.seal(name, key, at);
             }
             return;
         }
-        let existing = self.entry_by_key(name, key);
-        let refit = done
-            && existing.is_some_and(|at| {
-                let entry = &self.entries[&at];
-                entry.document && entry.sealed && entry.in_history
-            });
-        if self.is_completed(name, key) && !refit {
-            return;
-        }
-        // A completed history document may be re-stated as a done whole-body refit.
-        let at = match existing {
-            Some(at) if refit => at,
-            _ => match self
-                .open
-                .get(name)
-                .and_then(|streams| streams.get(key))
-                .copied()
-            {
-                Some(at) if self.entries[&at].window.as_ref() == name => at,
-                _ => {
-                    let width = self.width_of(name);
-                    let mut entry = Entry::with_tag(
-                        name,
-                        kind,
-                        tag,
-                        String::new(),
-                        width,
-                        self.link_context.clone(),
-                    );
-                    entry.key = key.to_string();
-                    entry.index = self.stamp(name);
-                    entry.document = true;
-                    let at = self.allocate(entry);
-                    self.attach_stream(at);
-                    at
-                }
-            },
+        // One row owns one object: the open stream for this key, else the block this
+        // row already holds, restated whole.
+        let at = match self
+            .open_block(name, key)
+            .or_else(|| self.block_for_index(name, index))
+        {
+            Some(at) => at,
+            None => {
+                let width = self.width_of(name);
+                let mut entry = Entry::with_tag(
+                    name,
+                    kind,
+                    tag,
+                    String::new(),
+                    width,
+                    self.link_context.clone(),
+                );
+                entry.key = key.to_string();
+                entry.index = index;
+                entry.document = true;
+                let at = self.allocate(entry);
+                self.attach_stream(at);
+                at
+            }
         };
         let in_history = self.entries[&at].in_history;
         let before = self.entries[&at].rows();
         let was_sealed = self.entries[&at].sealed;
-        let index = self.stamp(name);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
@@ -2601,10 +2472,9 @@ impl Log {
         // Fitted rows are content arriving: recognize them once, here.
         entry.fit_document(width);
         if in_history {
+            // A document is derived from its source: restating it re-places the run
+            // after the block, whose rows just changed.
             self.place_after_resize(name);
-            if index > 0 {
-                self.attach(at, None);
-            }
         } else {
             self.remeasure(at, before);
         }
@@ -2612,7 +2482,7 @@ impl Log {
             return;
         }
         if done {
-            self.seal(name, key, at, None);
+            self.seal(name, key, at);
         } else {
             self.attach_stream(at);
             self.open
@@ -2623,12 +2493,12 @@ impl Log {
     }
 
     /// Ends a block: no later chunk may append to it.
-    fn seal(&mut self, name: &str, key: &str, at: BlockId, visible_from: Option<usize>) {
+    fn seal(&mut self, name: &str, key: &str, at: BlockId) {
         self.close(name, key);
         let sealed = self.seal_quiet(at);
-        self.complete_key(name, key);
+        self.retire(name, key);
         if sealed {
-            self.attach(at, visible_from);
+            self.attach(at);
         }
         // An empty expanded reservation would hide the history that just received the block.
         self.collapse_empty_stream(name);
@@ -3282,6 +3152,13 @@ impl Log {
             ledger
                 .open_inner
                 .retain(|at, _| self.entries.contains_key(at));
+            // Indexed rows are a prefix of the run, so trimming only changes where
+            // that prefix ends.
+            ledger.indexed = ledger
+                .blocks
+                .iter()
+                .take_while(|at| self.entries.get(at).is_some_and(|entry| entry.index > 0))
+                .count();
         }
         self.place_after_resize(window);
     }

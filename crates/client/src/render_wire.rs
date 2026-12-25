@@ -2,6 +2,7 @@
 //!
 //! See `docs/notes/client-render-wire.md`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -105,9 +106,9 @@ pub enum SpanClass {
 ///
 /// # Invariant
 ///
-/// Every transcript index owns exactly one render object in its window, and those
-/// objects strictly follow transcript index order. Live frames append the next
-/// index; interval changes preserve the same one-object-per-index order.
+/// Every transcript index owns exactly one render object, in transcript order, and
+/// every drawing frame names its own row: `index` is the row the object is written
+/// as, `0` for a live object with no row yet.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RenderMessage {
@@ -115,6 +116,7 @@ pub enum RenderMessage {
         window: String,
         kind: LineKind,
         text: String,
+        index: i64,
     },
     Stream {
         window: String,
@@ -123,6 +125,7 @@ pub enum RenderMessage {
         prefix: String,
         text: String,
         done: bool,
+        index: i64,
     },
     Status {
         text: String,
@@ -133,17 +136,6 @@ pub enum RenderMessage {
     },
     Layout {
         layout: Layout,
-    },
-    /// Stamps the next live object in `window` with its transcript index.
-    ///
-    /// # Invariant
-    ///
-    /// Every history object carries one transcript index. The client orders and
-    /// anchors pages; the stamp lets a front-end keep live objects in that same
-    /// transcript order.
-    Row {
-        window: String,
-        index: i64,
     },
     /// The window's own cap and margin: why a block stops growing, and how much of
     /// its width a box gives back.
@@ -203,6 +195,7 @@ pub enum RenderMessage {
         #[serde(default)]
         code_blocks: Vec<CodeBlock>,
         done: bool,
+        index: i64,
     },
     Rewrite {
         window: String,
@@ -217,6 +210,7 @@ pub enum RenderMessage {
         /// When the tool began, as the server said: what a window's clock counts from.
         #[serde(default)]
         started_at: i64,
+        index: i64,
     },
     Relabel {
         window: String,
@@ -311,8 +305,7 @@ impl RenderMessage {
             | Self::ToolCall { window, .. }
             | Self::Relabel { window, .. }
             | Self::Forget { window, .. }
-            | Self::Clear { window, .. }
-            | Self::Row { window, .. } => Some(window),
+            | Self::Clear { window, .. } => Some(window),
             _ => None,
         }
     }
@@ -448,9 +441,32 @@ pub enum UiIntent {
 pub struct WireSink {
     render: Vec<RenderMessage>,
     cursor: Vec<CursorMessage>,
+    /// The transcript row each window's next live object is written as.
+    ///
+    /// # Invariant
+    ///
+    /// The stamp is read by every drawing frame this sink builds, so a frame cannot
+    /// be emitted without the row it belongs to: no window-scoped frame carries it
+    /// on the wire, and nothing has to be paired with a `Row` frame later. See
+    /// `docs/notes/client-render-wire.md`.
+    rows: HashMap<String, i64>,
 }
 
 impl WireSink {
+    /// The transcript row `window`'s next live object is written as, zero when none.
+    pub fn row_of(&self, window: &str) -> i64 {
+        self.rows.get(window).copied().unwrap_or(0)
+    }
+
+    /// Stamps `window`'s next live object with its transcript index; zero clears it.
+    pub fn set_row(&mut self, window: &str, index: i64) {
+        if index > 0 {
+            self.rows.insert(window.to_string(), index);
+        } else {
+            self.rows.remove(window);
+        }
+    }
+
     /// Finished rows inserted at the client's canonical transcript anchor.
     ///
     /// # Invariant
@@ -504,11 +520,17 @@ impl WireSink {
 }
 
 impl Sink for WireSink {
+    fn row(&mut self, window: &str, index: i64) {
+        self.set_row(window, index);
+    }
+
     fn line(&mut self, window: &str, kind: LineKind, text: &str) {
+        let index = self.row_of(window);
         self.render.push(RenderMessage::Line {
             window: window.to_string(),
             kind,
             text: text.to_string(),
+            index,
         });
     }
 
@@ -521,6 +543,7 @@ impl Sink for WireSink {
         text: &str,
         done: bool,
     ) {
+        let index = self.row_of(window);
         self.render.push(RenderMessage::Stream {
             window: window.to_string(),
             key: key.to_string(),
@@ -528,6 +551,7 @@ impl Sink for WireSink {
             prefix: prefix.to_string(),
             text: text.to_string(),
             done,
+            index,
         });
     }
 
@@ -578,12 +602,14 @@ impl Sink for WireSink {
         streamed: bool,
         started_at: i64,
     ) {
+        let index = self.row_of(window);
         self.render.push(RenderMessage::ToolCall {
             window: window.to_string(),
             key: key.to_string(),
             head: head.clone(),
             streamed,
             started_at,
+            index,
         });
     }
 

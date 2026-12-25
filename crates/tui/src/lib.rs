@@ -1381,14 +1381,9 @@ impl Tui {
         self.dirty = true;
     }
 
-    /// Stamps the next live object in `name` with its transcript index.
-    pub fn set_row_index(&mut self, name: &str, index: i64) {
-        self.screen.panes.set_row_index(name, index);
-    }
-
-    /// Adds a finished line to the window `name` names.
-    pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
-        self.screen.panes.line(name, kind, text);
+    /// Adds a finished line to the window `name` names, written as transcript row `index`.
+    pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>, index: i64) {
+        self.screen.panes.line(name, kind, text, index);
         self.dirty = true;
     }
 
@@ -1476,10 +1471,11 @@ impl Tui {
         rows: &[Vec<client::render_wire::DocumentSpan>],
         code_blocks: &[client::render_wire::CodeBlock],
         done: bool,
+        index: i64,
     ) {
         self.screen
             .panes
-            .document(name, key, kind, tag, rows, code_blocks, done);
+            .document(name, key, kind, tag, rows, code_blocks, done, index);
         self.dirty = true;
     }
 
@@ -1491,6 +1487,7 @@ impl Tui {
         prefix: &str,
         text: &str,
         done: bool,
+        index: i64,
     ) {
         // The verdict ends the call this output belongs to: its row stops counting.
         if done {
@@ -1499,7 +1496,7 @@ impl Tui {
         if kind != LineKind::Assistant {
             self.screen
                 .panes
-                .stream(name, key, kind, prefix, text, done);
+                .stream(name, key, kind, prefix, text, done, index);
             self.dirty = true;
         }
     }
@@ -1530,8 +1527,9 @@ impl Tui {
         key: &str,
         head: &client::protocol::Head,
         started_at: i64,
+        index: i64,
     ) {
-        self.screen.panes.describe(name, key, head);
+        self.screen.panes.describe(name, key, head, index);
         self.dirty = true;
         // Invariant: a stored command row opens no result clock or placeholder.
         if key

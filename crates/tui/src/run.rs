@@ -1,93 +1,18 @@
-//! The terminal front-end: a Sink and the frames the client process sends.
+//! The terminal's frame loop: the frames the client process sends.
 //! See `docs/notes/tui-run.md`.
 
+use client::LineKind;
 use client::render_wire::{RenderMessage, UiIntent};
-use client::{Layout, LineKind, Sink};
 
 use crate::Tui;
-
-/// Renders the command layer's lines into the terminal.
-struct TuiSink<'a>(&'a mut Tui);
-
-impl Sink for TuiSink<'_> {
-    fn line(&mut self, window: &str, kind: LineKind, text: &str) {
-        self.0.push(window, kind, text);
-    }
-
-    fn stream(
-        &mut self,
-        window: &str,
-        key: &str,
-        kind: LineKind,
-        prefix: &str,
-        text: &str,
-        done: bool,
-    ) {
-        self.0.stream(window, key, kind, prefix, text, done);
-    }
-
-    fn status(&mut self, text: &str) {
-        // The server's own facts: a note this window made is over.
-        self.0.set_status_kind(LineKind::System);
-        self.0.set_status(text);
-    }
-
-    fn note(&mut self, kind: LineKind, text: &str) {
-        self.0.say(kind, text);
-    }
-
-    fn layout(&mut self, layout: &Layout) {
-        self.0.set_layout(layout);
-    }
-
-    fn rewrite(&mut self, window: &str, key: &str, text: &str) {
-        self.0.rewrite(window, key, text);
-    }
-    fn replace_stream(
-        &mut self,
-        window: &str,
-        key: &str,
-        kind: LineKind,
-        prefix: &str,
-        text: &str,
-    ) {
-        self.0.rewrite(window, key, text);
-        self.0.stream(window, key, kind, prefix, "", true);
-    }
-    fn tool_call(
-        &mut self,
-        window: &str,
-        key: &str,
-        head: &client::protocol::Head,
-        _streamed: bool,
-        started_at: i64,
-    ) {
-        self.0.describe(window, key, head, started_at);
-    }
-
-    fn relabel(&mut self, window: &str, key: &str, tag: &str, kind: LineKind) {
-        self.0.relabel(window, key, tag, kind);
-    }
-
-    fn clear(&mut self, window: &str) {
-        self.0.clear(window);
-    }
-
-    fn forget(&mut self, window: &str) {
-        self.0.forget(window);
-    }
-
-    fn stopped(&mut self, session: &str, failed: bool) {
-        self.0.stopped(session, failed);
-    }
-}
 
 /// Applies one frame, answering with an intent when the frame asks for one.
 ///
 /// # Invariant
 ///
-/// Drawing frames become `Sink` calls on the same `TuiSink`, so a line is drawn
-/// exactly once. Control frames are not drawings: they land on view state.
+/// A drawing frame names its own transcript row, so it draws exactly once at that
+/// index and nothing has to be paired with a stamp frame later. Control frames are
+/// not drawings: they land on view state.
 pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiIntent> {
     match frame {
         // Only an empty prompt takes a draft: the operator's next line is not replaced.
@@ -139,10 +64,6 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             tui.set_sticky_session(name.as_deref());
             None
         }
-        RenderMessage::Row { window, index } => {
-            tui.set_row_index(&window, index);
-            None
-        }
         RenderMessage::PathChunk {
             request,
             data,
@@ -160,8 +81,7 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
             None
         }
         drawing => {
-            let mut sink = TuiSink(tui);
-            draw(&mut sink, drawing);
+            draw(tui, drawing);
             None
         }
     }
@@ -173,10 +93,21 @@ fn complete_intent(tui: &Tui) -> UiIntent {
     UiIntent::Complete { line, cursor }
 }
 
-/// Turns one drawing frame back into the `Sink` call that produced it.
-fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
+/// Applies one drawing frame to the window.
+///
+/// # Invariant
+///
+/// A frame carries the transcript row it is written as, so the window places it at
+/// that index: nothing is drawn twice and no stamp frame precedes it. See
+/// `docs/notes/tui-render-wire.md`.
+fn draw(tui: &mut Tui, frame: RenderMessage) {
     match frame {
-        RenderMessage::Line { window, kind, text } => sink.line(&window, kind, &text),
+        RenderMessage::Line {
+            window,
+            kind,
+            text,
+            index,
+        } => tui.push(&window, kind, &text, index),
         RenderMessage::Stream {
             window,
             key,
@@ -184,31 +115,37 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
             prefix,
             text,
             done,
-        } => sink.stream(&window, &key, kind, &prefix, &text, done),
-        RenderMessage::Status { text } => sink.status(&text),
-        RenderMessage::Note { kind, text } => sink.note(kind, &text),
-        RenderMessage::Layout { layout } => sink.layout(&layout),
+            index,
+        } => tui.stream(&window, &key, kind, &prefix, &text, done, index),
+        RenderMessage::Status { text } => {
+            // The server's own facts: a note this window made is over.
+            tui.set_status_kind(LineKind::System);
+            tui.set_status(&text);
+        }
+        RenderMessage::Note { kind, text } => tui.say(kind, &text),
+        RenderMessage::Layout { layout } => tui.set_layout(&layout),
         RenderMessage::Render {
             block_size,
             box_edge,
-        } => sink.0.set_render(block_size, box_edge),
-        RenderMessage::Rewrite { window, key, text } => sink.rewrite(&window, &key, &text),
+        } => tui.set_render(block_size, box_edge),
+        RenderMessage::Rewrite { window, key, text } => tui.rewrite(&window, &key, &text),
         RenderMessage::ToolCall {
             window,
             key,
             head,
-            streamed,
+            streamed: _,
             started_at,
-        } => sink.tool_call(&window, &key, &head, streamed, started_at),
+            index,
+        } => tui.describe(&window, &key, &head, started_at, index),
         RenderMessage::Relabel {
             window,
             key,
             tag,
             kind,
-        } => sink.relabel(&window, &key, &tag, kind),
-        RenderMessage::Forget { window } => sink.forget(&window),
-        RenderMessage::Clear { window } => sink.clear(&window),
-        RenderMessage::Stopped { session, failed } => sink.stopped(&session, failed),
+        } => tui.relabel(&window, &key, &tag, kind),
+        RenderMessage::Forget { window } => tui.forget(&window),
+        RenderMessage::Clear { window } => tui.clear(&window),
+        RenderMessage::Stopped { session, failed } => tui.stopped(&session, failed),
         // SPEC's `output` as finished rows: the client parsed and wrapped it once.
         RenderMessage::Document {
             window,
@@ -218,9 +155,8 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
             rows,
             code_blocks,
             done,
-        } => sink
-            .0
-            .document(&window, &key, kind, &tag, &rows, &code_blocks, done),
+            index,
+        } => tui.document(&window, &key, kind, &tag, &rows, &code_blocks, done, index),
         // The control frames were answered by `apply_frame`.
         RenderMessage::Draft { .. }
         | RenderMessage::Server { .. }
@@ -229,7 +165,6 @@ fn draw(sink: &mut TuiSink<'_>, frame: RenderMessage) {
         | RenderMessage::Completion { .. }
         | RenderMessage::Insert { .. }
         | RenderMessage::Trim { .. }
-        | RenderMessage::Row { .. }
         | RenderMessage::Replace { .. }
         | RenderMessage::PathChunk { .. }
         | RenderMessage::StickySession { .. }

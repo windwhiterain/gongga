@@ -310,12 +310,9 @@ def main() -> int:
     # 5. Canonical Insert/Trim order before the live tail, plus the Draft guard.
     wire_mock = "\n".join([
         '{"type":"layout","layout":{"listed":[{"id":1,"name":"w","status":"idle","title":"ctx"}],"shown":["w"],"command":"cmd","quota":[]}}',
-        '{"type":"row","window":"w","index":3}',
-        '{"type":"line","window":"w","kind":"system","text":"ROW_A"}',
-        '{"type":"row","window":"w","index":5}',
-        '{"type":"line","window":"w","kind":"system","text":"ROW_B"}',
-        '{"type":"row","window":"w","index":0}',
-        '{"type":"stream","window":"w","key":"live1","kind":"system","prefix":"","text":"LIVE_TAIL","done":false}',
+        '{"type":"line","window":"w","kind":"system","text":"ROW_A","index":3}',
+        '{"type":"line","window":"w","kind":"system","text":"ROW_B","index":5}',
+        '{"type":"stream","window":"w","key":"live1","kind":"system","prefix":"","text":"LIVE_TAIL","done":false,"index":0}',
         "#wait 1500",
         '{"type":"insert","window":"w","before":3,"rows":[{"row":"line","index":1,"kind":"system","text":"OLD_1"},{"row":"line","index":2,"kind":"system","text":"OLD_2"}]}',
         '{"type":"insert","window":"w","before":5,"rows":[{"row":"line","index":4,"kind":"system","text":"NEW_AT"}]}',

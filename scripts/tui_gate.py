@@ -48,22 +48,23 @@ GREETING_COMMAND = [
 ]
 
 
-def line(window, kind, text):
-    return '{"type":"line","window":"%s","kind":"%s","text":%s}' % (
+def line(window, kind, text, index=0):
+    return '{"type":"line","window":"%s","kind":"%s","text":%s,"index":%s}' % (
         window,
         kind,
         json.dumps(text),
+        index,
     )
 
 
-def stream(key, kind, text, done):
-    return tagged_stream(key, kind, "", text, done)
+def stream(key, kind, text, done, index=0):
+    return tagged_stream(key, kind, "", text, done, index=index)
 
 
-def tagged_stream(key, kind, prefix, text, done, window="main"):
+def tagged_stream(key, kind, prefix, text, done, window="main", index=0):
     return (
         '{"type":"stream","window":"%s","key":"%s","kind":"%s","prefix":%s,'
-        '"text":%s,"done":%s}'
+        '"text":%s,"done":%s,"index":%s}'
         % (
             window,
             key,
@@ -71,11 +72,12 @@ def tagged_stream(key, kind, prefix, text, done, window="main"):
             json.dumps(prefix),
             json.dumps(text),
             "true" if done else "false",
+            index,
         )
     )
 
 
-def tool_call(key, name, description, fields, window="main", kind="call"):
+def tool_call(key, name, description, fields, window="main", kind="call", index=0):
     head = {
         "kind": kind,
         "name": name,
@@ -87,17 +89,17 @@ def tool_call(key, name, description, fields, window="main", kind="call"):
     }
     return (
         '{"type":"tool_call","window":"%s","key":"%s","head":%s,'
-        '"streamed":false,"started_at":0}' % (window, key, json.dumps(head))
+        '"streamed":false,"started_at":0,"index":%s}' % (window, key, json.dumps(head), index)
     )
 
 
-def document(key, rows, done):
+def document(key, rows, done, index=0):
     cells = ",".join(
         '[{"text":"%s","class":"text"}]' % row for row in rows
     )
     return (
         '{"type":"document","window":"main","key":"%s","kind":"assistant","tag":"",'
-        '"rows":[%s],"done":%s}' % (key, cells, "true" if done else "false")
+        '"rows":[%s],"done":%s,"index":%s}' % (key, cells, "true" if done else "false", index)
     )
 
 
@@ -109,10 +111,6 @@ def newer_page(window, at, rows):
 def older_page(window, rows):
     before = rows[-1]["index"] + 1 if rows else 1
     return json.dumps({"type": "insert", "window": window, "rows": rows, "before": before})
-
-
-def row_index(window, index):
-    return json.dumps({"type": "row", "window": window, "index": index})
 
 
 def frames(run_dir):
@@ -481,11 +479,11 @@ def case_late_newer_page_keeps_transcript_order():
         return {"row": "line", "index": index, "kind": "inject", "text": text}
 
     script = GREETING + [
-        row_index("main", 1), line("main", "inject", "IDX01"),
-        row_index("main", 2), line("main", "inject", "IDX02"),
+        line("main", "inject", "IDX01", index=1),
+        line("main", "inject", "IDX02", index=2),
         "#wait 200",
         # This live row is already history when the older Below page lands.
-        row_index("main", 4), line("main", "inject", "IDX04"),
+        line("main", "inject", "IDX04", index=4),
         "#wait 200",
         newer_page("main", 2, [past("IDX03", 3)]),
         "#wait 300",
@@ -511,13 +509,9 @@ def case_newer_page_above_scrolled_view_keeps_rows():
         return {"row": "line", "index": index, "kind": "inject", "text": text}
 
     script = GREETING + [
-        frame
+        line("main", "inject", "ROW%02d" % index, index=index)
         for index in range(1, 31)
-        for frame in (
-            [row_index("main", index), line("main", "inject", "ROW%02d" % index)]
-            if index != 3
-            else []
-        )
+        if index != 3
     ] + [
         '{"type":"status","text":"PAGE_READY"}',
         "#wait 3000",
@@ -554,12 +548,8 @@ def case_older_page_above_scrolled_view_keeps_rows():
         return {"row": "line", "index": index, "kind": "inject", "text": text}
 
     script = GREETING + [
-        frame
+        line("main", "inject", "ROW%02d" % (index - 1), index=index)
         for index in range(2, 32)
-        for frame in (
-            row_index("main", index),
-            line("main", "inject", "ROW%02d" % (index - 1)),
-        )
     ] + [
         '{"type":"status","text":"PAGE_READY"}',
         "#wait 3000",

@@ -218,7 +218,6 @@ pub struct Model {
     pub now_ms: i64,
     clock_bucket: i64,
     next_line_id: u64,
-    stamps: HashMap<String, i64>,
 }
 
 impl Default for Model {
@@ -242,7 +241,6 @@ impl Default for Model {
             now_ms: wall_millis(),
             clock_bucket: -1,
             next_line_id: 0,
-            stamps: HashMap::new(),
         }
     }
 }
@@ -307,9 +305,6 @@ impl Model {
 
     fn push_entry(&mut self, window: &str, mut entry: Entry) -> usize {
         self.stamp(&mut entry);
-        if entry.index == 0 {
-            entry.index = self.stamps.remove(window).unwrap_or(0);
-        }
         let run = self.window_mut(window);
         let position = run.entries.len();
         run.index.insert(entry.key.clone(), position);
@@ -366,7 +361,6 @@ impl Model {
 
     fn drop_window(&mut self, window: &str) {
         self.windows.remove(window);
-        self.stamps.remove(window);
         self.stop_window_clocks(window);
     }
 
@@ -504,8 +498,14 @@ impl Model {
                 self.block_size = block_size;
                 self.box_edge = box_edge;
             }
-            RenderMessage::Line { window, kind, text } => {
-                let entry = Entry::line(kind, text);
+            RenderMessage::Line {
+                window,
+                kind,
+                text,
+                index,
+            } => {
+                let mut entry = Entry::line(kind, text);
+                entry.index = index;
                 self.push_entry(&window, entry);
             }
             RenderMessage::Stream {
@@ -515,7 +515,8 @@ impl Model {
                 prefix,
                 text,
                 done,
-            } => self.apply_stream(&window, &key, kind, &prefix, &text, done),
+                index,
+            } => self.apply_stream(&window, &key, kind, &prefix, &text, done, index),
             RenderMessage::Document {
                 window,
                 key,
@@ -524,14 +525,16 @@ impl Model {
                 rows,
                 code_blocks,
                 done,
-            } => self.apply_document(&window, &key, kind, tag, rows, code_blocks, done),
+                index,
+            } => self.apply_document(&window, &key, kind, tag, rows, code_blocks, done, index),
             RenderMessage::ToolCall {
                 window,
                 key,
                 head,
                 streamed,
                 started_at,
-            } => self.apply_tool_call(&window, &key, head, streamed, started_at),
+                index,
+            } => self.apply_tool_call(&window, &key, head, streamed, started_at, index),
             RenderMessage::Relabel {
                 window,
                 key,
@@ -569,7 +572,6 @@ impl Model {
             }
             RenderMessage::Replace { window, rows } => {
                 self.windows.remove(&window);
-                self.stamps.remove(&window);
                 self.stop_window_clocks(&window);
                 self.insert_page(&window, &rows, 1);
                 return Effect::ViewportInvalidated(window);
@@ -581,18 +583,10 @@ impl Model {
             RenderMessage::Forget { window } | RenderMessage::Clear { window } => {
                 self.drop_window(&window);
             }
-            RenderMessage::Row { window, index } => {
-                if index > 0 {
-                    self.stamps.insert(window, index);
-                } else {
-                    self.stamps.remove(&window);
-                }
-            }
             RenderMessage::StickySession { name } => self.sticky = name,
             RenderMessage::Draft { text } => return Effect::Draft(text),
             RenderMessage::Repoint { .. } => {
                 self.windows.clear();
-                self.stamps.clear();
                 self.clocks.clear();
             }
             RenderMessage::Vocabulary { .. } => return Effect::RefreshCompletion,
@@ -654,6 +648,7 @@ impl Model {
         tag: &str,
         text: &str,
         done: bool,
+        index: i64,
     ) {
         // Assistant bodies travel as `Document` rows; a second text copy would double them.
         if kind == LineKind::Assistant {
@@ -699,6 +694,9 @@ impl Model {
                 if let Some(run) = self.windows.get_mut(window)
                     && let Some(entry) = run.entries.get_mut(at)
                 {
+                    if index > 0 {
+                        entry.index = index;
+                    }
                     entry.text.push_str(text);
                     if done {
                         if !tag.is_empty() {
@@ -717,6 +715,7 @@ impl Model {
                 let mut entry = Entry::line(kind, text.to_string());
                 entry.key = key.to_string();
                 entry.tag = tag.to_string();
+                entry.index = index;
                 entry.done = false;
                 entry.streamed = true;
                 self.push_entry(window, entry);
@@ -736,6 +735,7 @@ impl Model {
         rows: Vec<Vec<DocumentSpan>>,
         code_blocks: Vec<CodeBlock>,
         done: bool,
+        index: i64,
     ) {
         let empty = rows
             .iter()
@@ -779,6 +779,7 @@ impl Model {
             let mut entry = Entry::line(kind, String::new());
             entry.key = key.to_string();
             entry.tag = tag;
+            entry.index = index;
             entry.rows = rows;
             entry.code_blocks = code_blocks;
             entry.document = true;
@@ -797,6 +798,7 @@ impl Model {
         head: Head,
         streamed: bool,
         started_at: i64,
+        index: i64,
     ) {
         if self
             .windows
@@ -830,6 +832,7 @@ impl Model {
                 let mut entry = Entry::line(kind, detail);
                 entry.key = key.to_string();
                 entry.tag = summary;
+                entry.index = index;
                 entry.head = Some(head);
                 entry.streamed = streamed;
                 entry.started_at = started_at;

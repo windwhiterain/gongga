@@ -19,12 +19,15 @@ alone, so a growing block cannot move the row an operator is reading. Page
 insertion moves only hidden blocks around unchanged visible tops; it never moves
 a visible suffix together with the pane's `offset`.
 
-* `attach` places a sealed indexed block in transcript order before the
-  index-zero live suffix. Index-zero blocks append to that suffix. This is the
-  ordering invariant `visible_history` uses when it counts client ordinals.
-* `insert_page` applies the client's ordered page before its canonical
-  transcript index and skips a duplicate index already in history. Visible blocks
-  keep their positions; hidden blocks on the other side move to avoid overlap.
+* `attach` places a sealed block once, at its transcript index: indexed blocks
+  form the ascending prefix and index-zero live blocks the suffix, and a run that
+  already holds that row answers `None` so the later block is dropped. The slot is
+  read from the row order alone -- no key is looked up and no existing block is
+  moved. This is the ordering invariant `visible_history` uses when it counts
+  client ordinals.
+* `insert_page` applies the client's ordered, deduplicated page at the row
+  `before` names, whole. Every block after the insertion moves by the page's
+  height, so the reader's `top - offset` is unchanged.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
   captures the old visible object's ordinal and screen row first, then restores that
   row against the new run when the ordinal still exists. A following pane still

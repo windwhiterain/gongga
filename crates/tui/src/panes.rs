@@ -479,16 +479,6 @@ impl Panes {
         self.refresh_bounds(window);
     }
 
-    /// Whether one block already exists under this key.
-    pub fn has_block(&self, window: &str, key: &str) -> bool {
-        self.log.has_block(window, key)
-    }
-
-    /// Opens or closes the `abstract` `key` names.
-    pub fn toggle(&mut self, window: &str, key: &str) -> bool {
-        self.log.toggle(window, key)
-    }
-
     /// The opened block whose own content holds a cell: what a wheel there scrolls.
     ///
     /// # Invariant
@@ -609,8 +599,8 @@ impl Panes {
     }
 
     /// Replaces a call's provisional body with its structured head.
-    pub fn describe(&mut self, name: &str, key: &str, head: &client::protocol::Head) {
-        self.log.describe(name, key, head);
+    pub fn describe(&mut self, name: &str, key: &str, head: &client::protocol::Head, index: i64) {
+        self.log.describe(name, key, head, index);
         self.refresh_bounds(name);
     }
 
@@ -639,9 +629,9 @@ impl Panes {
     ///
     /// # Invariant
     ///
-    /// `offset` has no writer here. The log places the page around unchanged
-    /// visible tops: a page above the visible suffix moves the hidden prefix, and
-    /// a page below the visible prefix moves the hidden suffix. See
+    /// `offset` has no writer here. The log places the page at one end of its
+    /// contiguous run, so every block after it moves by the page's height and the
+    /// reader's screen row is `top - offset` before and after. See
     /// `.agents/notes/2026-12-23-offset-invariant.md`.
     fn insert_page(
         &mut self,
@@ -649,20 +639,9 @@ impl Panes {
         rows: &[client::render_wire::PastRow],
         before: i64,
     ) -> usize {
-        let first_visible = self.get(window).and_then(|pane| {
-            if pane.follow || pane.last_height == 0 {
-                return None;
-            }
-            Some(self.log.visible(window, pane.last_height, pane.offset).0)
-        });
-        let (added, _top) = self.log.insert_page(window, rows, before, first_visible);
+        let (added, _top) = self.log.insert_page(window, rows, before);
         self.refresh_bounds(window);
         added
-    }
-
-    /// Stamps the next live object in `window` with its transcript index.
-    pub fn set_row_index(&mut self, window: &str, index: i64) {
-        self.log.set_row_index(window, index);
     }
 
     /// Publishes current history geometry before the next input gesture.
@@ -717,11 +696,11 @@ impl Panes {
         self.log.set_box_edge(columns);
     }
 
-    pub fn line(&mut self, name: &str, kind: LineKind, text: impl Into<String>) {
+    pub fn line(&mut self, name: &str, kind: LineKind, text: impl Into<String>, index: i64) {
         if kind == LineKind::User {
             self.pin(name);
         }
-        self.log.push(name, kind, text);
+        self.log.push(name, kind, text, index);
         self.refresh_bounds(name);
     }
 
@@ -735,10 +714,11 @@ impl Panes {
         rows: &[Vec<client::render_wire::DocumentSpan>],
         code_blocks: &[client::render_wire::CodeBlock],
         done: bool,
+        index: i64,
     ) {
         let anchor = self.get(name).and_then(|pane| pane.resize_anchor);
         self.log
-            .document(name, key, kind, tag, rows, code_blocks, done);
+            .document(name, key, kind, tag, rows, code_blocks, done, index);
         if let Some(anchor) = anchor {
             let offset = self.log.anchored_offset(anchor);
             if let Some(pane) = self.get_mut(name) {
@@ -762,16 +742,9 @@ impl Panes {
         prefix: &str,
         text: &str,
         done: bool,
+        index: i64,
     ) {
-        let visible_from = self.get(name).and_then(|pane| {
-            if pane.follow || pane.last_height == 0 {
-                None
-            } else {
-                Some(self.log.visible(name, pane.last_height, pane.offset).0)
-            }
-        });
-        self.log
-            .stream(name, key, kind, prefix, text, done, visible_from);
+        self.log.stream(name, key, kind, prefix, text, done, index);
         self.refresh_bounds(name);
     }
 
