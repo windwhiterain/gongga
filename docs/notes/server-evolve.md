@@ -33,17 +33,54 @@ in the agent's shell:
 | file | what it owns |
 | --- | --- |
 | `evolve.rs` | `Run` paths, `Manifest` (key=value, bash-era compatible), `Parts`, lease, `evolve-current`, root walk, stamp, `same_as_server`, verb dispatch |
-| `evolve/stage.rs` | lease → `mbx build` → `migrate_chain_check` → copy four binaries → build id → own facts → owner validation → manifest + pointer |
-| `evolve/swap.rs` | current/lease checks → snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → `request_evolve` in-process → `cancel(keep_alive)` in-process |
+| `evolve/stage.rs` | answer a receipt → lease → background: `mbx build` → `migrate_chain_check` → copy four binaries → build id → own facts → owner validation → manifest + pointer → notice the outcome |
+| `evolve/swap.rs` | answer a receipt (current/lease/staged/session checks) → background: snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → `request_evolve` in-process → notice, then `cancel(keep_alive)` in-process |
 | `evolve/waiter.rs` | `gongga-server --evolve-wait <manifest>`: std-only loop, supersede exit, hung-shape escalation, takeover (cd `server.cwd`, spawn old argv; unix exec) |
 | `evolve/status.rs` | `status` and `clean` (pid-only kills, server/parent guard, lease release, `artifacts`) |
 | `evolve/os.rs` | alive / image / terminate / port probe / disk free, no shell per tick |
-| `evolve/snapshot.rs` | the disposable home copy for the dry run |
+| `evolve/snapshot.rs` | the disposable home copy for the dry run: one SQLite backup step, on a thread the runtime does not own |
 
 `main.rs` carries `--evolve-wait`; `supervise::answers_alone` includes it, so
-the waiter gets no supervisor. The command is in `OWN_CLOCK` (a build and a
-handover answer on their own clock, not the 120s harness-bug guard), in
-`writes_harness_state`, and in the whole-harness namespace guard.
+the waiter gets no supervisor. The command is in `writes_harness_state` and in
+the whole-harness namespace guard; it is **not** in `OWN_CLOCK` any more, since
+`stage` and `swap` answer a receipt before their work runs.
+
+## The call answers before the work runs (2026-12-25)
+
+`stage` and `swap` used to answer only when their work was done, and were
+exempt from the harness's command clock to survive that. A build and a
+snapshot of a 1.5 GB live home take minutes, and the snapshot could take
+forever (below), so the call now answers a receipt naming the stamp and the
+outcome is noticed to the calling session on the ordinary message branch
+(`deliver_injected`, the same door a channel's end takes).
+
+- What the arguments and the files decide is still the answer itself: the
+  lease, a stage that is still building, the `evolve-current` pointer, the
+  staged binaries, and the calling session (`stage`/`swap` refuse a call that
+  names no session, as `subscribe` does: an outcome needs an addressee).
+- The noticed outcome of a handover that cancels is written **before** the
+  cancel with `continue_turn = false`: the old server is still the writer, the
+  successor's resume reads the row, and no turn is started only to be cut.
+- `status` and `clean` answer directly; neither builds nor waits.
+
+## The snapshot is one step, on a thread the runtime does not own
+
+Two defects from the 2026-12-25 incident:
+
+- `Backup::run_to_completion(64 pages, 10 ms)` never finished. SQLite restarts
+  a multi-step backup from page 0 whenever another connection modifies the
+  source between steps, and the live home always has writers, so the copy
+  livelocked (`.dev/...-check-home/gongga.db` crept at 1.17 GB, mtime moving,
+  no dry-run log for >1000 s). `Backup::step(-1)` copies in one step under one
+  read transaction and cannot be restarted; measured 6.3 s on the same live
+  1.5 GB database. A busy/locked answer is a refusal, never a retry.
+- The copy ran in `spawn_blocking`. `Runtime::drop` joins blocking tasks, so a
+  server stopped while a paging copy was stuck never finished its teardown:
+  the old worker stayed alive as a process after `main: dropping runtime`
+  (hours), holding its name in `<home>/bin`. The copy now runs on a plain
+  `std::thread`, awaited through a oneshot: the thread dies with the process,
+  and the next swap removes the half-written directory. The dry-run child is
+  `kill_on_drop(true)` so a stopped server does not leave it orphaned.
 
 ## Invariants (unchanged from DESIGN §10)
 
@@ -60,6 +97,8 @@ handover answer on their own clock, not the 120s harness-bug guard), in
   `--parent`, and does not inherit `GONGGA_SUPERVISED/SUPERVISOR/LAST_EXIT`.
 - the waiter writes no `detached_jobs` row: an abandoned waiter is a pid file
   and a heartbeat, reaped by `clean`, never an adopted job.
+- `stage`/`swap` answer a receipt before the work; the outcome is a notice to
+  the calling session, and a handover's notice is written before its cancel.
 
 ## Verification
 
@@ -67,10 +106,12 @@ handover answer on their own clock, not the 120s harness-bug guard), in
 temp-home server for the clean shapes (dead pid, the server's own pid, its
 live supervisor, a superseded waiter), the waiter driven directly for the
 image guard and the hung escalation, and one real `stage` + `swap` handover:
-old worker and supervisor gone, `server.lock` naming a new pid whose
-`ExecutablePath` is the staged binary, the command door answering again, the
-lease gone. `scripts/server_dry_run_selftest.sh` now inlines the same snapshot
-instead of calling the deleted copier.
+both answer a receipt, both outcomes are noticed to the calling session (the
+swap's survives in the successor), old worker and supervisor gone,
+`server.lock` naming a new pid whose `ExecutablePath` is the staged binary,
+the command door answering again, the lease gone.
+`scripts/server_dry_run_selftest.sh` now inlines the same snapshot instead of
+calling the deleted copier.
 
 First measured run: PASS · evolve · 70s · 29374807 (2026-12-24).
 

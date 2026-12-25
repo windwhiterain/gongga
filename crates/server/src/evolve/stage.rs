@@ -6,6 +6,13 @@
 //! The old server's facts come from this process itself -- its argv, pid, home
 //! and bind -- never from a process-table query: the command runs inside the
 //! very server a handover replaces, so there is nothing to guess.
+//!
+//! # Invariant
+//!
+//! The call is answered a receipt before the build runs and the outcome is
+//! noticed to the calling session; a build is minutes of another program's work
+//! and no command answer waits on it. The lease is taken before the receipt, so
+//! a second stage is refused by the answer itself.
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +29,15 @@ const PROGRAMS: [&str; 4] = [
     "gongga-relay",
 ];
 
+/// Answers `evolve stage` at once; the build and the copy run behind the answer.
+///
+/// # Invariant
+///
+/// What the arguments decide is the answer itself -- the lease, the parts, the
+/// owner pid -- and the receipt names the stamp so the caller can say which build
+/// it is waiting for. Everything else (the build, the migration-chain check, the
+/// copies, the manifest and the pointer) runs in the spawned task and ends as a
+/// notice to the calling session.
 pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) -> Outcome {
     let Some(root) = checkout_of(d, origin) else {
         return Outcome::err("evolve stage: no Cargo.toml above the session's directory");
@@ -42,21 +58,36 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
         },
         None => None,
     };
+    let session = match super::calling_session(origin, "stage") {
+        Ok(session) => session,
+        Err(outcome) => return outcome,
+    };
 
     let stamp = stamp();
     if let Err(why) = take_lease(&run, &stamp) {
         return Outcome::err(why);
     }
-    // From here a refusal releases the lease: a stage that did not finish is
-    // not a handover in flight.
-    let result = build_and_manifest(d, &run, &root, &stamp, parts, clean, owner_arg).await;
-    match result {
-        Ok(text) => Outcome::ok(text),
-        Err(why) => {
-            release_if_ours(&run, &stamp);
-            Outcome::err(why)
-        }
-    }
+    let worker = d.clone();
+    let asked = stamp.clone();
+    tokio::spawn(async move {
+        let text =
+            match build_and_manifest(&worker, &run, &root, &asked, parts, clean, owner_arg).await {
+                Ok(report) => format!("evolve stage {asked} finished.\n{report}"),
+                Err(why) => {
+                    // A stage that did not finish is not a handover in flight.
+                    release_if_ours(&run, &asked);
+                    format!("evolve stage {asked} failed: {why}")
+                }
+            };
+        super::notice(&worker, &session, text, true).await;
+    });
+    Outcome::ok(format!(
+        "evolve stage {stamp} started in the background (parts: {}): it builds, copies the \
+         binaries aside and writes the manifest, then notices this session with the outcome\n\
+         next: evolve swap {stamp} -- once that notice arrives: it proves the successor on a \
+         snapshot of the home, starts it outside this server, then cancels\n",
+        parts.stated()
+    ))
 }
 
 /// Drops the lease only while it still names this stage.

@@ -17,9 +17,11 @@
 #      4a: a recycled pid whose image is not gongga-server is never killed.
 #      4b: a gongga-server image is force-ended after the grace, supervisor
 #          first, without /T, and the successor takes the home.
-#   5. a real handover: stage builds and copies, swap proves the successor on a
-#      snapshot and cancels; the successor binds the same address, server.lock
-#      names a new pid, and the new server answers the command door.
+#   5. a real handover: stage answers a receipt and builds behind it, swap
+#      answers a receipt and proves the successor on a snapshot before it
+#      cancels; each outcome is noticed to the calling session, the successor
+#      binds the same address, server.lock names a new pid, and the new server
+#      answers the command door.
 #
 # Every stand-in is started here and found by program name plus a marker in its
 # arguments -- never `$!`, which is an MSYS number taskkill does not take. The
@@ -383,15 +385,24 @@ grep -q "successor started as pid" "$run/waiter-$hung_stamp.log"
 ok "the successor was started with the old argv" $?
 
 # ---- shape 5: a real handover on the temp home.
-out=$(cli '{"name":"evolve","args":{"verb":"stage"}}'); say "$out"
+cli '{"name":"new_session","args":{"id":"evolve-selftest","config":{"model_config":{"model":"fake/flash-fake"}}}}' >/dev/null 2>&1
+out=$(GONGGA_SESSION=evolve-selftest cli '{"name":"evolve","args":{"verb":"stage"}}'); say "$out"
 stamp=$(grep -oE 'next: evolve swap [0-9]{8}-[0-9]{6}' <<<"$out" | awk '{print $4}')
 [[ -n "${stamp:-}" ]]
-ok "stage built, copied and wrote a manifest (stamp ${stamp:-none})" $?
+ok "stage answers a receipt naming the stamp before it builds (stamp ${stamp:-none})" $?
+notice=""
+for _ in $(seq 1 600); do
+  notice=$(cli '{"name":"get_trajectory","args":{"session":"evolve-selftest","range":"1:"}}' 2>/dev/null || true)
+  grep -q "evolve stage $stamp finished" <<<"$notice" && break
+  sleep 0.5
+done
+grep -q "evolve stage $stamp finished" <<<"$notice"
+ok "the build ran behind the answer and noticed its outcome to the session" $?
 [[ -f "$run/evolve-$stamp/gongga-server.exe" ]]
 ok "the staged binaries are beside the manifest" $?
-out=$(cli '{"name":"evolve","args":{"verb":"swap","stamp":"'"$stamp"'"}}'); say "$out"
-grep -q "cancelling" <<<"$out"
-ok "swap proved the successor and cancelled" $?
+out=$(GONGGA_SESSION=evolve-selftest cli '{"name":"evolve","args":{"verb":"swap","stamp":"'"$stamp"'"}}'); say "$out"
+grep -q "started in the background" <<<"$out"
+ok "swap answers a receipt before the proof runs" $?
 new_pid=""
 for _ in $(seq 1 100); do
   new_pid=$(cat "$home/server.lock" 2>/dev/null | tr -d '\r\n ' || true)
@@ -411,6 +422,14 @@ staged_image=$(cygpath -w "$run/evolve-$stamp/gongga-server.exe")
 ok "the successor runs the staged binary ($new_image)" $?
 wait_cli
 ok "the successor answers the command door on the same home" $?
+notice=""
+for _ in $(seq 1 60); do
+  notice=$(cli '{"name":"get_trajectory","args":{"session":"evolve-selftest","range":"1:"}}' 2>/dev/null || true)
+  grep -q "cancelling now" <<<"$notice" && break
+  sleep 0.5
+done
+grep -q "cancelling now" <<<"$notice"
+ok "the swap outcome was noticed before the cancel and kept by the successor" $?
 [[ ! -d "$run/evolve-lease" ]]
 ok "the lease went with the handover" $?
 out=$(cli '{"name":"evolve","args":{"verb":"status"}}'); say "$out"

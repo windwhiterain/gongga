@@ -39,7 +39,11 @@ const COMMAND_TIMEOUT: Duration = Duration::from_millis(crate::config::CALL_TIME
 ///
 /// `input_channel` waits as its `wait` says; `cancel` is the stop itself.
 /// A skill is bounded by the skill runner instead.
-const OWN_CLOCK: &[&str] = &["input_channel", "cancel", "evolve"];
+///
+/// `evolve` is not here: `stage` and `swap` answer a receipt before their work
+/// runs and notice the outcome to the calling session, and `status` and `clean`
+/// build nothing, so no verb of it outlives the harness clock.
+const OWN_CLOCK: &[&str] = &["input_channel", "cancel"];
 
 /// The required heartbeat notice from the content.
 fn keepalive_notice() -> Option<String> {

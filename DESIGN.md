@@ -1873,9 +1873,23 @@ server 的顺序是有原因的，`evolve` 命令把它固化成两步（旧的 
 server 自己就能把继任者 spawn 到 job 之外，不再需要借道 relay channel）：
 
 ```
-{"name":"evolve","args":{"verb":"stage"}}              # 构建 → 迁移链检查 → 复制 → 写 manifest
-{"name":"evolve","args":{"verb":"swap","stamp":"…"}}  # 快照 dry-run → detached 拉起 waiter 并验心跳 → cancel
+{"name":"evolve","args":{"verb":"stage"}}              # 回执即答；后台 构建 → 迁移链检查 → 复制 → 写 manifest，结果 notice 回会话
+{"name":"evolve","args":{"verb":"swap","stamp":"…"}}  # 回执即答；后台 快照 dry-run → detached 拉起 waiter 并验心跳 → cancel，结果 notice 回会话
 ```
+
+**`stage`/`swap` 先答回执，结果 notice 回调用它的 session**：构建、快照 1.5 GB 活库、
+dry-run、拉起继任者都是分钟级的活，命令不占着调用者等 —— 这也是 `evolve` 不在
+`OWN_CLOCK` 里的原因：它不再需要越过 harness 的命令时钟。能由参数和磁盘决定的拒绝仍是
+命令自己的答案（lease、current 指针、staged 二进制、调用会话），其余在 spawn 的任务里跑，
+结果走普通消息通道（`deliver_injected`）：空闲的 session 被叫醒来读，忙的回合在下一个 step
+读到。要 cancel 的那条结果在 cancel **之前**以 `continue_turn=false` 写：旧 server 还活着
+写完这行，继任者 resume 时读到它，既不和停机赛跑，也不白起一个马上被 cancel 的回合。
+
+**快照是单步 backup**：SQLite 的 backup 在源库被别的连接改动时会从第 0 页重来，分页循环
+加 sleep 对活库可以永远完不成（2026-12-25 实测卡死 >1000 s）；改成 `step(-1)` 一次拷完，
+同一活库实测 6.3 s。拷贝跑在 runtime 不拥有的普通线程上：`spawn_blocking` 会被
+`Runtime::drop` join，旧 server 停服时会被一个没拷完的快照拖住不退（2026-12-25 的事故里
+旧 worker 因此活成了僵尸进程）。
 
 **为什么先起继任者再 cancel**：反过来（先 cancel、再起新进程）一旦新二进制起不来，
 home 就空着，没有进程去 resume 这个回合 —— 一次失败的进化会吃掉用户的活。现在失败模式是

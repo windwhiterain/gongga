@@ -14,6 +14,14 @@
 //! held from `stage` until the successor binds; only the newest stage (the
 //! `evolve-current` pointer) may take the home, and a superseded waiter leaves
 //! its loop instead of racing for the port.
+//!
+//! # Invariant
+//!
+//! `stage` and `swap` answer a receipt before their work runs; the outcome is
+//! noticed to the calling session (the ordinary message branch,
+//! `deliver_injected`). What the arguments and the files decide -- the lease,
+//! the pointer, a missing stage -- is still the answer itself. `status` and
+//! `clean` answer directly: neither builds nor waits.
 
 pub mod waiter;
 
@@ -449,6 +457,44 @@ fn humansize(bytes: u64) -> String {
         format!("{bytes}{}", UNITS[unit])
     } else {
         format!("{value:.1}{}", UNITS[unit])
+    }
+}
+
+/// The session a verb's outcome is noticed to, or the sentence a call that names none gets.
+///
+/// # Invariant
+///
+/// A heavy verb answers a receipt and reports its outcome later, so the outcome
+/// needs an addressee: the session the call ran from, never a guess. The same
+/// door `subscribe` takes -- a call that names none is refused rather than left
+/// with an outcome nobody is told.
+fn calling_session(origin: &Origin, verb: &str) -> Result<String, Outcome> {
+    match origin.session() {
+        Some(session) => Ok(session.to_string()),
+        None => Err(Outcome::err(format!(
+            "evolve {verb} reports its outcome to the calling session and this call names \
+             none: run it from a session's shell, where `$GONGGA_SESSION` is set"
+        ))),
+    }
+}
+
+/// Notices one background verb's outcome to the session that asked.
+///
+/// # Invariant
+///
+/// The outcome travels the ordinary message branch, the same door a channel's end
+/// and a detached job's end take: an idle session wakes for it, a busy one reads
+/// it at its next step boundary. `continue_turn = false` is for the outcome a
+/// cancel is about to interrupt: the row is written before the cancel, and the
+/// successor's resume reads it, so no turn is started only to be cut.
+async fn notice(d: &Dispatch, session: &str, text: String, continue_turn: bool) {
+    if let Err(why) =
+        crate::commands::deliver_injected_with_render(d, session, text, continue_turn, None).await
+    {
+        tracing::warn!(
+            session, error = %why,
+            "could not notice the evolve outcome to the session that asked"
+        );
     }
 }
 

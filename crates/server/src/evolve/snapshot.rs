@@ -6,6 +6,13 @@
 //! consistent snapshot rather than a racing file copy. Runtime lock/address
 //! files are not part of the snapshot: the copy must look like a home nobody
 //! has claimed, which is exactly what the dry run validates.
+//!
+//! # Invariant
+//!
+//! The backup is one step (`step(-1)`), never a paged loop: SQLite restarts a
+//! multi-step backup from page 0 when another connection modifies the source
+//! between steps, so a paged copy of a live home can restart forever. One step
+//! holds the source's read transaction to the end and cannot be restarted.
 
 use std::path::Path;
 
@@ -18,7 +25,7 @@ const RUNTIME_FILES: [&str; 5] = [
     "server.http",
 ];
 
-/// Copies `home` to a fresh `dest`, database via the backup API.
+/// Copies `home` to a fresh `dest`, database via one backup step.
 pub(crate) fn copy(home: &Path, dest: &Path) -> anyhow::Result<()> {
     anyhow::ensure!(home.is_dir(), "home {} is not a directory", home.display());
     anyhow::ensure!(
@@ -36,7 +43,14 @@ pub(crate) fn copy(home: &Path, dest: &Path) -> anyhow::Result<()> {
         )?;
         let mut writer = rusqlite::Connection::open(dest.join("gongga.db"))?;
         let backup = rusqlite::backup::Backup::new(&reader, &mut writer)?;
-        backup.run_to_completion(64, std::time::Duration::from_millis(10), None)?;
+        // One step; a busy or locked answer is a refusal, never a retry.
+        match backup.step(-1)? {
+            rusqlite::backup::StepResult::Done => {}
+            other => anyhow::bail!(
+                "the snapshot of {} did not finish in one step ({other:?})",
+                database.display()
+            ),
+        }
     }
     Ok(())
 }

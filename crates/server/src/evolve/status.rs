@@ -40,6 +40,10 @@ pub(super) fn report(d: &Dispatch, _args: &protocol::Args, origin: &Origin) -> O
             "holder gone; the next stage takes it over"
         } else if run.pid_file(&holder).exists() {
             "is waiting to take the home"
+        } else if !run.manifest(&holder).is_file() {
+            // A stage answers before it builds: the lease without a manifest is
+            // that build still running behind its receipt.
+            "is building; no manifest yet"
         } else if manifest
             .as_ref()
             .and_then(|m| m.get("parts"))
