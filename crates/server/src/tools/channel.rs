@@ -327,6 +327,7 @@ impl Channels {
         self: &Arc<Self>,
         session: &str,
         bin: &str,
+        program: Option<&str>,
         args: &[String],
         remote: Option<&str>,
         cwd: &Path,
@@ -337,6 +338,7 @@ impl Channels {
         self.start_as(
             Some(session),
             bin,
+            program,
             args,
             remote,
             cwd,
@@ -352,6 +354,7 @@ impl Channels {
         self: &Arc<Self>,
         session: Option<&str>,
         bin: &str,
+        program: Option<&str>,
         args: &[String],
         remote: Option<&str>,
         cwd: &Path,
@@ -385,7 +388,8 @@ impl Channels {
         }
         .unwrap_or_default();
         let words = crate::relay::Words {
-            program: bin.to_string(),
+            // The row keeps `bin`; only the program a spawn starts may be another file.
+            program: program.unwrap_or(bin).to_string(),
             build: protocol::version_line().to_string(),
             args: if args.is_empty() {
                 grammar.spawn.clone()
@@ -402,14 +406,10 @@ impl Channels {
             split_streams,
         };
         match remote {
-            // A program there gets that machine's environment, not this one's.
+            // That machine's own environment: the caller passes what the machine owns.
             Some(machine) => {
                 // A peer without Gongga runs as its SSH user; no token jail is promised. See `docs/notes/server-explore.md`.
-                let there = crate::relay::Words {
-                    env: Vec::new(),
-                    ..words
-                };
-                self.begin(session, &path, bin, machine, there, persistent)
+                self.begin(session, &path, bin, machine, words, persistent)
                     .await
             }
             None => {

@@ -28,6 +28,7 @@ pub mod laws;
 pub mod live_compact;
 pub mod memory;
 pub mod skill;
+pub mod skill_env;
 pub mod spec;
 pub mod spill;
 pub mod words;
@@ -51,6 +52,15 @@ pub struct ToolContext {
     pub tool: String,
     /// The home this call belongs to: what a worker needs to be started.
     pub home: PathBuf,
+    /// The sessions, so a skill's environment is built on the machine its path names.
+    ///
+    /// # Invariant
+    ///
+    /// Cloned from the server's manager, never built per call: the peer spaces a build
+    /// needs are the manager's, so one skill set is one connection.
+    pub sessions: crate::session::SessionManager,
+    /// How long a skill call or an environment build waits before it is stopped.
+    pub python_timeout: Duration,
     /// The server's key for `exec`'s `gongga_cli` client route.
     pub key: String,
     /// Where capped tool output is spilled, so nothing is lost by capping.

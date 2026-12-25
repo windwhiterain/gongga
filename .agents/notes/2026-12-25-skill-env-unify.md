@@ -1,8 +1,17 @@
 # Skill command environment unification (multi-device)
 
 Session `remote_skill_cmd`, branch `feature/skill-env-unify` in worktree
-`.worktrees/remote-skill-cmd`. Status: design approved by the user, **no code yet**.
-This note is the frozen plan for the continuation.
+`.worktrees/remote-skill-cmd`. Status: **implemented** (see "Implementation result" at
+the end); only the SPEC sentence below is still open with the user.
+
+## Open question for the user (not edited: SPEC.md needs permission)
+
+SPEC.md line 308 says "A skill on a peer does not enter `ptc`." The approved design
+makes every device build the union environment of all session-reachable skills and the
+PTC kernel import from the set root, so a peer's skill copy does enter PTC there.
+Options: (a) update/remove that sentence to match the approved design, or (b) keep it
+and restrict the PTC import root to local-origin skills (which defeats most of the
+unification, since the env would still install them). Awaiting the user's verdict.
 
 ## User's instruction and approved decisions
 
@@ -302,3 +311,39 @@ Known expectations to watch:
    sentence.
 4. Run the gates above, fix reds, write the verify record, commit on
    `feature/skill-env-unify`, merge to main.
+
+## Implementation result
+
+Content (published from `ship/` main, commit `a9f1e78`, protocol stays 44):
+`ptc/__init__.py` `run_code(..., cwd: Optional[gongga_types.Path])` forwarded to
+`exec`; `ptc/schema.json` regenerated (`cwd` is `string`/`x-type: path`);
+`config.toml` `[[tool.ptc.parameters]] cwd` row and summary sentence;
+`gongga_ptc_env.py` reads `GONGGA_UV` and reuses an existing
+`<generations>/<fingerprint>-*` with an interpreter; `ptc/SKILL.md` updated.
+
+Rust: `tools/skill_env.rs` added (device, set root, manifest sync, env build,
+`ptc_kernel`); `tools/skill.rs::run_found` is one path for local and peer (package
+check where it lives, `prepare(..., full = false)`, union env interpreter, the
+package runs from its origin dir, `GONGGA_SKILL_LIB=<set root>/gongga`); removed
+`Skills::run`/`run_remote`/`ensure_runtime`/`runtime_files`/`runtime_key`, `row`,
+`bucket_of`; `commands.rs::skill_command` and `monitor.rs::drawn` build the list with
+`skill_env::session_skills`; `ToolContext` gained `sessions` + `python_timeout`
+(filled in `agent.rs`, `tool_cmd.rs`); `channel.rs::start` takes `program`, remote
+env cleared by the caller not the channel; `exec.rs` routes `gongga-ptc(.cmd)` to
+`skill_env::ptc_kernel` and passes the machine's env; `ship.rs::machine_root` reads
+`agents::Roots::of().private` (honours `GONGGA_AGENTS_HOME`).
+
+Docs: `server-tools-skill.md`, `skill-package.md`, `server-channel.md` updated;
+new `docs/notes/server-skill-env.md` + README index.
+
+Selftests updated: `remote_skill_selftest.sh` (skill-set layout assertions),
+`skill_call_selftest.sh` (gongga copy path), `async_skill_selftest.sh` (scratch
+content now carries the ptc project as its real layout does).
+
+Verified (see `.dev/verify/<sha>-skill-env.json`): all gates exit 0, and a one-off
+probe (copy of `remote_skill_selftest.sh` in `.dev`) ran `run_code` with
+`cwd=remote://directpeer/<project>`: the kernel ran on the peer (cwd = peer project,
+`gongga` imported from `<peer home>/.gongga/skill-set/<key>/gongga/`, peer project
+skill importable, `<peer home>/.gongga/.ptc-environment.json` written).
+
+Still open: SPEC.md line 308 (see "Open question for the user").

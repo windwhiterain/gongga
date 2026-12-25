@@ -267,6 +267,18 @@ server's command layer, so the channel starts beside this home and ignores the c
 The route follows the same persistence rule as any other channel: its first successful
 marker match ends it unless it was started with `persistent = true`.
 
+## The `ptc` channel
+
+`exec` recognises `bin = "gongga-ptc"` / `gongga-ptc.cmd` (any directory, `.cmd`/`.exe`
+stripped, case-insensitive) by its stem. A new channel is the chosen device's built skill
+environment's interpreter run as `-u -m gongga_repl`
+(`tools::skill_env::ptc_kernel`), with the set root's environment, and `cwd` settles the
+machine and the starting directory exactly as for any other channel -- `run_code` passes
+the call's `cwd` through. `Channels::start` takes an optional `program` for this: the row
+keeps `bin` as the name later calls speak by and the grammar is still `[channel.ptc]`'s,
+while the process that starts is another file. An existing channel is spoken to by its
+`id`, whatever program its row holds.
+
 ## A channel on a peer
 
 `new --remote <name>` starts the program on that machine, and the channel means there what
@@ -282,7 +294,10 @@ words travel inside the relay request rather than as a file this side names.
 
 **The program runs with the peer's environment.** This machine's `PATH`, `GONGGA_HOME` and
 `GONGGA_CLI` name paths the peer does not have, so a channel there is started with no
-environment of ours -- the same rule a remote shell already follows.
+environment of ours -- the same rule a remote shell already follows. `Channels::start` no
+longer clears an environment itself: the caller that knows which machine it starts on
+passes the one that machine owns (`exec` passes nothing for an ordinary program on a
+peer, and the PTC kernel's set-root environment on either machine).
 
 **The connection is the server's, one per peer name.** A channel is read on every look, so
 the runner is kept; a connection that has ended is not reused, because a peer that was

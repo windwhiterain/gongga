@@ -2642,16 +2642,23 @@ async fn new_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         Ok(directory) => directory,
         Err(why) => return Outcome::err(why),
     };
+    // Invariant: a channel on a peer gets that machine's own environment, never this
+    // session's harness variables.
+    let env = match remote.is_some() {
+        true => Vec::new(),
+        false => handle.env(),
+    };
     match d
         .agent
         .channels
         .start(
             &session,
             &name,
+            None,
             &[],
             remote.as_deref(),
             &cwd,
-            &handle.env(),
+            &env,
             persistent,
             &id,
         )
@@ -3284,11 +3291,18 @@ async fn skill_command(
         Ok(handle) => handle,
         Err(e) => return Outcome::err(e.to_string()),
     };
-    let imports = crate::tools::skill::imported(&d.sessions, &session).await;
-    let roots = crate::tools::skill::installed_in(&handle.space(), &handle.cwd(), &imports).await;
+    // One walk, each name taken once: the session's set root and the call resolve the
+    // same row.
+    let reachable = crate::tools::skill_env::session_skills(
+        &d.sessions,
+        &session,
+        &handle.space(),
+        &handle.cwd(),
+    )
+    .await;
     // One resolver, and the walk behind it is `ls_skill`'s.
-    let Some(found) = roots.iter().find(|skill| skill.name == id) else {
-        let known: Vec<String> = roots.iter().map(|skill| skill.name.clone()).collect();
+    let Some(found) = reachable.iter().find(|skill| skill.name == id) else {
+        let known: Vec<String> = reachable.iter().map(|skill| skill.name.clone()).collect();
         return Outcome::err(format!(
             "no skill is {id:?} here; `ls_skill` lists {}",
             if known.is_empty() {
@@ -3385,7 +3399,7 @@ async fn skill_command(
         }
     }
     let outcome = skills
-        .run_found(&space, found, function, &own.as_json(), &ctx)
+        .run_found(&space, found, function, &own.as_json(), &ctx, &reachable)
         .await;
     match outcome.ok {
         true => Outcome::ok(crate::tools::answer_text(&outcome.output)),

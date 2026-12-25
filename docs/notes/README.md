@@ -151,6 +151,7 @@ implement is this server's contract.
 | [`server-tools-detached.md`](server-tools-detached.md) | `crates/server/src/tools/detached.rs` |
 | [`server-tools-text.md`](server-tools-text.md) | the retired `tool_text` table (a home's old `[tool.*] sentence`; `config.rs` keeps the field so the file still reads) |
 | [`server-tools-skill.md`](server-tools-skill.md) | `crates/server/src/tools/skill.rs` |
+| [`server-skill-env.md`](server-skill-env.md) | `crates/server/src/tools/skill_env.rs` |
 | [`server-tools-words.md`](server-tools-words.md) | `crates/server/src/tools/words.rs` |
 | [`server-tools-job.md`](server-tools-job.md) | `crates/server/src/tools/job.rs` |
 | [`server-transcript.md`](server-transcript.md) | `crates/server/src/transcript.rs` |

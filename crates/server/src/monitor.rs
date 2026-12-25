@@ -450,22 +450,25 @@ async fn draw_model(d: &Dispatch, kind: Kind) -> Result<(), String> {
 /// a second opinion that goes stale the first time the skill's weights change.
 async fn drawn(d: &Dispatch, kind: Kind) -> Result<String, String> {
     let handle = d.sessions.get(kind.session).map_err(|e| e.to_string())?;
-    let imports = crate::tools::skill::imported(&d.sessions, kind.session).await;
-    let roots = crate::tools::skill::installed_in(&handle.space(), &handle.cwd(), &imports).await;
-    let found = roots
+    let reachable = crate::tools::skill_env::session_skills(
+        &d.sessions,
+        kind.session,
+        &handle.space(),
+        &handle.cwd(),
+    )
+    .await;
+    let found = reachable
         .iter()
         .find(|skill| skill.name == MODEL_POOL)
         .ok_or_else(|| format!("no skill is {MODEL_POOL:?} on this machine"))?;
-    let skill = ::skill::Skill {
-        name: found.name.clone(),
-        description: found.description.clone(),
-        path: std::path::PathBuf::from(
-            crate::space::machine_of(&found.path)
-                .map(|(_, plain)| plain)
-                .unwrap_or(&found.path),
-        ),
-        bucket: crate::tools::skill::bucket_of(&found.bucket),
+    let remote = match crate::space::machine_of(&found.dir) {
+        Some((name, _)) => name,
+        None => None,
     };
+    let origin = d
+        .sessions
+        .space_for(remote)
+        .map_err(|e| format!("skill {MODEL_POOL:?} cannot be reached: {e}"))?;
     let table = d.agent.tools();
     let skills = table
         .skills()
@@ -478,11 +481,13 @@ async fn drawn(d: &Dispatch, kind: Kind) -> Result<String, String> {
         MODEL_FUNCTION,
     )?;
     let outcome = skills
-        .run(
-            &skill,
+        .run_found(
+            &origin,
+            found,
             MODEL_FUNCTION,
             &json!({ "tier": kind.model_tier }),
             &ctx,
+            &reachable,
         )
         .await;
     let said = crate::tools::answer_text(&outcome.output);

@@ -213,11 +213,14 @@ impl Roots {
     }
 }
 
-/// The machine's own agent directory.
+/// The machine's own agent directory, read where `agents::Roots` reads it.
+///
+/// # Invariant
+///
+/// One reader for the general layer: `GONGGA_AGENTS_HOME` moves both the walk and the
+/// community links, so a test or a home that sets it sees one machine.
 fn machine_root() -> PathBuf {
-    dirs::home_dir()
-        .map(|home| home.join(".agents"))
-        .unwrap_or_else(|| PathBuf::from(".agents"))
+    crate::agents::Roots::of().private
 }
 
 /// The live answer; `None` until the first resolve.
