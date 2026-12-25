@@ -10,10 +10,10 @@ use serde_json::Value;
 /// # Invariant
 ///
 /// The row carries its skill (`CommandSpec.skill`), so the wire states which skill
-/// answered. A native name is not a skill's to take, and a duplicate function is left
-/// out. Function arguments come from `schema.json`; the catalog adds the shared
-/// session argument after assembly.
-pub fn rows(known: &[CommandSpec]) -> Vec<CommandSpec> {
+/// answered. A name the catalog already declares stays that row, and its arguments
+/// are typed from this signature -- one declaration, read by caller and server. A
+/// duplicate function is left out.
+pub fn rows(known: &mut [CommandSpec]) -> Vec<CommandSpec> {
     let mut out: Vec<CommandSpec> = Vec::new();
     for skill in crate::tools::skill::roots(None).all() {
         if !::skill::is_package(skill.dir()) {
@@ -33,9 +33,11 @@ pub fn rows(known: &[CommandSpec]) -> Vec<CommandSpec> {
             continue;
         };
         for (function, schema) in functions {
-            let taken = known.iter().any(|spec| spec.name == *function)
-                || out.iter().any(|spec| spec.name == *function);
-            if taken {
+            if let Some(row) = known.iter_mut().find(|spec| spec.name == *function) {
+                declare(row, schema);
+                continue;
+            }
+            if out.iter().any(|spec| spec.name == *function) {
                 continue;
             }
             out.push(CommandSpec {
@@ -110,12 +112,39 @@ pub(crate) fn session_arg() -> ArgSpec {
     }
 }
 
+/// Fills one declared row's argument types from the signature that names it.
+///
+/// # Invariant
+///
+/// Only what the signature states is written: the row keeps its own description,
+/// completion and position, and an argument the signature does not name keeps the
+/// type it was declared with. A parameter Python cannot spell -- `continue` is a
+/// keyword, so the package writes it another way -- is one such argument, and a
+/// boolean it carries is read as one either way.
+fn declare(row: &mut CommandSpec, schema: &Value) {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return;
+    };
+    for argument in &mut row.args {
+        let Some(property) = properties.get(&argument.name) else {
+            continue;
+        };
+        argument.type_of = type_of(property);
+        argument.schema = structured(property);
+    }
+}
+
 /// The SPEC type a schema property is: the one table reads both spellings.
+///
+/// # Invariant
+///
+/// A property that states no `type` constrains nothing -- a union, or an annotation
+/// that names no type at all -- and is `any`, which coerces nothing. Guessing a
+/// string there is what turned a stated list into its JSON text.
 fn type_of(property: &Value) -> String {
-    let stated = property
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("str");
+    let Some(stated) = property.get("type").and_then(Value::as_str) else {
+        return "any".to_string();
+    };
     if stated == "array" {
         if let Some(item) = property
             .get("items")

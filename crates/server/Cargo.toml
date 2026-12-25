@@ -59,11 +59,6 @@ regex = "1"
 infer = "0.19"
 tokio-util = "0.7"
 
-[build-dependencies]
-# The argument types of the catalog are SPEC's spellings: `argtype` is the one table
-# that says what those spellings are, so the build script checks each against it.
-protocol = { workspace = true }
-
 [target.'cfg(unix)'.dependencies]
 # Asking whether the process that started this server still exists.
 libc = "0.2"

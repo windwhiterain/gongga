@@ -809,6 +809,14 @@ non-string value to its compact JSON text. Strings stay unchanged, optional `nul
 top-level string. Clients see the coercible contract: a string-only argument is published
 as `any`, and a string list as `list[any]`.
 
+Where an argument's type comes from: the `gongga` skill package publishes every server
+command as a Python function (`ship/skills/gongga/commands.py`), `schemas.py` writes those
+signatures into its `schema.json`, and `skill_commands::rows` fills the row already named
+by that function from it -- one signature, read by the Python caller and by the server.
+An argument no signature names stays `any`, which coerces nothing: a parameter Python
+cannot spell -- `continue` is a keyword, so the package calls it `continue_turn` -- is
+one, and the boolean it carries is read as a boolean either way.
+
 `session` is a default and not an extra argument: SPEC writes `session: Session =
 caller()`, and `commands::session_of` reads it -- a stated session wins, an omitted one is
 the session the call runs from (`Origin::session`, which a client fills from `$GONGGA_SESSION`).
