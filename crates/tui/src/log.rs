@@ -1287,11 +1287,17 @@ impl Log {
     }
 
     /// The block the open stream under `key` is writing, when that stream is open.
+    ///
+    /// # Invariant
+    ///
+    /// A block `attach` dropped keeps no stream: an id `entries` no longer holds
+    /// answers `None`, so no caller indexes the map with what this returns.
     fn open_block(&self, window: &str, key: &str) -> Option<BlockId> {
         self.open
             .get(window)
             .and_then(|streams| streams.get(key))
             .copied()
+            .filter(|at| self.entries.contains_key(at))
     }
 
     /// The position a block takes when it joins the end of a window's history.
@@ -1807,16 +1813,14 @@ impl Log {
     /// append would be wrong and a rewrite is the only honest thing. Its window's
     /// row sum moves by the difference in rows, as it does for a fold.
     pub fn rewrite(&mut self, window: &str, key: &str, text: &str) {
-        let Some(at) = self
-            .open
-            .get(window)
-            .and_then(|streams| streams.get(key))
-            .copied()
-        else {
+        let Some(at) = self.open_block(window, key) else {
             return;
         };
-        let before = self.entries[&at].rows();
-        let width = self.width_of(&self.entries[&at].window);
+        let Some(found) = self.entries.get(&at) else {
+            return;
+        };
+        let before = found.rows();
+        let width = self.width_of(&found.window);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
@@ -2223,9 +2227,11 @@ impl Log {
             .open
             .get(name)
             .is_some_and(|streams| streams.get(key) == Some(&at));
-        let before = self.entries[&at].rows();
-        let width = self.width_of(&self.entries[&at].window);
-        let in_history = self.entries[&at].in_history;
+        // An id `attach` dropped is not an entry: end the update, never index.
+        let (before, width, in_history) = match self.entries.get(&at) {
+            Some(found) => (found.rows(), self.width_of(&found.window), found.in_history),
+            None => return,
+        };
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
@@ -2258,11 +2264,14 @@ impl Log {
         let Some(at) = self.open_block(window, key) else {
             return;
         };
-        if self.entries[&at].tag == tag && self.entries[&at].kind == kind {
+        let Some(found) = self.entries.get(&at) else {
+            return;
+        };
+        if found.tag == tag && found.kind == kind {
             return;
         }
-        let before = self.entries[&at].rows();
-        let width = self.width_of(&self.entries[&at].window);
+        let before = found.rows();
+        let width = self.width_of(&found.window);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
@@ -2279,19 +2288,17 @@ impl Log {
     /// The label is the running state, so it is replaced rather than appended to a
     /// call-derived summary. Empty stops the clock; a key no block answers shows nothing.
     pub fn progress(&mut self, window: &str, key: &str, elapsed: &str) {
-        let Some(at) = self
-            .open
-            .get(window)
-            .and_then(|streams| streams.get(key))
-            .copied()
-        else {
+        let Some(at) = self.open_block(window, key) else {
             return;
         };
-        if self.entries[&at].tag == elapsed {
+        let Some(found) = self.entries.get(&at) else {
+            return;
+        };
+        if found.tag == elapsed {
             return;
         }
-        let before = self.entries[&at].rows();
-        let width = self.width_of(&self.entries[&at].window);
+        let before = found.rows();
+        let width = self.width_of(&found.window);
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
@@ -2446,9 +2453,11 @@ impl Log {
                 at
             }
         };
-        let in_history = self.entries[&at].in_history;
-        let before = self.entries[&at].rows();
-        let was_sealed = self.entries[&at].sealed;
+        // An id `attach` dropped is not an entry: end the update, never index.
+        let (in_history, before, was_sealed) = match self.entries.get(&at) {
+            Some(found) => (found.in_history, found.rows(), found.sealed),
+            None => return,
+        };
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
