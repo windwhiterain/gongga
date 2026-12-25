@@ -72,6 +72,7 @@ hung 升级、一次真实 stage+swap 交接）与 `scripts/client_ui_evolve_sel
 - **client-only 不能重跑 server 启动逻辑**，且必须保留原 `--parent`。
 - **未选 server 就要保留旧 server 路径**：client/UI 交接把 `GONGGA_SERVER_BIN` 传给继任者。
 - `clean` 杀 superseded waiter 只认 pid，绝不杀 server 或它挂着的父进程。
+- target/debug 的产物是 mbx 的硬链接，靠它“窗口开着也能替换”。不要对 target/debug 里的 exe 做 `mv`/`cp`——会折断链接，之后窗口开着 `mbx build` 就报 `failed to remove target/debug/gongga-tui.exe — 拒绝访问`（stage 因此失败）。恢复：把正在跑的 exe 移进 `target/debug/.stale-*/`（文件名不变，owner 校验靠它），再 `mbx build`。
 - `request_evolve` 拒绝死掉的 owner 和非 `gongga-tui` 的 owner；`evolve` 记录不带 session，
   `events` 的隐式调用者过滤仍会显示它们（显式 `--session` 仍排除）。
 
