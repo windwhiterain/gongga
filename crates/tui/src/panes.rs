@@ -639,7 +639,13 @@ impl Panes {
         rows: &[client::render_wire::PastRow],
         before: i64,
     ) -> usize {
-        let (added, _top) = self.log.insert_page(window, rows, before);
+        let first_visible = self.get(window).and_then(|pane| {
+            if pane.follow || pane.last_height == 0 {
+                return None;
+            }
+            Some(self.log.visible(window, pane.last_height, pane.offset).0)
+        });
+        let (added, _top) = self.log.insert_page(window, rows, before, first_visible);
         self.refresh_bounds(window);
         added
     }
@@ -744,7 +750,15 @@ impl Panes {
         done: bool,
         index: i64,
     ) {
-        self.log.stream(name, key, kind, prefix, text, done, index);
+        let visible_from = self.get(name).and_then(|pane| {
+            if pane.follow || pane.last_height == 0 {
+                None
+            } else {
+                Some(self.log.visible(name, pane.last_height, pane.offset).0)
+            }
+        });
+        self.log
+            .stream(name, key, kind, prefix, text, done, visible_from, index);
         self.refresh_bounds(name);
     }
 

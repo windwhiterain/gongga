@@ -1174,7 +1174,7 @@ impl Log {
     /// its own scroll, which the frame settles against the new bounds.
     pub fn replace(&mut self, window: &str, rows: &[PastRow]) -> usize {
         self.drop_window(window);
-        self.insert_page(window, rows, 1).0
+        self.insert_page(window, rows, 1, None).0
     }
 
     /// Keeps only indexed objects in the closed transcript interval `[lo, hi]`.
@@ -1471,6 +1471,7 @@ impl Log {
         name: &str,
         rows: &[PastRow],
         before: i64,
+        visible_from: Option<usize>,
     ) -> (usize, i64) {
         if rows.is_empty() {
             return (0, 0);
@@ -1503,18 +1504,24 @@ impl Log {
                 .map(|at| self.entries[at].rows() as i64)
                 .collect();
             let total: i64 = heights.iter().sum();
-            // Above the head the page ends where the head begins; below the last
-            // indexed block it begins where that block ends.
-            let base = match at.checked_sub(1) {
-                Some(previous) => {
-                    let block = ledger.blocks[previous];
-                    self.entries[&block].top + self.entries[&block].rows() as i64
-                }
-                None => ledger
-                    .blocks
-                    .first()
-                    .map(|block| self.entries[block].top - total)
-                    .unwrap_or(0),
+            let top_of_slot = ledger
+                .blocks
+                .get(at)
+                .map(|block| self.entries[block].top)
+                .unwrap_or_else(|| {
+                    ledger
+                        .blocks
+                        .last()
+                        .map(|block| self.entries[block].top + self.entries[block].rows() as i64)
+                        .unwrap_or(0)
+                });
+            // A page above the first visible block moves only the hidden prefix, so the
+            // reader's row holds.
+            let preserve =
+                at < ledger.blocks.len() && visible_from.is_some_and(|visible| visible >= at);
+            let base = match preserve {
+                true => top_of_slot - total,
+                false => top_of_slot,
             };
             let mut cursor = base;
             for (id, rows) in ids.iter().zip(&heights) {
@@ -1523,9 +1530,16 @@ impl Log {
                 }
                 cursor += rows;
             }
-            for block in ledger.blocks[at..].iter().copied() {
+            let range = match preserve {
+                true => 0..at,
+                false => at..ledger.blocks.len(),
+            };
+            for block in ledger.blocks[range].iter().copied() {
                 if let Some(entry) = self.entries.get_mut(&block) {
-                    entry.top += total;
+                    entry.top += match preserve {
+                        true => -total,
+                        false => total,
+                    };
                 }
             }
             top = base;
@@ -1609,18 +1623,19 @@ impl Log {
         entry.index = index;
         entry.sealed = true;
         let at = self.allocate(entry);
-        self.attach(at);
+        self.attach(at, None);
     }
 
-    /// Shares the window's name and places a sealed block at one end of its run.
+    /// Shares the window's name and places a sealed block at its transcript row.
     ///
     /// # Invariant
     ///
-    /// A block joins the run once, at its transcript row, between the block before it
-    /// and the block after it; nothing is reordered and a row the run already holds is
-    /// one object too many, so the later block is dropped. The blocks after it move by
-    /// its height, and the pane never writes `offset`.
-    fn attach(&mut self, at: BlockId) {
+    /// A block joins the run once, at the row its index names; nothing is reordered
+    /// and a row the run already holds is one object too many, so the later block is
+    /// dropped. Visible rows keep their `top`: an insertion at or above the first
+    /// visible block moves only the hidden prefix, one below it moves the hidden
+    /// suffix, and the pane never writes `offset`. See `docs/notes/tui-log.md`.
+    fn attach(&mut self, at: BlockId, visible_from: Option<usize>) {
         if self.entries.get(&at).is_some_and(|entry| entry.in_history) {
             return;
         }
@@ -1634,29 +1649,37 @@ impl Log {
         };
         if self.width_of(&window) > 0 {
             let height = self.entries[&at].rows() as i64;
-            let above = slot == 0
-                && self
-                    .views
-                    .get(&window)
-                    .is_some_and(|ledger| !ledger.blocks.is_empty());
-            let top = match above {
-                true => self.entries[&self.views[&window].blocks[0]].top - height,
-                false => match slot.checked_sub(1) {
-                    Some(previous) => {
-                        let block = self.views[&window].blocks[previous];
-                        self.entries[&block].top + self.entries[&block].rows() as i64
-                    }
-                    None => 0,
-                },
+            let last = self
+                .views
+                .get(&window)
+                .map_or(0, |ledger| ledger.blocks.len());
+            let top_of_slot = self
+                .views
+                .get(&window)
+                .and_then(|ledger| ledger.blocks.get(slot))
+                .map(|block| self.entries[block].top)
+                .unwrap_or_else(|| self.end_top(&window));
+            // A block above the first visible one moves only the hidden prefix, so the
+            // reader's rows keep their screen row.
+            let preserve = slot < last && visible_from.is_some_and(|visible| visible >= slot);
+            let top = match preserve {
+                true => top_of_slot - height,
+                false => top_of_slot,
             };
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;
             }
-            if !above && let Some(ledger) = self.views.get_mut(&window) {
-                // Only the live suffix sits below an indexed insert; it moves as one.
-                for block in &ledger.blocks[slot..] {
+            if let Some(ledger) = self.views.get_mut(&window) {
+                let range = match preserve {
+                    true => 0..slot,
+                    false => slot..ledger.blocks.len(),
+                };
+                for block in &ledger.blocks[range] {
                     if let Some(entry) = self.entries.get_mut(block) {
-                        entry.top += height;
+                        entry.top += match preserve {
+                            true => -height,
+                            false => height,
+                        };
                     }
                 }
             }
@@ -1694,7 +1717,7 @@ impl Log {
     fn attach_stream(&mut self, at: BlockId) {
         // A sealed block is history and cannot be pulled back. A block still being written belongs to the region.
         if self.entries.get(&at).is_some_and(|entry| entry.sealed) {
-            self.attach(at);
+            self.attach(at, None);
             return;
         }
         self.share_window(at);
@@ -2223,7 +2246,7 @@ impl Log {
                 entry.index = index;
                 entry.sealed = true;
                 let at = self.allocate(entry);
-                self.attach(at);
+                self.attach(at, None);
                 at
             }
         };
@@ -2250,7 +2273,7 @@ impl Log {
         self.close(name, key);
         // An inactive open call was never in history; a sealed one already was.
         if in_history || was_open || self.is_streaming(at) {
-            self.attach(at);
+            self.attach(at, None);
         }
     }
 
@@ -2326,6 +2349,7 @@ impl Log {
         tag: &str,
         text: &str,
         done: bool,
+        visible_from: Option<usize>,
         index: i64,
     ) {
         let open = self.open_block(name, key);
@@ -2336,7 +2360,7 @@ impl Log {
             if done && !tag.is_empty() {
                 self.relabel(name, key, tag, kind);
             } else {
-                self.seal(name, key, at);
+                self.seal(name, key, at, visible_from);
                 return;
             }
         }
@@ -2352,7 +2376,7 @@ impl Log {
                 if !tag.is_empty() {
                     self.relabel(name, key, tag, kind);
                 }
-                self.seal(name, key, at);
+                self.seal(name, key, at, visible_from);
                 return;
             }
             Some(at) => {
@@ -2396,7 +2420,7 @@ impl Log {
             }
         };
         if done {
-            self.seal(name, key, at);
+            self.seal(name, key, at, visible_from);
         }
     }
 
@@ -2425,7 +2449,7 @@ impl Log {
                 .all(|row| row.iter().all(|span| span.text.is_empty()))
         {
             if let Some(at) = self.open_block(name, key) {
-                self.seal(name, key, at);
+                self.seal(name, key, at, None);
             }
             return;
         }
@@ -2482,7 +2506,7 @@ impl Log {
             return;
         }
         if done {
-            self.seal(name, key, at);
+            self.seal(name, key, at, None);
         } else {
             self.attach_stream(at);
             self.open
@@ -2493,12 +2517,12 @@ impl Log {
     }
 
     /// Ends a block: no later chunk may append to it.
-    fn seal(&mut self, name: &str, key: &str, at: BlockId) {
+    fn seal(&mut self, name: &str, key: &str, at: BlockId, visible_from: Option<usize>) {
         self.close(name, key);
         let sealed = self.seal_quiet(at);
         self.retire(name, key);
         if sealed {
-            self.attach(at);
+            self.attach(at, visible_from);
         }
         // An empty expanded reservation would hide the history that just received the block.
         self.collapse_empty_stream(name);
