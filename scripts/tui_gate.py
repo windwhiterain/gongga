@@ -138,7 +138,7 @@ def has(frame, text):
 
 # name -> (script lines, check(frames) -> (ok, detail))
 def case_user_mark():
-    script = GREETING + [line("main", "user", "hello there"), "#wait 400"]
+    script = GREETING + [line("main", "user", "hello there", index=1), "#wait 400"]
     return script, lambda fs: (
         any(has(f, "\u276f hello there") for f in fs),
         "a user row with its `❯` mark",
@@ -172,7 +172,7 @@ def case_reasoning_streams():
 
 def case_summary_not_in_region():
     script = GREETING + [
-        stream("r1", "reasoning", "thinking hard about it", True),
+        stream("r1", "reasoning", "thinking hard about it", True, index=1),
         "#wait 400",
     ]
 
@@ -205,7 +205,10 @@ def case_tool_call_once():
 
 def case_scroll_symmetric():
     """Up moves into the past and down comes back: a swallowed wheel is the bug."""
-    history = [line("main", "inject", "history row %02d" % i) for i in range(1, 41)]
+    history = [
+        line("main", "inject", "history row %02d" % i, index=i)
+        for i in range(1, 41)
+    ]
     script = GREETING + history + ["#wait 200"]
 
     def check(fs):
@@ -223,10 +226,13 @@ def case_blocks_survive_scroll():
     script = (
         GREETING
         + [
-            stream("r1", "reasoning", "thinking hard", True),
-            stream("c:1", "tool_call", "exec", True),
+            stream("r1", "reasoning", "thinking hard", True, index=1),
+            stream("c:1", "tool_call", "exec", True, index=2),
         ]
-        + [line("main", "inject", "filler %02d" % i) for i in range(1, 31)]
+        + [
+            line("main", "inject", "filler %02d" % i, index=i + 2)
+            for i in range(1, 31)
+        ]
         + ["#wait 200"]
     )
 
@@ -263,9 +269,15 @@ def case_new_row_does_not_move_view():
     """A row arriving under a reader must not slide what the reader is reading."""
     script = (
         GREETING
-        + [line("main", "inject", "filler %02d" % i) for i in range(1, 31)]
+        + [
+            line("main", "inject", "filler %02d" % i, index=i)
+            for i in range(1, 31)
+        ]
         + ["#wait 4000"]
-        + [line("main", "inject", "filler %02d" % i) for i in range(31, 41)]
+        + [
+            line("main", "inject", "filler %02d" % i, index=i)
+            for i in range(31, 41)
+        ]
         + ["#wait 300"]
     )
 
@@ -289,7 +301,10 @@ def case_new_row_does_not_move_view():
 
 def case_replace_does_not_move_view():
     """A whole-run replacement keeps the scrolled object on its screen row."""
-    rows = [line("main", "inject", "replacement row %02d" % i) for i in range(1, 61)]
+    rows = [
+        line("main", "inject", "replacement row %02d" % i, index=i)
+        for i in range(1, 61)
+    ]
     replaced = [
         '{"type":"replace","window":"main","rows":['
         + ",".join(
@@ -338,7 +353,12 @@ def case_expand_does_not_move_history():
     # line on screen is the item having been opened in the widget.
     def rows():
         return [
-            line("main", "inject", "filler20\nSECOND20" if i == 20 else "filler%02d" % i)
+            line(
+                "main",
+                "inject",
+                "filler20\nSECOND20" if i == 20 else "filler%02d" % i,
+                index=i,
+            )
             for i in range(1, 31)
         ]
 
@@ -393,10 +413,13 @@ def case_widget_survives_scroll():
     script = (
         GREETING
         + [
-            stream("s1", "tool_output", "streaming tail text", False),
+            stream("s1", "tool_output", "streaming tail text", False, index=41),
             "#wait 300",
         ]
-        + [line("main", "inject", "filler %02d" % i) for i in range(1, 41)]
+        + [
+            line("main", "inject", "filler %02d" % i, index=i)
+            for i in range(1, 41)
+        ]
         + ["#wait 400"]
     )
 
@@ -419,11 +442,22 @@ def case_widget_survives_scroll():
 def case_tool_result_expands_once():
     """An opened result keeps its verdict once and shows the canonical body."""
     script = GREETING + [
-        tool_call("c:read-1", "read", "Read the payload", [("path", "note.txt", False)]),
-        tagged_stream("t:read-1", "system", "⠋ ", "", False),
+        tool_call(
+            "c:read-1",
+            "read",
+            "Read the payload",
+            [("path", "note.txt", False)],
+            index=1,
+        ),
+        tagged_stream("t:read-1", "system", "⠋ ", "", False, index=2),
         "#wait 300",
         tagged_stream(
-            "t:read-1", "tool_output", "362ms ", "READ_BODY\nSECOND_LINE", True
+            "t:read-1",
+            "tool_output",
+            "362ms ",
+            "READ_BODY\nSECOND_LINE",
+            True,
+            index=2,
         ),
         '{"type":"relabel","window":"main","key":"t:read-1",'
         '"tag":"362ms ","kind":"tool_output"}',
@@ -447,7 +481,13 @@ def case_tool_result_expands_once():
 def case_tool_call_expands_once():
     """An opened call reads its structured body without repeating its summary."""
     script = GREETING + [
-        tool_call("c:read-1", "read", "Read the payload", [("path", "note.txt", False)]),
+        tool_call(
+            "c:read-1",
+            "read",
+            "Read the payload",
+            [("path", "note.txt", False)],
+            index=1,
+        ),
         "#wait 400",
     ]
 
@@ -588,6 +628,36 @@ def case_older_page_above_scrolled_view_keeps_rows():
     return script, check, "PAGE_READY", "up2"
 
 
+def case_rowless_stream_never_enters_history():
+    """A streamed part with no row yet never becomes a row of the run."""
+
+    script = GREETING + [
+        line("main", "user", "Q1", index=1),
+        # A provider tool call's arguments stream before the call has a row: the
+        # part is not a trajectory row, so its terminal frame must not place it.
+        stream("c:1", "tool_call", "exec·Poll", False),
+        stream("c:1", "tool_call", "", True),
+        "#wait 200",
+        tool_call("c:1", "exec", "Poll", [("args", "x", True)], index=12),
+        "#wait 200",
+        line("main", "assistant", "AFTER", index=13),
+        "#wait 400",
+    ]
+
+    def check(fs):
+        frame = fs[-1]
+        ghost = [i for i, row in enumerate(frame) if "exec·Poll" in row]
+        real = [i for i, row in enumerate(frame) if "exec·x·Poll" in row]
+        after = [i for i, row in enumerate(frame) if "AFTER" in row]
+        if ghost:
+            return False, "a row-less block was drawn on screen row(s) %s" % ghost
+        if not real or not after:
+            return False, "the call row or the answer row is missing"
+        return real[0] < after[0], "the call row precedes the answer, no ghost at the tail"
+
+    return script, check, "AFTER", ""
+
+
 def case_command_expands_in_reservation():
     """A command summary stays in history and opens its body in the reservation."""
     script = GREETING_COMMAND + [
@@ -598,9 +668,16 @@ def case_command_expands_in_reservation():
             [("message", "hello", False), ("session", "providers", True)],
             window="cmd",
             kind="cmd",
+            index=1,
         ),
         tagged_stream(
-            "t:cmd:non-session", "system", "queued ", "", True, window="cmd"
+            "t:cmd:non-session",
+            "system",
+            "queued ",
+            "",
+            True,
+            window="cmd",
+            index=2,
         ),
         "#wait 400",
     ]
@@ -646,6 +723,7 @@ BUILT = {
     "tool_result_expands_once": case_tool_result_expands_once,
     "tool_call_expands_once": case_tool_call_expands_once,
     "command_expands_in_reservation": case_command_expands_in_reservation,
+    "rowless_stream_never_enters_history": case_rowless_stream_never_enters_history,
     "late_newer_page_keeps_transcript_order": case_late_newer_page_keeps_transcript_order,
     "newer_page_above_scrolled_view_keeps_rows": case_newer_page_above_scrolled_view_keeps_rows,
     "older_page_above_scrolled_view_keeps_rows": case_older_page_above_scrolled_view_keeps_rows,
