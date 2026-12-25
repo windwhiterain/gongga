@@ -160,6 +160,7 @@ Cmd := {
   skill: Skill = none # none: a native server cmd; some: that skill's function `name`, `args` its keyword arguments
 }
 Session := path # sticky
+SessionPath := path # sticky; a path in a session's namespace: a session's own name or a prefix of one
 fn new_channel(id: optional[Channel] = none, name: str, cwd: optional[path] = none, persistent: bool = false, session: Session = caller()):
   # a name in use is refused: `exec` speaks to that one.
   # `persistent` is read only here, at startup; later calls inherit it.
@@ -171,7 +172,7 @@ fn new_channel_id(prefix: optional[path] = none, session: Session = caller()) ->
   # `new_channel` for one it made up is a race it cannot win alone.
 fn input_channel(id: Channel, input: str, session: Session = caller())
 fn rename_channel(id: Channel, new_id: path, session: Session = caller())
-fn ls_channel(path: path, session: Session = caller())
+fn ls_channel(path: SessionPath, session: Session = caller())
 fn del_channel(path: path, session: Session = caller())
 Model := {provider, model} # sticky
 ModelConfig := { # sticky
@@ -203,8 +204,8 @@ MemoryCommit := {id: str, source_range: Range, view_generation: int}
 MemoryRecall := {recalled: list[str], auto_masked: list[str], view_generation: int}
 fn new_session(id: Session, config: SessionConfig)
 fn set_session(id: Session, config_delta: SessionConfig{..})
-fn ls_session(path: path)
-fn del_session(path: path)
+fn ls_session(path: SessionPath)
+fn del_session(path: SessionPath)
   # also delete all channel/subscription under the session.
 fn sync_session(id: Session,  trajectory: Range)
 fn send_message(session: Session, message: str, continue: bool = true)
@@ -216,7 +217,7 @@ fn set_goal(prompt: optional[str] = none, paused: bool = false, session: Session
   # `prompt` omitted keeps the prompt the goal already carries, and `paused` omitted is
   # `false`: the state is written every time, so a goal pauses only while a call says so.
   # A goal whose turn failed or was interrupted is paused; nothing else pauses one.
-fn ls_goal(path: path, session: Session = caller())
+fn ls_goal(path: SessionPath, session: Session = caller())
   # one row per goal below `path`; a session with none is not a row.
 fn del_goal(session: Session = caller())
 fn mute_keepalive(session: Session = caller(), mute: bool = true)
@@ -230,10 +231,10 @@ fn subscribe(id: option[Subscription] = none, pattern: Pattern, cmds: list[Cmd],
   # when pattern matched triggered event, run each cmd in order, stopping at the first refusal.
   # a string argument may name a field of the matched event, `{event.answer}`: a record's
   # payload sits at that level, and every event has `name` and `session`.
-fn del_subscription(path: path, session: Session = caller())
-fn ls_subsscription(path: path, session: Session = caller())
+fn del_subscription(path: SessionPath, session: Session = caller())
+fn ls_subsscription(path: SessionPath, session: Session = caller())
 Schedule := path
-fn set_schedule(id: path, time: time, days: int, cmds: list[Cmd],
+fn set_schedule(id: SessionPath, time: time, days: int, cmds: list[Cmd],
                 window: optional[time] = none) -> Schedule
   # `id` is the job's own name: a second call with it states that job again -- a new
   # `time`, `window`, `days` and `cmds` -- and never adds a second one.
@@ -252,10 +253,10 @@ fn set_schedule(id: path, time: time, days: int, cmds: list[Cmd],
   # argument of sticky kind `session` a command leaves out is stated once, here, as the
   # caller's session. No budget: a job ends only when `del_schedule` stops it, and its
   # session's delete takes it along.
-fn ls_schedule(path: path)
+fn ls_schedule(path: SessionPath)
   # every job whose own id is *below* `path` -- a prefix listing, so `/wake` names
   # `/wake/1`. Each row states the session a fire runs in, which is not the job's name.
-fn del_schedule(path: path)
+fn del_schedule(path: SessionPath)
   # stops the one job *at* this id, and the fires it already ran stay: a job whose id
   # merely starts the same way is another job and goes untouched.
 cancel(keep_alive: bool = false):
@@ -292,7 +293,7 @@ provided by a shipped uv python package.
 
 ```python
 Skill := path # abstract naming space
-fn ls_skill(path: path, session: Session = caller())
+fn ls_skill(path: SessionPath, session: Session = caller())
 fn get_trajectory(session: Session, range: Range)
 fn clone_session(source: path, dest: path, dream_of: bool = false)
   # dream_of=true marks a disposable dreamer: its true turn end discards it.

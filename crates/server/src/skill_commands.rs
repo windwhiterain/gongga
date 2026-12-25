@@ -18,6 +18,9 @@ use serde_json::{Map, Value};
 /// completion and a hint are derived from.
 const SPEC_TYPE: &str = "x-type";
 
+/// The keyword an `Annotated` parameter's value placeholder is published as.
+const HINT: &str = "x-hint";
+
 /// A schema file as it last stood: its length and modification time.
 #[derive(Clone, PartialEq, Eq)]
 struct Stamp {
@@ -222,7 +225,12 @@ fn arguments(schema: &Value) -> Vec<ArgSpec> {
         .iter()
         .map(|(name, property)| {
             let type_of = type_of(property);
-            let (completions, value_hint) = protocol::argtype::completed(&type_of);
+            let (completions, derived_hint) = protocol::argtype::completed(&type_of);
+            let value_hint = property
+                .get(HINT)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(derived_hint);
             ArgSpec {
                 accepts: protocol::argtype::literal_values(&type_of).map(protocol::Accepts::Same),
                 kind: protocol::argtype::sticky(&type_of).map(str::to_string),

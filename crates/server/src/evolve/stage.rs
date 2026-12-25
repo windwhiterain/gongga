@@ -27,7 +27,7 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
         return Outcome::err("evolve stage: no Cargo.toml above the session's directory");
     };
     let run = Run::new(&root);
-    let parts = match Parts::parse(args.word("parts").unwrap_or("server")) {
+    let parts = match Parts::of_args(args) {
         Ok(parts) => parts,
         Err(why) => return Outcome::err(why),
     };

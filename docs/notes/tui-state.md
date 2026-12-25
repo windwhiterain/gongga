@@ -45,7 +45,8 @@ an otherwise readable file falls back to the default the type publishes.
 `sticky_cmd_arguments[{name, value}]`, keyed by **type**, never by name: SPEC marks
 `Session := path # sticky`, `Model := {provider, model} # sticky`,
 `ModelConfig := {...} # sticky`, `Workspace := {...} # sticky` and
-`SessionConfig := {...} # sticky`. The entries are `session` (a word), `model` (the
+`SessionConfig := {...} # sticky`, beside `SessionPath := path # sticky` for a path in a
+session's namespace. The entries are `session` (a word), `model` (the
 object, or the flat `provider/model` word the server also takes), `model_config`,
 `workspace` and `config` (objects). A command argument also carries the kind its scalar
 type names (`path`, `bool`, `int`), while a field inside a structured document carries a

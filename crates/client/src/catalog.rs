@@ -881,6 +881,22 @@ fn session_on_line<'a>(
     sessions.iter().find(|s| s.name == name)
 }
 
+/// The argument that names the session a line acts on.
+///
+/// # Invariant
+///
+/// The argument named `session` when the command has one; else the first kind
+/// `session` argument. A `SessionPath` (a prefix or an id) carries the same kind,
+/// and a command that names a session beside one addresses that session, not the
+/// path. See `docs/notes/server-commands.md`.
+pub fn acting_session(args: &[protocol::ArgSpec]) -> Option<&protocol::ArgSpec> {
+    let sessioned = |arg: &&protocol::ArgSpec| arg.kind.as_deref() == Some("session");
+    args.iter()
+        .filter(sessioned)
+        .find(|arg| arg.name == "session")
+        .or_else(|| args.iter().find(sessioned))
+}
+
 /// The session a line acts on: the value of its kind-`session` argument.
 ///
 /// # Invariant
@@ -900,10 +916,7 @@ fn session_named(
         .first()
         .map(|c| c.trim_start_matches('/'))
         .and_then(|c| command_named(all, c))?;
-    let arg = spec
-        .args
-        .iter()
-        .find(|a| a.kind.as_deref() == Some("session"))?;
+    let arg = acting_session(&spec.args)?;
     // The one binder decides what the line says; a half-typed flag value still
     // names a session to complete for.
     let mut tokens = vec![spec.name.clone()];

@@ -176,26 +176,65 @@ pub(crate) struct Parts {
 }
 
 impl Parts {
+    /// What one part name selects, as the manifest's string and the argument's list
+    /// both spell it.
+    fn add(&mut self, part: &str) -> Result<(), String> {
+        match part {
+            "server" => self.server = true,
+            "client" => self.client = true,
+            "ui" => {
+                self.ui = true;
+                self.client = true;
+            }
+            other => {
+                return Err(format!(
+                    "evolve does not know part {other:?}; choose server,client,ui"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn processes(&self) -> Result<(), String> {
+        if !self.server && !self.client {
+            return Err("evolve --parts must select at least one part".into());
+        }
+        Ok(())
+    }
+
+    /// The parts a stored manifest states, comma-separated.
     fn parse(stated: &str) -> Result<Self, String> {
         let mut parts = Self::default();
         for part in stated.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-            match part {
-                "server" => parts.server = true,
-                "client" => parts.client = true,
-                "ui" => {
-                    parts.ui = true;
-                    parts.client = true;
-                }
-                other => {
-                    return Err(format!(
-                        "evolve does not know part {other:?}; choose server,client,ui"
-                    ));
-                }
-            }
+            parts.add(part)?;
         }
-        if !parts.server && !parts.client {
-            return Err("evolve --parts must select at least one part".into());
+        parts.processes()?;
+        Ok(parts)
+    }
+
+    /// The `parts` argument of a call: `list["server" | "client" | "ui"]`.
+    ///
+    /// # Invariant
+    ///
+    /// One part name per element, and omitted is `server`. An element outside the
+    /// set is refused here with the same three names the literal type publishes.
+    pub(crate) fn of_args(args: &protocol::Args) -> Result<Self, String> {
+        let Some(value) = args.value("parts") else {
+            return Self::parse("server");
+        };
+        let serde_json::Value::Array(items) = value else {
+            return Err(format!(
+                "evolve --parts takes a list of part names, not {value}"
+            ));
+        };
+        let mut parts = Self::default();
+        for item in items {
+            let Some(name) = item.as_str() else {
+                return Err(format!("evolve --parts takes part names, not {item}"));
+            };
+            parts.add(name)?;
         }
+        parts.processes()?;
         Ok(parts)
     }
 

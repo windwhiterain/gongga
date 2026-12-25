@@ -32,6 +32,27 @@ used — is gone; `Argument::completion()`/`hint()` and `skill_commands` read th
 (`config`, `model_config`, `model`, `workspace`): a scalar leaf's entry would beat the
 wider object's entry the fill reads.
 
+## Follow-up: Annotated hints, SessionPath, parts as a list
+
+- `value_hint`: a phrase the type cannot state is written on the Python parameter as
+  `Annotated[str, "provider/model"]`. `gongga_skill.hint_of` carries it into the manifest
+  (`hint`), `schemas.py` writes it as `x-hint`, and `skill_commands` (and
+  `content_commands` for declared functions) reads it before the type-derived hint; the
+  client falls back to the argument's name. The order is Annotated → type → name.
+- `SessionPath`: SPEC now spells `SessionPath := path # sticky` beside `Session`, and
+  the ten namespace parameters (`ls_session`, `del_session`, `ls_goal`, `ls_subscription`,
+  `del_subscription`, `ls_schedule`, `set_schedule.id`, `del_schedule.id`, `ls_channel`,
+  `ls_skill`) are typed `SessionPath` in SPEC and `commands.py`. `argtype` reads it as a
+  string, with `Session`'s kind/completion/hint (`session`, `sessions`, `name`) — no new
+  validation. `set_schedule.id` and `del_schedule.id` are exact job ids (not prefixes),
+  and `ls_skill.path` matches a skill name or bucket word; the rest are component-prefix
+  lookups through `commands::under`.
+- `evolve.parts` is `list[Literal["server", "client", "ui"]]`. `argtype`'s `item_spec`
+  and `literal_values` look through a `list[...]`, so the closed set closes the elements
+  (`items.enum` in JSON Schema) and the hint is the joined set; `Parts::of_args` reads
+  the array and refuses anything else, and the manifest keeps the comma string it always
+  wrote (`Parts::parse`).
+
 ## What could not be derived
 
 - `value_hint` phrases with content in them: `provider/model` (`set_alias.model` and

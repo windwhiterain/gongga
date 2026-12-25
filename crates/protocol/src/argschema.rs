@@ -125,25 +125,42 @@ pub fn property(row: &Row<'_>) -> Value {
             Some(Err(_)) | None => {}
         },
     }
+    // A list's element schema is `items`, and a closed set goes there too.
+    let list = row
+        .object
+        .is_none()
+        .then(|| row.type_of.and_then(crate::argtype::item_spec))
+        .flatten();
+    if let Some(inner) = list {
+        let mut items = Map::new();
+        if let Ok(types) = crate::argtype::schema_types(inner)
+            && types.len() == 1
+        {
+            items.insert("type".into(), json!(types[0]));
+        }
+        out.insert("items".into(), Value::Object(items));
+    }
     if !row.description.is_empty() {
         out.insert("description".into(), json!(row.description));
     }
     if let Some(value) = row.default {
         out.insert("default".into(), json!(value));
     }
-    // A closed set of values is an `enum`, wherever it was stated.
-    match (row.accepts, row.source) {
-        (Some(Accepts::Same(values)), _) => {
-            out.insert("enum".into(), json!(values));
-        }
-        (None, CompletionSource::Static(values)) => {
-            out.insert("enum".into(), json!(values));
-        }
+    // A closed set of values is an `enum`, wherever it was stated; for a list, it
+    // closes the elements under `items`.
+    let closed = match (row.accepts, row.source) {
+        (Some(Accepts::Same(values)), _) => Some(values.clone()),
+        (None, CompletionSource::Static(values)) => Some(values.clone()),
         // A literal-union type states its values itself (SPEC: `"cut" | "mask"`).
-        _ => {
-            if let Some(values) = row.type_of.and_then(crate::argtype::literal_values) {
-                out.insert("enum".into(), json!(values));
+        _ => row.type_of.and_then(crate::argtype::literal_values),
+    };
+    if let Some(values) = closed {
+        if list.is_some() {
+            if let Some(items) = out.get_mut("items").and_then(Value::as_object_mut) {
+                items.insert("enum".into(), json!(values));
             }
+        } else {
+            out.insert("enum".into(), json!(values));
         }
     }
     let mut extension = Map::new();

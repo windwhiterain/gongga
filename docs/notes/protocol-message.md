@@ -273,7 +273,8 @@ is the kind `session` whether the flag spells `--name` (set_session,
 send_message) or `--session` (get_trajectory, set_render_session). `argtype::sticky`
 is the one table, so the kind is published only where the type names one: `Session` →
 `session`, `SessionConfig` → `config`, `Model` → `model`, `ModelConfig` → `model_config`,
-`Workspace` → `workspace`, `path` → `path`, `bool` → `bool`, `int` → `int`. The kinds the
+`Workspace` → `workspace`; `Session` and `SessionPath` share `session`, and `path` → `path`,
+`bool` → `bool`, `int` → `int`. The kinds the
 published catalog declares are the only entries there are -- the cmd surface decides the
 sticky vocabulary, and a value lands only where a kind names it. A fill reaches any omitted
 argument or structured field whose `kind` names an entry; a sticky value precedes the

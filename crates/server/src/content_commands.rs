@@ -67,6 +67,8 @@ struct Signature {
     required: bool,
     /// SPEC's spelling of the annotation's type (`Session`, `path`, `list[Cmd]`).
     spec: Option<String>,
+    /// The value placeholder an `Annotated` annotation names, when it names one.
+    hint: Option<String>,
     /// The JSON Schema type the annotation named; `None` is no type stated.
     type_of: Option<String>,
     /// What an array's elements are, when the annotation named one.
@@ -413,7 +415,7 @@ fn argument_of(signature: &Signature) -> Row {
         items: signature.items.clone(),
         required: signature.required,
         positional: None,
-        hint: None,
+        hint: signature.hint.clone(),
         completion: Default::default(),
         examples: Vec::new(),
         sentence: None,
@@ -490,7 +492,10 @@ fn spec_of(manifest: &Manifest, row: Option<&ToolSpec>) -> CommandSpec {
             ArgSpec {
                 kind: protocol::argtype::sticky(&type_of).map(str::to_string),
                 accepts: protocol::argtype::literal_values(&type_of).map(protocol::Accepts::Same),
-                value_hint: said.and_then(|said| said.hint()).or(hint),
+                value_hint: said
+                    .and_then(|said| said.hint())
+                    .or_else(|| argument.hint.clone())
+                    .or(hint),
                 completions: said.map(|said| said.completion()).unwrap_or(completions),
                 type_of,
                 name: argument.name.clone(),
@@ -550,6 +555,7 @@ fn signature_of(reply: &Value, function: &str) -> Result<Vec<Signature>, String>
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 spec: row.get("spec").and_then(Value::as_str).map(str::to_string),
+                hint: row.get("hint").and_then(Value::as_str).map(str::to_string),
                 type_of: row.get("type").and_then(Value::as_str).map(str::to_string),
                 items: row.get("items").and_then(Value::as_str).map(str::to_string),
             })

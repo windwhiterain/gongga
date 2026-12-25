@@ -88,9 +88,11 @@ answer: `/output` only replaces a top-level string; an object or array is untouc
 
 Each function's arguments carry the publisher's SPEC type beside JSON Schema's own: `type`
 is what a model reads (`string`, `boolean`, `object`), `x-type` is SPEC's spelling
-(`Session`, `path`, `list[Cmd]`, `"all" | "read" | "chat"`), and a literal union states
-its values as `enum` too. The server derives an argument's sticky kind, completion source
-and hint from the type alone (`protocol::argtype`), so those live nowhere else.
+(`Session`, `SessionPath`, `path`, `list[Cmd]`, `"all" | "read" | "chat"`), `enum` states a
+literal union's values (on `items` for a list's elements), and `x-hint` carries the value
+placeholder of an `Annotated[str, "provider/model"]` parameter. The server derives an
+argument's sticky kind and completion source from the type alone (`protocol::argtype`),
+and its hint from `x-hint` first; none of those live anywhere else.
 
 Each function also states `harness_control`, default `true`. A package declares exceptions
 with a module global mapping, for example `HARNESS_CONTROL = {"read": False}`. The publisher

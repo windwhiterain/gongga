@@ -843,10 +843,15 @@ Where an argument's type comes from: the `gongga` skill package publishes every 
 command as a Python function (`ship/skills/gongga/commands.py`), `schemas.py` writes those
 signatures into its `schema.json`, and `skill_commands::native_rows` builds the row of a
 native command out of it -- one signature, read by the Python caller and by the server.
-Each property carries the publisher's SPEC type (`x-type`: `Session`, `path`, `list[Cmd]`,
-`"all" | "read" | "chat"`) beside JSON Schema's own, and `argtype::{sticky, completed}`
-derive the sticky kind, the completion source and the hint from that alone; a literal
-union's values are its closed set. An argument no signature names publishes `any`, which
+Each property carries the publisher's SPEC type (`x-type`: `Session`, `SessionPath`,
+`path`, `list[Cmd]`, `"all" | "read" | "chat"`) beside JSON Schema's own, and
+`argtype::{sticky, completed}` derive the sticky kind and the completion source from that
+alone; a literal union's values are its closed set, and a `list[...]` of literals closes
+its elements. A hint the type cannot give is `x-hint`, from `Annotated[str, "provider/model"]`
+in the signature, and it wins over the type's own (`completed`'s second member); a
+parameter with neither falls back to its own name in the client's popup. `SessionPath` is
+`Session`'s kind and completion (a session's name or a prefix of one), and takes any
+handler rule a full `Session` path does. An argument no signature names publishes `any`, which
 coerces nothing: a parameter Python cannot spell -- `continue` is a keyword, so the
 package writes it another way -- is one, and the boolean it carries is read as one either
 way. A structured argument's document is the server's (`session_config::schema` for

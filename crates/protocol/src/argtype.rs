@@ -46,11 +46,23 @@ pub fn admits_null(spec: &str) -> Result<bool, String> {
 
 /// What a `list[...]` holds, when it says: `list[str]` holds strings.
 pub fn item_type(spec: &str) -> Option<&'static str> {
+    let inner = item_spec(spec)?;
+    schema_types(inner)
+        .ok()
+        .and_then(|types| types.first().copied())
+}
+
+/// The type a `list[...]` holds, spelled as its own type: `list[str]` holds `str`.
+///
+/// # Invariant
+///
+/// The inner text is a type in its own right -- a name, a union or a literal union --
+/// and is read through the same table as any other spelling.
+pub fn item_spec(spec: &str) -> Option<&str> {
     let text = spec.trim();
-    let inner = text
-        .strip_prefix("list[")
-        .and_then(|r| r.strip_suffix(']'))?;
-    base(inner).ok().and_then(|types| types.first().copied())
+    text.strip_prefix("list[")
+        .and_then(|r| r.strip_suffix(']'))
+        .map(str::trim)
 }
 
 /// The values a literal-union type states, when every part of it is one.
@@ -61,6 +73,9 @@ pub fn item_type(spec: &str) -> Option<&'static str> {
 /// union is the whole declaration: a type that is not only literals states no set,
 /// and no set is read off anything but the type.
 pub fn literal_values(spec: &str) -> Option<Vec<String>> {
+    if let Some(inner) = item_spec(spec) {
+        return literal_values(inner);
+    }
     let parts = union(spec);
     let mut values = Vec::new();
     for part in &parts {
@@ -96,7 +111,7 @@ pub fn completed(spec: &str) -> (crate::CompletionSource, Option<String>) {
     let sourced =
         |source: crate::CompletionSource, hint: Option<&str>| (source, hint.map(str::to_string));
     match name.as_str() {
-        "Session" => sourced(crate::CompletionSource::Sessions, Some("name")),
+        "Session" | "SessionPath" => sourced(crate::CompletionSource::Sessions, Some("name")),
         "Channel" => sourced(crate::CompletionSource::Sessions, Some("path")),
         "path" => sourced(crate::CompletionSource::Paths, Some("path")),
         "Skill" => sourced(crate::CompletionSource::Skills, Some("name")),
@@ -137,7 +152,7 @@ pub fn sticky(spec: &str) -> Option<&'static str> {
 /// the whole object. See `docs/notes/server-session-config.md`.
 pub fn named_sticky(spec: &str) -> Option<&'static str> {
     match bare(spec)?.as_str() {
-        "Session" => Some("session"),
+        "Session" | "SessionPath" => Some("session"),
         "SessionConfig" => Some("config"),
         "Model" => Some("model"),
         "ModelConfig" => Some("model_config"),
@@ -254,7 +269,9 @@ fn base(spec: &str) -> Result<Vec<&'static str>, String> {
     let name = spec.trim();
     let types: Vec<&'static str> = match name {
         "str" | "string" | "path" | "name" => vec!["string"],
-        "Channel" | "Session" | "Skill" | "Subscription" | "Pattern" | "Range" => vec!["string"],
+        "Channel" | "Session" | "SessionPath" | "Skill" | "Subscription" | "Pattern" | "Range" => {
+            vec!["string"]
+        }
         // SPEC's own names for the values a `SessionConfig` holds.
         "Thinking" | "Remote" => vec!["string"],
         "int" | "integer" | "time" => vec!["integer"],

@@ -190,7 +190,9 @@ impl ToolSpec {
                     items: given.items.clone(),
                     required: given.required,
                     positional: said.and_then(|said| said.positional),
-                    hint: said.and_then(|said| said.hint.clone()),
+                    hint: said
+                        .and_then(|said| said.hint.clone())
+                        .or_else(|| given.hint.clone()),
                     completion: said
                         .map(|said| said.completion.clone())
                         .unwrap_or_default(),
