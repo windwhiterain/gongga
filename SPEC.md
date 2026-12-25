@@ -69,7 +69,7 @@ all tool call have extra parameter `discription: optional[str] = none`
 `#summary` is a recursive annotation.
 
 ```python
-Channel := path
+Channel := path # sticky; a channel name in one session, or a prefix of one
 Result := {id: Channel, output: any, time: time, waited: time, mactehd: bool, exit: int|none}
 fn exec(
   bin: path = channel[id].bin, #summary
@@ -172,8 +172,8 @@ fn new_channel_id(prefix: optional[path] = none, session: Session = caller()) ->
   # `new_channel` for one it made up is a race it cannot win alone.
 fn input_channel(id: Channel, input: str, session: Session = caller())
 fn rename_channel(id: Channel, new_id: path, session: Session = caller())
-fn ls_channel(path: SessionPath, session: Session = caller())
-fn del_channel(path: path, session: Session = caller())
+fn ls_channel(path: Channel, session: Session = caller())
+fn del_channel(path: Channel, session: Session = caller())
 Model := {provider, model} # sticky
 ModelConfig := { # sticky
   model: Model,
@@ -226,15 +226,15 @@ fn interrupt_session(id: Session):
   # for waiting channel, make it early return.
   # stop llm streaming and loop
 fn trigger_event(event: Event)
-Subscription := path
+Subscription := path # sticky; the name a subscription is armed and dropped by
 fn subscribe(id: option[Subscription] = none, pattern: Pattern, cmds: list[Cmd], session: Session = caller()):
   # when pattern matched triggered event, run each cmd in order, stopping at the first refusal.
   # a string argument may name a field of the matched event, `{event.answer}`: a record's
   # payload sits at that level, and every event has `name` and `session`.
-fn del_subscription(path: SessionPath, session: Session = caller())
-fn ls_subsscription(path: SessionPath, session: Session = caller())
-Schedule := path
-fn set_schedule(id: SessionPath, time: time, days: int, cmds: list[Cmd],
+fn del_subscription(path: Subscription, session: Session = caller())
+fn ls_subsscription(path: Subscription, session: Session = caller())
+Schedule := path # sticky; a scheduled job's own id
+fn set_schedule(id: Schedule, time: time, days: int, cmds: list[Cmd],
                 window: optional[time] = none) -> Schedule
   # `id` is the job's own name: a second call with it states that job again -- a new
   # `time`, `window`, `days` and `cmds` -- and never adds a second one.
@@ -253,10 +253,10 @@ fn set_schedule(id: SessionPath, time: time, days: int, cmds: list[Cmd],
   # argument of sticky kind `session` a command leaves out is stated once, here, as the
   # caller's session. No budget: a job ends only when `del_schedule` stops it, and its
   # session's delete takes it along.
-fn ls_schedule(path: SessionPath)
+fn ls_schedule(path: Schedule)
   # every job whose own id is *below* `path` -- a prefix listing, so `/wake` names
   # `/wake/1`. Each row states the session a fire runs in, which is not the job's name.
-fn del_schedule(path: SessionPath)
+fn del_schedule(path: Schedule)
   # stops the one job *at* this id, and the fires it already ran stay: a job whose id
   # merely starts the same way is another job and goes untouched.
 cancel(keep_alive: bool = false):
@@ -292,8 +292,8 @@ fn del_skill(name: str, session: Session = caller())
 provided by a shipped uv python package.
 
 ```python
-Skill := path # abstract naming space
-fn ls_skill(path: SessionPath, session: Session = caller())
+Skill := path # sticky; abstract naming space
+fn ls_skill(path: Skill, session: Session = caller())
 fn get_trajectory(session: Session, range: Range)
 fn clone_session(source: path, dest: path, dream_of: bool = false)
   # dream_of=true marks a disposable dreamer: its true turn end discards it.

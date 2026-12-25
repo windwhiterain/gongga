@@ -118,6 +118,7 @@ pub fn completed(spec: &str) -> (crate::CompletionSource, Option<String>) {
         "Model" => sourced(crate::CompletionSource::Models, Some("name")),
         "Remote" => sourced(crate::CompletionSource::Remotes, Some("name")),
         "Subscription" => sourced(crate::CompletionSource::None, Some("name")),
+        "Schedule" => sourced(crate::CompletionSource::None, Some("id")),
         "bool" | "boolean" => sourced(
             crate::CompletionSource::Static(vec!["true".to_string(), "false".to_string()]),
             Some("true|false"),
@@ -126,39 +127,46 @@ pub fn completed(spec: &str) -> (crate::CompletionSource, Option<String>) {
     }
 }
 
-/// The sticky entry a command argument of one SPEC type is filled from, when it has one.
+/// The sticky entry one SPEC type is filled from, when it has one.
 ///
 /// # Invariant
 ///
 /// Sticky belongs to the type (SPEC: "use argument with certain type will set the
-/// sticky value with corresponding type"), so the entry a slot names is the type's
-/// and never a name the argument happens to have.
+/// sticky value with corresponding type"), so the entry is named in lower snake case
+/// after the type: `SessionPath` → `session_path`. Two types never share one, so a
+/// command's fields cannot fill each other; `SessionConfig`'s is `config`, as it was.
 pub fn sticky(spec: &str) -> Option<&'static str> {
-    named_sticky(spec).or(match bare(spec)?.as_str() {
-        "path" => Some("path"),
-        "bool" | "boolean" => Some("bool"),
-        "int" | "integer" | "time" => Some("int"),
-        _ => None,
-    })
-}
-
-/// The sticky entry a *named* SPEC type is filled from: the kinds a field of a
-/// structured document carries.
-///
-/// # Invariant
-///
-/// Only SPEC's five sticky types: a leaf inside `SessionConfig` (`cwd: path`, `dream:
-/// bool`) carries none, or a stale leaf entry would beat the wider type's entry for
-/// the whole object. See `docs/notes/server-session-config.md`.
-pub fn named_sticky(spec: &str) -> Option<&'static str> {
     match bare(spec)?.as_str() {
-        "Session" | "SessionPath" => Some("session"),
+        "Session" => Some("session"),
+        "SessionPath" => Some("session_path"),
+        "Subscription" => Some("subscription"),
+        "Schedule" => Some("schedule"),
+        "Channel" => Some("channel"),
+        "Skill" => Some("skill"),
         "SessionConfig" => Some("config"),
         "Model" => Some("model"),
         "ModelConfig" => Some("model_config"),
         "Workspace" => Some("workspace"),
+        "path" => Some("path"),
+        "bool" | "boolean" => Some("bool"),
+        "int" | "integer" | "time" => Some("int"),
         _ => None,
     }
+}
+
+/// The sticky entry a *named* SPEC type is filled from: a structured field's kind.
+///
+/// # Invariant
+///
+/// A named type only: a leaf inside `SessionConfig` (`cwd: path`, `dream: bool`) carries
+/// none, or a leaf's entry would beat the wider type's entry for the whole object.
+/// See `docs/notes/server-session-config.md`.
+pub fn named_sticky(spec: &str) -> Option<&'static str> {
+    let name = bare(spec)?;
+    if !name.chars().next().is_some_and(char::is_uppercase) {
+        return None;
+    }
+    sticky(&name)
 }
 
 /// The one type a spelling names: `optional[X]` is `X`, and a union names no one type.
@@ -269,7 +277,8 @@ fn base(spec: &str) -> Result<Vec<&'static str>, String> {
     let name = spec.trim();
     let types: Vec<&'static str> = match name {
         "str" | "string" | "path" | "name" => vec!["string"],
-        "Channel" | "Session" | "SessionPath" | "Skill" | "Subscription" | "Pattern" | "Range" => {
+        "Channel" | "Session" | "SessionPath" | "Skill" | "Subscription" | "Schedule"
+        | "Pattern" | "Range" => {
             vec!["string"]
         }
         // SPEC's own names for the values a `SessionConfig` holds.

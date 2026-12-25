@@ -53,6 +53,23 @@ wider object's entry the fill reads.
   the array and refuses anything else, and the manifest keeps the comma string it always
   wrote (`Parts::parse`).
 
+## Follow-up 2: one path type per namespace
+
+The ten namespace arguments carry the type of their own namespace, per SPEC:
+`SessionPath` for `ls_session`/`del_session`/`ls_goal`, `Subscription` for
+`ls_subscription`/`del_subscription`, `Schedule` for `set_schedule.id`/
+`del_schedule.id`/`ls_schedule.path`, `Channel` for `ls_channel.path` and
+`del_channel.id` (SPEC said `path` there), `Skill` for `ls_skill.path`; SPEC's
+`Channel`, `Subscription`, `Schedule` and `Skill` lines state `# sticky`. The sticky
+entry (`argtype::sticky`) is named in lower snake case after the type (`session_path`,
+`channel`, `skill`, `subscription`, `schedule`, plus `path`, `bool`, `int`), with the
+five named ones keeping their old entries (`config`, `model`, `model_config`,
+`workspace`); one type, one slot, so a `Channel` path and a `Session` on one command no
+longer fill each other. Completion: `Session`/`SessionPath`/`Channel` → `sessions`,
+`Skill` → `skills`, `Subscription`/`Schedule` → none (hints `name`/`id`). Only `Session`
+has kind `session`, so the client's acting session is never a prefix or an id, and
+`catalog::acting_session` is gone again.
+
 ## What could not be derived
 
 - `value_hint` phrases with content in them: `provider/model` (`set_alias.model` and

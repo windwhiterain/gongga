@@ -45,14 +45,15 @@ an otherwise readable file falls back to the default the type publishes.
 `sticky_cmd_arguments[{name, value}]`, keyed by **type**, never by name: SPEC marks
 `Session := path # sticky`, `Model := {provider, model} # sticky`,
 `ModelConfig := {...} # sticky`, `Workspace := {...} # sticky` and
-`SessionConfig := {...} # sticky`, beside `SessionPath := path # sticky` for a path in a
-session's namespace. The entries are `session` (a word), `model` (the
-object, or the flat `provider/model` word the server also takes), `model_config`,
-`workspace` and `config` (objects). A command argument also carries the kind its scalar
-type names (`path`, `bool`, `int`), while a field inside a structured document carries a
-named type's kind only: `cwd`, `remote`, `thinking` and `dream` are members, and they
-travel inside those objects. Every kind is `protocol::argtype::sticky`'s answer from the
-type; the catalog states none of them by hand.
+`SessionConfig := {...} # sticky`, beside the namespace paths `SessionPath`, `Channel`,
+`Skill`, `Subscription` and `Schedule` (each `:= path # sticky`). The entries are named in
+lower snake case after the type: `session` and `session_path` (words), `channel`, `skill`,
+`subscription`, `schedule`, `path`, `bool`, `int`, and the object entries `model`,
+`model_config`, `workspace` and `config`. One type, one entry: a `Channel` path and a
+`Session` on one command never fill each other, and `session` names a session's own name.
+A field inside a structured document carries a named type's kind only: `cwd`, `remote`,
+`thinking` and `dream` are members, and they travel inside those objects. Every kind is
+`protocol::argtype::sticky`'s answer from the type; the catalog states none by hand.
 
 ### What fills
 

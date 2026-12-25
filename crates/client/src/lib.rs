@@ -3559,18 +3559,23 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// The kind is the catalog's, not the argument's name: only the kind says which
-    /// argument is the session, and `catalog::acting_session` prefers one named
-    /// `session` over a `SessionPath` of the same kind. A client command names none:
-    /// `set_render_session`'s session says whether it is drawn.
+    /// The kind is the catalog's, not the argument's name: `set_session --name`
+    /// and `get_trajectory --session` bind different names to one idea, and only
+    /// the kind says which is the session. A client command names none:
+    /// `set_render_session` has a session argument, but says whether that
+    /// session is drawn -- following it would undo what it says.
     /// See `docs/notes/client-lib.md`.
     pub fn session_named<'a>(&self, name: &str, args: &'a protocol::Args) -> Option<&'a str> {
         let spec = self.catalog.command(name)?;
         if spec.target != protocol::CommandTarget::Server {
             return None;
         }
-        let name = crate::catalog::acting_session(&spec.args)?.name.as_str();
-        args.word(name)
+        let name = spec
+            .args
+            .iter()
+            .find(|a| a.kind.as_deref() == Some("session"))
+            .map(|a| a.name.clone())?;
+        args.word(&name)
     }
 }
 

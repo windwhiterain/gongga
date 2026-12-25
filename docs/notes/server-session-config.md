@@ -79,7 +79,8 @@ about to insert. A type left off is a shape whose values have to be typed by han
 so a leaf added here states its type.
 
 `schema` also names the sticky types in it, read off each field's `spelling` by
-`protocol::argtype::named_sticky`: the argument's own `kind` is `config` (`SessionConfig`),
+`protocol::argtype::named_sticky` (a named type's own entry, never a scalar leaf's): the
+argument's own `kind` is `config` (`SessionConfig`),
 the `model_config` field carries `model_config` (`ModelConfig`), its `model` leaf carries
 `model` (`Model`), and the `workspace` field carries `workspace` (`Workspace`). A field
 carries a *named* type's kind only: `dream`, `harness_control` and the two `model_config`

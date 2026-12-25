@@ -32,9 +32,13 @@ The command's JSON fields are summary data except `send_message.message`, which 
 expanded detail only.
 
 The catalog also decides the sticky vocabulary: an argument's `kind` is the entry that
-fills it, derived by `protocol::argtype::sticky` from the argument's SPEC type -- `Session`
-→ `session`, `path` → `path`, `bool` → `bool`, `int` → `int`, `SessionConfig` → `config`,
-`Model` → `model`, `ModelConfig` → `model_config`, `Workspace` → `workspace` -- and
+fills it, derived by `protocol::argtype::sticky` from the argument's SPEC type, and named
+in lower snake case after that type -- `Session` → `session`, `SessionPath` →
+`session_path`, `Subscription` → `subscription`, `Schedule` → `schedule`, `Channel` →
+`channel`, `Skill` → `skill`, `path` → `path`, `bool` → `bool`, `int` → `int`; the
+five named ones keep the slot they always had (`SessionConfig` → `config`, `Model` →
+`model`, `ModelConfig` → `model_config`, `Workspace` → `workspace`). Two types never
+share an entry, so a command's `Channel` path and its `Session` are filled apart. And
 `sticky_to` says which other entry it belongs to -- `--thinking` follows `--model`,
 `--cwd` follows `--remote` -- so a reader that keeps the entries applies SPEC's rule from
 the published data rather than from a table of names. `set_session`'s settings are all
@@ -849,9 +853,13 @@ Each property carries the publisher's SPEC type (`x-type`: `Session`, `SessionPa
 alone; a literal union's values are its closed set, and a `list[...]` of literals closes
 its elements. A hint the type cannot give is `x-hint`, from `Annotated[str, "provider/model"]`
 in the signature, and it wins over the type's own (`completed`'s second member); a
-parameter with neither falls back to its own name in the client's popup. `SessionPath` is
-`Session`'s kind and completion (a session's name or a prefix of one), and takes any
-handler rule a full `Session` path does. An argument no signature names publishes `any`, which
+parameter with neither falls back to its own name in the client's popup. Each namespace path
+type has its own kind and completion: `Session` and `SessionPath` (a session's own name or
+its prefix) complete from `sessions` and fill `session`/`session_path`, `Channel`
+completes from `sessions` (`channel`), `Skill` from `skills` (`skill`), and `Subscription`
+and `Schedule` complete nothing (`subscription`, `schedule`). Only `Session` has kind
+`session`, so the client's "the session this line acts on" is never a prefix or an id. An
+argument no signature names publishes `any`, which
 coerces nothing: a parameter Python cannot spell -- `continue` is a keyword, so the
 package writes it another way -- is one, and the boolean it carries is read as one either
 way. A structured argument's document is the server's (`session_config::schema` for
