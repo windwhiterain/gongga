@@ -95,8 +95,9 @@ symmetric design to implement:
 
 ## State / next action
 
-- Main is at `f5fce1cf` clean; worktree `.worktrees/remote-skill-cmd` is at f5 on
-  new branch `feature/gongga-cli-symmetry` (no file changes yet except this note).
+- Main is at `c66b7bd6` (Merge branch 'feature/gongga-cli-symmetry', note `eda3ae37`)
+  clean; worktree `.worktrees/remote-skill-cmd` is at c66b7bd6 on branch
+  `feature/gongga-cli-symmetry` (no file changes yet).
 - Next: implement the three pieces above, update docs/selftests (`remote_skill_selftest.sh`
   should add a peer function that invokes `$GONGGA_CLI` via subprocess; also maybe test no-uv
   PATH auto install), run the full gates, write `.dev/verify/<sha>-...json`, commit, merge.
