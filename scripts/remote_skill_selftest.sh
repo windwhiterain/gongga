@@ -194,8 +194,8 @@ say "$created"
 lsout=$("${cli[@]}" '{"name":"ls_skill","args":{"session":"peer","path":"peer-probe"}}' 2>&1)
 [[ "$lsout" == *"peer-probe"* ]]; ok "ls_skill lists the peer project skill" $?
 
-# A schema is read from the peer and its async mark is honored only for a local
-# package: a remote async function runs in the peer contract, bounded by the runner.
+# A schema is read from the peer, and its async mark refuses a call on any machine:
+# a peer skill has no channel whose wait could hold an async call.
 out=$("${cli[@]}" '{"name":"probe","skill":"peer-probe","args":{"session":"peer","text":"hello"}}' 2>&1)
 say "$out"
 ans=$(printf '%s\n' "$out" | result)
@@ -217,7 +217,9 @@ typed=$("${cli[@]}" '{"name":"typed","skill":"peer-probe","args":{"session":"pee
 [[ "$typed" == *"typed:str:7"* && "$typed" == *'"ok":true'* ]]; ok "the peer's schema types its arguments" $?
 
 aping=$("${cli[@]}" '{"name":"aping","skill":"peer-probe","args":{"session":"peer","text":"ok"}}' 2>&1)
-[[ "$aping" == *"aping:ok"* && "$aping" == *'"ok":true'* ]]; ok "a remote async function runs through the peer contract" $?
+say "$aping"
+[[ "$aping" == *"aping is async"* && "$aping" == *"no channel"* && "$aping" == *'"ok":false'* && "$aping" != *"aping:ok"* ]]
+ok "a remote async function is refused like a local one" $?
 
 codeout=$("${cli[@]}" '{"name":"code","skill":"peer-probe","args":{"session":"peer"}}' 2>&1)
 [[ "$codeout" == *"[exit status 7]"* ]]; ok "the peer skill's exit status is the call's" $?

@@ -69,14 +69,15 @@ object: `gongga_skill.run` drives a coroutine function to completion with `async
 so the process form answers what the function answered. Which functions are async is
 stated in the two documents a publisher writes, from the same `inspect` reading: the
 manifest answers an `async` member (the function names that are coroutine functions), and
-`schema.json` marks each such function `"async": true`. The server refuses a local call whose schema marks the function async
-(`commands::skill_command`), naming `exec`'s `bin="gongga_cli"` door -- a local command
-answers now, and the channel that door starts is the one thing that waits. A remote
-skill has no local channel whose wait could hold it: its contract drives the coroutine
-on the peer, bounded by the skill runner's clock. The CLI that channel runs
-(`gongga_cli.py`) resolves the name with `ls_skill` -- the same walk, asked rather than
-repeated -- runs an async function in its own process and exits with its answer; a sync
-function it forwards to the server unchanged, so the two doors stay one contract. A
+`schema.json` marks each such function `"async": true`. The server refuses a call whose
+schema marks the function async (`commands::skill_command`) on any machine -- a command
+answers now, and a channel's wait is the one thing that may hold an async call. A local
+refusal names `exec`'s `bin="gongga_cli"` door; a peer skill has no channel whose wait
+could hold it, so it is refused with that reason rather than driven one-shot on the
+peer. The CLI that channel runs (`gongga_cli.py`) resolves the name with `ls_skill` --
+the same walk, asked rather than repeated -- runs an async function in its own process
+and exits with its answer; a sync function it forwards to the server unchanged, so the
+two doors stay one contract. A
 schema that says nothing about a function (or a stale one) degrades to the runner's
 asyncio drive, bounded by the skill runner's own clock: never a wrong refusal, never a
 coroutine object handed to a caller.
@@ -208,7 +209,7 @@ adding `sessions.skills` to a real version-20 home.
 
 `bash scripts/remote_skill_selftest.sh` runs a peer-resident package on a direct runner
 with its own peer home: the project skill's function runs in the peer's cwd, its schema
-is read there and types its arguments, its async function runs through the peer contract,
+is read there and types its arguments, its async function is refused like a local one,
 its exit status is returned, its body is refused with the peer path, the runtime is
 placed under the peer home, and no harness home or HTTP endpoint reaches the child. A
 separate probe against the runner with `uv` removed from `PATH` shows the runner fetching

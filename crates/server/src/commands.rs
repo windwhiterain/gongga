@@ -3255,9 +3255,9 @@ async fn del_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
 ///
 /// # Safety
 ///
-/// A local async function is refused before it starts: the schema marks it, and the
-/// refusal names `exec` with `bin="gongga_cli"`. A remote skill's contract drives
-/// the coroutine on the peer, bounded by the skill runner's clock.
+/// An async function is refused before it starts when the schema marks it, on any
+/// machine: a local refusal names `exec` with `bin="gongga_cli"`, and a peer skill is
+/// refused because it has no channel whose wait could hold the call.
 async fn skill_command(
     d: &Dispatch,
     id: &str,
@@ -3341,15 +3341,18 @@ async fn skill_command(
             ));
         }
     }
-    if space.is_local()
-        && function_schema
-            .and_then(|schema| schema.get("async"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
+    if function_schema
+        .and_then(|schema| schema.get("async"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
     {
-        return Outcome::err(format!(
-            "{id}.{function} is async; run it through exec with bin=\"gongga_cli\""
-        ));
+        // Invariant: an async call is refused on any machine; a peer skill has no
+        // channel door whose wait could hold it.
+        let door = match space.is_local() {
+            true => "run it through exec with bin=\"gongga_cli\"",
+            false => "a peer skill has no channel whose wait could hold it",
+        };
+        return Outcome::err(format!("{id}.{function} is async; {door}"));
     }
     let table = d.agent.tools();
     let Some(skills) = table.skills() else {

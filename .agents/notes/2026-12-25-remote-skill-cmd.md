@@ -31,8 +31,9 @@ Session `remote_skill_cmd`, branch `feature/remote-skill-cmd`.
   `~/.gongga/bin/uv(.exe)`; `Open` resolves `uv` through that helper.
 - Remote skill functions do not enter PTC (per user). PTC roots stay local; no remote
   package is installed into the PTC environment.
-- Remote async functions run through the contract on the peer, bounded by the existing
-  skill timeout; local async behavior is unchanged.
+- An async skill command is refused on any machine (per user, superseding the earlier
+  peer-contract drive): local names `exec` `bin="gongga_cli"`, and a peer skill is
+  refused with its own reason -- it has no channel whose wait could hold the call.
 - Remote skills cannot call back into this server (`gongga.connect()`): the HTTP door
   is loopback-only and the key never leaves this machine. Accepted for now.
 - Update the existing invariant in `docs/notes/server-tools-skill.md` and the related
@@ -51,8 +52,11 @@ Implemented in `feature/remote-skill-cmd`:
   (failing over to the runner's standalone uv download in `.gongga/bin`). Inherited
   `GONGGA_*` variables are removed for that child; only the contract facts and the
   placed runtime are passed.
-- Remote async functions run through the peer contract under the skill timeout; local
-  async behavior is unchanged. PTC stays local and does not read remote skills.
+- Async skill commands are refused on any machine; a peer skill's refusal states it has
+  no channel whose wait could hold the call. PTC stays local and does not read remote
+  skills.
+- Follow-up `fix/remote-skill-async`: the async refusal no longer checks
+  `space.is_local()`; the peer refusal reason is its own sentence.
 - SPEC and notes updated; `scripts/remote_skill_selftest.sh` added.
 
 Evidence (verification at `HEAD` before the note commit):
