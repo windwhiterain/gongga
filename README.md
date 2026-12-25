@@ -41,6 +41,7 @@
 - Worktree management: session auto create its own worktree bound to its lifetime, display worktree merged/dirty in session UI.
 - Stable message UI so streaming won't interrupt your inspection of history.
 - Seperate streaming widget so you can inspect history and streaming at the same time.
+- Distinguish the session status between "running" and "waiting" in dispaly so you can find out which session got stuck in toolcall easily.
 
 ## Environment requirement
 
