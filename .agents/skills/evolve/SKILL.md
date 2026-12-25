@@ -5,19 +5,19 @@ description: 替换正在运行的 server、client 或 TUI。原生服务端命�
 
 # 换掉自己
 
-`evolve` 是服务端命令，不再是 bash 脚本。用 `gongga_cli` 或工具路由调用：
+`evolve` 是服务端命令（cmd），不是命令行。用工具路由或 `gongga_cli` 传一个 Cmd：
 
-```
-evolve stage [--parts server,client,ui] [--owner <tui-pid>] [--clean]
-evolve swap <stamp>
-evolve status
-evolve clean [--artifacts]
+```json
+{"name": "evolve", "args": {"verb": "stage", "parts": "server,client,ui", "owner": 1234, "clean": true}}
+{"name": "evolve", "args": {"verb": "swap", "stamp": "20261225-114319"}}
+{"name": "evolve", "args": {"verb": "status"}}
+{"name": "evolve", "args": {"verb": "clean", "artifacts": true}}
 ```
 
-- 默认 `parts=server`，保持原有行为；`ui` 自动包含 `client`。
+- 参数：`verb`（stage / swap / status / clean）；`stamp`（swap）；`parts`（默认 `server`，`ui` 自动包含 `client`）；`owner`（TUI pid）；`clean`（stage：继任者接管前跑 `mbx clean`）；`artifacts`（clean：删旧 stamp 的文件）。
 - client/UI 只支持本机 TUI：`owner` 省略时取本 server 的 `--parent`，否则必须显式给出，且镜像必须是 `gongga-tui`。
 - **没有 `launch`**：继任者由 `swap` 自己以 detached 方式拉起（server 本身不在任何 channel job 里），不需要借道 relay channel。
-- 一个改动只 `stage` 一次；`swap` 只认 current stamp 与当前租约。
+- 一个改动只 `verb: "stage"` 一次；`verb: "swap"` 只认 current stamp 与当前租约。
 
 ## swap 做什么（顺序就是安全）
 
@@ -25,7 +25,7 @@ evolve clean [--artifacts]
 2. server 部分：SQLite backup 快照 home 到 `.dev/evolve-<stamp>-check-home`，staged server 在快照上跑 `--dry-run`；失败则旧 server 与当前回合原样保留；
 3. 以 detached、无 job 的方式拉起继任者：staged `gongga-server --evolve-wait <manifest>`，等它写出 pid 与心跳（要么 beating，要么子进程退出即拒绝，没有总时限）；
 4. client/UI 部分：走原生 `request_evolve`（event-log record，wire protocol 不变）；
-5. 再验继任者活着且心跳新鲜，然后 `cancel --keep_alive true`：本回合取消并保留，继任者 bind 后 resume。
+5. 再验继任者活着且心跳新鲜，然后 `cancel`（`keep_alive: true`）：本回合取消并保留，继任者 bind 后 resume。
 
 ## 继任者（waiter）
 

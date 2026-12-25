@@ -36,7 +36,7 @@ in the agent's shell:
 | `evolve/stage.rs` | lease → `mbx build` → `migrate_chain_check` → copy four binaries → build id → own facts → owner validation → manifest + pointer |
 | `evolve/swap.rs` | current/lease checks → snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → `request_evolve` in-process → `cancel(keep_alive)` in-process |
 | `evolve/waiter.rs` | `gongga-server --evolve-wait <manifest>`: std-only loop, supersede exit, hung-shape escalation, takeover (cd `server.cwd`, spawn old argv; unix exec) |
-| `evolve/status.rs` | `status` and `clean` (pid-only kills, server/parent guard, lease release, `--artifacts`) |
+| `evolve/status.rs` | `status` and `clean` (pid-only kills, server/parent guard, lease release, `artifacts`) |
 | `evolve/os.rs` | alive / image / terminate / port probe / disk free, no shell per tick |
 | `evolve/snapshot.rs` | the disposable home copy for the dry run |
 
@@ -77,8 +77,8 @@ First measured run: PASS · evolve · 70s · 29374807 (2026-12-24).
 ## Bootstrap
 
 The first handover after this lands still uses the old skill once: the running
-server predates the command. Every later handover is `evolve stage` / `evolve
-swap <stamp>`.
+server predates the command. Every later handover is `evolve` with `verb: "stage"` and
+`verb: "swap"` + `stamp`.
 
 ## 2026-12-25: why agents saw "cannot evolve"
 

@@ -1854,7 +1854,7 @@ assistant text」没有歧义 —— 这也正是 `get_trajectory` 存在的理�
 ## 10. 自我进化（选择性替换 server / client / UI）
 
 目标：agent 改完代码后，可以选择替换正在运行的 server、client 或 TUI，而不必每次都
-重开窗口。原生服务端命令 `evolve`（`stage --parts server,client,ui`）默认只换 server；`ui` 隐含 `client`。
+重开窗口。原生服务端命令 `evolve`（verb `stage`，`parts` 选 server,client,ui）默认只换 server；`ui` 隐含 `client`。
 server 交接保持当前回合，client 交接保持窗口和 server，UI 交接保持终端生命周期。
 
 | 部件 | 位置 | 在进化里扮演什么 |
@@ -1873,8 +1873,8 @@ server 的顺序是有原因的，`evolve` 命令把它固化成两步（旧的 
 server 自己就能把继任者 spawn 到 job 之外，不再需要借道 relay channel）：
 
 ```
-evolve stage          # 构建 → 迁移链检查 → 复制 → 写 manifest（不重启任何东西）
-evolve swap <stamp>   # 快照 dry-run → detached 拉起 waiter 并验心跳 → cancel
+{"name":"evolve","args":{"verb":"stage"}}              # 构建 → 迁移链检查 → 复制 → 写 manifest
+{"name":"evolve","args":{"verb":"swap","stamp":"…"}}  # 快照 dry-run → detached 拉起 waiter 并验心跳 → cancel
 ```
 
 **为什么先起继任者再 cancel**：反过来（先 cancel、再起新进程）一旦新二进制起不来，
@@ -1925,7 +1925,7 @@ refused image check or failed kill rearms a full grace instead of retrying on ev
 的继任者先到，把更旧的二进制顶上去。
 
 **`clean` 是这条规则的兜底**：早于这条规则的 waiter 没有自退出口，只能靠
-`evolve clean` 杀掉（pid-only）。`--artifacts` 清理旧 stamp 的 waiter 文件和暂存目录；current
+`evolve` 的 `clean` verb 杀掉（pid-only）。`artifacts: true` 清理旧 stamp 的 waiter 文件和暂存目录；current
 与 live stage 保留，仍被进程持有的目录会报告并留下。
 
 **waiter 是 staged 二进制自己的一个模式**（`gongga-server --evolve-wait <manifest>`）：

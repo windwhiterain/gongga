@@ -1463,7 +1463,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             name: "evolve".into(),
             description: "Replace the running server, client, or TUI with a build of this \
                       checkout, without reopening the window. `stage` builds and copies the \
-                      binaries aside; `swap <stamp>` proves the successor on a snapshot of the \
+                      binaries aside; `swap` (with `stamp`) proves the successor on a snapshot of the \
                       home, starts it outside this server, then cancels -- the turn is \
                       preserved and the successor resumes it. `status` reports what is staged \
                       and who is waiting; `clean` ends superseded successors. ui includes \
