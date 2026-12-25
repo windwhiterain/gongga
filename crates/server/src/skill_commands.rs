@@ -116,11 +116,11 @@ pub(crate) fn session_arg() -> ArgSpec {
 ///
 /// # Invariant
 ///
-/// Only what the signature states is written: the row keeps its own description,
-/// completion and position, and an argument the signature does not name keeps the
-/// type it was declared with. A parameter Python cannot spell -- `continue` is a
-/// keyword, so the package writes it another way -- is one such argument, and a
-/// boolean it carries is read as one either way.
+/// The signature types the row and does not restate it: an argument it does not
+/// name keeps its type, and a schema the row states stays -- `SessionConfig`'s
+/// fields, kinds and model source are what a completion offers and a sticky kind
+/// keys on, which the signature's bare `object` would erase. `continue` is a
+/// Python keyword the package calls `continue_turn`.
 fn declare(row: &mut CommandSpec, schema: &Value) {
     let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
         return;
@@ -130,7 +130,9 @@ fn declare(row: &mut CommandSpec, schema: &Value) {
             continue;
         };
         argument.type_of = type_of(property);
-        argument.schema = structured(property);
+        if argument.schema.is_none() {
+            argument.schema = structured(property);
+        }
     }
 }
 
