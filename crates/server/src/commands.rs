@@ -2302,7 +2302,8 @@ fn arg_spec(
     completions: CompletionSource,
 ) -> protocol::ArgSpec {
     protocol::ArgSpec {
-        type_of: type_of(name).to_string(),
+        // Unconstrained: `skill_commands` fills in what the Python signature states.
+        type_of: "any".to_string(),
         name: name.into(),
         description: description.into(),
         required,
@@ -2315,17 +2316,6 @@ fn arg_spec(
         schema: None,
         update: false,
     }
-}
-
-/// SPEC's type for one of these arguments, by the name it binds.
-///
-/// # Invariant
-///
-/// One declaration: `crate::arg_types` holds SPEC's own signatures, written at build
-/// time, so this reads it rather than restating it. The build script refuses a catalog
-/// argument no declaration covers, so the string fallback answers for none of them.
-fn type_of(name: &str) -> &'static str {
-    crate::arg_types::of(name).unwrap_or("str")
 }
 
 /// The arguments a session is created or re-tuned with: SPEC's `SessionConfig`.
@@ -2665,8 +2655,9 @@ impl Dispatch {
         all.extend(declared);
         all.extend(crate::tool_cmd::catalog(&tools));
         all.extend(scripts);
-        // A package skill's functions are rows of their own, each saying which skill it is.
-        all.extend(crate::skill_commands::rows(&all));
+        // A skill's functions are rows; one naming a declared command types its arguments.
+        let declared_rows = crate::skill_commands::rows(&mut all);
+        all.extend(declared_rows);
         // Skill-backed rows take the same sticky session as native commands.
         for spec in &mut all {
             if spec.skill.is_some() && !spec.args.iter().any(|arg| arg.name == "session") {
