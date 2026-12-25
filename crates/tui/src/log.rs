@@ -56,14 +56,16 @@ struct Entry {
     /// It comes with the frame that made the object and never changes afterwards: a
     /// block is placed once, by this number, and nothing looks a block up by key.
     index: i64,
-    /// The virtual row this block's first row is drawn at, in its own window.
+    /// The block's position: the virtual row its first row is drawn at, in its own
+    /// window. See `docs/notes/tui-log.md`.
     ///
     /// # Invariant
     ///
-    /// Assigned when the block enters history. Page insertion may move hidden
-    /// blocks to make room, but a visible block keeps its `top` and the pane keeps
-    /// its `offset`. Width changes re-place the run and restore the reader through
-    /// the resize anchor.
+    /// One integer per block, set as it enters the run; a drawn row is
+    /// `position - offset`. Inserting above the first visible block moves only what is
+    /// above it; below it, only what is below. The first visible block keeps its
+    /// screen row; no interval change writes `offset`. Only a width change re-places
+    /// the run.
     top: i64,
     /// The window this block belongs to, as the line said.
     ///
@@ -1462,9 +1464,9 @@ impl Log {
     /// # Invariant
     ///
     /// The client has already ordered and deduplicated the page, so the page enters
-    /// whole at the row `before` names, above the block that follows it, and no
-    /// existing block is moved or re-ordered. The blocks after the insertion move by
-    /// the page's height, so the pane keeps its `offset`. See
+    /// whole at the row `before` names. An insertion at or above the first visible
+    /// block moves only the blocks above it, one below it moves only the blocks
+    /// below it, and the pane keeps its `offset`. See
     /// `.agents/notes/2026-12-23-offset-invariant.md`.
     pub(crate) fn insert_page(
         &mut self,
@@ -1632,9 +1634,9 @@ impl Log {
     ///
     /// A block joins the run once, at the row its index names; nothing is reordered
     /// and a row the run already holds is one object too many, so the later block is
-    /// dropped. Visible rows keep their `top`: an insertion at or above the first
-    /// visible block moves only the hidden prefix, one below it moves the hidden
-    /// suffix, and the pane never writes `offset`. See `docs/notes/tui-log.md`.
+    /// dropped. An insertion at or above the first visible block moves only the
+    /// blocks above it, one below it moves only the blocks below it, and the pane
+    /// never writes `offset`. See `docs/notes/tui-log.md`.
     fn attach(&mut self, at: BlockId, visible_from: Option<usize>) {
         if self.entries.get(&at).is_some_and(|entry| entry.in_history) {
             return;

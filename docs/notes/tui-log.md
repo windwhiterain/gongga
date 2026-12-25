@@ -13,21 +13,22 @@ See `.agents/notes/2026-12-23-offset-invariant.md`.
 
 ## One integer position per block
 
-A block's `top` is assigned when it enters the history. A frame draws
-`top - offset`. Ordinary appends, seals and labels leave every existing `top`
-alone, so a growing block cannot move the row an operator is reading. Page
-insertion moves only hidden blocks around unchanged visible tops; it never moves
-a visible suffix together with the pane's `offset`.
+A block's position (`Entry.top`) is set when it enters the run, and a frame draws
+`position - offset`. Ordinary appends, seals and labels leave every position
+alone, so a growing block cannot move the row an operator is reading.
 
 * `attach` places a sealed block once, at its transcript index: indexed blocks
   form the ascending prefix and index-zero live blocks the suffix, and a run that
   already holds that row answers `None` so the later block is dropped. The slot is
-  read from the row order alone -- no key is looked up and no existing block is
-  moved. This is the ordering invariant `visible_history` uses when it counts
-  client ordinals.
+  read from the row order alone -- no key is looked up. This is the ordering
+  invariant `visible_history` uses when it counts client ordinals.
 * `insert_page` applies the client's ordered, deduplicated page at the row
-  `before` names, whole. Every block after the insertion moves by the page's
-  height, so the reader's `top - offset` is unchanged.
+  `before` names, whole.
+* In both, an insertion at or above the first visible block moves only the blocks
+  above it, and an insertion below it moves only the blocks below it. The first
+  visible block therefore keeps its screen row, and no interval change writes
+  `offset`. A width change re-places the run from the first block's position: that
+  is `place_after_resize`, the only other writer of a position.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
   captures the old visible object's ordinal and screen row first, then restores that
   row against the new run when the ordinal still exists. A following pane still

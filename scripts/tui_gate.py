@@ -525,7 +525,13 @@ def case_newer_page_above_scrolled_view_keeps_rows():
         landed = next((index for index, frame in enumerate(fs) if has(frame, "PAGE_LANDED")), None)
         if landed is None or landed == 0:
             return False, "the newer page never landed"
-        before = fs[landed - 1]
+        # The frame the reader was looking at: the last one drawn before the page's
+        # own row appeared. Comparing two frames that both hold the insert would
+        # pass whatever the insertion did to the rows on screen.
+        inserted = next((index for index, frame in enumerate(fs) if has(frame, "ROW_INSERT")), landed)
+        if inserted == 0:
+            return False, "the page's row is in the first frame"
+        before = fs[inserted - 1]
         after = fs[-1]
         if has(before, "ROW01"):
             return False, "the viewport never scrolled away from the first row"
@@ -563,7 +569,10 @@ def case_older_page_above_scrolled_view_keeps_rows():
         landed = next((index for index, frame in enumerate(fs) if has(frame, "PAGE_LANDED")), None)
         if landed is None or landed == 0:
             return False, "the older page never landed"
-        before = fs[landed - 1]
+        inserted = next((index for index, frame in enumerate(fs) if has(frame, "ROW_OLDER")), landed)
+        if inserted == 0:
+            return False, "the page's row is in the first frame"
+        before = fs[inserted - 1]
         after = fs[-1]
         if has(before, "ROW01"):
             return False, "the viewport never scrolled away from the first row"
