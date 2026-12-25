@@ -1,8 +1,8 @@
 # Skill command environment unification (multi-device)
 
 Session `remote_skill_cmd`, branch `feature/skill-env-unify` in worktree
-`.worktrees/remote-skill-cmd`. Status: **implemented** (see "Implementation result" at
-the end); only the SPEC sentence below is still open with the user.
+`.worktrees/remote-skill-cmd`. Status: **implemented and merged** (see "Implementation
+result" at the end); the SPEC sentence was updated on the user's verdict.
 
 ## User's verdict on the SPEC sentence
 
