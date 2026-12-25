@@ -17,7 +17,7 @@
 
 pub mod waiter;
 
-mod os;
+pub(crate) mod os;
 mod snapshot;
 mod stage;
 mod status;

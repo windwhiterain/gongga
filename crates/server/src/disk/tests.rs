@@ -16,7 +16,9 @@ fn scratch(label: &str) -> PathBuf {
 
 /// The rows this test wrote, so an episode can be counted rather than assumed.
 fn events(store: &crate::store::Store) -> Vec<crate::store::EventRow> {
-    store.events_after(0, Some(EVENT), None, 100).expect("rows")
+    store
+        .events_after(0, Some(EVENT), None, false, 100)
+        .expect("rows")
 }
 
 /// # Invariant

@@ -221,6 +221,37 @@ ok "status reports the current pointer" $?
 grep -q "server.lock: $server_pid" <<<"$out"
 ok "status reports the home's claim" $?
 
+# ---- request_evolve: a dead or non-TUI owner is refused, not a silent no-op
+tui_stand="$run/gongga-tui.exe"
+cp "$(command -v sleep).exe" "$tui_stand" 2>/dev/null || cp "$(command -v sleep)" "$tui_stand"
+client_stand="$run/gongga-client.exe"
+cp "$(command -v sleep).exe" "$client_stand" 2>/dev/null || cp "$(command -v sleep)" "$client_stand"
+req_args='"parts":"client,ui","build":"visibility-probe","client":"'"$run/gongga-client.exe"'","tui":"'"$run/gongga-tui.exe"'"'
+out=$(cli '{"name":"request_evolve","args":{"owner":"999999999",'"$req_args"'}}'); say "$out"
+grep -q 'not alive' <<<"$out"
+ok "request_evolve refuses a dead owner" $?
+out=$(cli '{"name":"request_evolve","args":{"owner":"'"$supervisor_pid"'",'"$req_args"'}}'); say "$out"
+grep -q 'not gongga-tui' <<<"$out"
+ok "request_evolve refuses a non-TUI owner" $?
+
+# ---- visibility: session-less records under the implicit caller filter
+out=$(cli '{"name":"new_session","args":{"id":"visibility-probe","config":{"model_config":{"model":"fake/flash-fake"}}}}'); say "$out"
+"$tui_stand" 300 >/dev/null 2>&1 </dev/null &
+tui_pid=$(wait_pid gongga-tui.exe "$tag")
+[[ -n "${tui_pid:-}" ]]
+ok "a TUI-image stand-in is running (pid ${tui_pid:-none})" $?
+pids+=("$tui_pid")
+out=$(cli '{"name":"request_evolve","args":{"owner":"'"$tui_pid"'",'"$req_args"'}}'); say "$out"
+grep -q 'requested' <<<"$out"
+ok "request_evolve accepts a live TUI owner" $?
+out=$(GONGGA_SESSION=visibility-probe cli '{"name":"events","args":{"kind":"evolve"}}'); say "$out"
+grep -q '"owner":'"$tui_pid" <<<"$out"
+ok "the evolve record is visible from a session shell (implicit caller filter)" $?
+out=$(GONGGA_SESSION=visibility-probe cli '{"name":"events","args":{"kind":"evolve","session":"visibility-probe"}}'); say "$out"
+grep -q 'no rows' <<<"$out"
+ok "an explicit session still excludes session-less rows" $?
+taskkill //PID "$tui_pid" //F >/dev/null 2>&1
+
 # ---- shape 4: the waiter's hung-stop escalation, driven directly.
 # The manifest is the waiter's whole world; paths are spelled for Windows.
 runw=$(cygpath -w "$run")

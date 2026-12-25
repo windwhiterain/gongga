@@ -230,7 +230,7 @@ async fn sweep_quota(d: &Arc<Dispatch>, home: &Path) {
     let cursor = d.store.monitor_value(QUOTA_EVENT_CURSOR).unwrap_or(0);
     let Ok(rows) = d
         .store
-        .events_after(cursor, Some(crate::quota::EVENT), None, 8)
+        .events_after(cursor, Some(crate::quota::EVENT), None, false, 8)
     else {
         return;
     };
@@ -322,7 +322,7 @@ async fn sweep_disk(d: &Arc<Dispatch>, home: &Path) {
     let cursor = d.store.monitor_value(DISK_EVENT_CURSOR).unwrap_or(0);
     let Ok(rows) = d
         .store
-        .events_after(cursor, Some(crate::disk::EVENT), None, 8)
+        .events_after(cursor, Some(crate::disk::EVENT), None, false, 8)
     else {
         return;
     };

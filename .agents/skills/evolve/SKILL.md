@@ -72,6 +72,8 @@ hung 升级、一次真实 stage+swap 交接）与 `scripts/client_ui_evolve_sel
 - **client-only 不能重跑 server 启动逻辑**，且必须保留原 `--parent`。
 - **未选 server 就要保留旧 server 路径**：client/UI 交接把 `GONGGA_SERVER_BIN` 传给继任者。
 - `clean` 杀 superseded waiter 只认 pid，绝不杀 server 或它挂着的父进程。
+- `request_evolve` 拒绝死掉的 owner 和非 `gongga-tui` 的 owner；`evolve` 记录不带 session，
+  `events` 的隐式调用者过滤仍会显示它们（显式 `--session` 仍排除）。
 
 ## 什么时候不需要它
 

@@ -1201,7 +1201,7 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
                 arg(
                     "session",
                     "Only rows about this session. Rows that belong to no session (a start, a \
-                     migration) are left out when this is given.",
+                     migration, an evolve request) are left out when a session is named explicitly; the caller's own session, applied when none is named, still shows them.",
                     false,
                     Some("name"),
                     CompletionSource::Sessions,
@@ -5758,6 +5758,21 @@ pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
     else {
         return Outcome::err("request_evolve needs a non-zero --owner pid");
     };
+    // A request to a gone window is a silent no-op once published: refuse it here.
+    if !crate::evolve::os::alive(owner) {
+        return Outcome::err(format!(
+            "request_evolve: owner pid {owner} is not alive; a handover to a gone window can never run"
+        ));
+    }
+    match crate::evolve::os::image(owner).as_deref() {
+        Some("gongga-tui" | "gongga-tui.exe") => {}
+        other => {
+            return Outcome::err(format!(
+                "request_evolve: owner pid {owner} is {}, not gongga-tui",
+                other.unwrap_or("unknown")
+            ));
+        }
+    }
     let Some(stated) = args.word("parts") else {
         return Outcome::err("request_evolve needs --parts");
     };
@@ -6092,7 +6107,13 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
         Err(e) => return Outcome::err(e),
     };
     let kind = args.word("kind").filter(|k| !k.is_empty());
-    let session = match session_of(args, caller) {
+    // An explicit session excludes harness-wide rows; the implicit caller keeps them.
+    let stated = args
+        .word("session")
+        .map(path_of)
+        .filter(|name| !name.is_empty());
+    let include_unscoped = stated.is_none();
+    let session = match stated.or_else(|| caller.map(path_of).filter(|name| !name.is_empty())) {
         None => None,
         Some(name) => match d.sessions.get(&name) {
             Ok(s) => Some(s.id()),
@@ -6105,7 +6126,10 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
         Ok(Some(n)) => return Outcome::err(format!("limit wants a count above zero, not {n}")),
         Err(e) => return Outcome::err(e),
     };
-    let rows = match d.store.events_after(after, kind, session, limit) {
+    let rows = match d
+        .store
+        .events_after(after, kind, session, include_unscoped, limit)
+    {
         Ok(rows) => rows,
         Err(e) => return Outcome::err(e.to_string()),
     };

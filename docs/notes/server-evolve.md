@@ -79,3 +79,31 @@ First measured run: PASS · evolve · 70s · 29374807 (2026-12-24).
 The first handover after this lands still uses the old skill once: the running
 server predates the command. Every later handover is `evolve stage` / `evolve
 swap <stamp>`.
+
+## 2026-12-25: why agents saw "cannot evolve"
+
+Three independent causes, diagnosed against the live server:
+
+1. **The client door dropped session-less bodies.** `cc86c3b5` ("the client
+   watches only what it renders") added a client-side watch filter with
+   `is_some_and`: a `Record` with `session: None` (an `evolve` request, a
+   `server_stop`) failed the predicate and was discarded, while the server
+   forwards it (`is_none_or`). Request accepted, row written, client never
+   acts. Bisected with `scripts/client_ui_evolve_selftest.sh`: green at
+   `ed9d22f7`, red at `cc86c3b5`. Fixed to mirror the server predicate.
+2. **`events` hid session-less rows from every session shell.** The command
+   applies the caller's `GONGGA_SESSION` as an implicit session filter, and
+   `evolve`/`server_stop` rows belong to no session. Agents read an empty
+   `events --kind evolve` as "the event log never advanced". The implicit
+   caller filter now keeps session-less rows (`events_after` gained
+   `include_unscoped`); an explicit `--session` still excludes them, as
+   documented.
+3. **`request_evolve` accepted owners that could never run.** A request
+   naming a dead pid (after an agent killed the window) or a non-TUI process
+   returned ok and was a silent no-op. It now refuses a dead owner and an
+   owner whose image is not `gongga-tui[.exe]`.
+
+Still open (design): evolve requests are one-shot broadcasts. `sync_session`
+resends transcript rows but not event records, so a client that misses the
+broadcast (redial, lag) never recovers the request. Replay on connect is not
+implemented.

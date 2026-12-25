@@ -2794,11 +2794,14 @@ impl Store {
     ///
     /// `after` is exclusive and is the log's `id`, never `index`: the id is monotonic over
     /// the table where `index` is per session, and a filter is applied on the way out.
+    /// `include_unscoped` keeps rows that belong to no session alongside the
+    /// named one: an implicit caller filter must not hide harness-wide news.
     pub fn events_after(
         &self,
         after: i64,
         kind: Option<&str>,
         session: Option<i64>,
+        include_unscoped: bool,
         limit: u32,
     ) -> anyhow::Result<Vec<EventRow>> {
         let conn = self.lock();
@@ -2813,7 +2816,11 @@ impl Store {
             values.push(rusqlite::types::Value::Text(kind.to_string()));
         }
         if let Some(session) = session {
-            sql.push_str(" AND session_id = ?");
+            if include_unscoped {
+                sql.push_str(" AND (session_id = ? OR session_id IS NULL)");
+            } else {
+                sql.push_str(" AND session_id = ?");
+            }
             values.push(rusqlite::types::Value::Integer(session));
         }
         sql.push_str(" ORDER BY id ASC LIMIT ?");

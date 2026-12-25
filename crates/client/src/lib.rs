@@ -1848,11 +1848,12 @@ impl Client {
         if !self.advance_cursor(index) {
             return;
         }
-        // Unrendered bodies are refused here too: the watch may not have landed yet.
+        // Unrendered bodies are refused here too; rows with no session (evolve)
+        // always pass, as they do on the server.
         if event.is_body()
             && !event
                 .session()
-                .is_some_and(|name| self.shown.iter().any(|shown| shown == name))
+                .is_none_or(|name| self.shown.iter().any(|shown| shown == name))
         {
             return;
         }
