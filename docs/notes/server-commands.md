@@ -815,7 +815,11 @@ signatures into its `schema.json`, and `skill_commands::rows` fills the row alre
 by that function from it -- one signature, read by the Python caller and by the server.
 An argument no signature names stays `any`, which coerces nothing: a parameter Python
 cannot spell -- `continue` is a keyword, so the package calls it `continue_turn` -- is
-one, and the boolean it carries is read as a boolean either way.
+one, and the boolean it carries is read as a boolean either way. A schema the row already
+states is the row's own and the signature does not replace it: the signature says
+`config: dict`, `{"type": "object"}`, while `set_session`'s row carries the whole
+`SessionConfig` document, whose fields are what a completion offers and what the sticky
+fill and the used-value queue key on.
 
 `session` is a default and not an extra argument: SPEC writes `session: Session =
 caller()`, and `commands::session_of` reads it -- a stated session wins, an omitted one is
