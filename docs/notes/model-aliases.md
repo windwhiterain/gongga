@@ -19,10 +19,12 @@ call is wasted turns. An alias makes the habitual name a durable fact.
 ## Commands
 
 - `set_alias {model, tool, parameter, alias}` — `model` is `provider/model`
-  as the session row spells it. Registration is judged against the tool's
-  own schema: the parameter must be declared, the alias must not be (a
-  shadowed parameter could never be named again), the alias must differ from
-  the parameter, and one alias name has one parameter per (model, tool).
+  as the session row spells it. Registration is judged against the schema a
+  model is offered: the tool's own arguments plus the shared arguments every
+  tool call carries (`description`, `max_output`). The parameter must be
+  declared, the alias must not be (a shadowed parameter could never be named
+  again), the alias must differ from the parameter, and one alias name has one
+  parameter per (model, tool).
 - `set_session_alias {tool, parameter, alias, session?}` — the session version:
   the model is the session's own, read off its row (`session` omitted is the
   caller's session), so a model never spells its own model. Registration is
