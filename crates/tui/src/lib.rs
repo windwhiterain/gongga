@@ -65,12 +65,39 @@ fn gesture_modifiers() -> KeyModifiers {
 
 /// Runs the window: its own runtime, because the loop owns every task in it.
 pub fn main(args: client::Args) -> anyhow::Result<()> {
+    record_panics(&client::client_home_of(&args));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     runtime.block_on(pipe::run(&args))
 }
 
+/// Writes any panic to `<client home>/tui-panic.log`, before the default hook
+/// prints it.
+///
+/// # Invariant
+///
+/// The terminal this window draws on may be left in raw mode and on the
+/// alternate screen by the very panic being reported, so stderr is not a place
+/// a person can read afterwards: the message and a backtrace go to a file in
+/// the client home, and the previous hook still prints it as before.
+fn record_panics(client_home: &std::path::Path) {
+    let _ = std::fs::create_dir_all(client_home);
+    let path = client_home.join("tui-panic.log");
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = format!("{info}\n{}\n", std::backtrace::Backtrace::force_capture());
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write as _;
+            let _ = file.write_all(text.as_bytes());
+        }
+        previous(info);
+    }));
+}
 // The vocabulary is the command layer's, re-exported so this crate can name it.
 pub use client::{
     Completer, Completion, CompletionSession, Layout, LineKind, Listed, QuotaRow, SharedCompleter,
