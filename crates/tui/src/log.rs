@@ -56,17 +56,16 @@ struct Entry {
     /// It comes with the frame that made the object and never changes afterwards: a
     /// block is placed once, by this number, and nothing looks a block up by key.
     index: i64,
-    /// The block's position: the virtual row its first row is drawn at, in its own
-    /// window. See `docs/notes/tui-log.md`.
+    /// The virtual row this block's first row is drawn at. See `docs/notes/tui-log.md`.
     ///
     /// # Invariant
     ///
-    /// One integer per block, set as it enters the run; a drawn row is
-    /// `position - offset`. Inserting above the first visible block moves only what is
-    /// above it; below it, only what is below. The first visible block keeps its
-    /// screen row; no interval change writes `offset`. Only a width change re-places
-    /// the run.
-    top: i64,
+    /// A drawn row is `position - offset`. The position is written once, when the
+    /// block enters the run, and again only by `place_run`: a width change, or a
+    /// block landing between two blocks, re-lays the run and the pane restores the
+    /// reader's row from its anchor. No insertion writes an existing position, and
+    /// no interval change writes `offset`.
+    position: i64,
     /// The window this block belongs to, as the line said.
     ///
     /// # Invariant
@@ -238,7 +237,7 @@ impl Entry {
             recognize_from: 0,
             fold_links: Vec::new(),
             links_stale: true,
-            top: 0,
+            position: 0,
         };
         // Width 0 means "not measured yet": the first draw reflows at its own width.
         if width > 0 {
@@ -1176,7 +1175,7 @@ impl Log {
     /// its own scroll, which the frame settles against the new bounds.
     pub fn replace(&mut self, window: &str, rows: &[PastRow]) -> usize {
         self.drop_window(window);
-        self.insert_page(window, rows, 1, None).0
+        self.insert_page(window, rows, 1).0
     }
 
     /// Keeps only indexed objects in the closed transcript interval `[lo, hi]`.
@@ -1303,11 +1302,11 @@ impl Log {
     /// page insertion moves only hidden blocks around unchanged visible tops, and
     /// a width change restores the reader through the resize anchor. None of these
     /// ordinary mutations writes the pane's `offset`.
-    fn end_top(&self, window: &str) -> i64 {
+    fn end_position(&self, window: &str) -> i64 {
         self.views
             .get(window)
             .and_then(|ledger| ledger.blocks.last())
-            .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
+            .map(|at| self.entries[at].position + self.entries[at].rows() as i64)
             .unwrap_or(0)
     }
 
@@ -1315,30 +1314,32 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// Only a width change re-places a run, in `place_after_resize`. A seal, label
-    /// or append must not move the row an operator is reading.
+    /// Only `place_run` re-plays a run. A seal, label or append must not move the
+    /// row an operator is reading.
     fn remeasure_all(&mut self, window: &str) {
         let _ = window;
     }
 
-    /// Re-places a window after its blocks were re-wrapped at another width.
+    /// Re-lays a window's run; the oldest block keeps its position.
     ///
     /// # Invariant
     ///
-    /// Only a width change rewrites existing tops. Ordinary appends, seals and
-    /// labels keep every block's assigned position; see [`Log::resize`].
-    fn place_after_resize(&mut self, window: &str) {
+    /// The only writer of a position after entry. A width change re-lays (every row
+    /// count changed) and so does a block landing between two blocks (no room
+    /// between them); both move the coordinate space, and the pane restores the
+    /// reader's row from its anchor. See `docs/notes/tui-log.md`.
+    fn place_run(&mut self, window: &str) {
         let Some(ledger) = self.views.get(window) else {
             return;
         };
         let Some(first) = ledger.blocks.first() else {
             return;
         };
-        let mut top = self.entries[first].top;
+        let mut position = self.entries[first].position;
         for at in &ledger.blocks {
             if let Some(entry) = self.entries.get_mut(at) {
-                entry.top = top;
-                top += entry.rows() as i64;
+                entry.position = position;
+                position += entry.rows() as i64;
             }
         }
     }
@@ -1388,7 +1389,7 @@ impl Log {
         let offset = anchor.map_or(offset, |(block, row)| {
             self.entries
                 .get(&block)
-                .map_or(offset, |entry| entry.top - row)
+                .map_or(offset, |entry| entry.position - row)
         });
         Some((offset, anchor))
     }
@@ -1396,7 +1397,7 @@ impl Log {
     /// The offset that keeps a captured resize anchor on its original screen row.
     pub fn anchored_offset(&self, anchor: (BlockId, i64)) -> Option<i64> {
         let (block, row) = anchor;
-        self.entries.get(&block).map(|entry| entry.top - row)
+        self.entries.get(&block).map(|entry| entry.position - row)
     }
 
     /// The visible user block nearest the viewport's middle and its screen row.
@@ -1413,12 +1414,12 @@ impl Log {
         let first = self
             .entries
             .get(ledger.blocks.first()?)
-            .map(|entry| entry.top)?;
+            .map(|entry| entry.position)?;
         let total = ledger
             .blocks
             .last()
             .and_then(|at| self.entries.get(at))
-            .map_or(first, |entry| entry.top + entry.rows() as i64);
+            .map_or(first, |entry| entry.position + entry.rows() as i64);
         let height = height as i64;
         let max = first + (total - first - height).max(0);
         let offset = offset.clamp(first, max);
@@ -1432,12 +1433,12 @@ impl Log {
                 if entry.kind != LineKind::User {
                     return None;
                 }
-                let bottom = entry.top + entry.rows() as i64;
-                if bottom <= offset || entry.top >= end {
+                let bottom = entry.position + entry.rows() as i64;
+                if bottom <= offset || entry.position >= end {
                     return None;
                 }
-                let center = entry.top + entry.rows() as i64 / 2;
-                Some(((*at), entry.top - offset, (center - middle).abs()))
+                let center = entry.position + entry.rows() as i64 / 2;
+                Some(((*at), entry.position - offset, (center - middle).abs()))
             })
             .min_by_key(|(_, _, distance)| *distance)
             .map(|(block, row, _)| (block, row))
@@ -1459,21 +1460,20 @@ impl Log {
         at
     }
 
-    /// Inserts a finished page at the end of the run the client anchored it to.
+    /// Inserts a finished page at the row the client anchored it to.
     ///
     /// # Invariant
     ///
-    /// The client has already ordered and deduplicated the page, so the page enters
-    /// whole at the row `before` names. An insertion at or above the first visible
-    /// block moves only the blocks above it, one below it moves only the blocks
-    /// below it, and the pane keeps its `offset`. See
-    /// `.agents/notes/2026-12-23-offset-invariant.md`.
+    /// The client already ordered and deduplicated the page, so it enters whole at
+    /// `before`, above the block that follows it. Only the page's own positions are
+    /// written: above the head it ends where the head begins, below the tail where
+    /// the tail ends; between two blocks the run is re-laid and the pane restores
+    /// the reader's row. See `.agents/notes/2026-12-23-offset-invariant.md`.
     pub(crate) fn insert_page(
         &mut self,
         name: &str,
         rows: &[PastRow],
         before: i64,
-        visible_from: Option<usize>,
     ) -> (usize, i64) {
         if rows.is_empty() {
             return (0, 0);
@@ -1494,67 +1494,48 @@ impl Log {
             .collect();
         let ledger = self.views.entry(Arc::from(name)).or_default();
         let indexed = ids.iter().filter(|at| self.entries[at].index > 0).count();
-        // The page lands before the first block whose row is `before`, or at the end.
-        let at = ledger.blocks.partition_point(|block| {
+        let slot = ledger.blocks.partition_point(|block| {
             let existing = self.entries[block].index;
             existing > 0 && existing < before
         });
-        let mut top = 0;
+        let blocks = ledger.blocks.clone();
+        let between = slot > 0 && slot < blocks.len();
+        let mut first_position = 0;
         if width > 0 {
             let heights: Vec<i64> = ids
                 .iter()
                 .map(|at| self.entries[at].rows() as i64)
                 .collect();
             let total: i64 = heights.iter().sum();
-            let top_of_slot = ledger
-                .blocks
-                .get(at)
-                .map(|block| self.entries[block].top)
-                .unwrap_or_else(|| {
-                    ledger
-                        .blocks
-                        .last()
-                        .map(|block| self.entries[block].top + self.entries[block].rows() as i64)
-                        .unwrap_or(0)
-                });
-            // A page above the first visible block moves only the hidden prefix, so the
-            // reader's row holds.
-            let preserve =
-                at < ledger.blocks.len() && visible_from.is_some_and(|visible| visible >= at);
-            let base = match preserve {
-                true => top_of_slot - total,
-                false => top_of_slot,
+            let base = match (blocks.first(), blocks.get(slot)) {
+                (None, _) => 0,
+                (Some(head), _) if slot == 0 => self.entries[head].position - total,
+                (_, Some(next)) if between => self.entries[next].position - total,
+                (Some(_), None) => self.end_position(name),
+                _ => 0,
             };
+            first_position = base;
             let mut cursor = base;
             for (id, rows) in ids.iter().zip(&heights) {
                 if let Some(entry) = self.entries.get_mut(id) {
-                    entry.top = cursor;
+                    entry.position = cursor;
                 }
                 cursor += rows;
             }
-            let range = match preserve {
-                true => 0..at,
-                false => at..ledger.blocks.len(),
-            };
-            for block in ledger.blocks[range].iter().copied() {
-                if let Some(entry) = self.entries.get_mut(&block) {
-                    entry.top += match preserve {
-                        true => -total,
-                        false => total,
-                    };
-                }
-            }
-            top = base;
         }
         for at in &ids {
             if let Some(entry) = self.entries.get_mut(at) {
                 entry.in_history = true;
             }
         }
-        ledger.blocks.splice(at..at, ids.iter().copied());
+        let ledger = self.views.entry(Arc::from(name)).or_default();
+        ledger.blocks.splice(slot..slot, ids.iter().copied());
         ledger.indexed += indexed;
+        if between {
+            self.place_run(name);
+        }
         let added = ids.iter().map(|at| self.entries[at].rows()).sum();
-        (added, top)
+        (added, first_position)
     }
 
     /// One block of a page: finished, and stamped with the row it came from.
@@ -1625,19 +1606,20 @@ impl Log {
         entry.index = index;
         entry.sealed = true;
         let at = self.allocate(entry);
-        self.attach(at, None);
+        self.attach(at);
     }
 
     /// Shares the window's name and places a sealed block at its transcript row.
     ///
     /// # Invariant
     ///
-    /// A block joins the run once, at the row its index names; nothing is reordered
-    /// and a row the run already holds is one object too many, so the later block is
-    /// dropped. An insertion at or above the first visible block moves only the
-    /// blocks above it, one below it moves only the blocks below it, and the pane
-    /// never writes `offset`. See `docs/notes/tui-log.md`.
-    fn attach(&mut self, at: BlockId, visible_from: Option<usize>) {
+    /// A block joins the run once, at the row its index names; a row the run
+    /// already holds drops the later block. Only the new block's position is
+    /// written: above the head it ends where the head begins, below the tail it
+    /// begins where the tail ends; between two blocks the run is re-laid and the
+    /// pane restores the reader's row. Never the `offset`. See
+    /// `docs/notes/tui-log.md`.
+    fn attach(&mut self, at: BlockId) {
         if self.entries.get(&at).is_some_and(|entry| entry.in_history) {
             return;
         }
@@ -1649,47 +1631,34 @@ impl Log {
             self.drop_blocks(vec![at]);
             return;
         };
+        let blocks = self
+            .views
+            .get(&window)
+            .map(|ledger| ledger.blocks.clone())
+            .unwrap_or_default();
+        let between = slot > 0 && slot < blocks.len();
         if self.width_of(&window) > 0 {
             let height = self.entries[&at].rows() as i64;
-            let last = self
-                .views
-                .get(&window)
-                .map_or(0, |ledger| ledger.blocks.len());
-            let top_of_slot = self
-                .views
-                .get(&window)
-                .and_then(|ledger| ledger.blocks.get(slot))
-                .map(|block| self.entries[block].top)
-                .unwrap_or_else(|| self.end_top(&window));
-            // A block above the first visible one moves only the hidden prefix, so the
-            // reader's rows keep their screen row.
-            let preserve = slot < last && visible_from.is_some_and(|visible| visible >= slot);
-            let top = match preserve {
-                true => top_of_slot - height,
-                false => top_of_slot,
+            let position = match (blocks.first(), blocks.get(slot)) {
+                (None, _) => 0,
+                (Some(head), _) if slot == 0 => self.entries[head].position - height,
+                (_, Some(next)) if between => self.entries[next].position - height,
+                (Some(_), None) => self.end_position(&window),
+                _ => 0,
             };
             if let Some(entry) = self.entries.get_mut(&at) {
-                entry.top = top;
-            }
-            if let Some(ledger) = self.views.get_mut(&window) {
-                let range = match preserve {
-                    true => 0..slot,
-                    false => slot..ledger.blocks.len(),
-                };
-                for block in &ledger.blocks[range] {
-                    if let Some(entry) = self.entries.get_mut(block) {
-                        entry.top += match preserve {
-                            true => -height,
-                            false => height,
-                        };
-                    }
-                }
+                entry.position = position;
             }
         }
-        let ledger = self.views.entry(window).or_default();
+        let ledger = self.views.entry(window.clone()).or_default();
         ledger.blocks.insert(slot, at);
         if index > 0 {
             ledger.indexed += 1;
+        }
+        if between {
+            // No room between two blocks: the run is laid out again from its oldest
+            // block, and the pane restores the reader's row.
+            self.place_run(&window);
         }
         self.finish_attach(at);
     }
@@ -1719,7 +1688,7 @@ impl Log {
     fn attach_stream(&mut self, at: BlockId) {
         // A sealed block is history and cannot be pulled back. A block still being written belongs to the region.
         if self.entries.get(&at).is_some_and(|entry| entry.sealed) {
-            self.attach(at, None);
+            self.attach(at);
             return;
         }
         self.share_window(at);
@@ -2180,12 +2149,12 @@ impl Log {
         let first = ledger
             .blocks
             .first()
-            .map(|at| self.entries[at].top)
+            .map(|at| self.entries[at].position)
             .unwrap_or(0);
         let total = ledger
             .blocks
             .last()
-            .map(|at| self.entries[at].top + self.entries[at].rows() as i64)
+            .map(|at| self.entries[at].position + self.entries[at].rows() as i64)
             .unwrap_or(0);
         let visible_start = offset.max(first);
         let visible_end = (offset + height).min(total);
@@ -2201,11 +2170,11 @@ impl Log {
         }
         let pos = ledger
             .blocks
-            .partition_point(|at| self.entries[at].top <= want)
+            .partition_point(|at| self.entries[at].position <= want)
             .checked_sub(1)?;
         let block = *ledger.blocks.get(pos)?;
         let entry = self.entries.get(&block)?;
-        let index = (want - entry.top).max(0) as usize;
+        let index = (want - entry.position).max(0) as usize;
         if index >= entry.rows() {
             return None;
         }
@@ -2248,7 +2217,7 @@ impl Log {
                 entry.index = index;
                 entry.sealed = true;
                 let at = self.allocate(entry);
-                self.attach(at, None);
+                self.attach(at);
                 at
             }
         };
@@ -2275,7 +2244,7 @@ impl Log {
         self.close(name, key);
         // An inactive open call was never in history; a sealed one already was.
         if in_history || was_open || self.is_streaming(at) {
-            self.attach(at, None);
+            self.attach(at);
         }
     }
 
@@ -2351,7 +2320,6 @@ impl Log {
         tag: &str,
         text: &str,
         done: bool,
-        visible_from: Option<usize>,
         index: i64,
     ) {
         let open = self.open_block(name, key);
@@ -2362,7 +2330,7 @@ impl Log {
             if done && !tag.is_empty() {
                 self.relabel(name, key, tag, kind);
             } else {
-                self.seal(name, key, at, visible_from);
+                self.seal(name, key, at);
                 return;
             }
         }
@@ -2378,7 +2346,7 @@ impl Log {
                 if !tag.is_empty() {
                     self.relabel(name, key, tag, kind);
                 }
-                self.seal(name, key, at, visible_from);
+                self.seal(name, key, at);
                 return;
             }
             Some(at) => {
@@ -2422,7 +2390,7 @@ impl Log {
             }
         };
         if done {
-            self.seal(name, key, at, visible_from);
+            self.seal(name, key, at);
         }
     }
 
@@ -2451,7 +2419,7 @@ impl Log {
                 .all(|row| row.iter().all(|span| span.text.is_empty()))
         {
             if let Some(at) = self.open_block(name, key) {
-                self.seal(name, key, at, None);
+                self.seal(name, key, at);
             }
             return;
         }
@@ -2500,7 +2468,7 @@ impl Log {
         if in_history {
             // A document is derived from its source: restating it re-places the run
             // after the block, whose rows just changed.
-            self.place_after_resize(name);
+            self.place_run(name);
         } else {
             self.remeasure(at, before);
         }
@@ -2508,7 +2476,7 @@ impl Log {
             return;
         }
         if done {
-            self.seal(name, key, at, None);
+            self.seal(name, key, at);
         } else {
             self.attach_stream(at);
             self.open
@@ -2519,12 +2487,12 @@ impl Log {
     }
 
     /// Ends a block: no later chunk may append to it.
-    fn seal(&mut self, name: &str, key: &str, at: BlockId, visible_from: Option<usize>) {
+    fn seal(&mut self, name: &str, key: &str, at: BlockId) {
         self.close(name, key);
         let sealed = self.seal_quiet(at);
         self.retire(name, key);
         if sealed {
-            self.attach(at, visible_from);
+            self.attach(at);
         }
         // An empty expanded reservation would hide the history that just received the block.
         self.collapse_empty_stream(name);
@@ -2653,8 +2621,8 @@ impl Log {
         };
         match (ledger.blocks.first(), ledger.blocks.last()) {
             (Some(first), Some(last)) => {
-                let first = self.entries[first].top;
-                let end = self.entries[last].top + self.entries[last].rows() as i64;
+                let first = self.entries[first].position;
+                let end = self.entries[last].position + self.entries[last].rows() as i64;
                 (first, (end - first).max(0) as usize)
             }
             _ => (0, 0),
@@ -2926,11 +2894,15 @@ impl Log {
         let Some(ledger) = views.get(window) else {
             return Vec::new();
         };
-        let first = ledger.blocks.first().map(|at| entries[at].top).unwrap_or(0);
+        let first = ledger
+            .blocks
+            .first()
+            .map(|at| entries[at].position)
+            .unwrap_or(0);
         let total = ledger
             .blocks
             .last()
-            .map(|at| entries[at].top + entries[at].rows() as i64)
+            .map(|at| entries[at].position + entries[at].rows() as i64)
             .unwrap_or(0);
         let height = height as i64;
         let visible_start = offset.max(first);
@@ -2939,13 +2911,13 @@ impl Log {
         if visible_start < visible_end && !ledger.blocks.is_empty() {
             let mut pos = ledger
                 .blocks
-                .partition_point(|at| entries[at].top <= visible_start)
+                .partition_point(|at| entries[at].position <= visible_start)
                 .saturating_sub(1);
             while let Some(&block) = ledger.blocks.get(pos) {
                 let Some(entry) = entries.get(&block) else {
                     break;
                 };
-                let first = entry.top;
+                let first = entry.position;
                 let shown = entry.rows();
                 let next = first + shown as i64;
                 let top = visible_start.max(first);
@@ -3006,11 +2978,15 @@ impl Log {
             };
         };
         // A resize anchor may sit outside the run; pad the exposed side, never clamp it.
-        let first = ledger.blocks.first().map(|at| entries[at].top).unwrap_or(0);
+        let first = ledger
+            .blocks
+            .first()
+            .map(|at| entries[at].position)
+            .unwrap_or(0);
         let total = ledger
             .blocks
             .last()
-            .map(|at| entries[at].top + entries[at].rows() as i64)
+            .map(|at| entries[at].position + entries[at].rows() as i64)
             .unwrap_or(0);
         let height = height as i64;
         let max_scroll = first + (total - first - height).max(0);
@@ -3069,7 +3045,7 @@ impl Log {
             let first_top = ledger
                 .blocks
                 .first()
-                .map(|at| self.entries[at].top)
+                .map(|at| self.entries[at].position)
                 .unwrap_or(0);
             let above = offset + height as i64 <= first_top;
             return match follows || !above {
@@ -3120,9 +3096,9 @@ impl Log {
         }
         let tail_rows = self.base_tail_rows(height);
         let height = height.saturating_sub(tail_rows);
-        let first = self.entries[&ledger.blocks[0]].top;
+        let first = self.entries[&ledger.blocks[0]].position;
         let total = ledger.blocks.last().map_or(first, |at| {
-            self.entries[at].top + self.entries[at].rows() as i64
+            self.entries[at].position + self.entries[at].rows() as i64
         });
         let start = offset.max(first);
         let end = (offset + height as i64).min(total);
@@ -3132,7 +3108,7 @@ impl Log {
         let at = |row| {
             ledger
                 .blocks
-                .partition_point(|at| self.entries[at].top <= row)
+                .partition_point(|at| self.entries[at].position <= row)
                 .saturating_sub(1)
         };
         Some((at(offset), at(end - 1)))
@@ -3148,7 +3124,24 @@ impl Log {
     pub fn top_of(&self, window: &str, ordinal: usize) -> Option<i64> {
         let ledger = self.views.get(window)?;
         let block = *ledger.blocks.get(ordinal)?;
-        Some(self.entries.get(&block)?.top)
+        Some(self.entries.get(&block)?.position)
+    }
+
+    /// The block at one ordinal of the run and the position it holds.
+    ///
+    /// # Invariant
+    ///
+    /// A pane's anchor names a block and the screen row it was on, so a re-lay of the
+    /// run puts that block back on that row without knowing where the run moved. See
+    /// `docs/notes/tui-log.md`.
+    pub fn anchored(&self, window: &str, ordinal: usize) -> Option<(BlockId, i64)> {
+        let block = *self.views.get(window)?.blocks.get(ordinal)?;
+        Some((block, self.entries.get(&block)?.position))
+    }
+
+    /// The position one block holds now.
+    pub fn position_of(&self, block: BlockId) -> Option<i64> {
+        self.entries.get(&block).map(|entry| entry.position)
     }
 
     /// Every window this log holds blocks for.
@@ -3186,7 +3179,7 @@ impl Log {
                 .take_while(|at| self.entries.get(at).is_some_and(|entry| entry.index > 0))
                 .count();
         }
-        self.place_after_resize(window);
+        self.place_run(window);
     }
 
     /// Places an unmeasured run once, after its first real-width layout.
@@ -3197,7 +3190,7 @@ impl Log {
         let mut top = 0;
         for at in &ledger.blocks {
             if let Some(entry) = self.entries.get_mut(at) {
-                entry.top = top;
+                entry.position = top;
                 top += entry.rows() as i64;
             }
         }
@@ -3245,7 +3238,7 @@ impl Log {
         if first_layout {
             self.place_first_layout(window);
         } else {
-            self.place_after_resize(window);
+            self.place_run(window);
         }
     }
 }

@@ -639,15 +639,41 @@ impl Panes {
         rows: &[client::render_wire::PastRow],
         before: i64,
     ) -> usize {
-        let first_visible = self.get(window).and_then(|pane| {
-            if pane.follow || pane.last_height == 0 {
-                return None;
-            }
-            Some(self.log.visible(window, pane.last_height, pane.offset).0)
-        });
-        let (added, _top) = self.log.insert_page(window, rows, before, first_visible);
+        let anchor = self.reader_anchor(window);
+        let (added, _top) = self.log.insert_page(window, rows, before);
+        self.restore_reader(window, anchor);
         self.refresh_bounds(window);
         added
+    }
+
+    /// The block the reader is on and the screen row it holds.
+    ///
+    /// # Invariant
+    ///
+    /// A following pane has no anchor: it settles at the newest row. A scrolled pane
+    /// keeps the first block its viewport shows, so a re-lay of the run can put that
+    /// block back on that same screen row. See `docs/notes/tui-panes.md`.
+    fn reader_anchor(&self, window: &str) -> Option<(BlockId, i64)> {
+        let pane = self.get(window)?;
+        if pane.follow || pane.last_height == 0 {
+            return None;
+        }
+        let ordinal = self.log.visible(window, pane.last_height, pane.offset).0;
+        let (block, position) = self.log.anchored(window, ordinal)?;
+        Some((block, position - pane.offset))
+    }
+
+    /// Puts the reader back on the row it held, after the run was laid out again.
+    fn restore_reader(&mut self, window: &str, anchor: Option<(BlockId, i64)>) {
+        let Some((block, row)) = anchor else {
+            return;
+        };
+        let Some(position) = self.log.position_of(block) else {
+            return;
+        };
+        if let Some(pane) = self.get_mut(window) {
+            pane.offset = position - row;
+        }
     }
 
     /// Publishes current history geometry before the next input gesture.
@@ -750,15 +776,9 @@ impl Panes {
         done: bool,
         index: i64,
     ) {
-        let visible_from = self.get(name).and_then(|pane| {
-            if pane.follow || pane.last_height == 0 {
-                None
-            } else {
-                Some(self.log.visible(name, pane.last_height, pane.offset).0)
-            }
-        });
-        self.log
-            .stream(name, key, kind, prefix, text, done, visible_from, index);
+        let anchor = self.reader_anchor(name);
+        self.log.stream(name, key, kind, prefix, text, done, index);
+        self.restore_reader(name, anchor);
         self.refresh_bounds(name);
     }
 
