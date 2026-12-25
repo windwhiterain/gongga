@@ -2182,6 +2182,8 @@ impl Agent {
             tool: tool.clone(),
             channels: self.channels.clone(),
             home: self.home.clone(),
+            sessions: self.sessions.clone(),
+            python_timeout: self.config.now().python.timeout,
             key: self.config.now().key.clone(),
             output_dir: self.output_dir.clone(),
             workspace: session.workspace(),

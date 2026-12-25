@@ -91,32 +91,51 @@ caller writes it to disk under its own name, the way any channel program's child
 
 A skill runs on the machine its package path names. A local package (harness, general,
 local project or local import) runs on this machine in the session's directory as this
-machine spells it: the home's `gongga_skill.py` imports it, `GONGGA_SKILL_LIB` resolves
-the home's client, and the target skill's `pyproject.toml` selects its uv project, with
-the shared runtime otherwise. A package whose path names a peer -- a project skill on
-the session's own peer, or a session import at a `remote://` path -- runs on that peer,
+machine spells it; a package whose path names a peer -- a project skill on the
+session's own peer, or a session import at a `remote://` path -- runs on that peer,
 never here; an unknown peer is refused by `space_for`.
+
+Every call runs in the session's **skill set** (`tools::skill_env`): one directory per
+session on each device a call needs -- `<home>/skill-set/<key>` here,
+`<peer home>/.gongga/skill-set/<key>` on a peer -- holding a copy of the content's
+runtime (`gongga/`, `ptc/`), a copy of every package skill the session can open, and a
+manifest (`.gongga-skill-set.json`) of what was copied. One uv environment is built
+from that set by `gongga_ptc_env.py` (generations under the device root, selected by
+`.ptc-environment.json`), and that same environment serves a skill call and a PTC
+kernel: the skill runs in its interpreter with the contract at `<set
+root>/gongga/gongga_skill.py`, and `GONGGA_PTC_SKILLS` names the set root to the
+kernel. The set is built lazily, on the first call that needs it on that device, and
+cached; a changed runtime file or marker (`pyproject.toml`, `uv.lock`) is a new
+environment generation. See `docs/notes/server-skill-env.md`.
+
+The package always runs from its own directory (`skill::request_at`), so an edit to it
+is live for the next call; the set root's copy is what the uv environment installs
+editable and what the PTC kernel imports. A local call keeps this machine's community
+Python packages on `PYTHONPATH`, as it always has.
 
 For a peer package the server keeps the peer's own path spelling, never a local
 `PathBuf`, reads its `schema.json`, `__init__.py` and `pyproject.toml` through the
-configured `Space`, and places the content's `.py` runtime under
-`<peer home>/.gongga/skill/<content-hash>/` once, with a `.ready` marker written last.
-The peer runs `uv run --project <skill dir> python <runtime>/gongga_skill.py` when the
-skill declares a project, else `uv run --no-project python <runtime>/gongga_skill.py`;
-its runner finds `uv` on the peer's PATH or fetches the standalone release into
-`<peer home>/.gongga/bin/uv(.exe)` when no copy is there. The request is the same one
-JSON line on stdin. The child receives the peer's ordinary environment plus only
-`GONGGA_SKILL`, `GONGGA_SKILL_LIB`, `PYTHONPATH=<runtime>` and the session name; inherited
-`GONGGA_*` variables are removed so no harness home, key or HTTP endpoint crosses. The
-remote process stands in the session's directory when the session is on that peer, else
-in the peer runner's starting directory. Its timeout is the skill runner's clock, and on
-expiry the peer shell is closed; stdout, stderr and the exit status are reported exactly
-as locally.
+configured `Space`, and copies its tree to the peer through that space. The peer's
+`uv` is the runner's (on its PATH or the standalone release in
+`<peer home>/.gongga/bin/uv(.exe)`), and `GONGGA_UV` names it to the content script,
+because uv does not put its own directory on a child's PATH. The request is the same
+one JSON line on stdin. The child receives the peer's ordinary environment plus only
+`GONGGA_SKILL`, `GONGGA_SKILL_LIB=<set root>/gongga`, `PYTHONPATH=<set root>/gongga`
+and the session name; inherited `GONGGA_*` variables are removed so no harness home,
+key or HTTP endpoint crosses. The remote process stands in the session's directory
+when the session is on that peer, else in the peer runner's starting directory. Its
+timeout is the skill runner's clock, and on expiry the peer shell is closed; stdout,
+stderr and the exit status are reported exactly as locally.
 
 A remote skill cannot call this server back: the HTTP door is loopback-only and the key
 never leaves this machine, so `gongga.connect()` inside a peer process has no server
-endpoint. The `ptc` environment stays the local server's: a peer skill is not added to
-`GONGGA_PTC_SKILLS` or imported by the PTC REPL.
+endpoint.
+
+The PTC kernel is a channel like any other: its `cwd` picks the machine and directory
+it starts in (`remote://<machine>/<abs>` runs it there, a bare path follows the
+session's machine, omitted is the session's own directory), and the kernel is that
+device's built environment's interpreter with `-u -m gongga_repl`, not a `uv run` or
+the `gongga-ptc` shim. The shim stays for a shell that starts the kernel by hand.
 
 A local package called by a session whose own directory is on a peer has none *here*, so
 the process stands in this server's own directory (`tools::standing_dir`): a package

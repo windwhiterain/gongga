@@ -183,15 +183,16 @@ say "$out"
 [[ "$out" == *"pkg:hello|"* && "$out" == *'"ok":true'* ]]
 ok "a package's named session replaces the caller environment and its output is returned" $?
 
-# (d) the package's own `import gongga` is this home's client, not a launcher's. The
-# answer travels as a JSON line, so a separator is an escape there and a slash in the
-# path: the comparison drops separators rather than normalising them.
+# (d) the package's own `import gongga` is this home's client, not a launcher's: the
+# skill set carries a copy of the runtime. The answer travels as a JSON line, so a
+# separator is an escape there and a slash in the path: the comparison drops
+# separators rather than normalising them.
 flat=$(compact "$out")
-want=$(compact "$(native "$home/ship/skills/gongga/gongga.py")")
+want=$(compact "$(native "$(ls "$home"/skill-set/*/gongga/gongga.py 2>/dev/null | head -1)")")
 imported=1
-[[ "$flat" == *"$want"* ]] && imported=0
+[[ -n "$want" && "$flat" == *"$want"* ]] && imported=0
 [[ $imported == 0 ]] || say "want=$want got=${flat:0:400}"
-ok "the package imports gongga from this home's gongga runtime/" $imported
+ok "the package imports gongga from this home's skill-set runtime" $imported
 
 # (b) a body is refused: one sentence naming the package to make, and the SKILL.md it read
 out=$(GONGGA_SESSION=reader "${cli[@]}" '{"name":"anything","skill":"body","args":{}}' 2>&1)

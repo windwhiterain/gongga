@@ -204,14 +204,16 @@ grep -q '^probe:hello' "$work/probe.txt"; p1=$?
 grep -q "cwd=$peer_project" "$work/probe.txt"; p2=$?
 grep -q '|remote=|home=|http=|' "$work/probe.txt"; p3=$?
 grep -q '|skill=peer-probe|' "$work/probe.txt"; p4=$?
-grep -q "|gongga=.*/.gongga/skill/" "$work/probe.txt"; p5=$?
+grep -q "|gongga=.*/.gongga/skill-set/" "$work/probe.txt"; p5=$?
 ok "the peer's function runs there with its project cwd" $((p1 || p2))
 ok "the peer does not receive this server's home, credentials or remote vars" $p3
 ok "the peer receives GONGGA_SKILL and the placed gongga runtime" $((p4 || p5))
-grep -q "$peer_home_native/.gongga/skill/" "$work/probe.txt"; p6=$?
-ok "the runtime was placed under the peer home" $p6
-ls "$peer_home"/.gongga/skill/*/.ready >/dev/null 2>&1; p7=$?
-ok "the peer runtime has its completion marker" $p7
+grep -q "$peer_home_native/.gongga/skill-set/" "$work/probe.txt"; p6=$?
+ok "the skill set was placed under the peer home" $p6
+ls "$peer_home"/.gongga/skill-set/*/gongga/gongga_skill.py >/dev/null 2>&1; p7=$?
+ok "the peer skill set holds the gongga runtime" $p7
+ls "$peer_home"/.gongga/skill-set/*/.gongga-skill-set.json >/dev/null 2>&1; p8=$?
+ok "the peer skill set has its manifest" $p8
 
 typed=$("${cli[@]}" '{"name":"typed","skill":"peer-probe","args":{"session":"peer","text":7}}' 2>&1)
 [[ "$typed" == *"typed:str:7"* && "$typed" == *'"ok":true'* ]]; ok "the peer's schema types its arguments" $?

@@ -107,6 +107,10 @@ mkdir -p "$home" "$content/python" "$content/config" "$content/skills" "$work"
 cp "$from"/skills/gongga/*.py "$content/python/"
 cp "$from"/skills/gongga/pyproject.toml "$content/python/"
 cp "$from"/skills/gongga/uv.lock "$content/python/" 2>/dev/null || true
+mkdir -p "$content/ptc"
+cp "$from"/skills/ptc/*.py "$content/ptc/"
+cp "$from"/skills/ptc/pyproject.toml "$content/ptc/"
+cp "$from"/skills/ptc/uv.lock "$content/ptc/" 2>/dev/null || true
 cp "$from/config/config.toml" "$content/config/config.toml"
 mkdir -p "$content/skills/placeholder"
 cat > "$content/skills/placeholder/SKILL.md" <<'MD'
@@ -125,7 +129,7 @@ protocol = $protocol
 config = "config/config.toml"
 
 python = "python"
-ptc = "python"
+ptc = "ptc"
 
 [skills]
 harness = "skills"

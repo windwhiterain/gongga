@@ -132,19 +132,6 @@ impl Cmd for ExecTool {
                 }
             };
             if running.is_none() {
-                let mut env = ctx.env.clone();
-                if command_route {
-                    let script = crate::ship::python(&ctx.home).join("gongga_cli.py");
-                    if !script.is_file() {
-                        return ToolOutcome::err(format!(
-                            "the gongga_cli route has no client at {}",
-                            script.display()
-                        ));
-                    }
-                    words.insert(0, script.to_string_lossy().into_owned());
-                    env.retain(|(name, _)| name != "GONGGA_KEY");
-                    env.push(("GONGGA_KEY".to_string(), ctx.key.clone()));
-                }
                 // A channel's machine is settled at creation; the command route stays local.
                 let stated_cwd = match protocol::argtype::given(&args, "cwd") {
                     protocol::Given::Value(value) => value.as_str().map(str::trim),
@@ -177,6 +164,35 @@ impl Cmd for ExecTool {
                         )
                     });
                 }
+                // A channel's env belongs to its machine: nothing from here for a peer.
+                let mut program: Option<String> = None;
+                let env = if command_route {
+                    let mut env = ctx.env.clone();
+                    let script = crate::ship::python(&ctx.home).join("gongga_cli.py");
+                    if !script.is_file() {
+                        return ToolOutcome::err(format!(
+                            "the gongga_cli route has no client at {}",
+                            script.display()
+                        ));
+                    }
+                    words.insert(0, script.to_string_lossy().into_owned());
+                    env.retain(|(name, _)| name != "GONGGA_KEY");
+                    env.push(("GONGGA_KEY".to_string(), ctx.key.clone()));
+                    env
+                } else if is_ptc(&bin) {
+                    let kernel =
+                        match crate::tools::skill_env::ptc_kernel(ctx, remote.as_deref()).await {
+                            Ok(kernel) => kernel,
+                            Err(why) => return ToolOutcome::err(why),
+                        };
+                    program = Some(kernel.program);
+                    words = kernel.args;
+                    kernel.env
+                } else if remote.is_some() {
+                    Vec::new()
+                } else {
+                    ctx.env.clone()
+                };
                 // The home this program runs in is not one it may delete by a shape
                 // this build can read. See `tools::destructive`.
                 let mut said = String::with_capacity(words.iter().map(String::len).sum());
@@ -198,6 +214,7 @@ impl Cmd for ExecTool {
                     .start(
                         &ctx.session,
                         &bin,
+                        program.as_deref(),
                         &words,
                         remote.as_deref(),
                         &cwd,
@@ -261,6 +278,25 @@ impl Cmd for ExecTool {
             answer(outcome)
         })
     }
+}
+
+/// Whether `bin` is the PTC kernel's channel identity: its stem without `.cmd`/`.exe`.
+///
+/// # Invariant
+///
+/// The name picks only the program a new channel starts; a channel already running is
+/// spoken to by its `id`, whatever program its row was recorded with.
+fn is_ptc(bin: &str) -> bool {
+    let name = bin
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(bin)
+        .to_ascii_lowercase();
+    let stem = name
+        .strip_suffix(".cmd")
+        .or_else(|| name.strip_suffix(".exe"))
+        .unwrap_or(&name);
+    stem == "gongga-ptc"
 }
 
 /// One argument as a word, when the call gave one that is not blank.

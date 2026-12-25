@@ -56,8 +56,9 @@ read, and a thing that made the contract impossible to change without a rebuild.
 `skill::request_at` writes the same line for a directory already spelled for the machine
 that owns it: a peer's path travels as that machine's string, never through a local
 `PathBuf`. A peer package uses the same contract and client copied from this home into
-`<peer home>/.gongga/skill/<content-hash>/`; `docs/notes/server-tools-skill.md` states
-the runner and the environment.
+the session's set root, `<peer home>/.gongga/skill-set/<key>/gongga/`;
+`docs/notes/server-tools-skill.md` states the runner and the environment, and
+`docs/notes/server-skill-env.md` the set root itself.
 
 The contract file itself is the content repository's `ship/skills/gongga/gongga_skill.py`, read
 in place -- so editing it takes a content push, not a `cargo build`.
@@ -67,7 +68,7 @@ this contract say", and the copy in the binary is the one nobody can edit.
 ## What a package's process is given
 
 `GONGGA_SKILL_LIB`, `GONGGA_SKILL` and the named session's own environment
-(`SessionHandle::env`): the first puts the home's `ship/skills/gongga` --
+(`SessionHandle::env`): the first puts the session skill set's `gongga/` copy --
 `gongga_skill.py` and `gongga.py` -- on `sys.path` for the package's own imports, the second
 is the skill's own name -- what its state namespace is built from (`skill/<name>`, see
 `server-state.md`) -- and the third makes `import gongga` reach *this* server as *this*
