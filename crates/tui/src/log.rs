@@ -3262,25 +3262,28 @@ impl Log {
 
     /// Drops entries for blocks no window holds any more, and re-places what is left.
     fn reindex_window(&mut self, window: &str) {
-        let Some(ledger) = self.views.get_mut(window) else {
-            return;
-        };
-        ledger.blocks.retain(|at| self.entries.contains_key(at));
-        if ledger
-            .streaming
-            .is_some_and(|view| !self.entries.contains_key(&view.block))
         {
-            ledger.streaming = None;
+            let Some(ledger) = self.views.get_mut(window) else {
+                return;
+            };
+            ledger.blocks.retain(|at| self.entries.contains_key(at));
+            if ledger
+                .streaming
+                .is_some_and(|view| !self.entries.contains_key(&view.block))
+            {
+                ledger.streaming = None;
+            }
+            if ledger
+                .viewed
+                .is_some_and(|view| !self.entries.contains_key(&view.block))
+            {
+                ledger.viewed = None;
+            }
+            ledger
+                .open_inner
+                .retain(|at, _| self.entries.contains_key(at));
         }
-        if ledger
-            .viewed
-            .is_some_and(|view| !self.entries.contains_key(&view.block))
-        {
-            ledger.viewed = None;
-        }
-        ledger
-            .open_inner
-            .retain(|at, _| self.entries.contains_key(at));
+        self.place_after_resize(window);
     }
 
     /// Places an unmeasured run once, after its first real-width layout.
