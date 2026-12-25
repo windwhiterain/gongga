@@ -763,7 +763,15 @@ impl Panes {
         text: &str,
         done: bool,
     ) {
-        self.log.stream(name, key, kind, prefix, text, done);
+        let visible_from = self.get(name).and_then(|pane| {
+            if pane.follow || pane.last_height == 0 {
+                None
+            } else {
+                Some(self.log.visible(name, pane.last_height, pane.offset).0)
+            }
+        });
+        self.log
+            .stream(name, key, kind, prefix, text, done, visible_from);
         self.refresh_bounds(name);
     }
 

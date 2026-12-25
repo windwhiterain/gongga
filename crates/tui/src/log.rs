@@ -1558,7 +1558,7 @@ impl Log {
         entry.index = self.stamp(name);
         entry.sealed = true;
         let at = self.allocate(entry);
-        self.attach(at);
+        self.attach(at, None);
     }
 
     /// Shares the window's name and records a sealed block in history.
@@ -1570,7 +1570,7 @@ impl Log {
     /// blocks stay in arrival order in the suffix. Physical `top` order follows the
     /// same move without opening a gap or overlap. An already ordered block
     /// returns without rescanning or rebuilding the ledger.
-    fn attach(&mut self, at: BlockId) {
+    fn attach(&mut self, at: BlockId, visible_from: Option<usize>) {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
         let index = self.entries[&at].index;
@@ -1614,6 +1614,13 @@ impl Log {
         if self.width_of(&window) > 0 {
             let height = self.entries[&at].rows() as i64;
             let moved_down = old.is_some_and(|old| old < desired);
+            // A newly indexed result above the visible suffix moves only the hidden prefix, keeping answer rows fixed.
+            let preserve_suffix = old.is_none()
+                && visible_from.is_some_and(|visible| visible >= desired)
+                && self
+                    .views
+                    .get(&window)
+                    .is_some_and(|ledger| desired < ledger.blocks.len());
             if moved_down && let Some(ledger) = self.views.get_mut(&window) {
                 let old = old.unwrap_or(0);
                 for block in &ledger.blocks[old..desired] {
@@ -1631,12 +1638,22 @@ impl Log {
                         .get(desired)
                         .map(|block| self.entries[block].top)
                 })
-                .map(|top| if moved_down { top - height } else { top })
+                .map(|top| match (moved_down, preserve_suffix) {
+                    (true, _) => top - height,
+                    (false, true) => top - height,
+                    (false, false) => top,
+                })
                 .unwrap_or_else(|| self.end_top(&window));
             if let Some(entry) = self.entries.get_mut(&at) {
                 entry.top = top;
             }
-            if !moved_down && let Some(ledger) = self.views.get_mut(&window) {
+            if preserve_suffix && let Some(ledger) = self.views.get_mut(&window) {
+                for block in &ledger.blocks[..desired] {
+                    if let Some(entry) = self.entries.get_mut(block) {
+                        entry.top -= height;
+                    }
+                }
+            } else if !moved_down && let Some(ledger) = self.views.get_mut(&window) {
                 for block in &ledger.blocks[desired..] {
                     if let Some(entry) = self.entries.get_mut(block) {
                         entry.top += height;
@@ -1674,7 +1691,7 @@ impl Log {
     fn attach_stream(&mut self, at: BlockId) {
         // A sealed block is history and cannot be pulled back. A block still being written belongs to the region.
         if self.entries.get(&at).is_some_and(|entry| entry.sealed) {
-            self.attach(at);
+            self.attach(at, None);
             return;
         }
         self.share_window(at);
@@ -2238,7 +2255,7 @@ impl Log {
                 entry.index = self.stamp(name);
                 entry.sealed = true;
                 let at = self.allocate(entry);
-                self.attach(at);
+                self.attach(at, None);
                 at
             }
         };
@@ -2266,7 +2283,7 @@ impl Log {
         self.close(name, key);
         // An inactive open call was never in history; a sealed one already was.
         if in_history || was_open || self.is_streaming(at) {
-            self.attach(at);
+            self.attach(at, None);
         }
         self.complete_key(name, key);
     }
@@ -2345,6 +2362,7 @@ impl Log {
         tag: &str,
         text: &str,
         done: bool,
+        visible_from: Option<usize>,
     ) {
         if self.is_completed(name, key) {
             return;
@@ -2361,7 +2379,7 @@ impl Log {
             if done && !tag.is_empty() {
                 self.relabel(name, key, tag, kind);
             } else {
-                self.seal(name, key, at);
+                self.seal(name, key, at, visible_from);
                 return;
             }
         }
@@ -2382,7 +2400,7 @@ impl Log {
                 if !tag.is_empty() {
                     self.relabel(name, key, tag, kind);
                 }
-                self.seal(name, key, at);
+                self.seal(name, key, at, visible_from);
                 return;
             }
             Some(at) => {
@@ -2427,7 +2445,7 @@ impl Log {
             }
         };
         if done {
-            self.seal(name, key, at);
+            self.seal(name, key, at, visible_from);
         }
     }
 
@@ -2460,7 +2478,7 @@ impl Log {
                 .and_then(|streams| streams.get(key))
                 .copied()
             {
-                self.seal(name, key, at);
+                self.seal(name, key, at, None);
             }
             return;
         }
@@ -2523,7 +2541,7 @@ impl Log {
         if in_history {
             self.place_after_resize(name);
             if index > 0 {
-                self.attach(at);
+                self.attach(at, None);
             }
         } else {
             self.remeasure(at, before);
@@ -2532,7 +2550,7 @@ impl Log {
             return;
         }
         if done {
-            self.seal(name, key, at);
+            self.seal(name, key, at, None);
         } else {
             self.attach_stream(at);
             self.open
@@ -2543,12 +2561,12 @@ impl Log {
     }
 
     /// Ends a block: no later chunk may append to it.
-    fn seal(&mut self, name: &str, key: &str, at: BlockId) {
+    fn seal(&mut self, name: &str, key: &str, at: BlockId, visible_from: Option<usize>) {
         self.close(name, key);
         let sealed = self.seal_quiet(at);
         self.complete_key(name, key);
         if sealed {
-            self.attach(at);
+            self.attach(at, visible_from);
         }
         // An empty expanded reservation would hide the history that just received the block.
         self.collapse_empty_stream(name);
