@@ -104,7 +104,9 @@ No cap: an entry leaves when the file is edited, never because a newer one crowd
 it out. `used::Used` keeps each kind as a range of `(kind, newest first)` places,
 so one kind's list is a range read and a repeated use moves one value instead of
 scanning. The completion offers them after the sticky value
-(`docs/notes/client-catalog.md`).
+(`docs/notes/client-catalog.md`). A place grows with each use, so the read walks the
+file backwards: the newest pair is remembered last and takes the highest place. In
+file order the newest would take the lowest, and every reload turned the list around.
 
 ## Sticky to xxx
 

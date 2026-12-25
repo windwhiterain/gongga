@@ -25,9 +25,16 @@ pub struct Used {
 
 impl Used {
     /// Reads the file's section: its order is newest first within each kind.
+    ///
+    /// # Invariant
+    ///
+    /// A place grows with each use, and the file states each kind newest first, so
+    /// the read walks the pairs backwards: the newest is remembered last and takes
+    /// the highest place. Reading them in file order gave the newest the lowest
+    /// place, which turned the list around on every reload.
     pub fn load(entries: &[(String, String)]) -> Self {
         let mut used = Self::default();
-        for (kind, value) in entries {
+        for (kind, value) in entries.iter().rev() {
             used.remember(kind, value);
         }
         used

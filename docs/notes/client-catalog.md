@@ -230,11 +230,13 @@ handed an ordered list and reads no rank.
 
 A remembered value never overrides the source. Where the source names a set
 (sessions, models, a static list, `accepts`), `members` is the set it can name and
-a remembered value stands only as one of its candidates -- it moves that candidate
-up, and a session that is gone or a model the roster retired is not offered. Where
-the source lists a place (paths, nothing), a remembered value is a candidate of
-its own, and answers the typed fragment the way that source's candidates do: a
-path by its front, anything else anywhere in it.
+a remembered value stands only as one of its candidates -- it leaves the source's
+list and stands ahead of it, in the order the window remembers: promoting it where
+it stood kept the source's own order among the remembered ones, which for a roster
+is file order and never the order of use. A session that is gone or a model the
+roster retired is not offered. Where the source lists a place (paths, nothing), a
+remembered value is a candidate of its own, and answers the typed fragment the way
+that source's candidates do: a path by its front, anything else anywhere in it.
 
 `values` writes every candidate through the one writing: a raw label becomes the
 token the leaf takes, over the token's whole range, so a remembered value and a

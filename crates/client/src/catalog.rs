@@ -1504,6 +1504,10 @@ fn values(
             .chain(items.iter())
             .map(written_value)
             .collect();
+        // Remembered ones stand ahead of the source, in the order remembered.
+        // docs/notes/client-catalog.md
+        let mut promoted: Vec<Item> = Vec::new();
+        let mut taken: HashSet<usize> = HashSet::new();
         for (rank, value) in remembered {
             let Some(raw) = raw_of(property, &value) else {
                 continue;
@@ -1521,7 +1525,8 @@ fn values(
             }
             let listed_at = listed
                 .iter()
-                .position(|item| item.rank == Rank::Source && item.label == raw);
+                .position(|item| item.rank == Rank::Source && item.label == raw)
+                .filter(|at| !taken.contains(at));
             let text = match &value {
                 Value::Object(_) => Some(value.to_string()),
                 _ => token(&raw),
@@ -1532,9 +1537,11 @@ fn values(
             match listed_at {
                 // A remembered value takes the place of the source's own candidate.
                 Some(at) => {
-                    let item = &mut listed[at];
+                    taken.insert(at);
+                    let mut item = listed[at].clone();
                     item.rank = rank;
                     item.detail = rank.detail().to_string();
+                    promoted.push(item);
                 }
                 None => {
                     if !answers(fragment, path_like, &raw) {
@@ -1545,6 +1552,15 @@ fn values(
                     items.push(item.ranked(rank));
                 }
             }
+        }
+        if !promoted.is_empty() {
+            let mut at = 0usize;
+            listed.retain(|_| {
+                let keep = !taken.contains(&at);
+                at += 1;
+                keep
+            });
+            candidates.extend(promoted);
         }
     }
     candidates.extend(listed);
