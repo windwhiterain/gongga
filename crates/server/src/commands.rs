@@ -1104,6 +1104,54 @@ fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
             unescape: None,
             skill: None,
             target: CommandTarget::Server,
+            name: "set_session_alias".into(),
+            description: "Register one model's habitual argument name for one tool's \
+                      parameter, for the model a session runs on: a call by that model \
+                      stating the alias is read as the parameter. The model is read from \
+                      the session's row, so the model never names itself. One alias per \
+                      (model, tool, parameter); registering again overwrites. The alias \
+                      must not be a name the tool already declares. A new session's tool \
+                      schema notes the alias; a session already running accepts it \
+                      through the call layer at once."
+                .into(),
+            args: vec![
+                pos(
+                    "tool",
+                    "The tool whose parameter is aliased.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "parameter",
+                    "The parameter the tool declares.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                pos(
+                    "alias",
+                    "The habitual name to accept for it; must not be a parameter the \
+                     tool already declares.",
+                    true,
+                    Some("name"),
+                    CompletionSource::None,
+                ),
+                kind_arg(
+                    "session",
+                    "The session whose model the alias belongs to. Omitted is the \
+                     caller's own session.",
+                    false,
+                    "session",
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+            ],
+        },
+        CommandSpec {
+            unescape: None,
+            skill: None,
+            target: CommandTarget::Server,
             name: "ls_alias".into(),
             description: "List the argument aliases one model holds, or every alias this \
                       home holds when no model is named."
@@ -2548,6 +2596,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "ls_state" => crate::state::ls_state(d, args, origin).await,
         "del_state" => crate::state::del_state(d, args, origin).await,
         "set_alias" => crate::aliases::set_alias(d, args).await,
+        "set_session_alias" => crate::aliases::set_session_alias(d, args, origin).await,
         "ls_alias" => crate::aliases::ls_alias(d, args).await,
         "del_alias" => crate::aliases::del_alias(d, args).await,
         // Checkpoints are server cmds; the command commits and stores its own row.
@@ -2859,7 +2908,7 @@ pub(crate) fn guard_harness_control(
         "send_message" | "get_trajectory" | "mute_keepalive" | "new_channel" | "new_channel_id"
         | "input_channel" | "rename_channel" | "ls_channel" | "del_channel" | "subscribe"
         | "del_subscription" | "ls_subscription" | "set_goal" | "del_goal" | "import_skill"
-        | "del_skill" | "ls_skill" => session_of(args, Some(caller)),
+        | "del_skill" | "ls_skill" | "set_session_alias" => session_of(args, Some(caller)),
         "set_session" | "new_session" | "interrupt_session" | "sync_session" => {
             args.word("id").map(path_of)
         }

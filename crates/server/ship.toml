@@ -113,4 +113,6 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # its first successful `until` match. Content 40 does not teach the option.
 # 42: a non-persistent channel ends on command exit as well as an `until` match.
 # Content 41 teaches the older match-only lifetime, so a protocol-41 build must keep 41.
-protocol = 43
+# 44: this build publishes `set_session_alias`, which the unknown-argument refusal
+# names. Content 43 teaches neither the command nor its name, so this build requires 44.
+protocol = 44

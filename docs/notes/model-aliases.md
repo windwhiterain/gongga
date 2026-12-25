@@ -23,6 +23,10 @@ call is wasted turns. An alias makes the habitual name a durable fact.
   own schema: the parameter must be declared, the alias must not be (a
   shadowed parameter could never be named again), the alias must differ from
   the parameter, and one alias name has one parameter per (model, tool).
+- `set_session_alias {tool, parameter, alias, session?}` — the session version:
+  the model is the session's own, read off its row (`session` omitted is the
+  caller's session), so a model never spells its own model. Registration is
+  `set_alias`'s.
 - `ls_alias {model?}` — one model's aliases, or every alias the home holds.
 - `del_alias {model, tool, parameter}` — a key that held nothing is said,
   not an error.
@@ -43,8 +47,8 @@ call is wasted turns. An alias makes the habitual name a durable fact.
    next session. A stale alias (parameter a later build dropped) annotates
    nothing and translates nothing.
 
-The unknown-argument refusal names `set_alias` so the model can register the
-habit itself and retry.
+The unknown-argument refusal names `set_session_alias` so the model can
+register the habit itself for its own session's model and retry.
 
 ## Limits, honestly
 

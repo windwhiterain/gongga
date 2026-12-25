@@ -12,7 +12,7 @@
 use protocol::Args;
 use serde_json::{Value, json};
 
-use crate::commands::{Dispatch, Outcome};
+use crate::commands::{Dispatch, Origin, Outcome};
 
 /// One registered alias: the name `alias` is read as `parameter` when `model`
 /// calls `tool`.
@@ -44,7 +44,7 @@ fn word(name: &str, args: &Args) -> Result<String, Outcome> {
     Ok(raw.to_string())
 }
 
-/// Registers one alias, overwriting any this model already had for the parameter.
+/// Registers one model's alias, overwriting any it already had for the parameter.
 ///
 /// # Invariant
 ///
@@ -53,6 +53,53 @@ fn word(name: &str, args: &Args) -> Result<String, Outcome> {
 /// takes cannot become a second spelling of another, or the parameter it shadows
 /// could never be named again. The alias must not be the parameter itself, and
 /// one alias name has one parameter per (model, tool).
+fn register(d: &Dispatch, model: &str, tool: &str, parameter: &str, alias: &str) -> Outcome {
+    let Some(row) = d.agent.tools().get(tool) else {
+        return Outcome::err(format!("no tool named `{tool}`"));
+    };
+    let schema = row.spec().schema();
+    let declared: Vec<&str> = schema["properties"]
+        .as_object()
+        .map(|properties| properties.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    if !declared.contains(&parameter) {
+        return Outcome::err(format!("`{tool}` has no parameter `{parameter}`"));
+    }
+    if alias == parameter {
+        return Outcome::err(format!("`{alias}` is already `{tool}`'s own parameter"));
+    }
+    if declared.contains(&alias) {
+        return Outcome::err(format!(
+            "`{alias}` is a parameter `{tool}` already declares: it cannot alias `{parameter}`"
+        ));
+    }
+    let held = match d.store.model_aliases(model) {
+        Ok(held) => held,
+        Err(e) => return Outcome::err(format!("could not read the model's aliases: {e}")),
+    };
+    if let Some(owner) = held
+        .iter()
+        .find(|a| a.tool == tool && a.alias == alias && a.parameter != parameter)
+    {
+        return Outcome::err(format!(
+            "`{alias}` already aliases `{}`'s `{}` for {model}",
+            owner.tool, owner.parameter
+        ));
+    }
+    match d.store.set_model_alias(model, tool, parameter, alias) {
+        Ok(()) => Outcome::ok(format!(
+            "{model}: `{tool}`'s `{parameter}` is now also read as `{alias}`"
+        )),
+        Err(e) => Outcome::err(format!("could not register the alias: {e}")),
+    }
+}
+
+/// Registers one alias, overwriting any this model already had for the parameter.
+///
+/// # Invariant
+///
+/// `model` is the caller's spelling, `provider/model`; the stored row and every
+/// alias lookup use it verbatim, so a model registers for itself only by name.
 pub async fn set_alias(d: &Dispatch, args: &Args) -> Outcome {
     let (model, tool, parameter, alias) = match (
         word("model", args),
@@ -66,44 +113,38 @@ pub async fn set_alias(d: &Dispatch, args: &Args) -> Outcome {
         | (_, _, Err(refusal), _)
         | (_, _, _, Err(refusal)) => return refusal,
     };
-    let Some(row) = d.agent.tools().get(&tool) else {
-        return Outcome::err(format!("no tool named `{tool}`"));
-    };
-    let schema = row.spec().schema();
-    let declared: Vec<&str> = schema["properties"]
-        .as_object()
-        .map(|properties| properties.keys().map(String::as_str).collect())
-        .unwrap_or_default();
-    if !declared.contains(&parameter.as_str()) {
-        return Outcome::err(format!("`{tool}` has no parameter `{parameter}`"));
-    }
-    if alias == parameter {
-        return Outcome::err(format!("`{alias}` is already `{tool}`'s own parameter"));
-    }
-    if declared.contains(&alias.as_str()) {
-        return Outcome::err(format!(
-            "`{alias}` is a parameter `{tool}` already declares: it cannot alias `{parameter}`"
-        ));
-    }
-    let held = match d.store.model_aliases(&model) {
-        Ok(held) => held,
-        Err(e) => return Outcome::err(format!("could not read the model's aliases: {e}")),
-    };
-    if let Some(owner) = held
-        .iter()
-        .find(|a| a.tool == tool && a.alias == alias && a.parameter != parameter)
+    register(d, &model, &tool, &parameter, &alias)
+}
+
+/// Registers one alias for the model a session runs on.
+///
+/// # Invariant
+///
+/// The model is read from the session row (`session: Session = caller()`), never
+/// spelled by the caller, so an alias call names the same `provider/model` the
+/// session's model row carries; a session with no model is refused rather than
+/// given an alias under the empty name.
+pub async fn set_session_alias(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
+    let session = match crate::commands::caller_session("set_session_alias", args, origin.session())
     {
+        Ok(session) => session,
+        Err(refusal) => return refusal,
+    };
+    let Some(model) = d.sessions.recorded_model(&session) else {
         return Outcome::err(format!(
-            "`{alias}` already aliases `{}`'s `{}` for {model}",
-            owner.tool, owner.parameter
+            "session `{session}` states no model, so there is no model to hold the alias: \
+             set one with `set_session` first"
         ));
-    }
-    match d.store.set_model_alias(&model, &tool, &parameter, &alias) {
-        Ok(()) => Outcome::ok(format!(
-            "{model}: `{tool}`'s `{parameter}` is now also read as `{alias}`"
-        )),
-        Err(e) => Outcome::err(format!("could not register the alias: {e}")),
-    }
+    };
+    let (tool, parameter, alias) = match (
+        word("tool", args),
+        word("parameter", args),
+        word("alias", args),
+    ) {
+        (Ok(tool), Ok(parameter), Ok(alias)) => (tool, parameter, alias),
+        (Err(refusal), _, _) | (_, Err(refusal), _) | (_, _, Err(refusal)) => return refusal,
+    };
+    register(d, &model, &tool, &parameter, &alias)
 }
 
 /// Lists the aliases one model holds, or every alias this home holds.

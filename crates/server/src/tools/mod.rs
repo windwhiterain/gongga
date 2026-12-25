@@ -1346,7 +1346,7 @@ fn argument_error_for(name: &str, schema: &Value, args: &Value) -> Option<String
         // The durable fix for a habitual wrong name, named where the mistake is.
         message.push_str(
             "\n  if this model keeps writing one of these names for a parameter it means, \
-             register it once with the `set_alias` command {model, tool, parameter, alias}; \
+             register it once with the `set_session_alias` command {tool, parameter, alias}; \
              later calls may use it",
         );
     }
