@@ -139,11 +139,15 @@ export FAKE_API_KEY=sk-fake
 
 # GONGGA_HOME stays pointed at this temp home: the server's skill roots read it, so
 # the declared watches come from this home's own skills, not the machine's live home.
-env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_SERVER -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
+env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u GONGGA_API_KEY_ENV -u GONGGA_SERVER -u GONGGA_HTTP -u GONGGA_BIND -u GONGGA_KEY -u GONGGA_SESSION -u GONGGA_CLI -u GONGGA_REMOTE -u GONGGA_REMOTE_CWD "$bin/gongga-server.exe" --home "$home" --bind "127.0.0.1:$port" --log info >>"$log" 2>&1 &
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 wait_listening "$port" "$log" || hard "the server never listened"
+for _ in $(seq 1 150); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+http_endpoint=$(tr -d '\r\n' < "$home/server.http" 2>/dev/null || true)
+[[ -n "$http_endpoint" ]] || hard "the server published no HTTP endpoint"
+export GONGGA_HTTP="$http_endpoint"
 server_pid=$(tr -d '\r\n' < "$home/server.lock")
-cli=("$home/bin/gongga-cli")
+cli=("$home/bin/gongga-cli" --home "$home" --server "$http_endpoint" --key "$(tr -d '\r\n' < "$home/server.key")")
 
 await() { local n; for _ in $(seq 1 240); do n=$(grep -cE "turn end session=$1( |$)" "$log"); [[ $n -ge $2 ]] && return 0; sleep 0.5; done; echo "  note: $1 has $n turn end(s), wanted $2" >&2; return 1; }
 turns_of() { grep -cE "turn end session=$1( |$)" "$log"; }

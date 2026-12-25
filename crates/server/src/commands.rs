@@ -2332,6 +2332,8 @@ fn type_of(name: &str) -> &'static str {
         "since" | "limit" | "wait" | "block_size" | "box_edge" | "time" | "days" | "rev" => "int",
         "value" => "string | number | boolean | array | object",
         "cmd" => "Cmd",
+        "cmds" => "string | object | array",
+        "when" => "object",
         "ids" => "list[str]",
         "config" => "SessionConfig",
         "event" => "Event",
