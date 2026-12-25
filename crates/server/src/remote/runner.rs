@@ -141,6 +141,23 @@ struct Runner {
     broken: CancellationToken,
 }
 
+/// The child's PATH with the uv directory ahead of what this runner inherited.
+///
+/// # Invariant
+///
+/// Only the child reads it: the runner's own environment is never changed. The
+/// platform's own separator is used, and an empty inherited entry is dropped -- it
+/// would name the child's current directory.
+fn path_with_uv(uv: &Path) -> Option<std::ffi::OsString> {
+    let dir = uv.parent()?;
+    let mut entries = vec![dir.to_path_buf()];
+    entries.extend(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|entry| !entry.as_os_str().is_empty()),
+    );
+    std::env::join_paths(entries).ok()
+}
+
 impl Runner {
     /// Writes one frame, whole, so two tasks never interleave halves of a line.
     ///
@@ -261,6 +278,8 @@ impl Runner {
         if !root.is_dir() {
             return Err(format!("not a directory on the endpoint: {root:?}"));
         }
+        // The uv the runner answers for Op::Uv goes first on the child's PATH.
+        let uv = crate::remote::uv::ensure(&self.uv).await.ok();
         let mut command = Command::new(&program);
         // Shell flags are a shell's: `--norc` to an interpreter is a usage error.
         match &args {
@@ -277,6 +296,9 @@ impl Runner {
                     command.env_remove(name);
                 }
             }
+        }
+        if let Some(path) = uv.as_deref().and_then(path_with_uv) {
+            command.env("PATH", path);
         }
         command
             .current_dir(&root)

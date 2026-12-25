@@ -75,14 +75,19 @@ kernel start picks up a synced copy.
 `build` runs the content's own script: `<uv> run --no-project python
 <set root>/ptc/gongga_ptc_env.py --project <set root>/ptc --skills <set root>` with
 `GONGGA_HOME` and `GONGGA_AGENTS_HOME` both the device root and `GONGGA_UV` the uv to
-call. `GONGGA_UV` exists because uv does not put its own directory on a child's PATH, so
-a peer whose uv is the runner's download in `<peer home>/.gongga/bin` would otherwise
-find none. `GONGGA_AGENTS_HOME=<device root>` keeps the script's own machine-root scan
-out of the union: the root has no `skills/`, and a duplicate of the same project at
-another path is a resolution uv refuses. The local uv is `config::detect_uv`; a peer's
-is `Space::uv`, which finds it on the peer's PATH or fetches the standalone release.
-stdout's last non-empty line is the environment path; the interpreter is
+call. `GONGGA_UV` names the uv the content script calls; the runner also puts that
+program's directory first on every child's `PATH`. `GONGGA_AGENTS_HOME=<device root>`
+keeps the script's own machine-root scan out of the union: the root has no `skills/`,
+and a duplicate of the same project at another path is a resolution uv refuses. The
+local uv and a peer's are the same find-or-fetch in `crate::uv`: `config::detect_uv`
+answers the path the startup warm put in `<home>/bin/uv(.exe)`, or PATH's own; a
+peer's `Space::uv` answers `<peer home>/.gongga/bin/uv(.exe)` or PATH's own. stdout's
+last non-empty line is the environment path; the interpreter is
 `<env>/Scripts/python.exe` or `<env>/bin/python`.
+
+On a peer, `prepare` also writes the `gongga-cli` pair into `<device root>/bin`: the
+same shim text as this home's `bin` (one builder), rooted in `<set root>/gongga` through
+`GONGGA_SKILL_LIB`; `GONGGA_CLI` names it to a peer skill and its PTC kernel.
 
 The content script keeps its own guarantees: an immutable generation per fingerprint,
 the selection moved only after installation succeeds, the union installed in one
@@ -100,6 +105,7 @@ the environment that names `<set root>` as `GONGGA_PTC_SKILLS` and the environme
 file). On this machine the environment is the session's own plus that; on a peer it is
 only `GONGGA_PTC_SKILLS`, `GONGGA_AGENTS_HOME=<device root>` (its `skills/` does not
 exist, so the kernel imports from the set root alone), `GONGGA_SESSION`,
-`GONGGA_HTTP`/`GONGGA_KEY` (the runner's loopback HTTP door, as for a peer skill call)
-and `UV_PROJECT_ENVIRONMENT` -- no home or this server's key crosses, and
+`GONGGA_HTTP`/`GONGGA_KEY` (the runner's loopback HTTP door, as for a peer skill call),
+`GONGGA_SKILL_LIB=<set root>/gongga`, `GONGGA_CLI=<device root>/bin/gongga-cli` and
+`UV_PROJECT_ENVIRONMENT` -- no home or this server's key crosses, and
 `gongga.connect()` on a peer reaches this server through the door.

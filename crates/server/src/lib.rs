@@ -62,6 +62,7 @@ mod tool_cmd;
 mod tools;
 mod transcript;
 mod transport;
+mod uv;
 mod worktree;
 
 use std::path::{Path, PathBuf};
@@ -284,6 +285,14 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         }
     };
     clock.step("ship validate");
+    // Local uv is found or fetched before the config is read.
+    if !args.check_config
+        && !args.dry_run
+        && let Err(why) = crate::uv::warm(&home).await
+    {
+        tracing::warn!(error = %why, "could not find or fetch uv for this machine");
+    }
+    clock.step("uv");
     let cfg = config_from(&args)?;
     clock.step("config");
     // An unreadable roster refuses the start; see `docs/notes/server-lib.md`.

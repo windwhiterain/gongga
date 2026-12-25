@@ -73,7 +73,8 @@ cat > "$project/.agents/skills/peer-probe/schema.json" <<'JSON'
   "typed": {"type": "object", "properties": {"text": {"type": "string", "x-type": "str"}}, "required": ["text"]},
   "aping": {"type": "object", "properties": {"text": {"type": "string", "x-type": "str"}}, "async": true},
   "code": {"type": "object", "properties": {}},
-  "call_server": {"type": "object", "properties": {"text": {"type": "string", "x-type": "str"}}}
+  "call_server": {"type": "object", "properties": {"text": {"type": "string", "x-type": "str"}}},
+  "cli_call": {"type": "object", "properties": {"text": {"type": "string", "x-type": "str"}}}
 }}
 JSON
 cat > "$project/.agents/skills/peer-probe/__init__.py" <<'PY'
@@ -96,6 +97,8 @@ def probe(text: str = "") -> str:
         + os.environ.get("GONGGA_HOME", "")
         + "|http="
         + os.environ.get("GONGGA_HTTP", "")
+        + "|cli="
+        + os.environ.get("GONGGA_CLI", "")
         + "|skill="
         + os.environ.get("GONGGA_SKILL", "")
         + "|gongga="
@@ -123,6 +126,26 @@ def call_server(text: str = "") -> str:
     with gongga.connect() as server:
         reply = server.call("ls_skill", path="peer-probe", session="peer")
         return "callsrv:" + text + ":" + str(reply.ok) + ":" + str("peer-probe" in reply.message)
+
+
+def cli_call(text: str = "") -> str:
+    import subprocess
+
+    command = '{"name":"ls_skill","args":{"path":"peer-probe","session":"peer"}}'
+    script = "exec \"$1\" '" + command + "'"
+    done = subprocess.run(
+        ["bash", "-c", script, "gongga-cli", os.environ.get("GONGGA_CLI", "")],
+        capture_output=True,
+        text=True,
+    )
+    return (
+        "cli:"
+        + text
+        + ":"
+        + str(done.returncode)
+        + ":"
+        + str("peer-probe" in (done.stdout + done.stderr))
+    )
 PY
 cat > "$project/.agents/skills/peer-body/SKILL.md" <<'MD'
 ---
@@ -214,9 +237,11 @@ grep -q "cwd=$peer_project" "$work/probe.txt"; p2=$?
 grep -q '|remote=|home=' "$work/probe.txt" && grep -q '|http=127.0.0.1:' "$work/probe.txt"; p3=$?
 grep -q '|skill=peer-probe|' "$work/probe.txt"; p4=$?
 grep -q "|gongga=.*/.gongga/skill-set/" "$work/probe.txt"; p5=$?
+grep -q '|cli=.*/.gongga/bin/gongga-cli' "$work/probe.txt"; p9=$?
 ok "the peer's function runs there with its project cwd" $((p1 || p2))
 ok "the peer has only its loopback HTTP door, not this server's home or remote vars" $p3
 ok "the peer receives GONGGA_SKILL and the placed gongga runtime" $((p4 || p5))
+ok "the peer is given GONGGA_CLI at the device root's bin" $p9
 grep -q "$peer_home_native/.gongga/skill-set/" "$work/probe.txt"; p6=$?
 ok "the skill set was placed under the peer home" $p6
 ls "$peer_home"/.gongga/skill-set/*/gongga/gongga_skill.py >/dev/null 2>&1; p7=$?
@@ -228,6 +253,11 @@ callsrv=$("${cli[@]}" '{"name":"call_server","skill":"peer-probe","args":{"sessi
 say "$callsrv"
 [[ "$callsrv" == *'"ok":true'* && "$callsrv" == *'callsrv:hi:True:True'* ]]
 ok "a peer skill sends a command back through the runner's HTTP door" $?
+
+cliout=$("${cli[@]}" '{"name":"cli_call","skill":"peer-probe","args":{"session":"peer","text":"hi"}}' 2>&1)
+say "$cliout"
+[[ "$cliout" == *'"ok":true'* && "$cliout" == *'cli:hi:0:True'* ]]
+ok "a peer skill runs its GONGGA_CLI shim to the command layer" $?
 
 typed=$("${cli[@]}" '{"name":"typed","skill":"peer-probe","args":{"session":"peer","text":7}}' 2>&1)
 [[ "$typed" == *"typed:str:7"* && "$typed" == *'"ok":true'* ]]; ok "the peer's schema types its arguments" $?

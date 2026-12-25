@@ -405,10 +405,9 @@ impl ScriptConfig {
     }
 }
 
-/// `uv` on PATH, resolved once for this process.
+/// `uv` for this machine: the startup find-or-fetch's answer, else PATH.
 pub fn detect_uv() -> Option<PathBuf> {
-    static UV: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    UV.get_or_init(|| which::which("uv").ok()).clone()
+    crate::uv::local()
 }
 
 /// The default command prefix for the shipped Python package.

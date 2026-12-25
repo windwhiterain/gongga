@@ -128,3 +128,14 @@ Exported to every shell and script when the command was placed, as an absolute
 path. `PATH` is enough for a shell, but a launcher or a script written by hand
 should not have to trust a `PATH` that a shell may have rewritten -- and the
 variable is what the skills already tell an agent to use.
+
+## The peer's gongga-cli
+
+A peer has no `GONGGA_HOME` to hang a path from: `GONGGA_CLI` is
+`<device root>/bin/gongga-cli` (`<peer home>/.gongga/bin/gongga-cli`), a pair
+`skill_env::prepare` writes into that device root's `bin` with `peer_cli` -- the same
+two builders as this home's `bin`, not a second template. The shim's root word is
+`GONGGA_SKILL_LIB`, the set root's runtime directory a peer skill's environment names:
+it runs `uv run --project $GONGGA_SKILL_LIB python $GONGGA_SKILL_LIB/gongga_cli.py
+"$@"`. The runner puts the uv directory first on every `Op::Open` child's PATH, which
+is what lets the same `uv run` text work there.

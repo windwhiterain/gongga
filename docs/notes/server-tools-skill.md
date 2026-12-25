@@ -117,11 +117,12 @@ For a peer package the server keeps the peer's own path spelling, never a local
 `PathBuf`, reads its `schema.json`, `__init__.py` and `pyproject.toml` through the
 configured `Space`, and copies its tree to the peer through that space. The peer's
 `uv` is the runner's (on its PATH or the standalone release in
-`<peer home>/.gongga/bin/uv(.exe)`), and `GONGGA_UV` names it to the content script,
-because uv does not put its own directory on a child's PATH. The request is the same
+`<peer home>/.gongga/bin/uv(.exe)`), `GONGGA_UV` names it to the content script, and
+the runner puts its directory first on every child's PATH. The request is the same
 one JSON line on stdin. The child receives the peer's ordinary environment plus only
-`GONGGA_SKILL`, `GONGGA_SKILL_LIB=<set root>/gongga`, `PYTHONPATH=<set root>/gongga`,
-the session name and the runner's loopback HTTP door (`GONGGA_HTTP`, `GONGGA_KEY`);
+`GONGGA_SKILL`, `GONGGA_SKILL_LIB=<set root>/gongga`, `GONGGA_CLI=<device root>/bin/gongga-cli`,
+`PYTHONPATH=<set root>/gongga`, the session name and the runner's loopback HTTP door
+(`GONGGA_HTTP`, `GONGGA_KEY`);
 inherited `GONGGA_*` variables are removed so no harness home or this server's key
 crosses. The door is the runner's own 127.0.0.1 listener with a key minted for that
 connection: `gongga.connect()` in a peer process reaches this server's command layer
@@ -230,7 +231,8 @@ with its own peer home: the project skill's function runs in the peer's cwd, its
 is read there and types its arguments, its async function is refused like a local one,
 its exit status is returned, its body is refused with the peer path, the runtime is
 placed under the peer home, its `GONGGA_HTTP`/`GONGGA_KEY` is the runner's loopback door
-and a peer function calls `ls_skill` back through it, and no harness home or this
-server's HTTP endpoint reaches the child. A separate probe against the runner with `uv`
-removed from `PATH` shows the runner fetching the standalone release into
+and a peer function calls `ls_skill` back through it, a peer function runs `$GONGGA_CLI`'s
+shim and its command layer answers, and no harness home or this server's HTTP endpoint
+reaches the child. A separate probe against the runner with `uv` removed from `PATH`
+shows the runner fetching the standalone release into
 `<peer home>/.gongga/bin/uv.exe` and answering that path.
