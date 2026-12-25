@@ -133,18 +133,27 @@ struct Entry {
     /// current wrap: layout recomputes it by arithmetic, never by recognizing or
     /// probing again. See `docs/notes/tui-links.md`.
     body_links: Vec<Vec<crate::link::LinkRange>>,
-    /// The body's links as byte intervals, recognized once per content arrival.
+    /// The body's links as byte intervals, recognized when a frame draws the block.
     ///
     /// # Invariant
     ///
     /// Content decides links, not layout: a width change projects these onto new
-    /// rows without scanning or probing. Empty for a document block, whose fitted
-    /// rows carry their own intervals. See `docs/notes/tui-links.md`.
+    /// rows without scanning or probing. Empty until first drawn (and for a document
+    /// block, whose fitted rows carry their own intervals). See `docs/notes/tui-links.md`.
     body_content: Vec<client::link::ContentLink>,
     /// Where the growing tail token begins: an append re-recognizes from here, never the sealed prefix.
     recognize_from: usize,
     /// Link intervals per folded summary row, without its mark column.
     fold_links: Vec<Vec<crate::link::LinkRange>>,
+    /// Whether this block's links still owe recognition.
+    ///
+    /// # Invariant
+    ///
+    /// Recognition is lazy: a block arriving in a page is wrapped for placement but
+    /// not scanned or probed until a frame draws it (or a click hits it). Only rendered
+    /// content pays for link recognition; the rest of the page stays plain until scrolled
+    /// to. A place change marks it stale again. See `docs/notes/tui-links.md`.
+    links_stale: bool,
 }
 
 /// A structured call as the one body an opened call reads.
@@ -221,6 +230,7 @@ impl Entry {
             body_content: Vec::new(),
             recognize_from: 0,
             fold_links: Vec::new(),
+            links_stale: true,
             top: 0,
         };
         // Width 0 means "not measured yet": the first draw reflows at its own width.
@@ -230,12 +240,12 @@ impl Entry {
         entry
     }
 
-    /// Recognizes the body's links once, as byte intervals over `text`.
+    /// Recognizes the body's links as byte intervals over `text`.
     ///
     /// # Invariant
     ///
-    /// Called when content arrives or its place changes, never on a width change:
-    /// the whole text is scanned so a token the wrap breaks stays one link.
+    /// The whole text is scanned so a token the wrap breaks stays one link. Called
+    /// only when a frame draws the block (or a click hits it), never at arrival.
     fn recognize_body(&mut self) {
         self.body_content = client::link::content_links(&self.text, &self.link_check());
         self.recognize_from = tail_boundary(&self.text, 0);
@@ -246,26 +256,68 @@ impl Entry {
         self.body_links = crate::link::project_ranges(&self.text, &self.starts, &self.body_content);
     }
 
-    /// Content arrived: recognize it, then lay it out at `width`.
-    fn rebuild(&mut self, width: usize) {
-        if !self.document {
-            self.recognize_body();
-        }
-        self.reflow(width);
+    /// Recognizes the folded summary rows, sharing one pass's existence verdicts.
+    fn recognize_fold(&mut self) {
+        let check = self.link_check();
+        let mut cache = client::link::LinkCache::default();
+        self.fold_links = self
+            .fold
+            .iter()
+            .map(|s| crate::link::plain_ranges_cached(s, &check, &mut cache))
+            .collect();
     }
 
-    /// The place changed: recognize again under it and re-project, keeping the wrap.
-    fn relink(&mut self) {
+    /// Marks the links owed and drops the stale ranges, keeping the wrap.
+    fn mark_links_stale(&mut self) {
+        self.links_stale = true;
+        self.body_content.clear();
+        self.body_links = vec![Vec::new(); self.starts.len().max(1)];
+        self.fold_links = vec![Vec::new(); self.fold.len()];
+    }
+
+    /// Recognizes the links a drawn block owes: body, fold, or fitted document.
+    ///
+    /// # Invariant
+    ///
+    /// The one place recognition happens for history: a frame ensures only the blocks
+    /// it draws, so an off-viewport block in a fetched page is never scanned or probed.
+    fn ensure_links(&mut self) {
+        if !self.links_stale {
+            return;
+        }
+        self.links_stale = false;
         if self.document {
-            self.fit_document(self.width);
+            let (lines, links) =
+                crate::link::document_lines(&self.document_rows, &self.link_check());
+            self.styled = lines;
+            self.body_links = links;
+            if self.styled.is_empty() {
+                self.styled.push(Line::default());
+            }
             return;
         }
         self.recognize_body();
         self.project_body();
-        self.refold();
+        self.recognize_fold();
     }
 
-    /// Fitted document rows arrived, or their place changed: style and recognize once.
+    /// Content arrived: lay it out at `width`; its links wait until it is drawn.
+    fn rebuild(&mut self, width: usize) {
+        self.links_stale = true;
+        self.body_content.clear();
+        self.reflow(width);
+    }
+
+    /// The place changed: the links owe recognition again under it, keeping the wrap.
+    fn relink(&mut self) {
+        self.mark_links_stale();
+        if self.document {
+            // Styling carries link ink: redraw it plain until the block is drawn.
+            self.style_document_plain();
+        }
+    }
+
+    /// Fitted document rows arrived: style them plain; link ink waits for a draw.
     fn fit_document(&mut self, width: usize) {
         if width == 0 {
             self.starts = vec![0];
@@ -274,7 +326,13 @@ impl Entry {
             return;
         }
         self.width = width.max(1);
-        let (lines, links) = crate::link::document_lines(&self.document_rows, &self.link_check());
+        self.links_stale = true;
+        self.style_document_plain();
+    }
+
+    /// Styles the fitted rows without recognizing links: the arrival pass, no I/O.
+    fn style_document_plain(&mut self) {
+        let (lines, links) = crate::link::document_lines_plain(&self.document_rows);
         self.styled = lines;
         self.body_links = links;
         if self.styled.is_empty() {
@@ -444,13 +502,11 @@ impl Entry {
             true => self.summary_rows(),
             false => Vec::new(),
         };
-        let check = self.link_check();
-        let mut cache = client::link::LinkCache::default();
-        self.fold_links = self
-            .fold
-            .iter()
-            .map(|s| crate::link::plain_ranges_cached(s, &check, &mut cache))
-            .collect();
+        if self.links_stale {
+            self.fold_links = vec![Vec::new(); self.fold.len()];
+        } else {
+            self.recognize_fold();
+        }
     }
 
     /// Outcome first: long arguments cannot hide the elapsed time.
@@ -540,16 +596,18 @@ impl Entry {
         wrap.feed(text, base, &mut self.starts);
         self.col = wrap.col;
         self.text.push_str(text);
-        // Re-recognize the growing tail and the new text: a token may cross the boundary, never a separator.
-        let from = self.recognize_from.min(base);
-        let fresh = client::link::content_links(&self.text[from..], &self.link_check());
-        self.body_content.retain(|link| link.start < from);
-        self.body_content.extend(fresh.into_iter().map(|mut link| {
-            link.start += from;
-            link.end += from;
-            link
-        }));
-        self.recognize_from = tail_boundary(&self.text, from);
+        // A drawn block keeps links current incrementally (the growing tail); a stale one waits for a draw.
+        if !self.links_stale {
+            let from = self.recognize_from.min(base);
+            let fresh = client::link::content_links(&self.text[from..], &self.link_check());
+            self.body_content.retain(|link| link.start < from);
+            self.body_content.extend(fresh.into_iter().map(|mut link| {
+                link.start += from;
+                link.end += from;
+                link
+            }));
+            self.recognize_from = tail_boundary(&self.text, from);
+        }
         let rebuilt = crate::link::project_ranges_from(
             &self.text,
             &self.starts,
@@ -1985,6 +2043,9 @@ impl Log {
         column: usize,
     ) -> Option<client::render_wire::LinkTarget> {
         let hit = self.hit(window, width, height, scroll, row, column)?;
+        if let Some(entry) = self.entries.get_mut(&hit.block) {
+            entry.ensure_links();
+        }
         self.entries
             .get(&hit.block)
             .and_then(|entry| entry.link_at_index(hit.index, false, hit.index == 0, column))
@@ -2003,6 +2064,7 @@ impl Log {
         if row >= tail_height {
             return None;
         }
+        self.ensure_active_links(window);
         let view = self.active_view(window)?;
         let entry = self.entries.get(&view.block)?;
         let travel = entry.full_rows().saturating_sub(tail_height);
@@ -2712,6 +2774,7 @@ impl Log {
         offset: i64,
     ) -> Viewport<'_> {
         self.lay_out(window, width);
+        self.ensure_history_links(window, height, offset);
         self.history_window(window, height, offset)
     }
 
@@ -2861,6 +2924,8 @@ impl Log {
         separator = tail_height > 0 && tail_height < height;
         let tail_rows = tail_height + usize::from(separator);
         let history_height = height.saturating_sub(tail_rows);
+        self.ensure_history_links(window, history_height, offset);
+        self.ensure_active_links(window);
         let history = self.history_window(window, history_height, offset);
         let tail = self.streaming_frame(window, width, tail_height, separator);
         Split {
@@ -2884,6 +2949,7 @@ impl Log {
         content_height: usize,
     ) -> Viewport<'_> {
         self.lay_out(window, width);
+        self.ensure_active_links(window);
         self.streaming_frame(window, width, content_height, content_height > 0)
     }
 
@@ -2958,15 +3024,12 @@ impl Log {
         }
     }
 
-    fn history_window(&self, window: &str, height: usize, offset: i64) -> Viewport<'_> {
+    /// The history blocks one viewport shows, in order, with their visible rows.
+    fn visible_history_blocks(&self, window: &str, height: usize, offset: i64) -> Vec<ShownBlock> {
         let Log { entries, views, .. } = self;
         let Some(ledger) = views.get(window) else {
-            return Viewport {
-                rows: Vec::new(),
-                max_scroll: 0,
-            };
+            return Vec::new();
         };
-        // A resize anchor may sit outside the run; pad the exposed side, never clamp it.
         let first = ledger.blocks.first().map(|at| entries[at].top).unwrap_or(0);
         let total = ledger
             .blocks
@@ -2974,15 +3037,8 @@ impl Log {
             .map(|at| entries[at].top + entries[at].rows() as i64)
             .unwrap_or(0);
         let height = height as i64;
-        let max_scroll = first + (total - first - height).max(0);
-        let end = offset + height;
         let visible_start = offset.max(first);
-        let visible_end = end.min(total);
-        let top_pad = (visible_start - offset).max(0) as usize;
-        let bottom_pad = (end - visible_end).max(0) as usize;
-
-        let mut rows = Vec::with_capacity(height as usize);
-        pad_rows(&mut rows, top_pad);
+        let visible_end = (offset + height).min(total);
         let mut shown_blocks: Vec<ShownBlock> = Vec::new();
         if visible_start < visible_end && !ledger.blocks.is_empty() {
             let mut pos = ledger
@@ -3018,6 +3074,59 @@ impl Log {
                 pos += 1;
             }
         }
+        shown_blocks
+    }
+
+    /// Recognizes the links of the history blocks one viewport is about to draw.
+    ///
+    /// # Invariant
+    ///
+    /// The lazy half of link recognition: every other block in a fetched page stays
+    /// unscanned until a frame draws it. No off-viewport probe.
+    fn ensure_history_links(&mut self, window: &str, height: usize, offset: i64) {
+        let blocks = self.visible_history_blocks(window, height, offset);
+        for spot in blocks {
+            if let Some(entry) = self.entries.get_mut(&spot.block) {
+                entry.ensure_links();
+            }
+        }
+    }
+
+    /// Recognizes the links of the reservation's block, the one the tail draws whole.
+    fn ensure_active_links(&mut self, window: &str) {
+        if let Some(view) = self.active_view(window)
+            && let Some(entry) = self.entries.get_mut(&view.block)
+        {
+            entry.ensure_links();
+        }
+    }
+
+    fn history_window(&self, window: &str, height: usize, offset: i64) -> Viewport<'_> {
+        let Log { entries, views, .. } = self;
+        let Some(ledger) = views.get(window) else {
+            return Viewport {
+                rows: Vec::new(),
+                max_scroll: 0,
+            };
+        };
+        // A resize anchor may sit outside the run; pad the exposed side, never clamp it.
+        let first = ledger.blocks.first().map(|at| entries[at].top).unwrap_or(0);
+        let total = ledger
+            .blocks
+            .last()
+            .map(|at| entries[at].top + entries[at].rows() as i64)
+            .unwrap_or(0);
+        let height = height as i64;
+        let max_scroll = first + (total - first - height).max(0);
+        let end = offset + height;
+        let visible_start = offset.max(first);
+        let visible_end = end.min(total);
+        let top_pad = (visible_start - offset).max(0) as usize;
+        let bottom_pad = (end - visible_end).max(0) as usize;
+
+        let mut rows = Vec::with_capacity(height as usize);
+        pad_rows(&mut rows, top_pad);
+        let shown_blocks = self.visible_history_blocks(window, height as usize, offset);
         rows.extend(draw_blocks(entries, &shown_blocks));
         pad_rows(&mut rows, bottom_pad);
         Viewport {

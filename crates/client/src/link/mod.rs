@@ -57,8 +57,8 @@ impl<'a> LinkCheck<'a> {
     /// # Invariant
     ///
     /// The cache key is the resolved path, so two spellings of one file probe
-    /// once. A pass is one content arrival or one place change: "exists now" is
-    /// judged there, never again per wrapped row or per width.
+    /// once. A pass recognizes one drawn block: "exists now" is judged when a
+    /// frame draws the content, never per wrapped row or per width.
     pub fn allows_cached(&self, target: &LinkTarget, cache: &mut LinkCache) -> bool {
         match resolve(target, self.place, self.server_local, self.local_cwd) {
             Ok(ResolvedLink::OpenPath { path, .. }) => {

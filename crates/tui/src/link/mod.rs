@@ -32,6 +32,36 @@ pub(crate) fn document_lines(
     (lines, links)
 }
 
+/// Styles fitted document rows without recognizing links: the arrival pass.
+///
+/// # Invariant
+///
+/// No scanning and no filesystem: a fetched page is styled for placement immediately,
+/// and link ink arrives only when a frame draws the block (`ensure_links` re-runs
+/// `document_lines`). A `Link` span draws as plain `Text` until then, as verdict A
+/// draws a rejected target.
+pub(crate) fn document_lines_plain(
+    rows: &[Vec<client::render_wire::DocumentSpan>],
+) -> (Vec<Line<'static>>, Vec<Vec<LinkRange>>) {
+    let mut lines = Vec::with_capacity(rows.len());
+    let mut links = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut spans = Vec::new();
+        for span in row {
+            let class = if span.class == client::render_wire::SpanClass::Link {
+                client::render_wire::SpanClass::Text
+            } else {
+                span.class
+            };
+            let style = crate::log::document_span_style(class);
+            push_span(&mut spans, span.text.clone(), style);
+        }
+        lines.push(Line::from(spans));
+        links.push(Vec::new());
+    }
+    (lines, links)
+}
+
 fn document_row(
     row: &[client::render_wire::DocumentSpan],
     check: &LinkCheck<'_>,
