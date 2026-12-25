@@ -4,14 +4,12 @@ Session `remote_skill_cmd`, branch `feature/skill-env-unify` in worktree
 `.worktrees/remote-skill-cmd`. Status: **implemented** (see "Implementation result" at
 the end); only the SPEC sentence below is still open with the user.
 
-## Open question for the user (not edited: SPEC.md needs permission)
+## User's verdict on the SPEC sentence
 
-SPEC.md line 308 says "A skill on a peer does not enter `ptc`." The approved design
-makes every device build the union environment of all session-reachable skills and the
-PTC kernel import from the set root, so a peer's skill copy does enter PTC there.
-Options: (a) update/remove that sentence to match the approved design, or (b) keep it
-and restrict the PTC import root to local-origin skills (which defeats most of the
-unification, since the env would still install them). Awaiting the user's verdict.
+SPEC.md line 308 said "A skill on a peer does not enter `ptc`." The user chose (a):
+update it. SPEC now says: "Every device a skill call or `ptc` kernel runs on holds the
+session's reachable skills, a peer's included, and one uv environment built over all of
+them; `ptc` imports those skills, whichever machine it runs on."
 
 ## User's instruction and approved decisions
 
@@ -346,4 +344,4 @@ probe (copy of `remote_skill_selftest.sh` in `.dev`) ran `run_code` with
 `gongga` imported from `<peer home>/.gongga/skill-set/<key>/gongga/`, peer project
 skill importable, `<peer home>/.gongga/.ptc-environment.json` written).
 
-Still open: SPEC.md line 308 (see "Open question for the user").
+SPEC.md line 308 updated to match (the user chose (a); see "User's verdict" above).

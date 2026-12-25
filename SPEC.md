@@ -305,7 +305,10 @@ named session, or as the caller's session when `session` is omitted. `session` i
 reserved for the caller and is removed before `args` bind the function's own
 parameters; a function's target session uses another name such as `target`.
 A skill's package is on the machine its path names, and its function runs there; the
-harness and general layers remain this server's. A skill on a peer does not enter `ptc`.
+harness and general layers remain this server's. Every device a skill call or `ptc`
+kernel runs on holds the session's reachable skills, a peer's included, and one uv
+environment built over all of them; `ptc` imports those skills, whichever machine it
+runs on.
 
 ## Server State
 everything in database (sqlite) under a home directory, structured for agentic retrieval/mutation.
