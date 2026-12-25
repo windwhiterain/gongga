@@ -1961,6 +1961,16 @@ impl Client {
         {
             return;
         }
+        let done = row_done(&event);
+        // A chunk is the block being written, not a row: the interval gates complete rows.
+        if !done {
+            let next = row == window.held.hi + 1;
+            self.handle_event(event, sink);
+            if next && let Some(window) = self.windows.get_mut(&name) {
+                window.joining = Some(row);
+            }
+            return;
+        }
         // Rows in the interval are whole. Later events are copies; an empty terminal closes without redrawing.
         if window.held.contains(row) {
             if matches!(&event, Event::Response(e)
@@ -1975,23 +1985,17 @@ impl Client {
         if !joining {
             return;
         }
-        let done = row_done(&event);
         self.handle_event(event, sink);
         let Some(window) = self.windows.get_mut(&name) else {
             return;
         };
         if joining {
-            match done {
-                true => {
-                    // The first row of all opens the interval as well as ending it.
-                    if window.held.is_empty() {
-                        window.held.lo = row;
-                    }
-                    window.held.hi = row;
-                    window.joining = None;
-                }
-                false => window.joining = Some(row),
+            // The first row of all opens the interval as well as ending it.
+            if window.held.is_empty() {
+                window.held.lo = row;
             }
+            window.held.hi = row;
+            window.joining = None;
         }
     }
 
@@ -2245,36 +2249,46 @@ impl Client {
             sink.line(&window, kind, &e.text);
             return;
         }
-        // A block belongs to the row its item is written as: the provider reuses
-        // `item_id`, and a row number is handed out once.
-        let key = match (&e.call_id, e.part) {
-            (Some(call_id), ResponsePart::ToolCall) => format!("c:{call_id}"),
-            // Use the row's index, nothing minted: a block and its rebuilt page must agree. See `docs/notes/client-lib.md`.
-            _ if e.index > 0 => format!("row:{}", e.index),
-            _ if !e.item_id.is_empty() => {
-                format!("item:{}:{}:{}", e.turn, e.step, e.item_id)
-            }
-            _ => format!("{}:{}:{:?}", e.turn, e.step, e.part),
-        };
-        let (kind, label) = match e.part {
-            // No label: the kind's colour (dim italic) already says this is the
-            // model thinking, and the label was the word twice.
-            ResponsePart::Reasoning => (LineKind::Reasoning, ""),
-            // No label: the colour says a tool ran. Only a provider's own call
-            // streams now; our tools' calls arrive whole.
-            ResponsePart::ToolCall => (LineKind::ToolCall, ""),
-            // Kept: it shares the tool call's colour, so the word is the only
-            // thing saying who ran it.
-            ResponsePart::Activity => (LineKind::ToolCall, "provider: "),
-            ResponsePart::Output => (LineKind::Assistant, ""),
-            // Handled above; the block path never sees one.
-            ResponsePart::Input | ResponsePart::Inject => (LineKind::User, ""),
-        };
+        let key = part_key(&e);
+        let (kind, label) = part_style(e.part);
         // The tag says which part of the answer this is; the window says who speaks.
         let prefix = self.tag(&e.session, label);
         let window = e.session.clone();
         let done = e.done && e.part != ResponsePart::ToolCall;
         sink.stream(&window, &key, kind, &prefix, &e.text, done);
+    }
+
+    /// One unfinished part a refill answer carried: the block set to the text it
+    /// states.
+    ///
+    /// # Invariant
+    ///
+    /// The text is the whole body as of the answer's stream position, never a delta:
+    /// the block is set to it rather than grown by it, and the stream's own events up
+    /// to that position are not news. A block the window holds is cleared by an empty
+    /// rewrite and then takes the text; one it lacks is opened by it. See
+    /// `docs/notes/client-lib.md`.
+    fn open_part(&mut self, event: Event, as_of: u64, sink: &mut dyn Sink) {
+        let e = match event {
+            Event::Response(e) => e,
+            other => {
+                self.handle_event(other, sink);
+                return;
+            }
+        };
+        let (kind, label) = part_style(e.part);
+        let key = part_key(&e);
+        let prefix = self.tag(&e.session, label);
+        sink.rewrite(&e.session, &key, "");
+        sink.stream(&e.session, &key, kind, &prefix, &e.text, false);
+        if e.index > 0
+            && let Some(window) = self.windows.get_mut(&e.session)
+        {
+            window.snapshots.push(Snapshot {
+                as_of,
+                rows: Interval::span(e.index, e.index),
+            });
+        }
     }
 
     /// A tool the model asked for: one block per call, so two calls in one turn
@@ -2533,9 +2547,9 @@ impl Client {
                 self.show_row(pos, first_row + offset as i64, event, sink);
             }
         }
-        // The server writes a row when its item completes. This boundary lets the next row join after the open one.
+        // Only an announcement naming the streamed row itself closes it.
         if let Some(window) = self.windows.get_mut(session)
-            && let Some(open) = window.joining.filter(|open| *open <= index)
+            && let Some(open) = window.joining.filter(|open| *open == index)
         {
             if window.held.is_empty() {
                 window.held.lo = open;
@@ -2757,7 +2771,7 @@ impl Client {
             for event in open {
                 // Unfinished parts are open. Whole rows already in the transcript use the numbered path, never an unnumbered drawing.
                 if !pending_row(&event) {
-                    self.handle_event(event, sink);
+                    self.open_part(event, as_of, sink);
                 }
             }
         }
@@ -3691,6 +3705,40 @@ fn open_row(event: &Event) -> Option<i64> {
     match event {
         Event::Response(e) if e.index > 0 => Some(e.index),
         _ => None,
+    }
+}
+
+/// The block key one streamed part is drawn under.
+///
+/// # Invariant
+///
+/// A block belongs to the row its item is written as: the provider reuses `item_id`,
+/// and a row number is handed out once. The row's own index is used, nothing minted:
+/// a block and its rebuilt page must agree. See `docs/notes/client-lib.md`.
+fn part_key(e: &ResponseEvent) -> String {
+    match (&e.call_id, e.part) {
+        (Some(call_id), ResponsePart::ToolCall) => format!("c:{call_id}"),
+        _ if e.index > 0 => format!("row:{}", e.index),
+        _ if !e.item_id.is_empty() => format!("item:{}:{}:{}", e.turn, e.step, e.item_id),
+        _ => format!("{}:{}:{:?}", e.turn, e.step, e.part),
+    }
+}
+
+/// The kind and label one streamed part is drawn as.
+fn part_style(part: ResponsePart) -> (LineKind, &'static str) {
+    match part {
+        // No label: the kind's colour (dim italic) already says this is the
+        // model thinking, and the label was the word twice.
+        ResponsePart::Reasoning => (LineKind::Reasoning, ""),
+        // No label: the colour says a tool ran. Only a provider's own call
+        // streams now; our tools' calls arrive whole.
+        ResponsePart::ToolCall => (LineKind::ToolCall, ""),
+        // Kept: it shares the tool call's colour, so the word is the only
+        // thing saying who ran it.
+        ResponsePart::Activity => (LineKind::ToolCall, "provider: "),
+        ResponsePart::Output => (LineKind::Assistant, ""),
+        // Handled as an operator line; the block path never sees one.
+        ResponsePart::Input | ResponsePart::Inject => (LineKind::User, ""),
     }
 }
 

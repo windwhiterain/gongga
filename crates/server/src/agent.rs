@@ -2475,20 +2475,29 @@ impl Agent {
         );
     }
 
-    /// Publishes where a session's transcript now ends, after a row was written.
+    /// Publishes a written row: where the transcript ends, or its range when it
+    /// landed below the end.
     ///
     /// # Invariant
     ///
-    /// Nothing is announced for a row that was not written: a position that names
-    /// no row is a position a client cannot check. See
-    /// `docs/notes/protocol-message.md`.
+    /// Nothing is announced for a row that was not written: a position naming no
+    /// row is one a client cannot check. A row settling a stream's reservation
+    /// can land below the end -- a row was appended after the number was
+    /// reserved -- and a backward watermark reads as a truncation: that write is
+    /// a range write, the end unmoved. See `docs/notes/protocol-message.md`.
     pub(crate) fn announce_row(&self, session: &str, written: anyhow::Result<i64>) {
         match written {
             Ok(index) => {
+                let below_end = self
+                    .sessions
+                    .get(session)
+                    .ok()
+                    .and_then(|handle| self.store.last_index(handle.id()).ok())
+                    .is_some_and(|end| index < end);
                 self.bus.publish(Event::Transcript {
                     session: session.to_string(),
                     index,
-                    first: None,
+                    first: below_end.then_some(index),
                 });
             }
             Err(e) => {

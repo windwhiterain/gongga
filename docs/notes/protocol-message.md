@@ -627,4 +627,8 @@ of the interval it does not hold (one `get_trajectory` range, an Older page) and
 infers `held` from the end or the requested range -- `held` is exactly the rows it
 drew. The first head stamp and every re-stamp announce
 `first: Some(1), index: HEAD_SLOTS`, so a fresh session fetches the same prefix as
-a recovered one. See `docs/notes/client-refill.md`.
+a recovered one. A row that settles a stream's reservation is the other case: its
+number was reserved first, so a row appended while the stream was open sits past
+it and the settlement is written below the end -- `first: Some(index), index` for
+that one row, never a watermark that moved backwards. See
+`docs/notes/client-refill.md` and `docs/notes/server-agent.md`.

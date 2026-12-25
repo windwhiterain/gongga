@@ -21,10 +21,12 @@ A row enters the run once:
 
 `Client::show_row` records every row in the copy, then draws it only if it is the
 interval's next row. A row already inside the interval is a second copy and is
-not drawn. This is the deduplication gate for live events, command answers and
-refills alike. The server emits one replay event for every stored row, including
-empty rows, so a refill answer is contiguous. The client keeps its original edge
-and adjacency checks; viewport ordinals remain transcript row numbers.
+not drawn. This is the deduplication gate for complete rows: live events, command
+answers and refills alike. A streaming chunk is not a row -- it extends the block
+being written -- and is drawn whatever the interval holds. The server emits one
+replay event for every stored row, including empty rows, so a refill answer is
+contiguous. The client keeps its original edge and adjacency checks; viewport
+ordinals remain transcript row numbers.
 
 An empty answer marks its asked range and transcript end in `Window::stalled`.
 The same empty question is not sent again on every frame: reserved head indexes
@@ -46,11 +48,15 @@ cut lowered.
 The stream and the transcript do not always carry a row's number together:
 
 * an LLM item reserves its index before its first chunk and joins the interval on
-  its final chunk;
-* the server writes the row at completion and announces the transcript's new end,
-  which also closes a streamed row when the final chunk did not arrive first. That
-  closing only ever extends the run: a row the interval already holds is not cut
-  back out by it;
+  its final chunk. Its chunks pass no interval gate: the block being written is
+  drawn whatever `held` holds, and the row number only keys it;
+* the server writes the row at completion and announces it. Only an announcement
+  naming that row -- its index equal to the reserved one -- closes a streamed row
+  when the final chunk did not arrive first: a row appended after the reservation
+  lands past it and says nothing about a part still being written below. A row
+  written below the transcript's end is a range write (`Transcript` with `first`
+  stated), never a smaller watermark. That closing only ever extends the run: a
+  row the interval already holds is not cut back out by it;
 * operator lines are published whole with index `0`, followed by the transcript's
   new end. `Window::pending` holds them until that announcement supplies their
   numbers;
@@ -73,7 +79,12 @@ The stream and the transcript do not always carry a row's number together:
   that attached after the call began. A final verdict from either source closes
   the entry;
 * command answers and open-part replays may carry another unnumbered copy. Those
-  copies are not drawings: the stream or the next refill is the one source.
+  copies are not drawings: the stream or the next refill is the one source;
+* a refill answer that reaches the end carries each part still being written as
+  its whole text so far (`Client::open_part`). That text is set on the block --
+  an empty rewrite clears a block the window holds and the stream then opens or
+  takes it -- never appended, and the part's row joins `Window::snapshots` so the
+  stream's own events up to the answer's position are not applied a second time.
 
 `Window::snapshots` joins a refill to the stream. An answer is read at a stream
 position and carries one or more contiguous returned ranges. A later datagram for
