@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::session::Machine;
+use crate::space::Space;
 use crate::tools::words;
 use crate::tools::{ToolContext, ToolOutcome};
 use skill::Skill;
@@ -90,16 +91,9 @@ impl Skills {
         // Which skill is running: a state namespace is `skill/<name>` and a package cannot guess it.
         env.push(("GONGGA_SKILL".to_string(), skill.name.clone()));
         // A function's arguments are keyword arguments: a call has a shape, not position.
-        let arguments = match args {
-            Value::Object(table) => Value::Object(table.clone()),
-            Value::Null => Value::Object(serde_json::Map::new()),
-            other => {
-                return ToolOutcome::err(format!(
-                    "a package's function takes named arguments: `args` is an object, \
-                     and this is {}",
-                    crate::tools::json_type(other)
-                ));
-            }
+        let arguments = match arguments_of(args) {
+            Ok(arguments) => arguments,
+            Err(outcome) => return outcome,
         };
         let request = ::skill::request(skill.dir(), function, &arguments);
         // The contract is the interpreter's one word: the call itself arrives on stdin.
@@ -118,28 +112,270 @@ impl Skills {
             Ok(outcome) => outcome,
             Err(why) => return ToolOutcome::err(why),
         };
-        let mut text = outcome.stdout;
-        if !outcome.stderr.is_empty() {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&outcome.stderr);
-        }
-        let text = text;
-        let code = outcome.code;
-        // The skill's exit code is this call's, and a successful answer is one document.
-        let report = if code == 0 {
-            text
-        } else if text.is_empty() {
-            format!("[exit status {code}]")
-        } else {
-            format!(
-                "{text}
-[exit status {code}]"
-            )
-        };
-        ToolOutcome::of(crate::tools::document(report), code == 0)
+        report(outcome.stdout, outcome.stderr, outcome.code)
     }
+
+    /// Runs one skill the session walk found, on the machine its path names.
+    ///
+    /// # Invariant
+    ///
+    /// A local package uses the existing local runner; a peer package runs on that peer
+    /// through its `Space`, never on this machine and never with this machine's
+    /// environment. The path's machine decides, not the session's.
+    pub(crate) async fn run_found(
+        &self,
+        space: &Space,
+        found: &Found,
+        function: &str,
+        args: &Value,
+        ctx: &ToolContext,
+    ) -> ToolOutcome {
+        let plain = crate::space::machine_of(&found.dir)
+            .map(|(_, plain)| plain)
+            .unwrap_or(found.dir.as_str());
+        if space.is_local() {
+            let skill = Skill {
+                name: found.name.clone(),
+                description: found.description.clone(),
+                path: PathBuf::from(plain).join("SKILL.md"),
+                bucket: bucket_of(&found.bucket),
+            };
+            return self.run(&skill, function, args, ctx).await;
+        }
+        self.run_remote(space, found, plain, function, args, ctx)
+            .await
+    }
+
+    /// One skill package on a peer: place the runtime there, then answer as locally.
+    async fn run_remote(
+        &self,
+        space: &Space,
+        found: &Found,
+        directory: &str,
+        function: &str,
+        args: &Value,
+        ctx: &ToolContext,
+    ) -> ToolOutcome {
+        let init = join_path(directory, "__init__.py");
+        let package = match space.stat(&init).await {
+            Some(file) => file.exists && file.is_file,
+            None => {
+                return ToolOutcome::err(format!(
+                    "could not ask {} about {init}: the peer did not answer",
+                    space.describe()
+                ));
+            }
+        };
+        if !package {
+            return ToolOutcome::err(refusal_text(&found.name, &found.path));
+        }
+        let arguments = match arguments_of(args) {
+            Ok(arguments) => arguments,
+            Err(outcome) => return outcome,
+        };
+        let Some(lib) = self.lib.as_deref() else {
+            return ToolOutcome::err(
+                "this home has no Python runtime directory, so a remote skill has no contract"
+                    .to_string(),
+            );
+        };
+        let runtime = match self.ensure_runtime(space, lib).await {
+            Ok(runtime) => runtime,
+            Err(why) => return ToolOutcome::err(why),
+        };
+        let project = space
+            .stat(&join_path(directory, "pyproject.toml"))
+            .await
+            .is_some_and(|file| file.exists && file.is_file);
+        let uv = match space.uv().await {
+            Ok(uv) => uv,
+            Err(why) => {
+                return ToolOutcome::err(format!(
+                    "could not find uv on {} to run {}.{}: {why}",
+                    space.describe(),
+                    found.name,
+                    function
+                ));
+            }
+        };
+        let contract = join_path(&runtime, "gongga_skill.py");
+        let mut leading = vec!["run".to_string()];
+        if project {
+            leading.push("--project".to_string());
+            leading.push(directory.to_string());
+        } else {
+            leading.push("--no-project".to_string());
+        }
+        leading.push("python".to_string());
+        leading.push(contract);
+        let request = ::skill::request_at(directory, function, &arguments);
+        let mut env = vec![
+            ("GONGGA_SKILL_LIB".to_string(), runtime.clone()),
+            ("PYTHONPATH".to_string(), runtime.clone()),
+            ("GONGGA_SKILL".to_string(), found.name.clone()),
+        ];
+        // The session name is the one env fact; nothing from this server's connection crosses.
+        if let Some((_, session)) = ctx.env.iter().find(|(name, _)| name == "GONGGA_SESSION") {
+            env.push(("GONGGA_SESSION".to_string(), session.clone()));
+        }
+        let cwd = if ctx.remote.as_deref() == space.name() {
+            ctx.cwd.clone()
+        } else {
+            PathBuf::new()
+        };
+        let outcome = match space
+            .run_remote(
+                &cwd,
+                &uv,
+                &leading,
+                Some(request.into_bytes()),
+                &env,
+                Some(self.timeout),
+            )
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(why) => return ToolOutcome::err(why),
+        };
+        report(
+            String::from_utf8_lossy(&outcome.stdout).into_owned(),
+            String::from_utf8_lossy(&outcome.stderr).into_owned(),
+            outcome.exit.unwrap_or(-1),
+        )
+    }
+
+    /// Places the shared Python runtime on a peer once per content hash.
+    ///
+    /// # Invariant
+    ///
+    /// The same files this machine runs are written under the peer's own home; a
+    /// completed marker is written last, so an interrupted placement is retried
+    /// rather than treated as a runtime.
+    async fn ensure_runtime(&self, space: &Space, lib: &Path) -> Result<String, String> {
+        let files = runtime_files(lib)?;
+        let key = runtime_key(&files);
+        let home = space
+            .home()
+            .await
+            .map_err(|e| format!("could not locate the peer's home for its skill runtime: {e}"))?;
+        let root = format!("{}/.gongga/skill/{key}", home.trim_end_matches('/'));
+        let ready = join_path(&root, ".ready");
+        if let Some(file) = space.stat(&ready).await
+            && file.exists
+            && file.is_file
+        {
+            return Ok(root);
+        }
+        for (name, bytes) in &files {
+            let at = join_path(&root, name);
+            space
+                .write_bytes(&at, bytes, Some(self.timeout))
+                .await
+                .map_err(|e| format!("could not place {at} on {}: {e}", space.describe()))?;
+        }
+        space
+            .write_bytes(&ready, key.as_bytes(), Some(self.timeout))
+            .await
+            .map_err(|e| {
+                format!(
+                    "could not mark the skill runtime on {}: {e}",
+                    space.describe()
+                )
+            })?;
+        Ok(root)
+    }
+}
+
+/// The runtime files a peer needs: the content's Python surface, not its caches.
+fn runtime_files(lib: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let entries = std::fs::read_dir(lib)
+        .map_err(|e| format!("could not read the Python runtime {}: {e}", lib.display()))?;
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".py") {
+            continue;
+        }
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        files.push((name, bytes));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    if files.is_empty() {
+        return Err(format!(
+            "{} holds no Python runtime files for a remote skill",
+            lib.display()
+        ));
+    }
+    Ok(files)
+}
+
+/// One content key for the exact files a peer receives.
+fn runtime_key(files: &[(String, Vec<u8>)]) -> String {
+    fn mix(hash: &mut u64, bytes: &[u8]) {
+        for byte in bytes {
+            *hash ^= u64::from(*byte);
+            *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (name, bytes) in files {
+        mix(&mut hash, name.as_bytes());
+        mix(&mut hash, &[0]);
+        mix(&mut hash, bytes);
+        mix(&mut hash, &[0]);
+    }
+    format!("{hash:016x}")
+}
+
+/// The schema a skill publishes, read on the machine its package lives on.
+pub(crate) async fn schema_in(space: &Space, directory: &str) -> Option<Value> {
+    let bytes = space
+        .read_bytes(&join_path(directory, "schema.json"))
+        .await?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn join_path(directory: &str, name: &str) -> String {
+    format!("{}/{}", directory.trim_end_matches(['/', '\\']), name)
+}
+
+fn arguments_of(args: &Value) -> Result<Value, ToolOutcome> {
+    match args {
+        Value::Object(table) => Ok(Value::Object(table.clone())),
+        Value::Null => Ok(Value::Object(serde_json::Map::new())),
+        other => Err(ToolOutcome::err(format!(
+            "a package's function takes named arguments: `args` is an object, \
+             and this is {}",
+            crate::tools::json_type(other)
+        ))),
+    }
+}
+
+fn report(stdout: String, stderr: String, code: i32) -> ToolOutcome {
+    let mut text = stdout;
+    if !stderr.is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&stderr);
+    }
+    // The skill's exit code is this call's, and a successful answer is one document.
+    let report = if code == 0 {
+        text
+    } else if text.is_empty() {
+        format!("[exit status {code}]")
+    } else {
+        format!(
+            "{text}
+[exit status {code}]"
+        )
+    };
+    ToolOutcome::of(crate::tools::document(report), code == 0)
 }
 
 /// The one sentence a skill that is not a package gets.
@@ -151,13 +387,15 @@ impl Skills {
 /// a skill call takes -- which is what a model can act on. An implementation that is not
 /// Python goes inside one of those functions, because a skill has no other door.
 fn refusal(skill: &Skill) -> String {
+    refusal_text(&skill.name, &skill.path.display().to_string())
+}
+
+fn refusal_text(name: &str, path: &str) -> String {
     format!(
-        "{} runs only as a Python call: make it a package -- a directory holding \
+        "{name} runs only as a Python call: make it a package -- a directory holding \
          `__init__.py`, whose public functions are the names a skill call takes (SPEC's \
          `## Skill`) -- and put an implementation that is not Python inside one of those \
-         functions. {} is the prose that describes it.",
-        skill.name,
-        skill.path.display()
+         functions. {path} is the prose that describes it."
     )
 }
 

@@ -93,6 +93,8 @@ can refuse itself; a caller reading that spawn error alone cannot tell "deleted"
 `run` has none. The file tools already carry a configured wait and wrap the call in it;
 `git worktree add` has no honest ceiling -- a big checkout is slow and correct -- so a
 number here would kill legitimate work. A caller that wants a deadline states it.
+`run_remote` is that caller for a peer-resident skill: its deadline closes the peer shell
+on expiry, which is the only way a process this machine did not spawn is stopped.
 
 ## What is not yet here
 
@@ -109,19 +111,19 @@ unreachable one did before. See `docs/notes/server-meta.md`.
 
 ## The Python mirror
 
-The skills run in Python, on this machine, whatever machine the session stands on
-(`tools/skill.rs` starts them in `ctx.dir(Machine::Local)`). So the file skill cannot
-borrow this `Space`: it has its own, `ship/skills/gongga/gongga_space.py`, in the
-`<home>/ship/skills/gongga` and importable by every skill. Same seam, same rule -- one value decides
-the machine, a caller asks it to read bytes, write bytes or run a program and never
-asks which machine it is on.
+The local file and multimodal skills still run in Python, on this machine, whatever
+machine the session stands on, so they cannot borrow this `Space`: they have their own,
+`ship/skills/gongga/gongga_space.py`, in the `<home>/ship/skills/gongga` and importable by
+every skill. Same seam, same rule -- one value decides the machine, a caller asks it to
+read bytes, write bytes or run a program and never asks which machine it is on.
 
-Its primitives are the file side this `Space` has not grown yet: `read_bytes` rides
-the runner's `Read`, and `write_bytes` is an `Append` to a temp beside the target and
-one `Open`'d `mv`. Not a `cat` through a shell: the runner's `Write` never closes a
-shell's stdin, so a program that reads to EOF would wait forever -- the same reason
-`run` here only ever fed a driver that reads one line and exits. The bytes move
-through the runner's own base64 file I/O, binary-safe; the shell only renames.
+The server's `Space` now carries the same file and run primitives for a peer-resident
+skill: `write_bytes` rides the runner's `Read`/`Append` and one `Open`'d `mv`, and
+`run_remote` starts one program with its explicit environment and an optional deadline.
+Not a `cat` through a shell: the runner's `Write` never closes a shell's stdin, so a
+program that reads to EOF would wait forever -- the same reason `run` here only ever
+fed a driver that reads one line and exits. The bytes move through the runner's own
+base64 file I/O, binary-safe; the shell only renames.
 
 The transport wheels (`Peer`, `run`, `hello`, ...) are one copy in that module, which
 the `remote` skill imports too, so a shell, a file read and an install reach a peer

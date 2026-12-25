@@ -3255,10 +3255,9 @@ async fn del_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
 ///
 /// # Safety
 ///
-/// A command never blocks on a coroutine function: the schema marks which are async,
-/// and the refusal names the `exec` channel that may wait. An unmarked function stays
-/// with the runner, which drives a coroutine to completion itself. See
-/// `docs/notes/server-tools-skill.md`.
+/// A local async function is refused before it starts: the schema marks it, and the
+/// refusal names `exec` with `bin="gongga_cli"`. A remote skill's contract drives
+/// the coroutine on the peer, bounded by the skill runner's clock.
 async fn skill_command(
     d: &Dispatch,
     id: &str,
@@ -3295,20 +3294,17 @@ async fn skill_command(
             }
         ));
     };
-    // The program runs here, whatever machine the skill's file is on.
-    let skill = ::skill::Skill {
-        name: found.name.clone(),
-        description: found.description.clone(),
-        // The machine is the path's own word: the program runs here, on the plain path.
-        path: std::path::PathBuf::from(
-            crate::space::machine_of(&found.path)
-                .map(|(_, plain)| plain)
-                .unwrap_or(&found.path),
-        ),
-        bucket: crate::tools::skill::bucket_of(&found.bucket),
+    // A local package runs here and a peer package runs there; an unknown peer is refused.
+    let (remote, plain) = match crate::space::machine_of(&found.dir) {
+        Some((name, plain)) => (name, plain),
+        None => (None, found.dir.as_str()),
     };
-    // The schema states async functions and one optional result path.
-    let document = ::skill::schema_of(skill.dir()).ok();
+    let space = match d.sessions.space_for(remote) {
+        Ok(space) => space,
+        Err(e) => return Outcome::err(format!("skill {id:?} cannot be reached: {e}")),
+    };
+    // The schema is read where the package lives, not on this machine.
+    let document = crate::tools::skill::schema_in(&space, plain).await;
     let function_schema = document
         .as_ref()
         .and_then(|document| document.get("functions"))
@@ -3345,10 +3341,11 @@ async fn skill_command(
             ));
         }
     }
-    if function_schema
-        .and_then(|schema| schema.get("async"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    if space.is_local()
+        && function_schema
+            .and_then(|schema| schema.get("async"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
     {
         return Outcome::err(format!(
             "{id}.{function} is async; run it through exec with bin=\"gongga_cli\""
@@ -3380,7 +3377,9 @@ async fn skill_command(
             own = table.into_iter().collect();
         }
     }
-    let outcome = skills.run(&skill, function, &own.as_json(), &ctx).await;
+    let outcome = skills
+        .run_found(&space, found, function, &own.as_json(), &ctx)
+        .await;
     match outcome.ok {
         true => Outcome::ok(crate::tools::answer_text(&outcome.output)),
         false => Outcome::err(crate::tools::answer_text(&outcome.output)),

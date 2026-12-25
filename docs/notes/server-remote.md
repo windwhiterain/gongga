@@ -24,6 +24,12 @@ is what runs every program there now. The bump is deliberate: a runner that
 dropped `args` would start `python` with `--norc`, a wrong answer rather than a
 missing one, and an older runner is refused by version before anything is sent.
 
+Protocol 6 added the pair a peer-resident skill needs: `Op::Open` gained an optional
+`env` (the runner removes inherited `GONGGA_*` variables when it is non-empty and adds
+exactly that map), `Event::Hello` carries the peer's `home` in slash spelling, and
+`Op::Uv` ensures `uv` exists on the peer and answers its path. The version check is
+what keeps an older runner from starting a skill without its contract environment.
+
 One JSON object per line, in both directions, tagged so a frame says what it is:
 
 - a **request** has an `id` and an `op`;
@@ -32,7 +38,8 @@ One JSON object per line, in both directions, tagged so a frame says what it is:
   shell's end.
 
 `Op::Open / Write / Signal / Close` are the shell's; `Op::Stat / Read / List` are
-the file side. Files travel base64 because a line has no binary.
+the file side. Files travel base64 because a line has no binary. `Op::Append` is the
+one writer; `Op::Space` reads room left; `Op::Uv` answers the peer's `uv` path.
 
 `Event::Out` carries `index` per shell and per stream, so a client can tell a gap
 from a quiet job; `Event::End` carries the exit status the peer itself observed.
@@ -142,9 +149,15 @@ peer chose and the pid it runs -- the peer is the only side that knows which hom
 `Append` and `Read` are what this process then speaks with, and both are ordinary file
 operations: append to `in`, read `out` from the row's cursor, read `status` whole.
 
-The protocol version was raised for each of them in turn -- `Append` is 3, `Relay` 4 and
-`Relay`'s words 5 -- so a client refuses a peer it cannot speak to instead of discovering it
-mid-command.
+The protocol version was raised for each of them in turn -- `Append` is 3, `Relay` 4,
+`Relay`'s words 5, and `Open.env` / `Uv` / `Hello.home` 6 -- so a client refuses a peer
+it cannot speak to instead of discovering it mid-command.
+
+`Op::Uv` is the one operation that may fetch a program: the runner looks for `uv` on its
+PATH, then at `<peer home>/.gongga/bin/uv(.exe)`, and if neither exists downloads the
+official standalone release for its own OS and architecture, verifies the published
+sha256, checks `uv --version`, and atomically renames it into that path. It never edits
+`PATH`; a failed download leaves no runnable copy, and the refusal names the failure.
 
 ## Getting the runner onto a peer: this build places it
 
@@ -212,7 +225,7 @@ cross target without the vendor (`x86_64-linux-musl`) where cargo asks with it. 
 macOS host needs neither -- a generated `cc` forwarding to `zig cc -target`. The output is
 named the same everywhere, which is what `pick::local_payload` reads.
 
-**Measured**: the cross-built runner greets `protocol:5` on the peer over ssh, and a real
+**Measured at protocol 5**: a cross-built runner greeted `protocol:5` on the peer over ssh, and a real
 `list_paths` of `remote://whiting_main//home/whting` placed the ELF payload into that
 peer's `payload/5/` (158 MB runner, 25 MB relay, a debug build) and listed its home. Run
 again with `.cargo/config.toml` back to its original state, to prove the script carries

@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use crate::remote::Endpoint;
 use crate::remote::protocol::{Event, Stream};
@@ -524,6 +525,143 @@ impl Space {
         }
     }
 
+    /// The peer's own home, as its greeting spelled it with forward slashes.
+    ///
+    /// # Invariant
+    ///
+    /// Only a peer has one here: this machine's home is not the place a peer's
+    /// skill runtime may be written, and a peer that did not name its home refuses.
+    pub(crate) async fn home(&self) -> anyhow::Result<String> {
+        if self.is_local() {
+            anyhow::bail!("the local space has no peer home");
+        }
+        let runner = self.link().await?;
+        runner
+            .home()
+            .ok_or_else(|| anyhow::anyhow!("the endpoint's runner did not name its home directory"))
+    }
+
+    /// The peer's `uv`, which the runner finds or fetches on that machine.
+    ///
+    /// # Invariant
+    ///
+    /// The answer is a path the peer can start, never one resolved on this machine.
+    pub(crate) async fn uv(&self) -> anyhow::Result<String> {
+        if self.is_local() {
+            anyhow::bail!("the local space uses this machine's own interpreter");
+        }
+        self.link().await?.uv().await
+    }
+
+    /// Writes one whole file here atomically, creating its parents.
+    ///
+    /// # Invariant
+    ///
+    /// A reader sees the old file or the whole new one, never half: a temporary
+    /// beside the target is appended and then moved over it by the owning machine.
+    /// The remote route uses the same `Append` + `mv` shape as `gongga_space.py`.
+    pub async fn write_bytes(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        timeout: Option<Duration>,
+    ) -> anyhow::Result<()> {
+        if self.is_local() {
+            let target = Path::new(path);
+            let parent = match target.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent,
+                _ => Path::new("."),
+            };
+            std::fs::create_dir_all(parent)?;
+            let temporary = parent.join(format!(".gongga-{}", uuid::Uuid::new_v4()));
+            std::fs::write(&temporary, bytes)?;
+            if let Err(error) = std::fs::rename(&temporary, target) {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(error.into());
+            }
+            return Ok(());
+        }
+        let runner = self.link().await?;
+        let slash = path.rfind(['/', '\\']);
+        let parent = match slash {
+            Some(0) => "/",
+            Some(at) => &path[..at],
+            None => ".",
+        };
+        let parent = parent.trim_end_matches(['/', '\\']);
+        let parent = if parent.is_empty() { "/" } else { parent };
+        let temporary = format!("{parent}/.gongga-{}", uuid::Uuid::new_v4());
+        const APPEND_CHUNK: usize = 256 * 1024;
+        let staged = async {
+            if bytes.is_empty() {
+                runner.append(&temporary, &[]).await?;
+            } else {
+                for chunk in bytes.chunks(APPEND_CHUNK) {
+                    runner.append(&temporary, chunk).await?;
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        if let Err(error) = staged {
+            let _ = self.remove_remote(&temporary, timeout).await;
+            return Err(error);
+        }
+        let snippet = concat!(
+            "set -e\n",
+            "temp=\"$1\"; target=\"$2\"\n",
+            "trap 'rm -f \"$temp\"' EXIT\n",
+            "if [ -e \"$target\" ]; then chmod --reference=\"$target\" \"$temp\" 2>/dev/null || true; fi\n",
+            "mv -f \"$temp\" \"$target\"\n",
+            "trap - EXIT\n",
+        );
+        let args = vec![
+            "-c".to_string(),
+            snippet.to_string(),
+            "gongga-write".to_string(),
+            temporary.clone(),
+            path.to_string(),
+        ];
+        match self
+            .run_remote(Path::new(""), "bash", &args, None, &[], timeout)
+            .await
+        {
+            Ok(run) if run.succeeded() => Ok(()),
+            Ok(run) => {
+                let _ = self.remove_remote(&temporary, timeout).await;
+                let detail = String::from_utf8_lossy(&run.stderr).trim().to_string();
+                Err(anyhow::anyhow!(
+                    "could not write {path} on {}: {}",
+                    self.describe(),
+                    if detail.is_empty() {
+                        "the move failed".to_string()
+                    } else {
+                        detail
+                    }
+                ))
+            }
+            Err(error) => {
+                let _ = self.remove_remote(&temporary, timeout).await;
+                Err(anyhow::anyhow!(
+                    "could not write {path} on {}: {error}",
+                    self.describe()
+                ))
+            }
+        }
+    }
+
+    async fn remove_remote(&self, path: &str, timeout: Option<Duration>) -> Result<(), String> {
+        let args = vec![
+            "-c".to_string(),
+            "rm -f \"$1\"".to_string(),
+            "gongga-rm".to_string(),
+            path.to_string(),
+        ];
+        self.run_remote(Path::new(""), "bash", &args, None, &[], timeout)
+            .await
+            .map(|_| ())
+    }
+
     /// Runs one program to its end, standing in `cwd`, and answers what it printed.
     ///
     /// # Invariant
@@ -541,17 +679,48 @@ impl Space {
     ) -> Result<Run, String> {
         match self.is_local() {
             true => run_here(cwd, program, args, stdin).await,
-            false => self.run_there(cwd, program, args, stdin).await,
+            false => {
+                self.run_there_with(cwd, program, args, stdin, &[], None)
+                    .await
+            }
         }
     }
 
-    /// One program on the peer, through the connection this space keeps.
-    async fn run_there(
+    /// Runs one program on the peer with extra variables and an optional deadline.
+    ///
+    /// # Invariant
+    ///
+    /// The environment is the variables supplied here only in addition to the peer's
+    /// own; a remote skill passes its contract facts, never this machine's home or
+    /// credentials. A deadline ends the peer shell by closing it, so a timed-out
+    /// program is not left writing nowhere.
+    pub(crate) async fn run_remote(
         &self,
         cwd: &Path,
         program: &str,
         args: &[String],
         stdin: Option<Vec<u8>>,
+        env: &[(String, String)],
+        timeout: Option<Duration>,
+    ) -> Result<Run, String> {
+        if self.is_local() {
+            return Err(
+                "run_remote is for a peer space; the local space uses its own runner".to_string(),
+            );
+        }
+        self.run_there_with(cwd, program, args, stdin, env, timeout)
+            .await
+    }
+
+    /// One program on the peer, through the connection this space keeps.
+    async fn run_there_with(
+        &self,
+        cwd: &Path,
+        program: &str,
+        args: &[String],
+        stdin: Option<Vec<u8>>,
+        env: &[(String, String)],
+        timeout: Option<Duration>,
     ) -> Result<Run, String> {
         let runner = self.link().await.map_err(|e| e.to_string())?;
         // The directory is passed, never resolved here: it is a path as that machine
@@ -559,35 +728,58 @@ impl Space {
         let at = cwd.to_string_lossy().into_owned();
         let asked = (!at.trim().is_empty()).then_some(at.as_str());
         let mut shell = runner
-            .open_with(asked, Some(program), Some(args))
+            .open_with(asked, Some(program), Some(args), env)
             .await
             .map_err(|e| e.to_string())?;
         if let Some(bytes) = stdin {
             shell.write(&bytes).await.map_err(|e| e.to_string())?;
         }
         let mut run = Run::default();
-        while let Some(event) = shell.next_event().await {
-            match event {
-                Event::Out { stream, data, .. } => {
-                    let Some(bytes) = crate::base64::decode(&data) else {
-                        continue;
-                    };
-                    match stream {
-                        Stream::Stdout => run.stdout.extend_from_slice(&bytes),
-                        Stream::Stderr => run.stderr.extend_from_slice(&bytes),
+        let collect = async {
+            while let Some(event) = shell.next_event().await {
+                match event {
+                    Event::Out { stream, data, .. } => {
+                        let Some(bytes) = crate::base64::decode(&data) else {
+                            continue;
+                        };
+                        match stream {
+                            Stream::Stdout => run.stdout.extend_from_slice(&bytes),
+                            Stream::Stderr => run.stderr.extend_from_slice(&bytes),
+                        }
                     }
+                    // Its pipes ended: this is the status the peer could prove.
+                    Event::End { code, .. } => {
+                        run.exit = code;
+                        break;
+                    }
+                    Event::Hello { .. } => continue,
                 }
-                // Its pipes ended: this is the status the peer could prove.
-                Event::End { code, .. } => {
-                    run.exit = code;
-                    break;
+            }
+        };
+        match timeout {
+            Some(limit) => match tokio::time::timeout(limit, collect).await {
+                Ok(()) => {
+                    // The shell is this connection's, so it is given back before the connection goes.
+                    let _ = shell.close().await;
+                    Ok(run)
                 }
-                Event::Hello { .. } => continue,
+                Err(_) => {
+                    let _ = shell.close().await;
+                    Err(format!(
+                        "{program} on {} did not finish within {}s and was stopped; it printed:\n{}{}",
+                        self.describe(),
+                        limit.as_secs(),
+                        String::from_utf8_lossy(&run.stdout),
+                        String::from_utf8_lossy(&run.stderr)
+                    ))
+                }
+            },
+            None => {
+                collect.await;
+                let _ = shell.close().await;
+                Ok(run)
             }
         }
-        // The shell is this connection's, so it is given back before the connection goes.
-        let _ = shell.close().await;
-        Ok(run)
     }
 
     /// The kept connection, dialled if there is none or the old one has died.

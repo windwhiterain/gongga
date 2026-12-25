@@ -7,6 +7,7 @@ pub mod pick;
 pub mod protocol;
 pub mod runner;
 pub mod transport;
+pub mod uv;
 
 pub use endpoint::{Endpoint, Reach};
 pub use transport::{CloseReport, Runner, ShellControl, ShellHandle};

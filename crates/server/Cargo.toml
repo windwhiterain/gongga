@@ -55,6 +55,9 @@ futures-util = "0.3"
 # `del_bash` takes a pattern rather than a name: a long session invents shell
 # names faster than anything can clean them up one at a time.
 regex = "1"
+# The peer-side `uv` fetch verifies the release checksum before placing it.
+sha2 = "0.10"
+hex = "0.4"
 # Media container signatures for audio and video attachments; images keep their structural checks.
 infer = "0.19"
 tokio-util = "0.7"

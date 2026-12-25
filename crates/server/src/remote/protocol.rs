@@ -10,10 +10,11 @@ use serde_json::Value;
 /// # Invariant
 ///
 /// Raised when a request gains a meaning an older runner would ignore (2 `Open.args`,
-/// 3 `Append`, 4 `Relay`, 5 `Relay.words`), and when a channel directory's shape changes:
+/// 3 `Append`, 4 `Relay`, 5 `Relay.words`, 6 `Open.env`, `Uv` and `Hello.home`),
+/// and when a channel directory's shape changes:
 /// both ends read it, so a number that stayed would promise a layout the other build does
 /// not keep. A peer's payload is named by it too: `<home>/.gongga/payload/<protocol>/`.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// One request; `id` is the client's, and the reply repeats it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,7 +44,18 @@ pub enum Op {
         /// Its arguments. Absent means a shell's own, which no other program may get.
         #[serde(default)]
         args: Option<Vec<String>>,
+        /// Extra variables for this program only; absent keeps the peer's own environment.
+        ///
+        /// # Invariant
+        ///
+        /// An older runner that ignored `env` would run a skill without its contract
+        /// facts, so `PROTOCOL` moved. A non-empty map replaces inherited `GONGGA_*`
+        /// variables before these are added.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        env: Vec<(String, String)>,
     },
+    /// Answers `uv`'s path on the peer, fetching it into `.gongga/bin` when absent.
+    Uv,
     /// Bytes for that shell's stdin, base64 because a line has no binary.
     Write {
         shell: u64,
@@ -128,6 +140,7 @@ impl Op {
             Op::Space { .. } => "space",
             Op::Append { .. } => "append",
             Op::Relay { .. } => "relay",
+            Op::Uv => "uv",
         }
     }
 }
@@ -165,7 +178,18 @@ impl Reply {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     /// Sent once, before anything else, so a client can refuse a peer it cannot speak to.
-    Hello { protocol: u32, pid: u32 },
+    ///
+    /// # Invariant
+    ///
+    /// `home` is the peer's own home in its slash spelling, so the server can place a
+    /// skill runtime under that machine's `.gongga`; `None` says the peer could not
+    /// name it, and a caller that needs it refuses instead of guessing this machine's.
+    Hello {
+        protocol: u32,
+        pid: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        home: Option<String>,
+    },
     Out {
         shell: u64,
         stream: Stream,

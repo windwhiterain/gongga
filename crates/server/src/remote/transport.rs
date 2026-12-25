@@ -256,6 +256,13 @@ struct Inner {
     next_shell: AtomicU64,
     /// The runner's own pid on the peer, as its greeting said.
     pid: AtomicU32,
+    /// The peer home the greeting named, in its slash spelling.
+    ///
+    /// # Invariant
+    ///
+    /// One greeting is the only source: a caller that needs the peer home refuses
+    /// when this is `None`, never substituting this machine's own home.
+    home: StdMutex<Option<String>>,
     /// The longest this peer may stay silent, at its greeting and at every answer.
     answer: std::time::Duration,
     /// Cancelled by the last owner, which is what ends the child process.
@@ -358,6 +365,7 @@ impl Runner {
             next_id: AtomicU64::new(1),
             next_shell: AtomicU64::new(1),
             pid: AtomicU32::new(0),
+            home: StdMutex::new(None),
             answer,
             shutdown: shutdown.clone(),
         });
@@ -388,7 +396,12 @@ impl Runner {
                  really the runner?"
             ),
         };
-        let Event::Hello { protocol, pid } = first else {
+        let Event::Hello {
+            protocol,
+            pid,
+            home,
+        } = first
+        else {
             anyhow::bail!("the endpoint's runner greeted with something else");
         };
         if protocol != PROTOCOL {
@@ -399,6 +412,8 @@ impl Runner {
             .into());
         }
         inner.pid.store(pid, Ordering::SeqCst);
+        *inner.home.lock().unwrap_or_else(|e| e.into_inner()) =
+            home.filter(|home| !home.trim().is_empty());
         Ok(Self { inner })
     }
 
@@ -457,6 +472,25 @@ impl Runner {
         Ok(())
     }
 
+    /// The peer home its greeting named, when it named one.
+    pub fn home(&self) -> Option<String> {
+        self.inner
+            .home
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The peer's `uv`, which the runner finds or fetches on the peer.
+    pub async fn uv(&self) -> anyhow::Result<String> {
+        let reply = self.request_within(Op::Uv, crate::remote::uv::WAIT).await?;
+        reply["path"]
+            .as_str()
+            .filter(|path| !path.trim().is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("the endpoint's uv answer carried no path"))
+    }
+
     /// The peer's own pid for the runner process, once it has greeted.
     pub fn pid(&self) -> u32 {
         self.inner.pid.load(Ordering::SeqCst)
@@ -470,6 +504,21 @@ impl Runner {
     /// error naming the operation. The connection is not closed by that -- a peer
     /// that was slow for one request may still answer the next one.
     pub async fn request(&self, op: Op) -> anyhow::Result<Value> {
+        self.request_within(op, self.inner.answer).await
+    }
+
+    /// The same request with a clock for this one operation.
+    ///
+    /// # Invariant
+    ///
+    /// Most requests keep the link's `answer` clock. A peer-side `uv` download has a
+    /// single caller-chosen install clock instead, and the caller never invents a
+    /// wait per skill call.
+    pub(crate) async fn request_within(
+        &self,
+        op: Op,
+        answer: std::time::Duration,
+    ) -> anyhow::Result<Value> {
         self.inner.check_open()?;
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         let named = op.label();
@@ -481,7 +530,7 @@ impl Runner {
             .insert(id, sender);
         let line = serde_json::to_string(&Request::new(id, op))?;
         // A full writer channel is a peer that stopped reading: the link's clock bounds the send too.
-        let sent = tokio::time::timeout(self.inner.answer, self.inner.writer.send(line)).await;
+        let sent = tokio::time::timeout(answer, self.inner.writer.send(line)).await;
         if !matches!(sent.as_ref(), Ok(Ok(()))) {
             self.inner
                 .pending
@@ -492,11 +541,11 @@ impl Runner {
                 Ok(Err(_)) => Err(self.inner.lost()),
                 _ => Err(anyhow::Error::new(Unanswered {
                     op: named,
-                    waited: self.inner.answer,
+                    waited: answer,
                 })),
             };
         }
-        let reply = match tokio::time::timeout(self.inner.answer, answer_rx).await {
+        let reply = match tokio::time::timeout(answer, answer_rx).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(_)) => return Err(self.inner.lost()),
             Err(_) => {
@@ -508,7 +557,7 @@ impl Runner {
                     .remove(&id);
                 return Err(anyhow::Error::new(Unanswered {
                     op: named,
-                    waited: self.inner.answer,
+                    waited: answer,
                 }));
             }
         };
@@ -525,16 +574,22 @@ impl Runner {
         cwd: Option<&str>,
         program: Option<&str>,
     ) -> anyhow::Result<ShellHandle> {
-        self.open_with(cwd, program, None).await
+        self.open_with(cwd, program, None, &[]).await
     }
 
     /// Starts one program on the peer: a shell when `args` is `None`, else exactly
     /// what `args` says.
+    ///
+    /// # Invariant
+    ///
+    /// `env` adds only the variables this one program needs; the peer's own
+    /// environment is kept for everything else.
     pub async fn open_with(
         &self,
         cwd: Option<&str>,
         program: Option<&str>,
         args: Option<&[String]>,
+        env: &[(String, String)],
     ) -> anyhow::Result<ShellHandle> {
         let id = self.inner.next_shell.fetch_add(1, Ordering::SeqCst);
         let output = ShellQueue::new();
@@ -550,6 +605,7 @@ impl Runner {
             cwd: cwd.map(str::to_string),
             program: program.map(str::to_string),
             args: args.map(<[String]>::to_vec),
+            env: env.to_vec(),
         };
         let reply = match self.request(op).await {
             Ok(reply) => reply,

@@ -69,15 +69,17 @@ object: `gongga_skill.run` drives a coroutine function to completion with `async
 so the process form answers what the function answered. Which functions are async is
 stated in the two documents a publisher writes, from the same `inspect` reading: the
 manifest answers an `async` member (the function names that are coroutine functions), and
-`schema.json` marks each such function `"async": true`. The server refuses a call whose
-schema marks the function async (`commands::skill_command`), naming `exec`'s
-`bin="gongga_cli"` door -- a command answers now, and the channel that door starts is
-the one thing that waits. The CLI that channel runs (`gongga_cli.py`) resolves the name
-with `ls_skill` -- the same walk, asked rather than repeated -- runs an async function in
-its own process and exits with its answer; a sync function it forwards to the server
-unchanged, so the two doors stay one contract. A schema that says nothing about a
-function (or a stale one) degrades to the runner's asyncio drive, bounded by the skill
-runner's own clock: never a wrong refusal, never a coroutine object handed to a caller.
+`schema.json` marks each such function `"async": true`. The server refuses a local call whose schema marks the function async
+(`commands::skill_command`), naming `exec`'s `bin="gongga_cli"` door -- a local command
+answers now, and the channel that door starts is the one thing that waits. A remote
+skill has no local channel whose wait could hold it: its contract drives the coroutine
+on the peer, bounded by the skill runner's clock. The CLI that channel runs
+(`gongga_cli.py`) resolves the name with `ls_skill` -- the same walk, asked rather than
+repeated -- runs an async function in its own process and exits with its answer; a sync
+function it forwards to the server unchanged, so the two doors stay one contract. A
+schema that says nothing about a function (or a stale one) degrades to the runner's
+asyncio drive, bounded by the skill runner's own clock: never a wrong refusal, never a
+coroutine object handed to a caller.
 
 The kill half is the channel's: the CLI process is the program the channel holds, so
 `del_channel` and a session's end stop the wait by stopping that process, and nothing
@@ -86,25 +88,42 @@ caller writes it to disk under its own name, the way any channel program's child
 
 ## Where it runs
 
-On this machine, in the session's directory as this machine spells it, whatever machine
-the session works on: a package's program is here, and its files are here. The project
-layer the session's own checkout holds is read where that checkout is, so a session on a
-peer is handed that peer's `.agents/skills` too -- read through its `Space`, never
-through this disk. The package is handed `GONGGA_SKILL_LIB`, so a skill's own `import
-gongga` resolves against the home's client; its contract file is the content
-repository's `gongga_skill.py`, read in the checkout (`<home>/ship/skills/gongga/gongga_skill.py`
-under the shipped mapping). The default process uses the target skill's project
-when it has `pyproject.toml`, and the shared runtime project otherwise; the
-contract always comes from `gongga`. A project's `.venv` lives beside
-that project and is ignored by the content repository.
+A skill runs on the machine its package path names. A local package (harness, general,
+local project or local import) runs on this machine in the session's directory as this
+machine spells it: the home's `gongga_skill.py` imports it, `GONGGA_SKILL_LIB` resolves
+the home's client, and the target skill's `pyproject.toml` selects its uv project, with
+the shared runtime otherwise. A package whose path names a peer -- a project skill on
+the session's own peer, or a session import at a `remote://` path -- runs on that peer,
+never here; an unknown peer is refused by `space_for`.
 
-A session whose own directory is on a peer has none *here*, so the process stands in this
-server's own directory (`tools::standing_dir`): a package takes no `cwd` argument, so a
-directory it cannot stand in is a call that cannot be made, not a failure to report. What
-it needs from the session's placement it reads from the environment instead:
-`GONGGA_REMOTE` names the peer and `GONGGA_REMOTE_CWD` says where the session stands
-there, which is what `image`'s `show` joins a relative path against. See
-`server-tools-words.md`, "The directory a program stands in".
+For a peer package the server keeps the peer's own path spelling, never a local
+`PathBuf`, reads its `schema.json`, `__init__.py` and `pyproject.toml` through the
+configured `Space`, and places the content's `.py` runtime under
+`<peer home>/.gongga/skill/<content-hash>/` once, with a `.ready` marker written last.
+The peer runs `uv run --project <skill dir> python <runtime>/gongga_skill.py` when the
+skill declares a project, else `uv run --no-project python <runtime>/gongga_skill.py`;
+its runner finds `uv` on the peer's PATH or fetches the standalone release into
+`<peer home>/.gongga/bin/uv(.exe)` when no copy is there. The request is the same one
+JSON line on stdin. The child receives the peer's ordinary environment plus only
+`GONGGA_SKILL`, `GONGGA_SKILL_LIB`, `PYTHONPATH=<runtime>` and the session name; inherited
+`GONGGA_*` variables are removed so no harness home, key or HTTP endpoint crosses. The
+remote process stands in the session's directory when the session is on that peer, else
+in the peer runner's starting directory. Its timeout is the skill runner's clock, and on
+expiry the peer shell is closed; stdout, stderr and the exit status are reported exactly
+as locally.
+
+A remote skill cannot call this server back: the HTTP door is loopback-only and the key
+never leaves this machine, so `gongga.connect()` inside a peer process has no server
+endpoint. The `ptc` environment stays the local server's: a peer skill is not added to
+`GONGGA_PTC_SKILLS` or imported by the PTC REPL.
+
+A local package called by a session whose own directory is on a peer has none *here*, so
+the process stands in this server's own directory (`tools::standing_dir`): a package
+takes no `cwd` argument, so a directory it cannot stand in is a call that cannot be
+made, not a failure to report. What it needs from the session's placement it reads from
+the environment instead: `GONGGA_REMOTE` names the peer and `GONGGA_REMOTE_CWD` says
+where the session stands there, which is what `image`'s `show` joins a relative path
+against. See `server-tools-words.md`, "The directory a program stands in".
 
 The run is the session's work: it takes `tool_cmd::context`, the command door's context.
 A skill reached through a tool call has its answer capped and spilled at the call layer,
@@ -186,3 +205,11 @@ the stored row, `ls_skill session`, the call, an alias, re-import, shadowing an 
 name in one session while another sees only the installed row, the prose-only refusal, the
 no-`SKILL.md` refusal, `del_skill`, persistence across a restart, and the 20-to-21 migrator
 adding `sessions.skills` to a real version-20 home.
+
+`bash scripts/remote_skill_selftest.sh` runs a peer-resident package on a direct runner
+with its own peer home: the project skill's function runs in the peer's cwd, its schema
+is read there and types its arguments, its async function runs through the peer contract,
+its exit status is returned, its body is refused with the peer path, the runtime is
+placed under the peer home, and no harness home or HTTP endpoint reaches the child. A
+separate probe against the runner with `uv` removed from `PATH` shows the runner fetching
+the standalone release into `<peer home>/.gongga/bin/uv.exe` and answering that path.

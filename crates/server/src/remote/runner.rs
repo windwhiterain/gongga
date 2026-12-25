@@ -120,6 +120,8 @@ impl CloseReport {
 struct Runner {
     out: Mutex<tokio::io::Stdout>,
     shells: Mutex<HashMap<u64, Arc<Shell>>>,
+    /// The interpreter a peer-side skill runtime runs under, once found or fetched.
+    uv: Mutex<Option<PathBuf>>,
     /// Cancelled when the client can no longer be written to.
     ///
     /// # Invariant
@@ -177,7 +179,9 @@ impl Runner {
                 cwd,
                 program,
                 args,
-            } => self.open(shell, cwd, program, args).await,
+                env,
+            } => self.open(shell, cwd, program, args, env).await,
+            Op::Uv => self.uv().await,
             Op::Write { shell, data } => self.write(shell, &data).await,
             Op::Signal { shell, signal } => self.signal(shell, &signal).await,
             Op::Pause { shell } => self.pause(shell, true).await,
@@ -193,6 +197,17 @@ impl Runner {
         self.reply(id, result).await;
     }
 
+    /// The peer's `uv`, fetching the standalone release when no copy is found.
+    ///
+    /// # Invariant
+    ///
+    /// The answer is an absolute path this machine's `Open` can start; the server
+    /// never guesses a peer path from this machine's spelling.
+    async fn uv(&self) -> Result<Value, String> {
+        let path = crate::remote::uv::ensure(&self.uv).await?;
+        Ok(json!({ "path": crate::remote::uv::spelling(&path) }))
+    }
+
     /// Starts a shell, refusing a directory this machine does not have.
     async fn open(
         self: &Arc<Self>,
@@ -200,6 +215,7 @@ impl Runner {
         cwd: Option<String>,
         program: Option<String>,
         args: Option<Vec<String>>,
+        env: Vec<(String, String)>,
     ) -> Result<Value, String> {
         let program = program.unwrap_or_else(|| "bash".to_string());
         let root = match &cwd {
@@ -220,8 +236,23 @@ impl Runner {
             Some(args) => command.args(args),
             None => command.arg("--norc").arg("--noprofile"),
         };
+        // A skill's explicit environment must not inherit GONGGA_* from a direct endpoint.
+        if !env.is_empty() {
+            for (name, _) in std::env::vars_os() {
+                if name
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("GONGGA_"))
+                {
+                    command.env_remove(name);
+                }
+            }
+        }
         command
             .current_dir(&root)
+            .envs(
+                env.iter()
+                    .map(|(name, value)| (name.clone(), value.clone())),
+            )
             .env("TERM", "dumb")
             .env("PS1", "")
             .stdin(std::process::Stdio::piped())
@@ -887,12 +918,14 @@ pub async fn serve_stdio() -> anyhow::Result<()> {
     let runner = Arc::new(Runner {
         out: Mutex::new(tokio::io::stdout()),
         shells: Mutex::new(HashMap::new()),
+        uv: Mutex::new(None),
         broken: CancellationToken::new(),
     });
     runner
         .emit(&Event::Hello {
             protocol: PROTOCOL,
             pid: std::process::id(),
+            home: crate::remote::uv::home_spelling(),
         })
         .await;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();

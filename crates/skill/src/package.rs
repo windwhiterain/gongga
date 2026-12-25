@@ -104,12 +104,22 @@ pub fn package_of(
 /// the arguments as an object of named ones. Written here so a caller cannot spell the
 /// bytes differently; `args` is `{}` when a call names none.
 pub fn request(directory: &Path, function: &str, args: &serde_json::Value) -> String {
+    request_at(&directory.display().to_string(), function, args)
+}
+
+/// The same request for a directory already spelled for the machine that owns it.
+///
+/// # Invariant
+///
+/// A peer's path is text, never a local `PathBuf`: converting it through this
+/// platform's path type could change a POSIX separator before the peer reads it.
+pub fn request_at(directory: &str, function: &str, args: &serde_json::Value) -> String {
     let args = match args {
         serde_json::Value::Null => serde_json::Value::Object(serde_json::Map::new()),
         other => other.clone(),
     };
     let mut line = serde_json::json!({
-        "skill": directory.display().to_string(),
+        "skill": directory,
         "function": function,
         "args": args,
     })

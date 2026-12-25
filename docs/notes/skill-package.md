@@ -53,6 +53,11 @@ replaced: the source was a command-line payload, which is a thing Windows caps (
 holding a whole `SessionConfig` is not a shell's business), a thing every process listing can
 read, and a thing that made the contract impossible to change without a rebuild.
 `skill::request` writes the line, so no caller can spell the same bytes differently.
+`skill::request_at` writes the same line for a directory already spelled for the machine
+that owns it: a peer's path travels as that machine's string, never through a local
+`PathBuf`. A peer package uses the same contract and client copied from this home into
+`<peer home>/.gongga/skill/<content-hash>/`; `docs/notes/server-tools-skill.md` states
+the runner and the environment.
 
 The contract file itself is the content repository's `ship/skills/gongga/gongga_skill.py`, read
 in place -- so editing it takes a content push, not a `cargo build`.

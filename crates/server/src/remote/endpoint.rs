@@ -326,7 +326,7 @@ impl Endpoint {
     ) -> anyhow::Result<ShellHandle> {
         let runner = crate::remote::pick::runner(self, self.answer_timeout()).await?;
         runner
-            .open_with(cwd, program, args)
+            .open_with(cwd, program, args, &[])
             .await
             .map_err(|e| anyhow::anyhow!("{}: {e}", self.describe()))
     }
