@@ -49,12 +49,14 @@ struct LinkContext {
 /// line carried, and `at` is where the block sits inside that window's own rows.
 struct Entry {
     kind: LineKind,
-    /// The transcript index this object is written as; zero for a live object with no row yet.
+    /// The transcript index this object is written as; zero until the frame that
+    /// names its row arrives.
     ///
     /// # Invariant
     ///
-    /// It comes with the frame that made the object and never changes afterwards: a
-    /// block is placed once, by this number, and nothing looks a block up by key.
+    /// One block per trajectory row: a block with no row is not a row of the run
+    /// and is never placed in it. It comes with the frame that made the object and
+    /// never changes afterwards.
     index: i64,
     /// The virtual row this block's first row is drawn at. See `docs/notes/tui-log.md`.
     ///
@@ -1182,8 +1184,8 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// Index-zero live objects stay. Every indexed object that stays keeps its
-    /// position, so trimming the client's interval is not a scroll.
+    /// Every row that stays keeps its position, so trimming the client's interval
+    /// is not a scroll.
     pub fn trim(&mut self, window: &str, lo: i64, hi: i64) -> usize {
         let Some(ledger) = self.views.get(window) else {
             return 0;
@@ -1195,7 +1197,7 @@ impl Log {
             .filter(|at| {
                 self.entries
                     .get(at)
-                    .is_some_and(|entry| entry.index > 0 && (entry.index < lo || entry.index > hi))
+                    .is_some_and(|entry| entry.index < lo || entry.index > hi)
             })
             .collect();
         self.drop_blocks(dropping)
@@ -1253,22 +1255,20 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// The run is contiguous and ordered: indexed blocks form a prefix in ascending
-    /// transcript order, index-zero live objects form the suffix. A block joins it
-    /// by its row number alone -- the binary search reads that order, never a key,
-    /// and no existing block is ever moved. One transcript index owns one object, so
-    /// an index already in the run answers `None`. See `docs/notes/tui-log.md`.
+    /// The run is a trajectory's rows in ascending transcript order: every block
+    /// in it carries its row number. A block with no row yet is not a row of the
+    /// trajectory and has no slot; a row the run already holds answers `None`.
+    /// See `docs/notes/tui-log.md`.
     fn slot_of(&self, window: &str, index: i64) -> Option<usize> {
+        if index <= 0 {
+            return None;
+        }
         let Some(ledger) = self.views.get(window) else {
             return Some(0);
         };
-        if index == 0 {
-            return Some(ledger.blocks.len());
-        }
-        let slot = ledger.blocks.partition_point(|block| {
-            let existing = self.entries[block].index;
-            existing > 0 && existing < index
-        });
+        let slot = ledger
+            .blocks
+            .partition_point(|block| self.entries[block].index < index);
         match ledger
             .blocks
             .get(slot)
@@ -1490,14 +1490,16 @@ impl Log {
         let width = self.width_of(name);
         let ids: Vec<BlockId> = rows
             .iter()
+            .filter(|row| row.index() > 0)
             .map(|row| self.allocate(self.page_entry(name, row, width)))
             .collect();
+        if ids.is_empty() {
+            return (0, 0);
+        }
         let ledger = self.views.entry(Arc::from(name)).or_default();
-        let indexed = ids.iter().filter(|at| self.entries[at].index > 0).count();
-        let slot = ledger.blocks.partition_point(|block| {
-            let existing = self.entries[block].index;
-            existing > 0 && existing < before
-        });
+        let slot = ledger
+            .blocks
+            .partition_point(|block| self.entries[block].index < before);
         let blocks = ledger.blocks.clone();
         let between = slot > 0 && slot < blocks.len();
         let mut first_position = 0;
@@ -1530,7 +1532,6 @@ impl Log {
         }
         let ledger = self.views.entry(Arc::from(name)).or_default();
         ledger.blocks.splice(slot..slot, ids.iter().copied());
-        ledger.indexed += indexed;
         if between {
             self.place_run(name);
         }
@@ -1652,9 +1653,6 @@ impl Log {
         }
         let ledger = self.views.entry(window.clone()).or_default();
         ledger.blocks.insert(slot, at);
-        if index > 0 {
-            ledger.indexed += 1;
-        }
         if between {
             // No room between two blocks: the run is laid out again from its oldest
             // block, and the pane restores the reader's row.
@@ -3017,14 +3015,12 @@ impl Log {
         self.visible_range(window, height, offset).unwrap_or((0, 0))
     }
 
-    /// The first and last indexed history objects a history viewport shows.
+    /// The first and last transcript rows a history viewport shows.
     ///
     /// # Invariant
     ///
-    /// Indexed history is a ledger prefix; index-zero live objects are its
-    /// suffix. Client ordinals count only the prefix. A following viewport, or
-    /// one whose bottom reaches the live suffix, uses the one-past bottom so the
-    /// client clamps it to the newest indexed row.
+    /// Every object in the run is a trajectory row. A following viewport uses the
+    /// one-past bottom so the client clamps it to the interval's newest row.
     pub fn visible_history(
         &self,
         window: &str,
@@ -3035,9 +3031,7 @@ impl Log {
         let Some(ledger) = self.views.get(window) else {
             return (0, 0);
         };
-        let indexed = ledger
-            .blocks
-            .partition_point(|at| self.entries[at].index > 0);
+        let indexed = ledger.blocks.len();
         if indexed == 0 {
             return (0, 0);
         }
@@ -3079,9 +3073,7 @@ impl Log {
         offset: i64,
     ) -> Option<usize> {
         let ledger = self.views.get(window)?;
-        let indexed = ledger
-            .blocks
-            .partition_point(|at| self.entries[at].index > 0);
+        let indexed = ledger.blocks.len();
         let (first, _) = self.visible_range(window, height, offset)?;
         (first < indexed).then_some(first)
     }
@@ -3171,13 +3163,6 @@ impl Log {
             ledger
                 .open_inner
                 .retain(|at, _| self.entries.contains_key(at));
-            // Indexed rows are a prefix of the run, so trimming only changes where
-            // that prefix ends.
-            ledger.indexed = ledger
-                .blocks
-                .iter()
-                .take_while(|at| self.entries.get(at).is_some_and(|entry| entry.index > 0))
-                .count();
         }
         self.place_run(window);
     }

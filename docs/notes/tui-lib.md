@@ -21,7 +21,7 @@ connection without waiting for a scroll.
 `Replace`, `Insert` and `Trim` are control frames, not sequences of live events.
 They hand over finished objects or a closed interval in canonical transcript
 coordinates. `Insert` places the client-ordered page before `before`; `Trim`
-removes indexed objects outside `[lo, hi]` and keeps index-zero live objects.
+removes rows outside `[lo, hi]`.
 Every old object keeps its integer position.
 
 Live `Line`, `Stream`, `ToolCall`, `Relabel` and `Document` frames draw or grow one

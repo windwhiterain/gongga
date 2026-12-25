@@ -1278,10 +1278,17 @@ impl Client {
     }
 
     /// Shows one structured command and opens its running result row.
+    ///
+    /// # Invariant
+    ///
+    /// The command window is the client's own pair of rows (`last cmd` and its
+    /// result), so it numbers them itself: the command is row 1, the result row 2.
+    /// Every drawn object carries a row number; a block with no row is not a row.
     fn show_head(&mut self, sink: &mut dyn Sink, head: protocol::Head) {
         let window = self.command_window();
         sink.clear(&window);
         self.last_command = Some(head.clone());
+        sink.row(&window, 1);
         sink.tool_call(
             &window,
             &format!("{CALL_KEY}{NON_SESSION_CALL_ID}"),
@@ -1289,6 +1296,7 @@ impl Client {
             false,
             0,
         );
+        sink.row(&window, 2);
         sink.stream(
             &window,
             &format!("{RESULT_KEY}{NON_SESSION_CALL_ID}"),
@@ -1297,6 +1305,7 @@ impl Client {
             "",
             false,
         );
+        sink.row(&window, 0);
     }
 
     /// Shows a command whose structured arguments are already bound.
@@ -1319,7 +1328,9 @@ impl Client {
         let window = self.command_window();
         self.last_command = None;
         sink.clear(&window);
+        sink.row(&window, 1);
         sink.line(&window, kind, text);
+        sink.row(&window, 0);
     }
 
     /// Writes the result below the command it answers.
@@ -1339,7 +1350,9 @@ impl Client {
             return;
         }
         sink.clear(&window);
+        sink.row(&window, 1);
         sink.line(&window, kind, text);
+        sink.row(&window, 0);
     }
 
     /// The command row, for a front-end that answered a line itself.

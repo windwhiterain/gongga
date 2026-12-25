@@ -108,7 +108,7 @@ pub enum SpanClass {
 ///
 /// Every transcript index owns exactly one render object, in transcript order, and
 /// every drawing frame names its own row: `index` is the row the object is written
-/// as, `0` for a live object with no row yet.
+/// as, `0` while the frame that names its row has not arrived yet.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RenderMessage {
@@ -158,9 +158,8 @@ pub enum RenderMessage {
     /// # Invariant
     ///
     /// The client has already ordered and deduplicated the page. `before` is the
-    /// transcript index that must follow the page; an index-zero live object is
-    /// always newer than the page. Front-ends insert, never merge or guess an
-    /// ordinal anchor. See `docs/notes/client-render-wire.md`.
+    /// transcript index that must follow the page. Front-ends insert, never merge
+    /// or guess an ordinal anchor. See `docs/notes/client-render-wire.md`.
     Insert {
         window: String,
         rows: Vec<PastRow>,
@@ -170,8 +169,8 @@ pub enum RenderMessage {
     ///
     /// # Invariant
     ///
-    /// Indexed objects outside the interval leave; index-zero live objects stay.
-    /// The client owns the bound, so front-ends never count objects from an end.
+    /// Rows outside the interval leave. The client owns the bound, so front-ends
+    /// never count objects from an end.
     Trim {
         window: String,
         lo: i64,

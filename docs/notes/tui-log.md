@@ -18,11 +18,12 @@ run, and a frame draws `position - offset`. Ordinary appends, seals, labels and
 `trim` write no position, so a growing block cannot move the row an operator is
 reading.
 
-* `attach` places a sealed block once, at its transcript index: indexed blocks
-  form the ascending prefix and index-zero live blocks the suffix, and a run that
-  already holds that row answers `None` so the later block is dropped. The slot is
-  read from the row order alone -- no key is looked up. This is the ordering
-  invariant `visible_history` uses when it counts client ordinals.
+* The run is the trajectory's rows in ascending transcript order: every block in
+  it carries its row number. A block with no row yet is not a row of the
+  trajectory and has no slot; a row the run already holds answers `None`, so the
+  later block is dropped. `attach` places a sealed block once at that slot, read
+  from the row order alone -- no key is looked up. This is the ordering invariant
+  `visible_history` uses when it counts client ordinals.
 * `insert_page` applies the client's ordered, deduplicated page at the row
   `before` names, whole.
 * An insertion writes only the new blocks' positions: above the head it ends where
@@ -124,11 +125,9 @@ the history or in the streaming reservation.
 
 `Log::visible` maps the history viewport's signed positions to the first and last
 physical object ordinals it shows. `Log::visible_history` is the client-facing
-mapping: indexed transcript objects form a prefix, index-zero live objects form
-a newer suffix, and only the prefix counts toward the client's interval
-ordinates. When the viewport follows the tail or its physical bottom reaches the
-live suffix, `last` is the one-past-history ordinal; the client clamps that to the
-newest indexed row. `Panes::views` reports this filtered range and `follows`.
+mapping: every object in the run is a trajectory row, so the run's ordinals are
+the client's interval ordinals and `last` is one-past the run's last row when the
+viewport follows the tail. `Panes::views` reports this filtered range and `follows`.
 Replacement anchors keep the physical ordinal for `top_of`, and page insertion
 keeps using the physical first-visible ordinal. The log never reports a transcript
 row and never asks for a page. The streaming widget has its own viewport and is
