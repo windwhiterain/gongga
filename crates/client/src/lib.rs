@@ -1183,6 +1183,8 @@ struct Window {
     /// first of them its number; drawing them first would put an unnumbered
     /// object in the run and then draw the same row again from a refill.
     pending: Vec<(u64, Event)>,
+    /// Numbered rows waiting above a held-interval gap, drawn in order when it closes.
+    waiting_rows: BTreeMap<i64, (u64, Event)>,
     /// Calls the live stream opened and no final verdict has closed.
     ///
     /// # Invariant
@@ -1752,6 +1754,8 @@ impl Client {
                     window.snapshots.clear();
                     window.blocked = false;
                     window.stalled = None;
+                    // A new stream invalidates rows that were waiting above a gap.
+                    window.waiting_rows.clear();
                     // An unfinished row needs a fresh run and a fresh answer.
                     if window.joining.take().is_some() || !window.pending.is_empty() {
                         window.held = Interval::default();
@@ -1991,7 +1995,7 @@ impl Client {
     fn show_row(&mut self, pos: u64, row: i64, event: Event, sink: &mut dyn Sink) {
         let name = event.session().map(str::to_owned).unwrap_or_default();
         self.store_row(&name, row, &event);
-        let Some(window) = self.windows.get(&name) else {
+        let Some(window) = self.windows.get_mut(&name) else {
             return;
         };
         if window
@@ -2011,6 +2015,10 @@ impl Client {
             }
             return;
         }
+        if row > window.held.hi + 1 {
+            window.waiting_rows.insert(row, (pos, event));
+            return;
+        }
         let joining = row == window.held.hi + 1;
         if !joining {
             return;
@@ -2019,21 +2027,42 @@ impl Client {
         sink.row(&name, row);
         self.handle_event(event, sink);
         sink.row(&name, 0);
-        let Some(window) = self.windows.get_mut(&name) else {
-            return;
-        };
-        if joining {
-            match done {
-                true => {
-                    // The first row of all opens the interval as well as ending it.
-                    if window.held.is_empty() {
-                        window.held.lo = row;
+        {
+            let Some(window) = self.windows.get_mut(&name) else {
+                return;
+            };
+            if joining {
+                match done {
+                    true => {
+                        // The first row of all opens the interval as well as ending it.
+                        if window.held.is_empty() {
+                            window.held.lo = row;
+                        }
+                        window.held.hi = row;
+                        window.joining = None;
                     }
-                    window.held.hi = row;
-                    window.joining = None;
+                    false => window.joining = Some(row),
                 }
-                false => window.joining = Some(row),
             }
+        }
+        self.drain_waiting_rows(&name, sink);
+    }
+
+    /// Draws numbered rows that were waiting above a gap, in transcript order.
+    fn drain_waiting_rows(&mut self, name: &str, sink: &mut dyn Sink) {
+        loop {
+            let next = self
+                .windows
+                .get(name)
+                .map_or(0, |window| window.held.hi + 1);
+            let Some((pos, event)) = self
+                .windows
+                .get_mut(name)
+                .and_then(|window| window.waiting_rows.remove(&next))
+            else {
+                break;
+            };
+            self.show_row(pos, next, event, sink);
         }
     }
 
@@ -2833,6 +2862,7 @@ impl Client {
                 window.owed = None;
             }
         }
+        self.drain_waiting_rows(&name, sink);
         if whole {
             for event in open {
                 // Unfinished parts are open. Whole rows already in the transcript use the numbered path, never an unnumbered drawing.
