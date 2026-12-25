@@ -48,16 +48,16 @@ fn word(name: &str, args: &Args) -> Result<String, Outcome> {
 ///
 /// # Invariant
 ///
-/// Registration is judged against the tool's own schema: the parameter must be
-/// one the tool declares, and the alias must not be -- a name the tool already
-/// takes cannot become a second spelling of another, or the parameter it shadows
-/// could never be named again. The alias must not be the parameter itself, and
-/// one alias name has one parameter per (model, tool).
+/// Registration is judged against the schema a model is offered: the tool's own
+/// arguments plus the shared ones every call carries. The parameter must be one
+/// that schema names and the alias must not be -- a name the tool already takes
+/// could never be named again. The alias must differ from the parameter; one
+/// alias name, one parameter per (model, tool).
 fn register(d: &Dispatch, model: &str, tool: &str, parameter: &str, alias: &str) -> Outcome {
     let Some(row) = d.agent.tools().get(tool) else {
         return Outcome::err(format!("no tool named `{tool}`"));
     };
-    let schema = row.spec().schema();
+    let schema = crate::tools::general_parameters(row.as_ref());
     let declared: Vec<&str> = schema["properties"]
         .as_object()
         .map(|properties| properties.keys().map(String::as_str).collect())
