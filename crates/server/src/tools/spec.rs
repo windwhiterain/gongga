@@ -49,9 +49,14 @@ pub struct Argument {
     /// What an operator is shown as the value's shape: `name`, `path`, and so on.
     #[serde(default)]
     pub hint: Option<String>,
-    /// What a front-end completes this value against.
+    /// What a front-end completes this value against, as the row states it.
+    ///
+    /// # Invariant
+    ///
+    /// `None` is "the row states none": [`Argument::completion`] then answers what
+    /// the argument's type says, which is one table for tools, commands and skills.
     #[serde(default)]
-    pub completion: Completion,
+    pub completion: protocol::CompletionSource,
     /// Example values, when the schema publisher supplies them.
     #[serde(default)]
     pub examples: Vec<String>,
@@ -60,43 +65,20 @@ pub struct Argument {
     pub sentence: Option<String>,
 }
 
-/// What a value is completed against, in the row's own words.
-///
-/// # Invariant
-///
-/// The same list the protocol publishes, because a tool's argument and a command's
-/// argument are completed by one client-side engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Completion {
-    #[default]
-    None,
-    /// The live session list.
-    Sessions,
-    /// The models this server could send a request on.
-    Models,
-    /// The skills the line's session can open.
-    Skills,
-    /// A directory of the session the line names.
-    Paths,
-    /// Every argument name.
-    Arguments,
-    /// The machines `[remotes]` names.
-    Remotes,
-}
-
-impl Completion {
-    /// The source the protocol publishes for it.
-    pub fn source(self) -> protocol::CompletionSource {
-        match self {
-            Completion::None => protocol::CompletionSource::None,
-            Completion::Sessions => protocol::CompletionSource::Sessions,
-            Completion::Models => protocol::CompletionSource::Models,
-            Completion::Skills => protocol::CompletionSource::Skills,
-            Completion::Paths => protocol::CompletionSource::Paths,
-            Completion::Arguments => protocol::CompletionSource::Arguments,
-            Completion::Remotes => protocol::CompletionSource::Remotes,
+impl Argument {
+    /// What a front-end completes this value against: the row's answer, else its type's.
+    pub fn completion(&self) -> protocol::CompletionSource {
+        match &self.completion {
+            protocol::CompletionSource::None => protocol::argtype::completed(&self.kind).0,
+            stated => stated.clone(),
         }
+    }
+
+    /// The placeholder an operator sees: the row's, else the one its type names.
+    pub fn hint(&self) -> Option<String> {
+        self.hint
+            .clone()
+            .or_else(|| protocol::argtype::completed(&self.kind).1)
     }
 }
 
@@ -178,25 +160,6 @@ pub struct ToolSpec {
     pub stateless: bool,
 }
 
-/// What an argument is completed against and shown as, by what it is called.
-///
-/// # Invariant
-///
-/// By name, because a Python signature cannot state a completion and the same word means
-/// the same thing in every skill: `path` and `cwd` are directories, `remote` a machine this
-/// host knows, `session` one of this server's. A row that states its own wins.
-pub fn worded(name: &str) -> (Completion, Option<&'static str>) {
-    match name {
-        "path" => (Completion::Paths, Some("path")),
-        "cwd" | "dir" | "directory" | "worktree" => (Completion::Paths, Some("path")),
-        "remote" => (Completion::Remotes, Some("name")),
-        "session" | "mentor" => (Completion::Sessions, Some("name")),
-        "model" | "provider" => (Completion::Models, Some("name")),
-        "skill" => (Completion::Skills, Some("name")),
-        _ => (Completion::None, None),
-    }
-}
-
 impl ToolSpec {
     /// The row as the declared function it forwards to re-states it.
     ///
@@ -227,13 +190,10 @@ impl ToolSpec {
                     items: given.items.clone(),
                     required: given.required,
                     positional: said.and_then(|said| said.positional),
-                    hint: said
-                        .and_then(|said| said.hint.clone())
-                        .or_else(|| worded(&given.name).1.map(str::to_string)),
-                    completion: match said.map(|said| said.completion).unwrap_or_default() {
-                        Completion::None => worded(&given.name).0,
-                        stated => stated,
-                    },
+                    hint: said.and_then(|said| said.hint.clone()),
+                    completion: said
+                        .map(|said| said.completion.clone())
+                        .unwrap_or_default(),
                     sentence: said.and_then(|said| said.sentence.clone()),
                     examples: said
                         .map(|said| said.examples.clone())

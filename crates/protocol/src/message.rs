@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -1391,7 +1391,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "Argument type -- the kind a published argument declares, e.g. \
                      `session`. The catalog's kinds are the only entries there are.",
                     true,
-                    true,
                     None,
                     Some("name"),
                     CompletionSource::Arguments,
@@ -1400,7 +1399,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "value",
                     "Value to apply when the argument is omitted. Completes the way an \
                      argument of this type does.",
-                    true,
                     true,
                     None,
                     Some("value"),
@@ -1414,7 +1412,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
             vec![spec_arg(
                 "type",
                 "Argument type to remove, e.g. `session`.",
-                true,
                 true,
                 None,
                 Some("name"),
@@ -1431,7 +1428,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                      many wrapped rows and keeps the newest of them, so a long stream \
                      scrolls inside its own block instead of pushing other blocks away.",
                     false,
-                    false,
                     None,
                     Some("lines"),
                     CompletionSource::Static(BLOCK_SIZES.iter().map(|m| m.to_string()).collect()),
@@ -1441,7 +1437,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "Columns an opened item leaves to its window on the left and on the \
                      right: a wheel over that margin scrolls the window, and one over the \
                      box scrolls the box. `0` draws the box edge to edge.",
-                    false,
                     false,
                     None,
                     Some("columns"),
@@ -1457,7 +1452,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "config",
                     "The session's client settings as SPEC's ClientSessionConfig, one JSON object: client (whether this session belongs to this client) and show (whether it is drawn beside the list). Both default to true for a session created in the client and false otherwise; fields left out keep what they are.",
                     false,
-                    false,
                     Some("config"),
                     Some("json"),
                     CompletionSource::None,
@@ -1469,7 +1463,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "session",
                     "The session whose client settings this changes.",
                     true,
-                    false,
                     Some("session"),
                     Some("name"),
                     CompletionSource::Sessions,
@@ -1485,7 +1478,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "`true` gives the session a header and its events beside the list; \
                      `false` leaves it as a name in the list.",
                     true,
-                    true,
                     None,
                     Some("true|false"),
                     CompletionSource::Static(SHOW_VALUES.iter().map(|m| m.to_string()).collect()),
@@ -1494,7 +1486,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "session",
                     "The session whose window this shows or hides.",
                     true,
-                    false,
                     Some("session"),
                     Some("name"),
                     CompletionSource::Sessions,
@@ -1509,7 +1500,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "ip",
                     "Where the server is; localhost when omitted.",
                     false,
-                    false,
                     None,
                     Some("ip"),
                     CompletionSource::None,
@@ -1518,7 +1508,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "port",
                     "The UDP port it listens on.",
                     true,
-                    false,
                     None,
                     Some("port"),
                     CompletionSource::None,
@@ -1533,7 +1522,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     "port",
                     "The UDP port to listen on, on localhost.",
                     true,
-                    true,
                     None,
                     Some("port"),
                     CompletionSource::None,
@@ -1541,7 +1529,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                 spec_arg(
                     "home",
                     "The harness home to serve; this client's own home when omitted.",
-                    false,
                     false,
                     None,
                     Some("path"),
@@ -1572,7 +1559,6 @@ fn spec_arg(
     name: &str,
     description: &str,
     required: bool,
-    positional: bool,
     kind: Option<&str>,
     value_hint: Option<&str>,
     completions: CompletionSource,
@@ -1582,7 +1568,6 @@ fn spec_arg(
         name: name.into(),
         description: description.into(),
         required,
-        positional,
         kind: kind.map(str::to_string),
         value_hint: value_hint.map(str::to_string),
         completions,
@@ -1615,16 +1600,6 @@ pub struct ArgSpec {
     pub name: String,
     pub description: String,
     pub required: bool,
-    /// Bound by position, in the order published, not by a `--flag`.
-    ///
-    /// # Invariant
-    ///
-    /// SPEC's command lines spell these `<name>`; the flag arguments stay `--name`.
-    /// The declaration order in `args` is the binding order, so a spec's list is
-    /// its syntax. Every non-optional argument may also be spelled by order alone
-    /// (SPEC: "all non optional named argument's name can be ommited via argument
-    /// order"); an optional one needs its flag.
-    pub positional: bool,
     /// Shown as the value placeholder during completion.
     pub value_hint: Option<String>,
     /// The argument's type: the sticky entry that fills it.

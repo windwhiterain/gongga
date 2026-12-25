@@ -247,6 +247,15 @@ An argument's type is SPEC's own spelling, published per argument as `ArgSpec.ty
 mapping it to the JSON Schema type, to the value a typed line becomes, and to the kind a
 call is held to -- so a schema, a line and a refusal cannot disagree about a type.
 
+A literal union is a type too: SPEC writes `mode: "cut" | "mask"`, so `type_of` spells
+`"cut" | "mask"`, `schema_types` reads it as a string like any other, and
+`argtype::literal_values` states the set. The closed set travels as `ArgSpec.accepts`
+(`Accepts::Same`), which is what both the refusal and the static candidates read; there
+is no second list, and `CompletionSource::Static` stays for a type that names none.
+`protocol::argtype::completed` and `sticky` are the same one table: a value's completion
+source and hint, and the sticky entry its type fills, both follow from the type and never
+from the argument's name.
+
 The server accepts a coercible superset of that canonical type: before validation or a
 handler runs, every value whose schema requires only a string is converted to one string.
 An existing string stays verbatim; a number, boolean, object, array or non-admitted `null`
@@ -261,27 +270,27 @@ as `list[any]`; the canonical type stays inside the server for coercion and vali
 
 A sticky entry keys on the argument's *type*, never its name: SPEC's `<session>`
 is the kind `session` whether the flag spells `--name` (set_session,
-send_message) or `--session` (get_trajectory, set_render_session). The kinds the
-published catalog declares are the only entries there are -- the cmd surface
-decides the sticky vocabulary, and a value lands only where a kind names it.
-A fill reaches any omitted argument or structured leaf whose `kind` names an entry;
-a sticky value precedes the slot's default. A structured argument says which of the
-two it is through `ArgSpec::update`, and a leaf publishes its default through the
-schema -- both below.
+send_message) or `--session` (get_trajectory, set_render_session). `argtype::sticky`
+is the one table, so the kind is published only where the type names one: `Session` →
+`session`, `SessionConfig` → `config`, `Model` → `model`, `ModelConfig` → `model_config`,
+`Workspace` → `workspace`, `path` → `path`, `bool` → `bool`, `int` → `int`. The kinds the
+published catalog declares are the only entries there are -- the cmd surface decides the
+sticky vocabulary, and a value lands only where a kind names it. A fill reaches any omitted
+argument or structured field whose `kind` names an entry; a sticky value precedes the
+slot's default. A structured argument says which of the two it is through
+`ArgSpec::update`, and a field publishes its default through the schema -- both below.
 
-## ArgSpec::positional
+## No positional flag (protocol 9)
 
-SPEC's command lines bind arguments by position -- `interrupt_session <session>`
--- or by flag -- `set_session ... --cwd <path>`. The one field says which
-spelling the line documents, and the declaration order in `args` is the binding
-order, so a spec's list is its syntax: a nameless value guesses the parameter
-right after the one the previous nameless value took, optional ones included.
-A front-end parses and completes every server command from the catalog alone;
-it keeps no list of its own, which is the "transparent wrapper, does not know
-server cmd" half of the crate's contract. The client's own commands are the one
-list it does carry (the published `client_commands`), because they have to work
-before a server exists.
-See `docs/notes/cli-catalog.md`.
+Every argument on the wire is named: `ArgSpec` carries no `positional`, and a client
+sends `Cmd.args` by argument name. A bare word is the operator's command-line sugar,
+and the rule for where it lands belongs to the client and the catalog's order:
+**a bare word binds the first unfilled argument in declaration order**. So a front-end
+parses and completes every server command from the catalog alone; it keeps no list of
+its own, which is the "transparent wrapper, does not know server cmd" half of the crate's
+contract. The client's own commands are the one list it does carry (the published
+`client_commands`), because they have to work before a server exists.
+See `docs/notes/server-commands.md` and `docs/notes/client-commands.md`.
 
 ## CommandSpec::target
 
@@ -304,7 +313,7 @@ before it existed, so an older catalog decodes with its meaning intact.
 ## connect_server, serve
 
 The two client commands that name a process rather than the client's own state.
-`connect_server` takes `--ip`/`--port`; `serve` takes `<port>` positionally, with
+`connect_server` takes `--ip`/`--port`; `serve` takes a required `<port>`, with
 an optional `--home` -- a port is what the command is *about*, so it reads as
 the sentence's object.
 

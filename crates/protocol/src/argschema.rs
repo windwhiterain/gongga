@@ -139,7 +139,12 @@ pub fn property(row: &Row<'_>) -> Value {
         (None, CompletionSource::Static(values)) => {
             out.insert("enum".into(), json!(values));
         }
-        _ => {}
+        // A literal-union type states its values itself (SPEC: `"cut" | "mask"`).
+        _ => {
+            if let Some(values) = row.type_of.and_then(crate::argtype::literal_values) {
+                out.insert("enum".into(), json!(values));
+            }
+        }
     }
     let mut extension = Map::new();
     // A document may choose its own fields on a sibling's value.

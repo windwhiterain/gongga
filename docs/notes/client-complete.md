@@ -149,7 +149,7 @@ missing comma). Nothing looser, so what completion reads is what the server read
 
 A command line spells its arguments as one JSON object right after the name:
 `/set_session{"id":"abc","config":{...}}`. Completion offers this form alone — the
-flag/positional spelling still parses (a front-end's own click lines use it), but
+flag/bare-word spelling still parses (a front-end's own click lines use it), but
 the popup never offers it.
 
 **The root shape.** The command's published arguments become one object schema

@@ -26,7 +26,7 @@ use crate::tools::spec::{Argument as Row, ToolSpec};
 const MANIFEST_DEADLINE: Duration = Duration::from_secs(10);
 
 /// The derived manifest cache format, independent of the content protocol.
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 /// The cache lives under the home, never in the content checkout.
 const CACHE_FILE: &str = "content-commands.json";
 
@@ -65,6 +65,8 @@ struct Manifest {
 struct Signature {
     name: String,
     required: bool,
+    /// SPEC's spelling of the annotation's type (`Session`, `path`, `list[Cmd]`).
+    spec: Option<String>,
     /// The JSON Schema type the annotation named; `None` is no type stated.
     type_of: Option<String>,
     /// What an array's elements are, when the annotation named one.
@@ -403,7 +405,11 @@ async fn ask(
 fn argument_of(signature: &Signature) -> Row {
     Row {
         name: signature.name.clone(),
-        kind: signature.type_of.clone().unwrap_or_default(),
+        kind: signature
+            .spec
+            .clone()
+            .or_else(|| signature.type_of.clone())
+            .unwrap_or_default(),
         items: signature.items.clone(),
         required: signature.required,
         positional: None,
@@ -474,31 +480,24 @@ fn spec_of(manifest: &Manifest, row: Option<&ToolSpec>) -> CommandSpec {
         .iter()
         .map(|argument| {
             let said = row.and_then(|row| argued(row, &argument.name));
+            let type_of = argument
+                .spec
+                .clone()
+                .or_else(|| argument.type_of.clone())
+                .or_else(|| said.map(|said| said.kind.clone()))
+                .unwrap_or_else(|| "str".to_string());
+            let (completions, hint) = protocol::argtype::completed(&type_of);
             ArgSpec {
-                type_of: argument
-                    .type_of
-                    .clone()
-                    .or_else(|| said.map(|said| said.kind.clone()))
-                    .unwrap_or_else(|| "str".to_string()),
+                kind: protocol::argtype::sticky(&type_of).map(str::to_string),
+                accepts: protocol::argtype::literal_values(&type_of).map(protocol::Accepts::Same),
+                value_hint: said.and_then(|said| said.hint()).or(hint),
+                completions: said.map(|said| said.completion()).unwrap_or(completions),
+                type_of,
                 name: argument.name.clone(),
                 description: said
                     .and_then(|said| said.sentence.clone())
                     .unwrap_or_default(),
                 required: argument.required,
-                positional: said.and_then(|said| said.positional).is_some(),
-                value_hint: said.and_then(|said| said.hint.clone()).or_else(|| {
-                    crate::tools::spec::worded(&argument.name)
-                        .1
-                        .map(str::to_string)
-                }),
-                completions: match said.map(|said| said.completion).unwrap_or_default() {
-                    crate::tools::spec::Completion::None => {
-                        crate::tools::spec::worded(&argument.name).0.source()
-                    }
-                    stated => stated.source(),
-                },
-                kind: None,
-                accepts: None,
                 sticky_to: None,
                 schema: None,
                 update: false,
@@ -550,6 +549,7 @@ fn signature_of(reply: &Value, function: &str) -> Result<Vec<Signature>, String>
                     .get("required")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                spec: row.get("spec").and_then(Value::as_str).map(str::to_string),
                 type_of: row.get("type").and_then(Value::as_str).map(str::to_string),
                 items: row.get("items").and_then(Value::as_str).map(str::to_string),
             })

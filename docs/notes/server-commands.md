@@ -31,15 +31,45 @@ item: they are audit data for the operator, not a second instruction to the mode
 The command's JSON fields are summary data except `send_message.message`, which is
 expanded detail only.
 
-The catalog also decides the sticky vocabulary: an argument's `kind` is the
-entry that fills it (`session`, `model`, `thinking`, `ctx_limit`, `remote`,
-`cwd`), and `sticky_to` says which other entry it belongs to -- `--thinking` follows
-`--model`, `--cwd` follows `--remote` -- so a reader that keeps the entries applies
-SPEC's rule from the published data rather than from a table of names. `set_session`'s settings are all optional with the initials SPEC
-spells -- `--model` omitted keeps the session's model (a new one takes the
-configured default), `--cwd` omitted stands the session where the server
-stands -- so a bare `set_session <name>` creates with every default, and each
+The catalog also decides the sticky vocabulary: an argument's `kind` is the entry that
+fills it, derived by `protocol::argtype::sticky` from the argument's SPEC type -- `Session`
+→ `session`, `path` → `path`, `bool` → `bool`, `int` → `int`, `SessionConfig` → `config`,
+`Model` → `model`, `ModelConfig` → `model_config`, `Workspace` → `workspace` -- and
+`sticky_to` says which other entry it belongs to -- `--thinking` follows `--model`,
+`--cwd` follows `--remote` -- so a reader that keeps the entries applies SPEC's rule from
+the published data rather than from a table of names. `set_session`'s settings are all
+optional with the initials SPEC spells -- `--model` omitted keeps the session's model (a
+new one takes the configured default), `--cwd` omitted stands the session where the
+server stands -- so a bare `set_session <name>` creates with every default, and each
 setting a caller names becomes a mode the acknowledgement writes back.
+
+## Native rows: the name is the code, the signature is the contract
+
+`build_server_catalog` lists a native command by its name (`NATIVE`) and nothing else:
+its description, its arguments, their order, their required marks, and from each SPEC
+type its completion source, value hint and sticky kind all come from the gongga skill's
+declaration (`skill_commands::native_rows`). The handler arm in `run_now` is the whole of
+the code; a name no package declares is published with no arguments rather than with a
+second copy here. `set_session` and `new_session` are the one addition the running server
+makes: `session_config::declare_config` appends the fields installed skills declare and
+hangs the `SessionConfig` schema with this machine's remotes, and `set_session`'s
+`config` is an update (`SessionConfig{..}`), which a sticky entry never fills.
+
+The catalog is cached per generation of the declaration (`skill_commands::generation`)
+and per remote list, so a schema file that moved rebuilds it and a `set_session` call
+does not. The same rule decides `ArgSpec` for tool rows (`tool_cmd`), declared content
+commands (`content_commands`) and skill functions (`skill_commands::rows`): one table,
+no two front-ends disagreeing about what a type completes from.
+
+## Bare words are the client's sugar
+
+No argument on the wire is positional (protocol 9). A typed line may spell an argument
+bare, and the rule is the catalog's order: **a bare word binds the first unfilled
+argument**, wrapping to the first unfilled one when the cursor has passed the end. The
+same rule draws the syntax and the echo (`client/commands.rs`): an argument a line cannot
+leave out prints as `<hint>`, one that has a default as `[--name <hint>]`. Python puts
+every defaulted parameter after the required ones, so the required prefix is the bare one
+and the catalog alone decides it.
 
 ## Dispatch::resolve
 
@@ -52,9 +82,9 @@ for a caller from another build rather than a path the window takes.
 
 Native names are reserved in every catalog. Dispatch validates them against the
 server catalog alone, so a trajectory read or a message does not rebuild the skill
-and script catalog. The peer-independent native table is built once; only
-`set_session` and `new_session` build their remote-completion schema per call. A
-name only the other sources publish takes the full resolver.
+and script catalog. The peer-independent native table is built once per declaration
+generation; only `set_session` and `new_session` carry their remote-completion schema
+per remote list. A name only the other sources publish takes the full resolver.
 
 ## Dispatch::catalog
 
@@ -811,15 +841,18 @@ as `any`, and a string list as `list[any]`.
 
 Where an argument's type comes from: the `gongga` skill package publishes every server
 command as a Python function (`ship/skills/gongga/commands.py`), `schemas.py` writes those
-signatures into its `schema.json`, and `skill_commands::rows` fills the row already named
-by that function from it -- one signature, read by the Python caller and by the server.
-An argument no signature names stays `any`, which coerces nothing: a parameter Python
-cannot spell -- `continue` is a keyword, so the package calls it `continue_turn` -- is
-one, and the boolean it carries is read as a boolean either way. A schema the row already
-states is the row's own and the signature does not replace it: the signature says
-`config: dict`, `{"type": "object"}`, while `set_session`'s row carries the whole
-`SessionConfig` document, whose fields are what a completion offers and what the sticky
-fill and the used-value queue key on.
+signatures into its `schema.json`, and `skill_commands::native_rows` builds the row of a
+native command out of it -- one signature, read by the Python caller and by the server.
+Each property carries the publisher's SPEC type (`x-type`: `Session`, `path`, `list[Cmd]`,
+`"all" | "read" | "chat"`) beside JSON Schema's own, and `argtype::{sticky, completed}`
+derive the sticky kind, the completion source and the hint from that alone; a literal
+union's values are its closed set. An argument no signature names publishes `any`, which
+coerces nothing: a parameter Python cannot spell -- `continue` is a keyword, so the
+package writes it another way -- is one, and the boolean it carries is read as one either
+way. A structured argument's document is the server's (`session_config::schema` for
+`config`, the tool row's schema for a tool), never the signature's bare `object`: its
+fields are what a completion offers and what the sticky fill and the used-value queue key
+on.
 
 `session` is a default and not an extra argument: SPEC writes `session: Session =
 caller()`, and `commands::session_of` reads it -- a stated session wins, an omitted one is
@@ -829,16 +862,15 @@ that names neither is refused in words (`commands::caller_session`) instead of a
 empty name. A command whose session SPEC does *not* default -- `send_message`,
 `interrupt_session`, `del_session`, `set_session` -- still requires one.
 
-SPEC names three roles and gives each one word, so the catalog does too: `session`
-is the session a command acts *within* (`send_message`, `get_trajectory`,
-`ls_channel`, `ls_skill`), `id` is the one entity being addressed
-(`set_session`, `interrupt_session`, `clone_session`, `del_channel`,
-`rename_channel`, `new_channel`, `input_channel`), and `path` is a place
-in a namespace, which is a subtree rather than a name (`ls_session`, `del_session`,
-`ls_channel`, `ls_subscription`, `del_subscription`, `ls_skill`). `subscribe`'s
-optional name is `id`: SPEC writes `id: option[Subscription] = none`, and it stays
-named-only because an optional first positional cannot be told apart from the first
-required one.
+SPEC names three roles and the signature keeps the word: `session` is the session a
+command acts *within* (`send_message`, `get_trajectory`, `ls_channel`, `ls_skill`), `id`
+the one entity being addressed (`set_session`, `interrupt_session`, `clone_session`,
+`del_channel`, `rename_channel`, `new_channel`, `input_channel`), and `path` a place in a
+namespace, which is a subtree rather than a name (`ls_session`, `del_session`,
+`ls_channel`, `ls_subscription`, `del_subscription`, `ls_skill`). None of that picks a
+kind or a completion: the type does. `Session` and `Subscription` name a session (`id` is
+one too); `path` names a directory; `subscribe`'s optional name is `id`, typed
+`Subscription`, SPEC's `id: option[Subscription] = none`.
 
 A path is a component match, not a string prefix: `a/b` is under `a`, `ab` is not,
 and empty is every path. That one rule (`commands::under`) is what makes deleting a

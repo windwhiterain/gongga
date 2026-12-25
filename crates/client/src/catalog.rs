@@ -819,24 +819,20 @@ fn published(
 ///
 /// # Invariant
 ///
-/// It is the sibling the command binds by position, read off the object being typed:
-/// a value still being typed leaves the line unreadable as a whole, and the members
-/// already finished are what it states.
-fn positional_sibling(
-    ctx: &Ctx<'_>,
-    words: &[String],
-    place: &json_place::Place,
-) -> Option<String> {
+/// It is the catalog's first argument, the one a bare word binds, read off the
+/// object being typed: a value still being typed leaves the line unreadable as a
+/// whole, and the members already finished are what it states.
+fn leading_sibling(ctx: &Ctx<'_>, words: &[String], place: &json_place::Place) -> Option<String> {
     let spec = words
         .first()
         .map(|c| c.trim_start_matches('/'))
         .and_then(|c| command_named(&ctx.all, c))?;
-    let positional = spec.args.iter().find(|a| a.positional)?;
+    let leading = spec.args.first()?;
     let (_, read) = place
         .levels
         .first()?
         .iter()
-        .find(|(name, _)| *name == positional.name)?;
+        .find(|(name, _)| *name == leading.name)?;
     match read {
         Read::Text(text) if !text.is_empty() => Some(text.clone()),
         _ => None,
@@ -1444,7 +1440,7 @@ fn values(
     let accepts = protocol::argschema::accepts(property);
     // A value mirroring a named type reads that type off the object being typed.
     let named = match source {
-        CompletionSource::OfNamedArgument => positional_sibling(ctx, words, place),
+        CompletionSource::OfNamedArgument => leading_sibling(ctx, words, place),
         _ => None,
     };
     // A value mirroring a type remembers what that type does; any other remembers

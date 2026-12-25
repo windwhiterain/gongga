@@ -86,6 +86,12 @@ package declares a narrower field with the module global `RESULT_UNESCAPE`, a ma
 from a public function name to an absolute JSON Pointer. The default accepts every
 answer: `/output` only replaces a top-level string; an object or array is untouched.
 
+Each function's arguments carry the publisher's SPEC type beside JSON Schema's own: `type`
+is what a model reads (`string`, `boolean`, `object`), `x-type` is SPEC's spelling
+(`Session`, `path`, `list[Cmd]`, `"all" | "read" | "chat"`), and a literal union states
+its values as `enum` too. The server derives an argument's sticky kind, completion source
+and hint from the type alone (`protocol::argtype`), so those live nowhere else.
+
 Each function also states `harness_control`, default `true`. A package declares exceptions
 with a module global mapping, for example `HARNESS_CONTROL = {"read": False}`. The publisher
 writes the resolved boolean beside every function. A restricted session

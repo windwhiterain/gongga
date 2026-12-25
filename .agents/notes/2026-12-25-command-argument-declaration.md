@@ -1,0 +1,88 @@
+# A command's arguments are its Python signature, and only its signature
+
+`commands.rs` no longer lists an argument's name, order, type, required mark, kind, value
+hint or completion source. A native command is a name (`NATIVE`), its handler arm in
+`run_now`, and what the gongga skill's `schema.json` says its function takes
+(`skill_commands::native_rows`). `set_session`/`new_session` add the only thing the
+running server knows: `session_config::declare_config` hangs the `SessionConfig` schema
+on `config` (with this machine's remotes) and appends the fields installed skills declare.
+
+## Derived by type, never by name
+
+`protocol::argtype` is the one table, and both the sticky slot and the completion read it:
+
+| SPEC type | `kind` | completion | hint |
+| --- | --- | --- | --- |
+| `Session` | `session` | `sessions` | `name` |
+| `Channel` | — | `sessions` | `path` |
+| `path` | `path` | `paths` | `path` |
+| `Skill` | — | `skills` | `name` |
+| `Model` | `model` | `models` | `name` |
+| `Remote` | — | `remotes` | `name` |
+| `SessionConfig` | `config` | — | `json` |
+| `ModelConfig` / `Workspace` | `model_config` / `workspace` | — | — |
+| `Subscription` | — | — | `name` |
+| `bool` | `bool` | `true`/`false` | `true\|false` |
+| `int` | `int` | — | — |
+| `"a" \| "b"` | — | closed set (`accepts`) | `a\|b` |
+
+`tools::spec::worded(name)` — the by-name table tools, skill rows and declared commands
+used — is gone; `Argument::completion()`/`hint()` and `skill_commands` read the same
+`argtype::completed`. A field inside a structured document takes `named_sticky` only
+(`config`, `model_config`, `model`, `workspace`): a scalar leaf's entry would beat the
+wider object's entry the fill reads.
+
+## What could not be derived
+
+- `value_hint` phrases with content in them: `provider/model` (`set_alias.model` and
+  friends), `begin:end` (`get_trajectory.range`, `sync_session.trajectory`), `ms`/`days`/
+  `n`/`id` (`set_schedule.time/days/window`, `input_channel.wait`, `events.since/limit`,
+  `set_state.rev`), `kind` (`events.kind`), `pid`, `stamp`/`build`/`mode`. They now fall
+  back to the argument's own name in the popup. Suggest: accept that, or carry a hint on
+  the Python parameter (`Annotated[str, ...]`) if the wording is worth a declaration.
+- `evolve.parts` is a comma-separated selection (`server,client,ui`, `Parts::parse` splits
+  on `,`), so it is not a literal-union value set: a `Literal` there would refuse
+  `server,client` and complete only single words. It stays `str` (hint falls back to
+  `parts`). Suggest: an element-list type (`list[Literal[...]]` over the comma form) if
+  the set is worth publishing.
+- `del_session`, `ls_session`, `ls_goal`, `ls_subscription`, `del_subscription`,
+  `ls_schedule`, `set_schedule.id`, `del_schedule.id`, `ls_channel`, `ls_skill` take SPEC
+  `path` values that are harness names rather than directories: by the type rule they now
+  complete from `paths` (a directory of the session the line names) and carry kind `path`.
+  `del_session`'s `path` used to carry kind `session` (drift, corrected: SPEC says `path`);
+  `sticky_complete_selftest.sh` was adjusted to name a session through an `ls_subscription`
+  (`Session`-typed) before deleting it.
+
+## Literal unions
+
+`protocol::argtype::base` reads a union of quoted literals (`"all" | "read" | "chat"`) as a
+string, `literal_values` states the set, `schema_types` stays `["string"]` so coercion is
+unchanged. `set_session`/`new_session.mode`, `evolve.verb` and `LiveCompact.mode` are
+typed `Literal` in Python; `gongga_skill.parameters` carries `spec` and `enum`, `schemas.py`
+writes `x-type` and `enum` beside JSON Schema's `type`, and the server reads the SPEC type
+from `x-type` only. A closed set publishes `accepts`, never `CompletionSource::Static`.
+
+## Positional leaves the wire (protocol 9)
+
+`ArgSpec.positional` is deleted and `PROTOCOL_VERSION` is 9. A bare word is the client's
+sugar: the first unfilled argument in catalog order, wrapping past the end. `signature`
+and `render_args` draw a required argument bare (`<hint>`) and a defaulted one as
+`[--name <hint>]`, which is the required prefix because Python puts defaulted parameters
+after the required ones (`commands::bare`).
+
+## Checked
+
+- `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`, `git_check.sh`,
+  `submodule_clean_check.sh`, `skill_contract.sh`, `server_dry_run_selftest.sh`,
+  `cmd_selftest.sh` (with `GONGGA_SHIP_URL=C:/resource/gongga/ship`), `reviewer_selftest.sh`,
+  `sticky_complete_selftest.sh`, `skill_call_selftest.sh`, `tool_selftest.sh`,
+  `client_input_selftest.sh` all PASS on this branch.
+- A disposable home's `/hello`: `subscribe`'s `cmds` is `list[Cmd]`, `persistant` is `bool`
+  kind `bool` with static `true|false`, `set_session.config` is `SessionConfig` kind
+  `config` with the full schema and `update`, `mode` carries `accepts` `all|read|chat`,
+  `del_session.path` is kind `path`, `evolve.verb` is `accepts` `stage|swap|status|clean`.
+- Pre-existing on main (same build of main fails them): `sticky_default_selftest.sh` and
+  `params_selftest.sh` pass the UDP bind port as `--server` (now `GONGGA_HTTP`),
+  `subscription_selftest.sh` (drain), `catalog_refresh_selftest.sh` (old content ship.toml
+  lacks `ptc`), `session_skill_selftest.sh` (migrator version), and the unit test
+  `memory::tests::a_stated_capacity_refusal_counts`.

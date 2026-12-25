@@ -480,9 +480,6 @@ fn parse_arg(raw: &Value) -> Option<ArgSpec> {
         schema: None,
         // A script declares flags, not a partial object.
         update: false,
-        // Script commands keep the flag spelling; a bare word still binds by
-        // order, as for every command.
-        positional: false,
     })
 }
 

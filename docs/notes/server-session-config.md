@@ -78,16 +78,19 @@ string, writing `true` for a switch -- instead of guessing it from the text it i
 about to insert. A type left off is a shape whose values have to be typed by hand,
 so a leaf added here states its type.
 
-`schema` also names the sticky types in it: the argument's own `kind` is `config`
-(`SessionConfig`), the `model_config` field carries `model_config` (`ModelConfig`), its
-`model` leaf carries `model` (`Model`), and the `workspace` field carries `workspace`
-(`Workspace`). `dream` and the two `model_config` switches carry none because SPEC
-does not mark their types sticky.
+`schema` also names the sticky types in it, read off each field's `spelling` by
+`protocol::argtype::named_sticky`: the argument's own `kind` is `config` (`SessionConfig`),
+the `model_config` field carries `model_config` (`ModelConfig`), its `model` leaf carries
+`model` (`Model`), and the `workspace` field carries `workspace` (`Workspace`). A field
+carries a *named* type's kind only: `dream`, `harness_control` and the two `model_config`
+switches carry none because SPEC marks no scalar sticky, and a leaf's entry would beat
+the wider object's entry the fill reads.
 
 `ArgSpec::update` separates `new_session` as a value and for `set_session` as a
 struct update: a value may be filled from a sticky entry, an update may only write
-the entries it stated. `config_arg` is the one place that
-decides which, so the two commands cannot disagree about what `--config` is.
+the entries it stated. `session_config::declare_config` is the one place that decides
+which -- and the one that hangs this schema on the catalog's `config` argument, whose
+name, order and sentence are the skill declaration's.
 
 Each leaf also states its **default**, in SPEC's own spelling (`provider_default()`,
 `70%`, `none`, `.`, `false`), and a field without one states nothing. The client uses

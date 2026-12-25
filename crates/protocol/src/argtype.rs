@@ -53,6 +53,108 @@ pub fn item_type(spec: &str) -> Option<&'static str> {
     base(inner).ok().and_then(|types| types.first().copied())
 }
 
+/// The values a literal-union type states, when every part of it is one.
+///
+/// # Invariant
+///
+/// SPEC spells a closed set as a union of its literals (`"cut" | "mask"`), and that
+/// union is the whole declaration: a type that is not only literals states no set,
+/// and no set is read off anything but the type.
+pub fn literal_values(spec: &str) -> Option<Vec<String>> {
+    let parts = union(spec);
+    let mut values = Vec::new();
+    for part in &parts {
+        values.push(literal(part)?);
+    }
+    (!values.is_empty()).then_some(values)
+}
+
+/// One quoted literal a union states, unquoted; `None` for any other word.
+fn literal(part: &str) -> Option<String> {
+    let text = part.trim();
+    if text.len() < 2 || !text.starts_with('"') || !text.ends_with('"') {
+        return None;
+    }
+    serde_json::from_str::<String>(text).ok()
+}
+
+/// What a value of one SPEC type is completed from, and the placeholder an operator sees.
+///
+/// # Invariant
+///
+/// By SPEC's type, never by the argument's name: one type completes the same way in
+/// a tool, a native command and a skill function. A type this table does not name
+/// completes nothing and shows the argument's own name. A literal union's candidates
+/// are its literals, which travel as the closed set and not as a completion list.
+pub fn completed(spec: &str) -> (crate::CompletionSource, Option<String>) {
+    if let Some(values) = literal_values(spec) {
+        return (crate::CompletionSource::None, Some(values.join("|")));
+    }
+    let Some(name) = bare(spec) else {
+        return (crate::CompletionSource::None, None);
+    };
+    let sourced =
+        |source: crate::CompletionSource, hint: Option<&str>| (source, hint.map(str::to_string));
+    match name.as_str() {
+        "Session" => sourced(crate::CompletionSource::Sessions, Some("name")),
+        "Channel" => sourced(crate::CompletionSource::Sessions, Some("path")),
+        "path" => sourced(crate::CompletionSource::Paths, Some("path")),
+        "Skill" => sourced(crate::CompletionSource::Skills, Some("name")),
+        "Model" => sourced(crate::CompletionSource::Models, Some("name")),
+        "Remote" => sourced(crate::CompletionSource::Remotes, Some("name")),
+        "Subscription" => sourced(crate::CompletionSource::None, Some("name")),
+        "bool" | "boolean" => sourced(
+            crate::CompletionSource::Static(vec!["true".to_string(), "false".to_string()]),
+            Some("true|false"),
+        ),
+        _ => (crate::CompletionSource::None, None),
+    }
+}
+
+/// The sticky entry a command argument of one SPEC type is filled from, when it has one.
+///
+/// # Invariant
+///
+/// Sticky belongs to the type (SPEC: "use argument with certain type will set the
+/// sticky value with corresponding type"), so the entry a slot names is the type's
+/// and never a name the argument happens to have.
+pub fn sticky(spec: &str) -> Option<&'static str> {
+    named_sticky(spec).or(match bare(spec)?.as_str() {
+        "path" => Some("path"),
+        "bool" | "boolean" => Some("bool"),
+        "int" | "integer" | "time" => Some("int"),
+        _ => None,
+    })
+}
+
+/// The sticky entry a *named* SPEC type is filled from: the kinds a field of a
+/// structured document carries.
+///
+/// # Invariant
+///
+/// Only SPEC's five sticky types: a leaf inside `SessionConfig` (`cwd: path`, `dream:
+/// bool`) carries none, or a stale leaf entry would beat the wider type's entry for
+/// the whole object. See `docs/notes/server-session-config.md`.
+pub fn named_sticky(spec: &str) -> Option<&'static str> {
+    match bare(spec)?.as_str() {
+        "Session" => Some("session"),
+        "SessionConfig" => Some("config"),
+        "Model" => Some("model"),
+        "ModelConfig" => Some("model_config"),
+        "Workspace" => Some("workspace"),
+        _ => None,
+    }
+}
+
+/// The one type a spelling names: `optional[X]` is `X`, and a union names no one type.
+fn bare(spec: &str) -> Option<String> {
+    let parts = union(spec);
+    if parts.len() != 1 {
+        return None;
+    }
+    Some(optional_of(&parts[0]).0)
+}
+
 /// One word of an operator's line as the value its own argument declares.
 ///
 /// # Invariant
@@ -88,21 +190,40 @@ pub fn value_of(spec: &str, word: &str) -> Result<Value, String> {
     Ok(Value::String(word.to_string()))
 }
 
-/// The parts of a `|` union, ignoring the ones nested inside brackets.
+/// The parts of a `|` union, ignoring the ones nested inside brackets or quotes.
 fn union(spec: &str) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     let mut depth = 0;
+    let mut quoted = false;
+    let mut escaped = false;
     let mut part = String::new();
     for c in spec.trim().chars() {
-        match c {
-            '[' => depth += 1,
-            ']' => depth -= 1,
-            '|' if depth == 0 => {
-                parts.push(part.trim().to_string());
-                part.clear();
-                continue;
+        if escaped {
+            escaped = false;
+            part.push(c);
+            continue;
+        }
+        if quoted && c == '\\' {
+            escaped = true;
+            part.push(c);
+            continue;
+        }
+        if c == '"' {
+            quoted = !quoted;
+            part.push(c);
+            continue;
+        }
+        if !quoted {
+            match c {
+                '[' => depth += 1,
+                ']' => depth -= 1,
+                '|' if depth == 0 => {
+                    parts.push(part.trim().to_string());
+                    part.clear();
+                    continue;
+                }
+                _ => {}
             }
-            _ => {}
         }
         part.push(c);
     }
@@ -146,6 +267,8 @@ fn base(spec: &str) -> Result<Vec<&'static str>, String> {
         }
         other if other.starts_with("list[") || other == "array" => vec!["array"],
         other if other.starts_with("dict[") => vec!["object"],
+        // A literal union's part is one of its quoted values, which is a string.
+        other if literal(other).is_some() => vec!["string"],
         other => {
             return Err(format!(
                 "{other:?} is not a type SPEC names: write one of str, int, number, bool, \

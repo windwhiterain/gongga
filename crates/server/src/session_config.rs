@@ -270,16 +270,29 @@ struct Field<'a> {
 }
 
 impl Field<'_> {
+    /// What a leaf's type states, when the field states nothing of its own.
+    ///
+    /// # Invariant
+    ///
+    /// Completion, hint, kind and the closed set come from `spelling` through the one
+    /// `argtype` table, so a field's type and what it offers cannot drift apart. A
+    /// field's kind is its named sticky type only: a leaf's is none.
     fn build(&self) -> serde_json::Value {
-        let source = self.source.clone().unwrap_or_default();
+        let (completions, derived_hint) = protocol::argtype::completed(self.spelling);
+        let source = self.source.clone().unwrap_or(completions);
+        let accepts = self.accepts.clone().or_else(|| {
+            protocol::argtype::literal_values(self.spelling).map(protocol::Accepts::Same)
+        });
         protocol::argschema::property(&protocol::argschema::Row {
             type_of: Some(self.spelling),
             description: self.description,
             object: None,
-            accepts: self.accepts.as_ref(),
+            accepts: accepts.as_ref(),
             source: &source,
-            kind: self.kind,
-            hint: self.hint,
+            kind: self
+                .kind
+                .or_else(|| protocol::argtype::named_sticky(self.spelling)),
+            hint: self.hint.or(derived_hint.as_deref()),
             default: self.default,
             model_ref: self.model_ref,
             update: false,
@@ -293,7 +306,6 @@ impl Field<'_> {
 fn object(
     description: &str,
     spelling: &str,
-    kind: Option<&str>,
     default: Option<&str>,
     fields: Vec<(&str, serde_json::Value)>,
 ) -> serde_json::Value {
@@ -307,7 +319,7 @@ fn object(
         object: Some(protocol::argschema::object(properties)),
         accepts: None,
         source: &protocol::CompletionSource::None,
-        kind,
+        kind: protocol::argtype::named_sticky(spelling),
         hint: None,
         default,
         model_ref: false,
@@ -315,6 +327,42 @@ fn object(
         schema_of: None,
         schemas: None,
     })
+}
+
+/// The `config` argument of `set_session` and `new_session`: what only this server knows.
+///
+/// # Invariant
+///
+/// The argument's name, order, type and sentence are the declaration's; this adds the
+/// fields installed skills declare, and the schema carrying this machine's remotes.
+/// `update` is SPEC's `SessionConfig{..}` (`set_session`), which is never filled.
+pub fn declare_config(row: &mut protocol::CommandSpec, remotes: &[String], update: bool) {
+    let declared = crate::extensions::Registry::load().named();
+    let mut sentence = String::new();
+    if !declared.is_empty() {
+        let listed: Vec<String> = declared
+            .iter()
+            .map(|(field, skill)| format!("`{field}` (declared by the `{skill}` skill)"))
+            .collect();
+        sentence.push_str(&format!(
+            "A skill also declares fields here: {}; each is validated against the schema its skill declares, and `null` clears it.",
+            listed.join(", ")
+        ));
+    }
+    if let Some(argument) = row
+        .args
+        .iter_mut()
+        .find(|argument| argument.name == "config")
+    {
+        if !sentence.is_empty() && !argument.description.contains(&sentence) {
+            if !argument.description.is_empty() {
+                argument.description.push(' ');
+            }
+            argument.description.push_str(&sentence);
+        }
+        argument.schema = Some(schema(remotes));
+        argument.update = update;
+    }
 }
 
 /// The `SessionConfig` shape a client completes inside `--config`.
@@ -338,8 +386,6 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         description: "The model this session runs on.",
         spelling: "Model",
         hint: Some("provider/model"),
-        source: Some(CompletionSource::Models),
-        kind: Some("model"),
         model_ref: true,
         ..Default::default()
     };
@@ -382,8 +428,6 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         description: "The session's directory. A `remote://<name>/<absolute path>` puts the \
                       session on that machine; a bare or `remote://local/<path>` one is this one.",
         spelling: "path",
-        hint: Some("path"),
-        source: Some(CompletionSource::Paths),
         default: Some("."),
         ..Default::default()
     };
@@ -399,33 +443,18 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     let dream = Field {
         description: "Whether the session periodically considers dreaming when its cached context is near expiry.",
         spelling: "bool",
-        hint: Some("true|false"),
-        source: Some(CompletionSource::Static(vec![
-            "true".to_string(),
-            "false".to_string(),
-        ])),
         default: Some("false"),
         ..Default::default()
     };
     let harness_control = Field {
         description: "Whether the session may control harness resources outside its own namespace. False confines session, channel, goal, and schedule operations to this session path and its descendants.",
         spelling: "bool",
-        hint: Some("true|false"),
-        source: Some(CompletionSource::Static(vec![
-            "true".to_string(),
-            "false".to_string(),
-        ])),
         default: Some("true"),
         ..Default::default()
     };
     let prefix_cache_plan = Field {
         description: "Whether the head carries the one-shot meta plan; false keeps a small-context session's head minimal.",
         spelling: "bool",
-        hint: Some("true|false"),
-        source: Some(CompletionSource::Static(vec![
-            "true".to_string(),
-            "false".to_string(),
-        ])),
         default: Some("true"),
         ..Default::default()
     };
@@ -433,11 +462,6 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     let live_compact_enabled = Field {
         description: "Whether the server asks this session to fold its own context.",
         spelling: "bool",
-        hint: Some("true|false"),
-        source: Some(CompletionSource::Static(vec![
-            "true".to_string(),
-            "false".to_string(),
-        ])),
         default: Some("default()"),
         ..Default::default()
     };
@@ -450,12 +474,7 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     };
     let live_compact_mode = Field {
         description: "Whether checkpoints cut the transcript projection or declare a memory-mask view.",
-        spelling: "str",
-        hint: Some("cut|mask"),
-        source: Some(CompletionSource::Static(vec![
-            "cut".to_string(),
-            "mask".to_string(),
-        ])),
+        spelling: "\"cut\" | \"mask\"",
         default: Some("default()"),
         ..Default::default()
     };
@@ -465,7 +484,6 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     let live_compact = object(
         "Whether the server asks this session for checkpoint summaries.",
         "LiveCompact",
-        None,
         Some("default()"),
         vec![
             ("enabled", live_compact_enabled.build()),
@@ -476,7 +494,6 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     let model_config = object(
         "The model, how it is asked, and what its checkpoints do.",
         "ModelConfig",
-        Some("model_config"),
         Some("gongga_free_default()"),
         vec![
             ("model", model_leaf.clone()),
@@ -491,7 +508,6 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     let workspace = object(
         "Where the session works.",
         "Workspace",
-        Some("workspace"),
         Some("default()"),
         vec![("cwd", cwd.build()), ("worktree", worktree.build())],
     );
@@ -506,7 +522,6 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     let mut document = object(
         "The session's settings as SPEC spells them.",
         "SessionConfig",
-        None,
         None,
         fields,
     );

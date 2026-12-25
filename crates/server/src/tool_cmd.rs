@@ -109,6 +109,7 @@ pub fn catalog(tools: &crate::tools::ToolRegistry) -> Vec<protocol::CommandSpec>
         .filter(|tool| tool.forwards_to().is_none())
         .map(|tool| {
             let row = tool.spec();
+            let (completions, value_hint) = protocol::argtype::completed("Session");
             let mut args = vec![protocol::ArgSpec {
                 type_of: "Session".into(),
                 name: "session".into(),
@@ -116,10 +117,9 @@ pub fn catalog(tools: &crate::tools::ToolRegistry) -> Vec<protocol::CommandSpec>
                      Omitted is the caller's own session."
                     .into(),
                 required: false,
-                positional: true,
-                kind: Some("session".into()),
-                value_hint: Some("name".into()),
-                completions: protocol::CompletionSource::Sessions,
+                kind: protocol::argtype::sticky("Session").map(str::to_string),
+                value_hint,
+                completions,
                 accepts: None,
                 sticky_to: None,
                 schema: None,
@@ -143,11 +143,11 @@ pub fn catalog(tools: &crate::tools::ToolRegistry) -> Vec<protocol::CommandSpec>
                     name: argument.name.clone(),
                     description: argument.sentence.clone().unwrap_or_default(),
                     required: argument.required,
-                    positional: argument.positional.is_some(),
-                    kind: None,
-                    value_hint: argument.hint.clone(),
-                    completions: argument.completion.source(),
-                    accepts: None,
+                    kind: protocol::argtype::sticky(&argument.kind).map(str::to_string),
+                    value_hint: argument.hint(),
+                    completions: argument.completion(),
+                    accepts: protocol::argtype::literal_values(&argument.kind)
+                        .map(protocol::Accepts::Same),
                     sticky_to: None,
                     schema: None,
                     update: false,

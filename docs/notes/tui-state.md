@@ -47,8 +47,11 @@ an otherwise readable file falls back to the default the type publishes.
 `ModelConfig := {...} # sticky`, `Workspace := {...} # sticky` and
 `SessionConfig := {...} # sticky`. The entries are `session` (a word), `model` (the
 object, or the flat `provider/model` word the server also takes), `model_config`,
-`workspace` and `config` (objects). `cwd`, `remote`, `thinking` and `dream` are
-not types here: they are members, and they travel inside those objects.
+`workspace` and `config` (objects). A command argument also carries the kind its scalar
+type names (`path`, `bool`, `int`), while a field inside a structured document carries a
+named type's kind only: `cwd`, `remote`, `thinking` and `dream` are members, and they
+travel inside those objects. Every kind is `protocol::argtype::sticky`'s answer from the
+type; the catalog states none of them by hand.
 
 ### What fills
 

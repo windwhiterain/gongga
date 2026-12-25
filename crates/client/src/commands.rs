@@ -166,7 +166,20 @@ fn insert_once(
     Ok(())
 }
 
-/// The one-line syntax of a command: `<hint>`, `[<hint>]`, `--name <hint>`.
+/// Whether a command line spells this argument bare, in the catalog's own order.
+///
+/// # Invariant
+///
+/// An argument the line cannot leave out is spelled `<hint>` and one that has a
+/// default `[--name <hint>]`: Python puts every defaulted parameter after the
+/// required ones, so the required prefix of the catalog is the bare one. Nothing on
+/// the wire says this; a bare word binds the first unfilled argument either way.
+pub fn bare(arg: &ArgSpec) -> bool {
+    arg.required
+}
+
+/// The one-line syntax of a command: `<hint>` for what it cannot leave out,
+/// `[--name <hint>]` for what it can.
 pub fn signature(spec: Option<&CommandSpec>) -> String {
     let Some(spec) = spec else {
         return "nothing".to_string();
@@ -178,14 +191,8 @@ pub fn signature(spec: Option<&CommandSpec>) -> String {
         .iter()
         .map(|a| {
             let hint = a.value_hint.as_deref().unwrap_or(&a.name);
-            if a.positional {
-                if a.required {
-                    format!("<{hint}>")
-                } else {
-                    format!("[<{hint}>]")
-                }
-            } else if a.required {
-                format!("--{} <{}>", a.name, hint)
+            if bare(a) {
+                format!("<{hint}>")
             } else {
                 format!("[--{} <{}>]", a.name, hint)
             }
@@ -194,12 +201,11 @@ pub fn signature(spec: Option<&CommandSpec>) -> String {
         .join(" ")
 }
 
-/// Renders bound arguments back to a command line, positionals bare in their
-/// published order, for the echoed command row.
+/// Renders bound arguments back to a command line: the required ones bare, in order.
 pub fn render_args(args: &Args, spec: Option<&CommandSpec>) -> String {
     let mut out = String::new();
     if let Some(spec) = spec {
-        for arg in spec.args.iter().filter(|a| a.positional) {
+        for arg in spec.args.iter().filter(|a| bare(a)) {
             if let Some(value) = args.get(&arg.name) {
                 out.push(' ');
                 out.push_str(&render_value(value));
@@ -208,7 +214,7 @@ pub fn render_args(args: &Args, spec: Option<&CommandSpec>) -> String {
     }
     for (k, v) in args.iter() {
         if spec
-            .map(|s| s.args.iter().any(|a| a.positional && a.name == *k))
+            .map(|s| s.args.iter().any(|a| bare(a) && a.name == *k))
             .unwrap_or(false)
         {
             continue;

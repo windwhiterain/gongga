@@ -16,16 +16,18 @@ function's signature, asked of the package at start through the shipped uv proje
 (`{"skill": "<dir>", "manifest": true}` -> `{"functions": {...}}`) and answered by
 `ship/skills/gongga/gongga_skill.py` out of `inspect.signature`. So an argument added to the
 function is an argument of the command, and one removed stops being offered: there is no
-second list to drift.
+second list to drift. The same manifest names each argument's SPEC type (`spec`), which
+is what the sticky kind, the completion source and the hint are derived from.
 
 ## one source, four parts
 
-`Dispatch::catalog` builds them in this order: the server's own commands, the declared
-ones, one per tool, and whatever scripts registered. A declared name that the server, a
-script, or a tool that implements its own work already answers is *not* published --
-those are code, and a declaration may not take a name this build answers itself. It is
-skipped rather than reported per greeting, because the name it wanted is right there in
-the same list.
+`Dispatch::catalog` builds them in this order: the server's own commands (a name each,
+with `skill_commands::native_rows` reading the gongga skill's declaration of it), the
+declared ones, one per tool, and whatever scripts registered. A declared name that the
+server, a script, or a tool that implements its own work already answers is *not*
+published -- those are code, and a declaration may not take a name this build answers
+itself. It is skipped rather than reported per greeting, because the name it wanted is
+right there in the same list.
 
 A name declared here *is* also a tool name: the config row `[tool.write]` with
 `cmd = "write"` is a forwarding alias (SPEC's `fn <tool>(**args)` is

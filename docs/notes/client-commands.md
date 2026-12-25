@@ -61,6 +61,16 @@ The cost is the other direction: a forgotten value swallows the next flag, which
 then fails on whatever follows it -- `send_message --message --session hi` reads
 `--session` as the value of `--message`, and `hi` is what fails.
 
+## Bare and named spellings
+
+Every argument on the wire is a named field (protocol 9): `ArgSpec` carries no positional
+flag, and a client sends `Cmd.args` by name. A bare word is this layer's sugar, and the
+rule is the catalog's order -- the first unfilled parameter from the cursor. The same
+order draws the syntax and the echo: `bare` is one test, true for a required argument, and
+`signature` and `render_args` both read it. A required argument prints bare (`<hint>`) and
+one with a default prints `[--name <hint>]`; because Python puts every defaulted parameter
+after the required ones, that prefix is the catalog's own order and no field says it.
+
 ## skills: the server's list, not one of ours
 
 `CompletionSource::Skills` is a live source the front-end fills in, and the walk is the
@@ -84,7 +94,10 @@ completion remembers as in flight is never asked again.
 
 One list of the types a sticky entry may name, and it is a list of what can actually
 fill: an argument's `kind` when it is required or a non-update structured value, and
-every structured field's `kind`, whether or not that field has a default. That is
-SPEC's five: `Session`, `Model`, `ModelConfig`, `Workspace` and `SessionConfig`.
-`set_sticky` refuses what is not there, `--type` completes what is, and only a listed
-type is written back.
+every structured field's `kind`, whether or not that field has a default. The kinds are
+the server's (`protocol::argtype::sticky`): the named types `Session` → `session`,
+`Model` → `model`, `ModelConfig` → `model_config`, `Workspace` → `workspace` and
+`SessionConfig` → `config`, plus the scalars a command argument states as its own type
+(`path` → `path`, `bool` → `bool`, `int` → `int`). A field inside a structured document
+carries only a named type's kind. `set_sticky` refuses what is not there, `--type`
+completes what is, and only a listed type is written back.

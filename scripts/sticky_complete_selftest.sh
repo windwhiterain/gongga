@@ -262,11 +262,13 @@ try:
            ['""', json.dumps(file_state()[0]["model"]), '"fake/flash-fake"'],
            ["value", "sticky", "recent"])
 
-    # The source has the last word: a session that is gone is not offered.
+    # The source has the last word: a session that is gone is not offered. A
+    # `Session`-typed argument names one, so that use is what the delete outlives.
+    a.submit('/ls_subscription{"session":"work/api"}')
+    ok("the session a Session argument named was used",
+       used_first("session", lambda value: value == "work/api") is not None)
     a.submit('/del_session{"path":"work/api"}')
     ok("del_session work/api is accepted", poll(lambda: "work/api" not in sessions()) is not None)
-    # The line named it, so it was used: the newest use, and the sticky one.
-    ok("the session a del_session named was used", used_first("session", lambda value: value == "work/api") is not None)
     def gone_from_the_list():
         frame = a.complete('/send_message{"session":"work/')
         return frame is not None and '"work/api"' not in labels(frame)

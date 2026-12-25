@@ -202,12 +202,12 @@ remembered default and a statement, and only the statement is worth a refusal.
 
 `depth` exists for the single case that points back into the catalog: a value
 completed the way another argument's values are. `set_sticky`'s `value` completes
-as its `type` does -- `session` offering sessions -- and the type is the sibling
-bound by position, read off the object being typed (`positional_sibling`): a value
-still being typed leaves the line unreadable as a whole, and the members already
-finished are what it states. One hop is enough for the shape the client actually
-declares; the second is allowed only so a chain that names itself is cut off
-rather than followed forever.
+as its `type` does -- `session` offering sessions -- and the type is the catalog's
+first argument, the one a bare word binds, read off the object being typed
+(`leading_sibling`): a value still being typed leaves the line unreadable as a
+whole, and the members already finished are what it states. One hop is enough for
+the shape the client actually declares; the second is allowed only so a chain that
+names itself is cut off rather than followed forever.
 
 ## The order of a leaf's candidates
 

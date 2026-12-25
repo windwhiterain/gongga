@@ -88,13 +88,15 @@ with a remote can run: the tool itself refuses when there is no peer, which is
 the same answer the model's call gets. Publishing anyway keeps one list -- the
 greeting says what exists, the session decides what runs.
 
-## Which arguments are positional
+## The order of a tool's arguments
 
-`positional_of` names, per tool, the arguments that spell bare on the line: the
-object a tool acts on (`bash`'s command, `write_file`'s path and content),
-never the switches. The session is positional
-everywhere because every tool command addresses one, and it is *hinted*
-`<name>` while a tool's own `name` argument is hinted by its JSON type -- the
-one collision this table cannot rename, since both are the caller's words. It is
-never *required*: SPEC gives it `caller()`, and the caller is exactly what a tool call
-has, so a call that names only the tool's own arguments is complete.
+Nothing on the wire is positional (protocol 9): a bare word on an operator's line binds
+the first unfilled argument in catalog order, so the catalog's order is the whole of the
+syntax. A tool row states it with `positional = <n>` on the arguments that spell the
+object first and the rest in the row's own order, and `tool_cmd::catalog` publishes them
+in that order with the session first. The session is never *required*: SPEC gives it
+`caller()`, and the caller is exactly what a tool call has, so a call that names only the
+tool's own arguments is complete. Its `kind`, `value_hint` and completion come from its
+type (`Session`), the same `argtype::sticky` and `argtype::completed` a native command
+reads, so a tool argument of `optional[path]` completes from `paths` without the row
+saying so.
