@@ -2430,8 +2430,9 @@ impl Client {
                 (kind, true)
             }
             Some(head) => (LineKind::from_head(head.kind), true),
-            // Output chunks keep the running result's label and kind.
-            None => (LineKind::System, false),
+            // A non-command output chunk is tool output even before its verdict arrives.
+            None if command => (LineKind::System, false),
+            None => (LineKind::ToolOutput, false),
         };
         let stream_key = (e.session.clone(), key.clone());
         if !command && !done {
