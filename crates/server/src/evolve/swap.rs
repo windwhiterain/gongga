@@ -9,11 +9,12 @@
 //!
 //! # Invariant
 //!
-//! The waiter is spawned by this server directly, with its own group and no
-//! job object armed: the server itself sits in no channel job, so a detached
-//! child outlives it unconditionally. The bash skill needed a live relay
-//! channel to launder the launcher out of the *agent's* job; a native swap
-//! has no such job to escape.
+//! The waiter is spawned through `tools::detached::DetachedJob` with
+//! `Arming::Never`: its own group and no job object armed, so no stop of this
+//! server reaches it. The server itself sits in no channel job, so a detached
+//! child outlives it. The bash skill needed a live relay channel to launder
+//! the launcher out of the *agent's* job; a native swap has no such job to
+//! escape.
 //!
 //! # Invariant
 //!
@@ -312,46 +313,23 @@ async fn prove_on_snapshot(
 async fn start_waiter(run: &Run, stamp: &str, exe: &Path, root: &Path) -> Result<u32, String> {
     let _ = std::fs::remove_file(run.pid_file(stamp));
     let _ = std::fs::remove_file(run.beat_file(stamp));
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(run.log_file(stamp))
-        .map_err(|e| format!("opening the waiter log: {e}"))?;
-    let err = log
-        .try_clone()
-        .map_err(|e| format!("cloning the waiter log: {e}"))?;
-    let mut command = tokio::process::Command::new(exe);
-    command
-        .arg("--evolve-wait")
-        .arg(run.manifest(stamp))
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(log)
-        .stderr(err)
-        .kill_on_drop(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        const NEW_GROUP: u32 = 0x0000_0200;
-        const BREAKAWAY: u32 = 0x0100_0000;
-        const NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(NEW_GROUP | BREAKAWAY | NO_WINDOW);
-        match command.spawn() {
-            Ok(child) => return prove_beating(run, stamp, child).await,
-            // A job that does not allow breakaway has nothing to break out of.
-            Err(e) if e.raw_os_error() == Some(5) => {
-                command.creation_flags(NEW_GROUP | NO_WINDOW);
-            }
-            Err(e) => return Err(format!("evolve: spawning the successor: {e}")),
-        }
-    }
-    let child = command
-        .spawn()
-        .map_err(|e| format!("evolve: spawning the successor: {e}"))?;
+    // Detached: an own group, and on Windows not in any job of this server.
+    let args = vec![
+        "--evolve-wait".to_string(),
+        run.manifest(stamp).display().to_string(),
+    ];
+    let mut job = crate::tools::detached::DetachedJob::launch_program_armed(
+        exe,
+        &args,
+        root,
+        &run.log_file(stamp),
+        &[],
+        crate::tools::detached::Arming::Never,
+    )
+    .map_err(|e| format!("evolve: spawning the successor: {e}"))?;
+    let child = job
+        .take_child()
+        .ok_or_else(|| "evolve: the successor was started without a child handle".to_string())?;
     prove_beating(run, stamp, child).await
 }
 

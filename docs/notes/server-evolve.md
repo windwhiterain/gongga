@@ -12,8 +12,10 @@ in the agent's shell:
 
 - the agent's shell is inside the turn's job, so `launch` had to launder the
   launcher through a live relay channel (base64 into `channels/*/in`). The
-  server itself sits in no channel job: `swap` spawns the waiter detached
-  directly, with its own group and **no job armed** (`evolve/swap.rs`).
+  server itself sits in no channel job: `swap` spawns the waiter through
+  `tools::detached::DetachedJob` with `Arming::Never` -- its own group and
+  **no job armed** (`evolve/swap.rs`), the same unarmed spawn a detached
+  channel uses.
 - the old server's argv/home/bind/pid had to be parsed from CIM `CommandLine`.
   The command runs inside the very server it replaces: the facts are
   `std::env::args_os`, `std::process::id`, `d.agent.home`,
