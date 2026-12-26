@@ -885,13 +885,9 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "send_message" => send_message(d, args, origin).await,
         "mute_keepalive" => mute_keepalive(d, args, origin).await,
         "set_raw_sse" => set_raw_sse(d, args).await,
-        "set_session" => set_session(d, args, origin.session()).await,
+        "set_session" => set_session(d, args, origin.session(), false).await,
         // SPEC `new_session` is `set_session` that refuses a name already taken.
-        "new_session" => {
-            let mut owned = args.clone();
-            owned.insert("must_create", true);
-            set_session(d, &owned, origin.session()).await
-        }
+        "new_session" => set_session(d, args, origin.session(), true).await,
         "del_session" => del_session(d, args).await,
         "list_paths" => list_paths(d, args).await,
         "read_path" => read_path(d, args).await,
@@ -1690,7 +1686,7 @@ async fn tuned_session(
     let mut args = Args::new();
     args.insert("id", name.to_string());
     args.insert("config", config);
-    let outcome = set_session(d, &args, None).await;
+    let outcome = set_session(d, &args, None, false).await;
     if outcome.ok {
         Ok(())
     } else {
@@ -1698,63 +1694,15 @@ async fn tuned_session(
     }
 }
 
-/// SPEC's mode guard: a session may only tighten its own mode.
-///
-/// # Invariant
-///
-/// Check modes against rows before writing. A session may only tighten its own mode. A session may not change another's mode, and a creator may not grant a looser mode than its own, including by default. The operator, whom no session names, is unrestricted. `asked` is `None` for an ordinary re-tune, which changes no mode.
-fn guard_mode(
-    store: &crate::store::Store,
-    caller: &str,
-    target: &str,
-    asked: Option<crate::explore::Mode>,
-) -> Result<(), String> {
-    let row = store.get_session(target).ok().flatten();
-    let Some(row) = row else {
-        // A child may not exceed its caller's rights. A missing caller row reads as the default mode.
-        let asked = asked.unwrap_or_default();
-        let caller_mode = store
-            .get_session(caller)
-            .ok()
-            .flatten()
-            .map(|row| row.mode)
-            .unwrap_or_default();
-        return match asked.looser_than(caller_mode) {
-            false => Ok(()),
-            true => Err(format!(
-                "session {caller} is in mode {} and may not create {target} in {}: a child is \
-                 not a widening by another door. The operator can create it, or name a mode at \
-                 least as tight",
-                caller_mode.as_str(),
-                asked.as_str()
-            )),
-        };
-    };
-    let Some(asked) = asked else {
-        return Ok(());
-    };
-    if row.name == caller {
-        return match asked.looser_than(row.mode) {
-            false => Ok(()),
-            true => Err(format!(
-                "session {caller} is in mode {} and may not widen itself to {}: a session \
-                 only tightens its own mode, all -> read -> chat. The operator widens",
-                row.mode.as_str(),
-                asked.as_str()
-            )),
-        };
-    }
-    Err(format!(
-        "session {caller} may not change the mode of {target}: a session changes only its own. \
-         The operator changes another session's"
-    ))
-}
-
-async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
-    // Only id/config/mode/must_create cross the command boundary; flatten's flat names
-    // are internal to the handler.
+async fn set_session(
+    d: &Dispatch,
+    args: &Args,
+    caller: Option<&str>,
+    create_only: bool,
+) -> Outcome {
+    // Only id and config cross the command boundary; `create_only` is new_session's.
     for name in args.keys() {
-        if !matches!(name.as_str(), "id" | "config" | "mode" | "must_create") {
+        if !matches!(name.as_str(), "id" | "config") {
             return Outcome::err(format!(
                 "session command has no argument --{name}; session settings belong in --config"
             ));
@@ -1776,18 +1724,13 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
     }
     // SPEC's `Workspace.worktree`, spelled `none` for a session that makes none.
     let asked_worktree = crate::worktree::requested(args.word("worktree"));
-    // A caller that means to start its own session says so: a name collision
-    // must never select another one's transcript.
-    match flag_of(args, "must_create") {
-        Ok(Some(true)) if d.store.get_session(&name).ok().flatten().is_some() => {
-            return Outcome::err(format!(
-                "a session named {name} already exists, and --must_create refuses to join it; pick a name of your own",
-            ));
-        }
-        Ok(_) => {}
-        Err(e) => return Outcome::err(e),
-    }
-    // Resolve the configured model now: a typo should fail the command that made it.
+    // A name collision must never select another session's transcript: new_session
+    // refuses it.
+    if create_only && d.store.get_session(&name).ok().flatten().is_some() {
+        return Outcome::err(format!(
+            "a session named {name} already exists, and `new_session` refuses to join it; pick a name of your own",
+        ));
+    } // Resolve the configured model now: a typo should fail the command that made it.
     let stated = match args.word("model") {
         None => None,
         Some(model) => match resolve_model(d, model) {
@@ -1868,15 +1811,9 @@ async fn set_session(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         None => None,
         Some(raw) => match crate::explore::Mode::parse(raw) {
             Ok(mode) => Some(mode),
-            Err(e) => return Outcome::err(format!("--mode: {e}")),
+            Err(e) => return Outcome::err(format!("config.mode: {e}")),
         },
     };
-    // A session may only tighten its mode. The operator names no session. This covers commands and the shell's `gongga_cli`.
-    if let Some(caller) = caller
-        && let Err(refusal) = guard_mode(&d.store, caller, &name, mode)
-    {
-        return Outcome::err(refusal);
-    }
     let live_enabled = match flag_of(args, "live_compact_enabled") {
         Ok(value) => value,
         Err(e) => return Outcome::err(format!("config.model_config.live_compact.enabled: {e}")),
@@ -4659,6 +4596,7 @@ fn row_event(name: &str, row: &MessageRow, tools: &crate::tools::ToolRegistry) -
             text: render.text.clone(),
             done: true,
             head: Some(render.head.clone()),
+            links: row.links.clone(),
         })
     };
     Some(match Kind::parse(&row.kind) {
@@ -4682,6 +4620,7 @@ fn row_event(name: &str, row: &MessageRow, tools: &crate::tools::ToolRegistry) -
             head: row
                 .ok
                 .map(|ok| crate::agent::result_head(ok, row.elapsed_ms.unwrap_or(0))),
+            links: row.links.clone(),
         }),
         // The call itself, as the item it was asked as: one event, never a stream.
         Some(Kind::ToolCall) => Event::ToolCall(protocol::ToolCallEvent {
@@ -4725,6 +4664,7 @@ fn row_event(name: &str, row: &MessageRow, tools: &crate::tools::ToolRegistry) -
             stream: ToolStream::Stdout,
             text: String::new(),
             done: true,
+            links: Vec::new(),
             head: Some(row.head.clone().unwrap_or_else(|| {
                 let kind = if row.ok.unwrap_or(true) {
                     protocol::HeadKind::Ok
@@ -5735,6 +5675,10 @@ pub(crate) fn session_config(
     config.insert(
         "dream".to_string(),
         serde_json::Value::Bool(row.cache_keepalive),
+    );
+    config.insert(
+        "mode".to_string(),
+        serde_json::Value::String(row.mode.as_str().to_string()),
     );
     config.insert(
         "harness_control".to_string(),

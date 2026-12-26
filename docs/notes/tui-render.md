@@ -295,10 +295,13 @@ orientation to set (there is no rotation anywhere in `ratatui-core`). Writing a 
 vertically -- one character per row -- would trade width for height, and the list is
 already the part of the window with the least height to give.
 
-It does *not* say which session is sticky. The sticky one is necessarily shown, and its
-window is framed (`pane_slots`) -- so a second mark here would be the same thing twice,
-in the area that is about something else. The list used to carry the mark column `▸`
-and a fill to the right edge for it; both went when the frame became the sticky mark.
+It does *not* say which session is sticky. A sticky session the client renders has its
+window framed (`pane_slots`) -- so a second mark here would be the same thing twice, in
+the area that is about something else. The list used to carry the mark column `▸` and a
+fill to the right edge for it; both went when the frame became the sticky mark. A sticky
+target the client does not render has no pane, so no frame: the layout's `shown` is the
+whole of which panes exist, and a pane this window invented would be one no frame is
+ever addressed to.
 
 A name is bracketed -- `● [main]` -- in the list, and `[main]` in the window's header:
 one spelling in both areas, so a name cannot be mistaken for the first word of the

@@ -108,6 +108,10 @@ pub struct SessionConfig {
     pub workspace: Option<Workspace>,
     #[serde(default)]
     pub dream: Option<bool>,
+    /// SPEC's `mode`: what tools the session may run, read by name so a bad word gets
+    /// the mode parser's sentence.
+    #[serde(default)]
+    pub mode: Option<String>,
     #[serde(default)]
     pub harness_control: Option<bool>,
 }
@@ -230,6 +234,11 @@ pub fn flatten(
             "dream".to_string(),
             if dream { "true" } else { "false" }.to_string(),
         );
+    }
+    if let Some(mode) = config.mode {
+        let parsed =
+            crate::explore::Mode::parse(&mode).map_err(|why| format!("--config.mode: {why}"))?;
+        args.insert("mode".to_string(), parsed.as_str().to_string());
     }
     if let Some(allowed) = config.harness_control {
         args.insert(
@@ -446,6 +455,14 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
         default: Some("false"),
         ..Default::default()
     };
+    // SPEC: `mode: "all" | "read" | "chat" = default()`.
+    let mode = Field {
+        description: "What tools this session may run. `all` runs them as this server; \
+                      `read` starts programs write-restricted; `chat` refuses every tool call.",
+        spelling: "\"all\" | \"read\" | \"chat\"",
+        default: Some("default()"),
+        ..Default::default()
+    };
     let harness_control = Field {
         description: "Whether the session may control harness resources outside its own namespace. False confines session, channel, goal, and schedule operations to this session path and its descendants.",
         spelling: "bool",
@@ -513,6 +530,7 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     );
     fields.push(("workspace", workspace.clone()));
     fields.push(("dream", dream.build()));
+    fields.push(("mode", mode.build()));
     fields.push(("harness_control", harness_control.build()));
     // The fields skills declare, as each owner's schema.json states them.
     let registry = crate::extensions::Registry::load();

@@ -185,44 +185,29 @@ The created directory becomes the session's `cwd`. What was stated as `cwd` name
 checkout to make the branch in, and resolving that here -- rather than at the next start
 -- is what makes the row a directory that exists.
 
-## set_session — must_create
-## set_session — mode
+## set_session — mode, and new_session
 
-`--mode` is stored in the session's row and applied before the answer. Every change is
+`mode` is a `SessionConfig` field (`config.mode`: `all`, `read` or `chat`, default
+`all`), stored in the session's row and applied before the answer. Every change is
 told in one queued message -- a mode that moved silently would be a rule the agent never
 read. The message is a notice (`notice: "explore"`), so it owes no turn: a person who sets
 the mode on an idle session gets the setting, not a turn they did not ask for. It is
 appended after the stored head, never rendered into it. A mode is also a permission: the row
-is read at every call, so a mode changed mid-turn lands on the next one. A local `read`
-channel asks the relay for the Windows restricted-token launcher; a failure is a failed
-channel, never an unrestricted retry. See `docs/notes/server-explore.md` and
-`docs/notes/server-exec.md`.
+is read at every call, so a mode changed mid-turn lands on the next one. Any caller may set
+any session's mode: a mode is a tool permission, not a role, so a `read` or `chat`
+orchestrator still creates and configures sessions. A local `read` channel asks the relay
+for the Windows restricted-token launcher; a failure is a failed channel, never an
+unrestricted retry. See `docs/notes/server-explore.md` and `docs/notes/server-exec.md`.
 
-`set_session` is where a session's hands meet its mode. A session may tighten its own mode
-(`all` -> `read` -> `chat`) and may not widen it; it may not change another
-session's mode at all; and it may not create a session in a looser mode than its own,
-including by leaving the mode out and taking the default. The operator -- the caller that
-names no session -- is free in all three. `guard_mode` is the one comparison, and it runs
-before anything is written. See `docs/notes/server-explore.md`.
-
-
-`--must_create true` refuses the command when the session already exists, and it is
-checked before anything else about the session is resolved: a refusal must not have
-written a model, moved a directory or ended a shell on its way out.
-
-It exists because the command's normal shape is dangerous in exactly one case. A
-`set_session <name>` with no session is a creation; with one, it is a
-*selection*, and both answer `session is now <name>`. So a caller that means "start my
-own session" and picks a name someone else already used gets no error -- it gets the
-other session's transcript, and the next `send_message` puts its brief in the middle of
-somebody else's turn. Scripts that fan out work (subagents, archives, per-chat
-bridges) are the callers that make this reachable, and they are also the callers that
-cannot be trusted to probe first: a probe followed by a create leaves a window in which
-the name is taken, and the loser of that race is the one that silently joins.
-
-A boolean spelled `true`/`false` rather than a bare flag, as SPEC writes it: the value
-is what a script passes, and a flag that means the opposite of its absence has no way
-to say "the default" out loud. See `docs/notes/server-session.md` for what a name may
+`new_session` is `set_session` with one difference and no argument of its own: a name
+someone already holds is refused before anything is written. That is because
+`set_session <name>` on a missing session is a creation and on an existing one a
+*selection*, and both answer `session is now <name>`: a caller that means "start my own
+session" and picks a name someone else already used would silently join the other
+transcript, and the next `send_message` would land in the middle of somebody else's turn.
+Scripts that fan out work (subagents, archives, per-chat bridges) are the callers that
+make this reachable, and they cannot probe first without a race. The refusal says
+`new_session` refuses to join it. See `docs/notes/server-session.md` for what a name may
 be at all.
 
 ## LEVEL_IN_FORCE
@@ -509,7 +494,7 @@ holds and is abandoned at the tool's 120s bound.
 Two refusals, both structural. The source must exist, and the target name must be free
 (`UNIQUE` on `sessions.name`, reported as "already exists"): a copy that joined a
 transcript already under that name would be two conversations in one window, the same
-reason `set_session --must_create` exists for a caller that means to start its own.
+reason `new_session` refuses a name already taken.
 
 What is published is what a client needs to see the copy as it sees the source: the
 session list first, then every copied row as the event it streamed as -- `row_event`

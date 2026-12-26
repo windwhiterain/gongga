@@ -7,7 +7,13 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value};
 
 /// The `SessionConfig` keys the server itself gives a session; a skill's declaration is ignored.
-pub const BUILTIN: [&str; 4] = ["model_config", "workspace", "dream", "harness_control"];
+pub const BUILTIN: [&str; 5] = [
+    "model_config",
+    "workspace",
+    "dream",
+    "mode",
+    "harness_control",
+];
 
 /// One field a skill declared: the owner of its name, its schema, and the document's `$defs`.
 #[derive(Debug, Clone)]

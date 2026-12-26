@@ -52,6 +52,13 @@ pub struct Entry {
     pub kind: LineKind,
     pub tag: String,
     pub text: String,
+    /// The paths this body's own text draws, where the server marked them.
+    ///
+    /// # Invariant
+    ///
+    /// Byte offsets into `text`, from the answer's last chunk: a result is one text
+    /// and carries no fields.
+    pub links: Vec<protocol::PathMark>,
     pub rows: Vec<Vec<DocumentSpan>>,
     pub code_blocks: Vec<CodeBlock>,
     pub head: Option<Head>,
@@ -70,6 +77,7 @@ impl Entry {
             kind,
             tag: String::new(),
             text,
+            links: Vec::new(),
             rows: Vec::new(),
             code_blocks: Vec::new(),
             head: None,
@@ -477,17 +485,15 @@ impl Model {
             }
             RenderMessage::Layout { layout } => {
                 self.sessions = layout.listed;
+                // `shown` is the client's statement of the panes there are; a
+                // sticky target no session holds is gone.
                 self.shown = layout.shown;
                 self.command = layout.command;
                 self.quota = layout.quota;
-                if let Some(sticky) = self.sticky.clone() {
-                    if self.sessions.iter().any(|row| row.name == sticky) {
-                        if !self.shown.contains(&sticky) {
-                            self.shown.push(sticky);
-                        }
-                    } else {
-                        self.sticky = None;
-                    }
+                if let Some(sticky) = self.sticky.clone()
+                    && !self.sessions.iter().any(|row| row.name == sticky)
+                {
+                    self.sticky = None;
                 }
                 self.unseen.retain(|name| !self.shown.contains(name));
             }
@@ -516,7 +522,8 @@ impl Model {
                 text,
                 done,
                 index,
-            } => self.apply_stream(&window, &key, kind, &prefix, &text, done, index),
+                links,
+            } => self.apply_stream(&window, &key, kind, &prefix, &text, done, index, &links),
             RenderMessage::Document {
                 window,
                 key,
@@ -649,6 +656,7 @@ impl Model {
         text: &str,
         done: bool,
         index: i64,
+        links: &[protocol::PathMark],
     ) {
         // Assistant bodies travel as `Document` rows; a second text copy would double them.
         if kind == LineKind::Assistant {
@@ -703,6 +711,7 @@ impl Model {
                             entry.tag = tag.to_string();
                         }
                         entry.kind = kind;
+                        entry.links = links.to_vec();
                     }
                     entry.bump();
                 }
@@ -718,6 +727,7 @@ impl Model {
                 entry.index = index;
                 entry.done = false;
                 entry.streamed = true;
+                entry.links = links.to_vec();
                 self.push_entry(window, entry);
                 if done {
                     self.seal_entry(window, key);

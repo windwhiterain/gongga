@@ -585,7 +585,7 @@ impl Screen {
         if let Some((name, rect)) = stream_overlay_in(&slots, column, row) {
             let name = name.to_string();
             let log_width = rect.width.saturating_sub(1).max(1) as usize;
-            let tail_height = (rect.height - 1) as usize;
+            let tail_height = rect.height.saturating_sub(1) as usize;
             let local = (row - rect.y) as usize;
             return Some(PaneCell {
                 name: name.clone(),
@@ -594,7 +594,9 @@ impl Screen {
                 scroll: self.panes.get(&name).map(|p| p.offset).unwrap_or(0),
                 row: 0,
                 in_stream: true,
-                tail_row: (local > 0 && local <= tail_height).then_some(local - 1),
+                // A row of the box's own top rule is no content row; the subtraction
+                // must happen only when the row is one.
+                tail_row: (local > 0 && local <= tail_height).then(|| local - 1),
                 tail_height,
                 column: (column - rect.x) as usize,
             });
@@ -1217,13 +1219,14 @@ impl Tui {
         }
     }
 
-    /// Makes a new client connection report the pane geometry again.
+    /// Makes the next frame report the pane geometry again.
     ///
     /// # Invariant
     ///
-    /// Viewport, room, and column facts belong to one client process. A reconnect
-    /// or client evolve starts with none of them, so the front-end must not dedupe
-    /// the new client's first report against the previous connection's cache.
+    /// Viewport, room, and column facts belong to one client's window state. A
+    /// reconnect, a client evolve, and the client cleared of its windows are three
+    /// moments where that state starts over, so the front-end must not dedupe the
+    /// first report against a cache that described the state before.
     pub(crate) fn reset_client_geometry(&mut self) {
         self.viewed.clear();
         self.rooms.clear();
@@ -1312,10 +1315,18 @@ impl Tui {
     }
 
     /// Drops the rows on screen when the client moved to another endpoint.
+    ///
+    /// # Invariant
+    ///
+    /// The geometry this window reported belonged to the client that asked for those
+    /// windows: the new one starts with none, so the dedupe caches must go with them.
+    /// A report held back as "unchanged" would leave the new client with no viewport
+    /// for a pane it never heard of, and a window no fill ever reaches.
     pub fn drop_windows(&mut self) {
         for name in self.screen.panes.windows() {
             self.screen.panes.forget(&name);
         }
+        self.reset_client_geometry();
         self.dirty = true;
     }
 
@@ -1328,23 +1339,23 @@ impl Tui {
     }
 
     /// How the events area is divided, as the command layer last said.
+    ///
+    /// # Invariant
+    ///
+    /// The layout's `shown` is the whole of which panes exist: the client states the
+    /// sessions it renders, and a pane this window invented would be one no frame is
+    /// ever addressed to -- the client fills, watches and draws only what it shows.
     pub fn set_layout(&mut self, layout: &Layout) {
         if !layout.command.is_empty() {
             self.note_window = layout.command.clone();
         }
-        let mut shown = layout.clone();
+        // A sticky target the roster no longer lists is a session that is gone.
         if let Some(sticky) = &self.screen.sticky_session
-            && !shown.shown.contains(sticky)
+            && !layout.listed.iter().any(|row| row.name == *sticky)
         {
-            // The sticky target is a session, so the authoritative list decides
-            // whether it may keep a pane after a deletion.
-            if shown.listed.iter().any(|row| row.name == *sticky) {
-                shown.shown.push(sticky.clone());
-            } else {
-                self.screen.sticky_session = None;
-            }
+            self.screen.sticky_session = None;
         }
-        self.screen.panes.layout(&shown);
+        self.screen.panes.layout(layout);
         self.dirty = true;
     }
 
@@ -1515,6 +1526,7 @@ impl Tui {
         text: &str,
         done: bool,
         index: i64,
+        links: &[client::protocol::PathMark],
     ) {
         // The verdict ends the call this output belongs to: its row stops counting.
         if done {
@@ -1523,7 +1535,7 @@ impl Tui {
         if kind != LineKind::Assistant {
             self.screen
                 .panes
-                .stream(name, key, kind, prefix, text, done, index);
+                .stream(name, key, kind, prefix, text, done, index, links);
             self.dirty = true;
         }
     }

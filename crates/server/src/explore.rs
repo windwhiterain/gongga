@@ -86,14 +86,6 @@ impl Mode {
             Err(_) => Mode::Read,
         }
     }
-
-    /// Whether `self` holds rights `other` lacks. A session cannot move its mode in that direction.
-    pub fn looser_than(self, other: Mode) -> bool {
-        matches!(
-            (self, other),
-            (Mode::All, Mode::Read | Mode::Chat) | (Mode::Read, Mode::Chat)
-        )
-    }
 }
 
 /// The workspace as this session last left it, and the probe that compares.

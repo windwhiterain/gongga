@@ -1,13 +1,21 @@
-# client/window_refill.rs — one interval update per drawn window
+# client/window_refill.rs — one interval update per rendered window
 
-`update_windows` runs after each client-loop step for every window the front-end
-drew. A session nobody reads costs no request.
+`update_windows` runs after each client-loop step for every session the client
+renders (`Client::shown`, the same set the connection watches). A session nobody
+shows costs no request, and no front-end list or viewport report stands between
+showing a session and asking for its first page: the trigger is the client's own
+statement of what it renders.
 
-For each window it calls `Client::update` with the pane's last reported height and
-the client's `keep_rows`. The client returns either no work or one
-`get_trajectory --replay true` command for the missing part of the interval. The
-front-end is not asked whether a row is missing and does not anchor a request in
-a row number.
+For each window it calls `Client::update` with the pane's last reported height
+and the client's `keep_rows`, once a frame has measured that pane. The client
+returns either no work or one `get_trajectory --replay true` command for the
+missing part of the interval. The front-end is not asked whether a row is missing
+and does not anchor a request in a row number.
+
+An empty run is sized by the pane's height alone: it has no ordinal for a viewport
+to report, so the first page waits for a height and for nothing else. Every other
+target is measured in the run's ordinals (the viewport the front-end reported), so
+those updates read that report.
 
 A request in flight belongs to its window. Row events published meanwhile wait in
 `Window::pending` or `Fill::buffered`; non-row news passes through. When the answer

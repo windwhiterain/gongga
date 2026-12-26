@@ -95,6 +95,13 @@ struct Entry {
     in_history: bool,
     /// Structured call fields, once the call's head arrives.
     call: Option<client::protocol::Head>,
+    /// The links a result's own text draws, marked where the server answered it.
+    ///
+    /// # Invariant
+    ///
+    /// Byte intervals over `text`, taken from the answer's last chunk: a result is one
+    /// text and carries no fields, so its links arrive beside it.
+    result_links: Vec<client::link::ContentLink>,
     /// The links the call's fields carry, at their places in the body `call` spells.
     ///
     /// # Invariant
@@ -243,6 +250,7 @@ impl Entry {
             in_history: false,
             call: None,
             call_links: Vec::new(),
+            result_links: Vec::new(),
             styled: Vec::new(),
             code_blocks: Vec::new(),
             fold: Vec::new(),
@@ -259,6 +267,21 @@ impl Entry {
         entry
     }
 
+    /// Takes the links a result's own text draws, and owes the block recognition again.
+    ///
+    /// # Invariant
+    ///
+    /// The marks are bytes of the answer's text, which is this block's own text: the
+    /// ranges are theirs as they came, and the next draw projects them.
+    fn set_result_links(&mut self, links: &[client::protocol::PathMark]) {
+        if links.is_empty() {
+            return;
+        }
+        self.result_links = client::link::mark_links(links);
+        self.links_stale = true;
+        self.body_content.clear();
+    }
+
     /// Takes the body's links as byte intervals over `text`.
     ///
     /// # Invariant
@@ -267,7 +290,10 @@ impl Entry {
     /// their places in that body; every other block's is its own text, which carries
     /// none. Nothing here reads the text. Called only when a frame draws the block.
     fn recognize_body(&mut self) {
-        self.body_content = self.call_links.clone();
+        self.body_content = match self.call {
+            Some(_) => self.call_links.clone(),
+            None => self.result_links.clone(),
+        };
     }
 
     /// Projects the recognized content onto the current wrap, without I/O.
@@ -2231,6 +2257,7 @@ impl Log {
         text: &str,
         done: bool,
         index: i64,
+        links: &[client::protocol::PathMark],
     ) {
         let open = self.open_block(name, key);
         if let Some(at) = open
@@ -2248,10 +2275,11 @@ impl Log {
         let at = match open {
             Some(at) if text.is_empty() && done => {
                 // A terminal frame names its row: the block takes it before it is placed.
-                if index > 0
-                    && let Some(entry) = self.entries.get_mut(&at)
-                {
-                    entry.index = index;
+                if let Some(entry) = self.entries.get_mut(&at) {
+                    if index > 0 {
+                        entry.index = index;
+                    }
+                    entry.set_result_links(links);
                 }
                 if !tag.is_empty() {
                     self.relabel(name, key, tag, kind);
@@ -2267,6 +2295,9 @@ impl Log {
                         entry.index = index;
                     }
                     entry.append(text, width);
+                    if done {
+                        entry.set_result_links(links);
+                    }
                 }
                 self.remeasure(at, before);
                 self.attach_stream(at);
@@ -2283,6 +2314,7 @@ impl Log {
                 let mut entry = Entry::with_tag(name, kind, tag, text.to_string(), width);
                 entry.key = key.to_string();
                 entry.index = index;
+                entry.set_result_links(links);
                 let at = self.allocate(entry);
                 self.attach_stream(at);
                 self.open

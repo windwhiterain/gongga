@@ -1076,6 +1076,15 @@ pub struct ToolAnswerEvent {
     /// Only the final chunk carries it: a stream that ended is the only place a
     /// result exists. The time is spelled here because the server measured it.
     pub head: Option<Head>,
+    /// The paths the result's own text draws, where it draws them.
+    ///
+    /// # Invariant
+    ///
+    /// Byte offsets into this result's text -- the same text this event carries -- read
+    /// from the command's published return shape: a result is one text and carries no
+    /// fields, so its marks ride here. Empty on every chunk but the final one.
+    #[serde(default)]
+    pub links: Vec<PathMark>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -345,18 +345,8 @@ impl PipeFrontend {
                 return;
             }
             self.layout = Some(layout.clone());
-            // A leaving window forgets; a joining one keeps its journal stamp, the
-            // scrollback a restart restores from disk.
-            for name in &self.shown {
-                if !layout.shown.contains(name) {
-                    self.frame.forget_held(name);
-                }
-            }
+            // The windows this pipe draws: a leaving one gets no frame until shown again.
             self.shown = layout.shown.clone();
-            self.frame.begin_frame();
-            for name in &layout.shown {
-                self.frame.mark_drawn(name);
-            }
             // The list is a record of the past, written before any greeting.
             if let Err(e) = self.roster.know(&layout.listed) {
                 eprintln!("client could not record the session list: {e}");
@@ -395,7 +385,7 @@ impl PipeFrontend {
 }
 
 impl WindowFacts for PipeFrontend {
-    fn room_of(&self, window: &str) -> usize {
+    fn room_of(&self, window: &str) -> Option<usize> {
         self.frame.room_of(window)
     }
     fn note_room(&mut self, window: &str, rows: usize) {
@@ -404,9 +394,6 @@ impl WindowFacts for PipeFrontend {
     // A width is this daemon's own bookkeeping: the rows it already sent are refitted.
     fn note_columns(&mut self, window: &str, columns: usize) {
         self.refit(window, columns);
-    }
-    fn drawn(&self) -> &[String] {
-        self.frame.drawn()
     }
     // Only a real vocabulary change is a frame; the UI asks for candidates itself.
     fn refresh_completion(&mut self, version: u64) {

@@ -707,6 +707,7 @@ pub(crate) fn persist_command(
                 text: String::new(),
                 done: true,
                 head: Some(head),
+                links: Vec::new(),
             }));
             d.bus.publish(Event::Transcript {
                 session: session.to_string(),
