@@ -20,11 +20,21 @@ pub const ALL: &[(&str, &str, &str)] = &[
     (
         "max_output",
         "integer",
-        "The longest answer this call returns, in characters. Past it a page answer is cut \
-         to the whole lines that fit and `next` continues it; any other answer is the \
+        "The longest answer this call returns, in characters. Past it the answer is the \
          notice alone and the whole output goes to a file the answer names.",
     ),
 ];
+
+/// Whether the universal cap applies to a tool, by the command its row names.
+///
+/// # Invariant
+///
+/// `read` is not capped: it pages itself with `offset` and `limit`, and a cap would
+/// cut the page the model asked for. Its schema does not offer `max_output` and
+/// `ToolRegistry::call` holds it to no cap; every other tool keeps the one cap.
+pub fn capped(cmd: &str) -> bool {
+    cmd != "read"
+}
 
 /// A schema with every shared name declared, and no `null` in any kind.
 ///
