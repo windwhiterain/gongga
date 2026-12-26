@@ -104,7 +104,8 @@ ignoring surrounding quotes and a trailing comma. An equal target finishes the
 string with the caret after the quote; a different target keeps the closing quote
 and the caret inside it, so a directory can still be descended into without
 consuming following JSON punctuation. A child is only the next existing component,
-never a deeper full path.
+never a deeper full path. A directory or namespace segment that is both a complete
+path and a parent offers the complete path before the same path with its trailing `/`.
 
 **The candidates come in the operator's order.** Every `Item` carries a `Rank`:
 what is *special* to the place (the path already typed, the `remote://` prefix, a

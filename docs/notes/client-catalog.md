@@ -288,18 +288,19 @@ front of the reference with them.
 
 ## paths
 
-Directories come back with a trailing `/` and without the usual trailing space,
-so Tab twice walks down a tree instead of starting a new word. Every JSON value
-whose hint is `path` is completed this way, as is a session name completed by
-`CompletionSource::Sessions`. The fragment already typed is offered before any
-children, even when the source has none. The TUI compares the applied target with
-the current replacement text: an equal target finishes the string, while a different
-candidate keeps the caret inside the closing quote.
+A directory comes back twice: its complete path first, then the same path with a
+trailing `/` and without the usual trailing space, so Tab twice walks down a tree
+instead of starting a new word. Every JSON value whose hint is `path` is completed
+this way, as is a session name completed by `CompletionSource::Sessions`. The
+fragment already typed is offered before any children, even when the source has
+none. The TUI compares the applied target with the current replacement text: an
+equal target finishes the string, while a different candidate keeps the caret
+inside the closing quote.
 
-Session candidates stop at the next existing component below the typed parent.
+Path candidates stop at the next existing component below the typed parent.
 Typing `work/a` offers `work/api` and/or `work/api/`, never `work/api/deep`; a
-segment that is both a complete session and a parent offers both, the complete
-session first and then its trailing `/` so the next Tab can descend.
+segment that is both a complete path (a directory or a session) and a parent offers
+both, the complete path first and then its trailing `/` so the next Tab can descend.
 
 One function completes a path, whether it stands in `@file(...)` or as an argument's
 value, and it reads the token's prefix first: `remote://` alone offers the machine names,

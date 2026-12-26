@@ -194,10 +194,11 @@ impl Catalog {
     ///
     /// # Invariant
     ///
-    /// `path` is the key the question was filed under; `read` is the directory the answer
-    /// says was read, and is where the candidates stand. The two differ only when the
-    /// question named a machine and no directory: that machine answers with its own
-    /// starting directory, and only it can spell it. See `docs/notes/client-catalog.md`.
+    /// `path` keys the question; `read` is the directory read, where candidates stand.
+    /// They differ only for a machine and no directory: that machine answers with its
+    /// own starting directory, the only one that can spell it. A directory is two
+    /// candidates -- its complete path, then its trailing `/`; a file is one. See
+    /// `docs/notes/client-catalog.md`.
     pub fn fill_paths(&self, path: &str, read: &str, entries: Vec<(String, bool)>) {
         let (typed, machine) = match typed_of(path) {
             Some(pair) => pair,
@@ -210,16 +211,18 @@ impl Catalog {
             Some((tail, _)) => tail,
             None => return,
         };
+        // The directory keeps its separator: joining a name must not double it.
+        let at = read.trim_end_matches('/');
         let named: Vec<Item> = entries
             .into_iter()
-            .map(|(name, is_dir)| {
-                // The directory keeps its separator: joining a name must not double it.
-                let at = read.trim_end_matches('/');
+            .flat_map(|(name, is_dir)| {
                 if is_dir {
-                    // Descending is what a directory is for, so no space follows.
-                    Item::path(format!("{at}/{name}/"), "dir")
+                    vec![
+                        Item::path(format!("{at}/{name}"), "dir"),
+                        Item::path(format!("{at}/{name}/"), "dir"),
+                    ]
                 } else {
-                    Item::word(format!("{at}/{name}"), "file")
+                    vec![Item::word(format!("{at}/{name}"), "file")]
                 }
             })
             .collect();
@@ -1189,32 +1192,36 @@ fn flag_value<'a>(words: &'a [String], flag: &str) -> Option<&'a str> {
     None
 }
 
-/// Lists the filesystem under `base`, keeping the directory part already typed; a
-/// directory keeps its trailing `/`.
+/// Lists the filesystem under `base`, keeping the directory part already typed.
+///
+/// # Invariant
+///
+/// A directory is offered as its complete path first and then the same path with a
+/// trailing `/` for descent; a file is offered only as its complete path. See
+/// `docs/notes/client-catalog.md`.
 fn paths(base: &Path, token: &str) -> Vec<Item> {
     let (typed_dir, prefix) = split_path_token(token);
     let Ok(entries) = std::fs::read_dir(directory(base, &typed_dir)) else {
         return Vec::new();
     };
-    let mut out: Vec<Item> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().to_string();
-            // Dotfiles stay out of the way until the user asks for them, the
-            // way a shell behaves.
-            if name.starts_with('.') && !prefix.starts_with('.') {
-                return None;
-            }
-            if !name.starts_with(&prefix) {
-                return None;
-            }
-            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                Some(Item::path(format!("{typed_dir}{name}/"), "dir"))
-            } else {
-                Some(Item::word(format!("{typed_dir}{name}"), "file"))
-            }
-        })
-        .collect();
+    let mut out: Vec<Item> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        // Dotfiles stay out of the way until the user asks for them, the
+        // way a shell behaves.
+        if name.starts_with('.') && !prefix.starts_with('.') {
+            continue;
+        }
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            out.push(Item::path(format!("{typed_dir}{name}"), "dir"));
+            out.push(Item::path(format!("{typed_dir}{name}/"), "dir"));
+        } else {
+            out.push(Item::word(format!("{typed_dir}{name}"), "file"));
+        }
+    }
     out.sort_by(|a, b| a.label.cmp(&b.label));
     out
 }
