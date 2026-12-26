@@ -26,7 +26,7 @@
 - Large too_result save to file for agents to grep instead of directly return.
 - Minimal server client traffic for cloud agent.
 - Model pool with iter "flash/pro/sota/test", auto sample model based on quota remain, so agents spawn agents without need to care about quota.
-- Seamless remote workspace in unified path space with just ssh.
+- Seamless remote workspace and remote plugin(skill+pyproject) in unified path space with just ssh.
 - Auto dreaming(manage documentation) and compact when the cache is nearing cold.
 - Schedule tasks even when computer asleep.
 - Dangerouse shell code detection so agent won't delete your home by accident.
