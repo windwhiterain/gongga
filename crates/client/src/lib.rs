@@ -1162,13 +1162,16 @@ struct RunningCall {
 struct Window {
     /// The rows the window's run holds: the client's single statement of them.
     held: Interval,
-    /// The last viewport the window reported; nothing is asked for before one.
+    /// The last viewport the window reported: the front-end's statement of the
+    /// run it holds.
     ///
     /// # Invariant
     ///
     /// Ordinals are valid only for the ledger that reported them. `Replace`,
     /// `Insert`, and `Trim` clear this field; the front-end must report the new
-    /// ledger before another interval update uses it.
+    /// ledger before another interval update uses it. An empty run has no ordinal
+    /// to report, so the first page is asked for without one: the pane's height
+    /// is what sizes it.
     view: Option<View>,
     /// The request in flight, when one is. See [`Fill`].
     fill: Option<Fill>,
@@ -1444,15 +1447,17 @@ impl Client {
     ///
     /// # Invariant
     ///
-    /// A window the front-end stops drawing is invalidated: its hidden events
-    /// stay in the client copy but are not sent to a filtered front-end. Showing
-    /// it again therefore asks the server for the whole run. A transcript cut
-    /// also starts over through [`Self::declare_empty`]. See docs/notes/client-lib.md.
+    /// A window the front-end stops drawing is invalidated: its hidden events stay
+    /// in the copy, so showing it again asks the server for the whole run. The entry
+    /// stays, empty — interval, viewport and request — so nothing a new showing must
+    /// not inherit survives and no report only a drawing makes is waited for.
+    /// See docs/notes/client-lib.md.
     pub fn set_shown(&mut self, names: Vec<String>) {
         for name in &names {
-            if !self.shown.contains(name) {
-                // Hidden events were not rendered; refill this window when shown.
-                self.windows.remove(name);
+            if !self.shown.contains(name)
+                && let Some(window) = self.windows.get_mut(name)
+            {
+                *window = Window::default();
             }
         }
         self.shown = names;
@@ -3104,7 +3109,9 @@ impl Client {
     ///
     /// The interval changes only by the delta handed to the window. `keep_rows`
     /// bounds it without cutting the viewport. One missing range is asked at a
-    /// time, and a row already held is never asked for. See `docs/notes/client-lib.md`.
+    /// time, and a row already held is never asked for. An empty run is asked for
+    /// by the pane's height alone: no viewport report stands between a window
+    /// being shown and its first page. See `docs/notes/client-lib.md`.
     pub fn update(
         &mut self,
         name: &str,
@@ -3114,7 +3121,7 @@ impl Client {
     ) -> Option<ClientMessage> {
         let (view, held, joining) = {
             let window = self.windows.get(name)?;
-            (window.view?, window.held, window.joining)
+            (window.view, window.held, window.joining)
         };
         if self.waiting(name) {
             return None;
@@ -3143,12 +3150,19 @@ impl Client {
         let server = self.transcript_of(name)?;
         let room = room.max(1) as i64;
         let mut target = match held.is_empty() {
+            // An empty run has no ordinal to report: the tail is all this height reads.
             true => Interval::span((server - room + 1).max(1), server),
-            false => target_of(view, held, server, room, keep_rows as i64),
+            // Any other target is measured in the run's ordinals, which only the
+            // front-end's report states.
+            false => target_of(view?, held, server, room, keep_rows as i64),
         };
         // At the run's top no older ordinal can report the next page.
         // Extend the target before the next wheel is clamped.
-        if !held.is_empty() && view.first == 0 && held.lo > 1 {
+        if let Some(view) = view
+            && !held.is_empty()
+            && view.first == 0
+            && held.lo > 1
+        {
             let above = target.lo.saturating_sub(room).max(1);
             target = Interval::span(above.min(target.lo), target.hi);
         }

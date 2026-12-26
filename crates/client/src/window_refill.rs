@@ -9,8 +9,15 @@
 /// These state what a frame drew, not requests the client sends: the client owns
 /// the interval, and the window owns only the geometry it reports.
 pub trait WindowFacts {
-    /// How many rows a pane could draw, as the last frame found it.
-    fn room_of(&self, window: &str) -> usize;
+    /// How many rows a pane could draw, as the last frame found it; `None` until a
+    /// frame has reported one.
+    ///
+    /// # Invariant
+    ///
+    /// A count of rows and never a statement about the run: a height that was
+    /// reported for an earlier showing sizes this page wrongly and nothing worse,
+    /// so no window waits on it to be refilled again.
+    fn room_of(&self, window: &str) -> Option<usize>;
     /// Records the rows a pane could draw: the only writer `room_of` has.
     ///
     /// # Invariant
@@ -20,8 +27,6 @@ pub trait WindowFacts {
     fn note_room(&mut self, window: &str, rows: usize);
     /// Records the columns a pane could draw: the width a document is fitted to.
     fn note_columns(&mut self, _window: &str, _columns: usize) {}
-    /// The windows a frame drew last.
-    fn drawn(&self) -> &[String];
     /// The vocabulary changed; `version` names the new one so a UI can dedupe.
     fn refresh_completion(&mut self, version: u64);
 }
@@ -64,13 +69,15 @@ pub async fn answer_completion(
     }
 }
 
-/// Brings each drawn window's run to its viewport.
+/// Brings each rendered window's run to its viewport.
 ///
 /// # Invariant
 ///
-/// The draw is the trigger: a session nobody is reading costs nothing. The client
-/// owns the interval and decides the one change it needs; the window is handed
-/// exactly that change, never a row outside it and never a row it already has.
+/// The client's own statement of what it renders is the trigger: a session nobody
+/// shows costs nothing, and a shown window is asked for once the frame has measured
+/// its pane. No report a front-end dedupes stands between the two. The client owns
+/// the interval and hands the window the one change, never a row outside it or one
+/// it already has.
 pub async fn update_windows(
     client: &mut crate::Client,
     link: Option<&crate::Link>,
@@ -80,9 +87,11 @@ pub async fn update_windows(
     let Some(open) = link else {
         return;
     };
-    for name in ui.drawn().to_vec() {
+    for name in client.shown().to_vec() {
+        let Some(room) = ui.room_of(&name) else {
+            continue;
+        };
         let message = {
-            let room = ui.room_of(&name);
             let mut sink = ui.sink();
             client.update(&name, room, keep_rows, sink.as_mut())
         };

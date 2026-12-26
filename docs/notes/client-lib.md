@@ -104,6 +104,11 @@ change:
 * `Insert` places a client-ordered page before its canonical transcript index;
 * `Trim` keeps only the client's new closed interval.
 
+An empty run is asked for by the pane's height and nothing else: it has no ordinal
+for a viewport to report, so the first page of a window that was just shown is not
+held back by a report only a drawing can make. Every other target is measured in
+the run's ordinals, so those updates do read the reported viewport.
+
 The client orders and deduplicates every page. Front-ends apply the operation;
 they never merge by index or count objects from an end.
 
@@ -113,10 +118,11 @@ every greeting), so the server stops forwarding that session's bodies; the strea
 door in `handle_delta` refuses any body for a session not shown, covering the moment
 before a new watch lands — the cursor still steps, so the comparison stays whole.
 Roster and watermark events keep syncing for every session. When the window returns,
-`set_shown` drops its held interval and the next viewport report asks for the whole
-run again. The TUI's `Replace` preserves the old visible object's screen row by
-ordinal, so this refill does not move a scrolled reader to an unrelated numeric
-offset.
+`set_shown` empties it — interval, viewport and request — and the next update asks
+for the whole run again; the entry stays, so that update does not wait for a report
+only a drawing makes. The TUI's `Replace` preserves the old visible object's screen
+row by ordinal, so this refill does not move a scrolled reader to an unrelated
+numeric offset.
 
 The target contains the viewport and a margin of two pane heights at each end.
 When the viewport reaches the run's first object, the target extends one pane
