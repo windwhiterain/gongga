@@ -120,16 +120,16 @@ done -- so the ceiling never costs the work, only the turn's hold on it.
 ## ToolsConfig::max_output_chars
 
 The longest answer one tool call returns, in characters: over it the answer is the
-notice alone and the whole thing is written to disk, except a page answer (`read`),
-which is cut to the whole lines that fit and carries `next`, the offset that continues
-it. Without it a single `cat` of a source file parks tens of kilobytes in the transcript
-and every later step pays for it again.
+notice alone and the whole thing is written to disk. Without it a single `cat` of a
+source file parks tens of kilobytes in the transcript and every later step pays for
+it again. `read` is not capped (`laws::capped`): it pages itself with `offset` and
+`limit`, and its schema does not offer `max_output`.
 
-One cap for every tool call, whatever answer it carries, and a call's own `max_output`
-overrides it for that call. A tool that capped as well would be a second answer to the
-same question, and the smaller number would win -- which is why no tool caps. A command
-door is not a tool call and is not capped. `0` is no cap. See `server-tools-mod.md`,
-"laws: the arguments every tool call carries".
+One cap for every capped tool call, whatever answer it carries, and a call's own
+`max_output` overrides it for that call. A tool that capped as well would be a second
+answer to the same question, and the smaller number would win -- which is why no tool
+caps. A command door is not a tool call and is not capped. `0` is no cap. See
+`server-tools-mod.md`, "laws: the arguments every tool call carries".
 
 ## AgentConfig::compress_above_tokens
 

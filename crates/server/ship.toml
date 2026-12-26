@@ -143,4 +143,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 51: this build cuts a page answer that crosses the cap to whole lines and keeps it a
 # page with `next`, instead of the notice. Content 50's `read` describes only the page
 # facts and never `next`, so this build requires 51.
-protocol = 51
+# 52: this build does not cap `read`: `laws::capped` leaves the read row with no
+# `max_output` in its schema and no cap in the call layer, and a page answer is passed
+# through. Content 51 describes the cap cut and `next`, which this build never writes,
+# so it must keep content 51.
+protocol = 52

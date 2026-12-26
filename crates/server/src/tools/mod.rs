@@ -1149,11 +1149,11 @@ impl ToolRegistry {
     ///
     /// # Invariant
     ///
-    /// The universal tool arguments (`description`, `max_output`) belong to the tool
-    /// call and are taken off here, outside the command it names: no tool and no
-    /// command door sees them. The one cap is read here too -- the call's
-    /// `max_output`, else the home's `[tools] max_output_chars` -- and held to whichever
-    /// answer the call names.
+    /// The universal arguments (`description`, `max_output`) belong to the tool call
+    /// and are taken off here, outside the command: no tool or command door sees them.
+    /// The one cap is read here too -- the call's `max_output`, else the home's
+    /// `[tools] max_output_chars` -- and held to whichever answer the call names; a
+    /// tool it does not hold (`laws::capped`: `read`) gets none.
     ///
     /// # Invariant
     ///
@@ -1164,7 +1164,14 @@ impl ToolRegistry {
         // answers for what it never declared.
         let mut args = args;
         let shared = laws::Given::take(&mut args);
-        let cap = shared.cap(self.settings.max_output_chars);
+        let held = self
+            .get(name)
+            .is_none_or(|tool| laws::capped(&tool.spec().cmd));
+        let cap = if held {
+            shared.cap(self.settings.max_output_chars)
+        } else {
+            0
+        };
         let mut named = ctx.clone();
         named.output_cap = cap;
         let ctx = &named;
@@ -1351,9 +1358,15 @@ pub(crate) fn spelled_values(tool: &dyn Tool, mut args: Value) -> Value {
 ///
 /// The one place a schema is rendered for a model, so the shared arguments are added
 /// here and nowhere else: [`laws`] holds the list, and every tool gets it whether its
-/// row knows the names or not. See `docs/notes/server-tools-mod.md`.
+/// row knows the names or not -- except `read`, which is not capped (`laws::capped`)
+/// and is offered no `max_output`. See `docs/notes/server-tools-mod.md`.
 pub(crate) fn general_parameters(tool: &dyn Tool) -> Value {
-    let schema = laws::schema(tool.spec().offered_schema());
+    let mut schema = laws::schema(tool.spec().offered_schema());
+    if !laws::capped(&tool.spec().cmd)
+        && let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
+    {
+        properties.remove("max_output");
+    }
     crate::json_schema::offered_schema(&schema)
 }
 
