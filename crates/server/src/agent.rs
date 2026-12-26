@@ -2257,6 +2257,10 @@ impl Agent {
             .collect();
         let mut content = json!({"call_id": call_id, "output": output, "attachments": attachments,
                     "turn": turn, "step": step, "ok": outcome.ok, "elapsed_ms": run_ms});
+        // The marks the answer's own text draws, stored with it so a replay reads them back.
+        if !outcome.links.is_empty() {
+            content["links"] = serde_json::to_value(&outcome.links).unwrap_or_default();
+        }
         if let Some(projected) = outcome.wire_output {
             content[crate::store::WIRE_OUTPUT] = Value::String(projected);
         }
@@ -2313,6 +2317,7 @@ impl Agent {
                 text: tail,
                 done: true,
                 head: Some(result_head(tool_ok, run_ms)),
+                links: outcome.links.clone(),
             }));
         }
         let _ =
@@ -2394,6 +2399,7 @@ impl Agent {
                 text: String::new(),
                 done: true,
                 head: Some(result_head(false, 0)),
+                links: Vec::new(),
             }));
         }
     }
@@ -2459,6 +2465,7 @@ impl Agent {
                     text: render.text.clone(),
                     done: true,
                     head: Some(render.head.clone()),
+                    links: Vec::new(),
                 }));
                 continue;
             }
