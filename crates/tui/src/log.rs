@@ -552,7 +552,8 @@ impl Entry {
     ///
     /// A markdown block is laid out at the width it is drawn at, so a table's columns
     /// are the window's and a run keeps its ink across a break. Every other block is
-    /// wrapped from the text it already holds. See `docs/notes/tui-log.md`.
+    /// wrapped from the text it already holds. A fitted document block measured
+    /// before any frame had a width gets its rows here. See `docs/notes/tui-log.md`.
     fn layout(&mut self, width: usize) {
         if width == 0 {
             // Not measured yet: the first draw reflows at its own width.
@@ -567,9 +568,14 @@ impl Entry {
             let label = self.call_label();
             self.tag = cut(&label, width.saturating_sub(self.kind.mark().width()));
         }
+        let measured = self.width;
         self.width = width;
         if self.document {
-            // Fitted rows arrive recognized; width is answered by the client's refit.
+            // A block fitted before a frame measured it gets its rows here; a later refit is the client's.
+            if measured == 0 {
+                self.links_stale = true;
+                self.style_document_plain();
+            }
             if self.styled.is_empty() {
                 self.styled.push(Line::default());
             }

@@ -43,7 +43,10 @@ reading.
 A run assembled before the first frame has no pane width yet. Its blocks are
 wrapped and given their one positions by that first layout; a page inserted at
 the placeholder width is not allowed to keep positions computed from unwrapped
-one-row bodies.
+one-row bodies. A fitted document block is the same: at width 0 it holds one
+placeholder row, and the first layout styles its rows before anything places the
+blocks after it. Link recognition at draw time styles those same rows again and
+never adds one, so a block that was measured cannot grow under its successors.
 
 On a later width change every history block is re-wrapped and the run is placed
 again from its existing first position. Each drawn frame records the visible user
