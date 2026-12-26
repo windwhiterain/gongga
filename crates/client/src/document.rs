@@ -398,6 +398,12 @@ fn inline(text: &str) -> Vec<DocumentSpan> {
             rest = after;
             continue;
         }
+        if let Some((written, target, after)) = reference(rest) {
+            flush(&mut plain, &mut spans);
+            spans.push(DocumentSpan::of(written, SpanClass::Text).with_target(target));
+            rest = after;
+            continue;
+        }
         if let Some((words, url, after)) = link(rest) {
             flush(&mut plain, &mut spans);
             let target = markdown_target(url);
@@ -430,6 +436,36 @@ fn paired<'a>(text: &'a str, open: &str, close: &str) -> Option<(&'a str, &'a st
         return None;
     }
     Some((&body[..end], &body[end + close.len()..]))
+}
+
+/// An `@file(...)` or `@multimodal(...)` a body writes: the words it covers, the file
+/// it names, and what follows it.
+///
+/// # Invariant
+///
+/// Read by `protocol`'s reader, the one the server resolves from, so a window links the
+/// value the server read. The drawn words are the reference as written; its value is a
+/// target in SPEC's path spelling -- relative to the session's directory, or
+/// `remote://<machine>/<absolute>`. `@skill(...)` and `@session(...)` name no file, so
+/// they stay prose. See `docs/notes/tui-links.md`.
+fn reference(text: &str) -> Option<(String, LinkTarget, &str)> {
+    if !text.starts_with('@') {
+        return None;
+    }
+    let found = crate::protocol::written(text, 0)?;
+    if !matches!(
+        found.kind,
+        crate::protocol::Reference::File | crate::protocol::Reference::Multimodal
+    ) {
+        return None;
+    }
+    Some((
+        text[..found.end].to_string(),
+        LinkTarget::Path {
+            path: found.value.to_string(),
+        },
+        &text[found.end..],
+    ))
 }
 
 fn link(text: &str) -> Option<(&str, &str, &str)> {

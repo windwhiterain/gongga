@@ -83,3 +83,128 @@ pub fn meta_prefix() -> &'static str {
 pub fn local_machine() -> &'static str {
     "local"
 }
+
+/// One reference as a text writes it: `@kind(value)`, and the bytes it covers.
+///
+/// # Invariant
+///
+/// A reference is `@kind(value)`, the parentheses doing the delimiting: the value ends
+/// where its group closes, so no prose around it is guessed at -- `@` need not open a
+/// word, and a name need not stop at a space. The server reads one to resolve it and the
+/// client reads one to draw it, so one reader is what keeps both reading the same bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written<'a> {
+    /// Byte offset of the opening `@`.
+    pub start: usize,
+    /// Byte offset just past the closing `)`.
+    pub end: usize,
+    pub kind: Reference,
+    /// The value between the group's parentheses, trimmed and unquoted.
+    pub value: &'a str,
+}
+
+/// The reference written at `start`, when one opens there: `start` is its `@`.
+pub fn written(text: &str, start: usize) -> Option<Written<'_>> {
+    let kind = Reference::of_prefix(text.get(start..)?)?;
+    let (value, end) = group(text, start + kind.prefix().len())?;
+    let value = unquote(value.trim());
+    if value.is_empty() {
+        return None;
+    }
+    Some(Written {
+        start,
+        end,
+        kind,
+        value,
+    })
+}
+
+/// Every reference `text` carries, oldest first.
+///
+/// # Invariant
+///
+/// A `@` that opens nothing does not hold the walk: the next reference may open inside
+/// the same word, so the cursor steps past one byte and goes on looking.
+pub fn written_all(text: &str) -> Vec<Written<'_>> {
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    while let Some(index) = text[cursor..].find('@') {
+        let start = cursor + index;
+        cursor = start + 1;
+        let Some(found) = written(text, start) else {
+            continue;
+        };
+        cursor = found.end;
+        out.push(found);
+    }
+    out
+}
+
+/// A value split at its machine prefix: `remote://p/x` is peer `p` and `x`.
+///
+/// # Invariant
+///
+/// Read only when the prefix is complete -- a name and a `/` after it. A value that
+/// merely starts with those letters is a path that starts with those letters.
+pub fn split_machine(value: &str) -> (Option<&str>, &str) {
+    let Some(rest) = value.strip_prefix(meta_prefix()) else {
+        return (None, value);
+    };
+    let Some((name, path)) = rest.split_once('/') else {
+        return (None, value);
+    };
+    let name = name.trim();
+    if name.is_empty() {
+        return (None, value);
+    }
+    (Some(name), path)
+}
+
+/// The value of the group whose `(` is the byte before `open`, and the byte just past
+/// its `)`.
+///
+/// # Invariant
+///
+/// A group is read, not searched for: `(` opens one and `)` closes it, nested ones
+/// count, and a quoted run carries its own -- so a name holding either character is
+/// written as it is. A group with no closing `)` is not a reference at all: the operator
+/// is still typing, and prose is not a hole.
+fn group(text: &str, open: usize) -> Option<(&str, usize)> {
+    // The `(` is behind `open`, so this group is already one deep.
+    let mut depth = 1usize;
+    let mut quote: Option<char> = None;
+    for (at, c) in text[open..].char_indices() {
+        if let Some(opened) = quote {
+            if c == opened {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => quote = Some(c),
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&text[open..open + at], open + at + c.len_utf8()));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A value written in quotes, without them: the way to name something that itself starts
+/// or ends with a space.
+fn unquote(value: &str) -> &str {
+    for quote in ['"', '\'', '`'] {
+        if let Some(inner) = value
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return inner;
+        }
+    }
+    value
+}

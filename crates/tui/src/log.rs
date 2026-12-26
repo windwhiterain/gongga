@@ -8,8 +8,7 @@
 //! pane's `offset`. See `docs/notes/tui-log.md`.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -20,7 +19,7 @@ use ratatui::text::{Line, Span};
 
 use crate::LineKind;
 use client::RESULT_KEY;
-use client::link::{LinkCheck, LinkPlace};
+use client::link::LinkPlace;
 use client::protocol;
 
 /// Stable identity of one rendered block within this Log.
@@ -31,14 +30,6 @@ use client::window_index::{Ledger, OpenView};
 /// The action drawn on a fenced block's opening row.
 const COPY_LABEL: &str = "[copy]";
 const COPY_WIDTH: usize = COPY_LABEL.len();
-
-/// The path context every block in one log recognizes links against.
-#[derive(Debug, Clone)]
-struct LinkContext {
-    places: Rc<HashMap<String, LinkPlace>>,
-    server_local: bool,
-    local_cwd: PathBuf,
-}
 
 /// One block: a line that may still be growing, plus its rows.
 ///
@@ -75,8 +66,6 @@ struct Entry {
     /// Shared with its window's ledger, so a session holds its own name once
     /// however many blocks it writes. See `docs/notes/tui-log.md`.
     window: Arc<str>,
-    /// The log's current path context, replaced when a `Layout` changes places.
-    link_context: Rc<LinkContext>,
     /// The caller's name for this block, so a click can find it again.
     key: String,
     /// The label this block was opened with, printed on its top visible row.
@@ -106,6 +95,13 @@ struct Entry {
     in_history: bool,
     /// Structured call fields, once the call's head arrives.
     call: Option<client::protocol::Head>,
+    /// The links the call's fields carry, at their places in the body `call` spells.
+    ///
+    /// # Invariant
+    ///
+    /// Byte intervals over [`call_detail`]'s text, taken when the head arrives: the
+    /// body's own links, with nothing read off the text it spells.
+    call_links: Vec<client::link::ContentLink>,
     /// Whether this block's rows came from the client, already parsed and fitted.
     document: bool,
     /// The client-parsed rows retained for link recognition rebuilds.
@@ -113,7 +109,7 @@ struct Entry {
     /// # Invariant
     ///
     /// Present exactly when `document` is true; `styled` and `body_links` are
-    /// derived from these rows under the current `LinkCheck`.
+    /// derived from these rows by the targets their spans carry.
     document_rows: Vec<Vec<client::render_wire::DocumentSpan>>,
     /// The rows of that document, already styled and already fitted to `width`.
     ///
@@ -149,8 +145,6 @@ struct Entry {
     /// rows without scanning or probing. Empty until first drawn (and for a document
     /// block, whose fitted rows carry their own intervals). See `docs/notes/tui-links.md`.
     body_content: Vec<client::link::ContentLink>,
-    /// Where the growing tail token begins: an append re-recognizes from here, never the sealed prefix.
-    recognize_from: usize,
     /// Link intervals per folded summary row, without its mark column.
     fold_links: Vec<Vec<crate::link::LinkRange>>,
     /// Whether this block's links still owe recognition.
@@ -171,13 +165,19 @@ struct Entry {
 /// The head is materialized once, when it arrives. Folded summaries still read the
 /// head, but no expanded view keeps a second body string beside `Entry.text`. See
 /// `docs/notes/tui-log.md`.
-fn call_detail(call: &client::protocol::Head) -> String {
-    let mut rows: Vec<String> = Vec::new();
+fn call_detail(call: &client::protocol::Head) -> (String, Vec<client::link::ContentLink>) {
+    let mut text = String::new();
+    let mut links: Vec<client::link::ContentLink> = Vec::new();
     if !call.name.is_empty() {
-        rows.push(format!("name: {}", call.name));
+        text.push_str("name: ");
+        text.push_str(&call.name);
     }
     if !call.description.is_empty() {
-        rows.push(format!("description: {}", call.description));
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str("description: ");
+        text.push_str(&call.description);
     }
     for field in &call.fields {
         let name = match field.label.is_empty() {
@@ -185,41 +185,53 @@ fn call_detail(call: &client::protocol::Head) -> String {
             true => "value",
             false => field.label.as_str(),
         };
-        let mut lines = field.value.split('\n');
-        rows.push(match lines.next().unwrap_or_default() {
-            "" => format!("{name}:"),
-            first => format!("{name}: {first}"),
-        });
-        rows.extend(lines.map(str::to_string));
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(name);
+        text.push(':');
+        // A mark is a byte of the value it was marked in: this is where that value is
+        // drawn, line by line, so it lands in the body at `base`.
+        let marks = client::link::field_links(field);
+        let mut value_at = 0usize;
+        for (at, line) in field.value.split('\n').enumerate() {
+            if at == 0 {
+                if !line.is_empty() {
+                    text.push(' ');
+                }
+            } else {
+                text.push('\n');
+            }
+            let base = text.len();
+            for link in &marks {
+                let start = link.start.max(value_at);
+                let end = link.end.min(value_at + line.len());
+                if start < end {
+                    links.push(client::link::ContentLink {
+                        start: base + start - value_at,
+                        end: base + end - value_at,
+                        target: link.target.clone(),
+                    });
+                }
+            }
+            text.push_str(line);
+            value_at += line.len() + 1;
+        }
     }
-    rows.join("\n")
+    (text, links)
 }
 
 impl Entry {
-    fn new(
-        window: &str,
-        kind: LineKind,
-        text: String,
-        width: usize,
-        link_context: Rc<LinkContext>,
-    ) -> Self {
-        Self::with_tag(window, kind, "", text, width, link_context)
+    fn new(window: &str, kind: LineKind, text: String, width: usize) -> Self {
+        Self::with_tag(window, kind, "", text, width)
     }
 
     /// A block that streams under `tag`: the label is not text, so no cut can take it.
-    fn with_tag(
-        window: &str,
-        kind: LineKind,
-        tag: &str,
-        text: String,
-        width: usize,
-        link_context: Rc<LinkContext>,
-    ) -> Self {
+    fn with_tag(window: &str, kind: LineKind, tag: &str, text: String, width: usize) -> Self {
         let mut entry = Self {
             kind,
             index: 0,
             window: Arc::from(window),
-            link_context,
             key: String::new(),
             tag: tag.to_string(),
             document: false,
@@ -231,12 +243,12 @@ impl Entry {
             sealed: false,
             in_history: false,
             call: None,
+            call_links: Vec::new(),
             styled: Vec::new(),
             code_blocks: Vec::new(),
             fold: Vec::new(),
             body_links: Vec::new(),
             body_content: Vec::new(),
-            recognize_from: 0,
             fold_links: Vec::new(),
             links_stale: true,
             position: 0,
@@ -248,15 +260,15 @@ impl Entry {
         entry
     }
 
-    /// Recognizes the body's links as byte intervals over `text`.
+    /// Takes the body's links as byte intervals over `text`.
     ///
     /// # Invariant
     ///
-    /// The whole text is scanned so a token the wrap breaks stays one link. Called
-    /// only when a frame draws the block (or a click hits it), never at arrival.
+    /// A call's body is its fields, so its links are the marks the fields carry at
+    /// their places in that body; every other block's is its own text, which carries
+    /// none. Nothing here reads the text. Called only when a frame draws the block.
     fn recognize_body(&mut self) {
-        self.body_content = client::link::content_links(&self.text, &self.link_check());
-        self.recognize_from = tail_boundary(&self.text, 0);
+        self.body_content = self.call_links.clone();
     }
 
     /// Projects the recognized content onto the current wrap, without I/O.
@@ -264,23 +276,17 @@ impl Entry {
         self.body_links = crate::link::project_ranges(&self.text, &self.starts, &self.body_content);
     }
 
-    /// Recognizes the folded summary rows, sharing one pass's existence verdicts.
+    /// Takes the folded summary rows' links: a call's first row carries its marks.
     fn recognize_fold(&mut self) {
-        let check = self.link_check();
-        let mut cache = client::link::LinkCache::default();
         self.fold_links = self
             .fold
             .iter()
-            .map(|s| crate::link::plain_ranges_cached(s, &check, &mut cache))
+            .enumerate()
+            .map(|(row, text)| match &self.call {
+                Some(head) if row == 0 => crate::link::fold_links(head, text),
+                _ => Vec::new(),
+            })
             .collect();
-    }
-
-    /// Marks the links owed and drops the stale ranges, keeping the wrap.
-    fn mark_links_stale(&mut self) {
-        self.links_stale = true;
-        self.body_content.clear();
-        self.body_links = vec![Vec::new(); self.starts.len().max(1)];
-        self.fold_links = vec![Vec::new(); self.fold.len()];
     }
 
     /// Recognizes the links a drawn block owes: body, fold, or fitted document.
@@ -295,8 +301,7 @@ impl Entry {
         }
         self.links_stale = false;
         if self.document {
-            let (lines, links) =
-                crate::link::document_lines(&self.document_rows, &self.link_check());
+            let (lines, links) = crate::link::document_lines(&self.document_rows);
             self.styled = lines;
             self.body_links = links;
             if self.styled.is_empty() {
@@ -314,15 +319,6 @@ impl Entry {
         self.links_stale = true;
         self.body_content.clear();
         self.reflow(width);
-    }
-
-    /// The place changed: the links owe recognition again under it, keeping the wrap.
-    fn relink(&mut self) {
-        self.mark_links_stale();
-        if self.document {
-            // Styling carries link ink: redraw it plain until the block is drawn.
-            self.style_document_plain();
-        }
     }
 
     /// Fitted document rows arrived: style them plain; link ink waits for a draw.
@@ -346,15 +342,6 @@ impl Entry {
         if self.styled.is_empty() {
             self.styled.push(Line::default());
         }
-    }
-
-    /// The path place and local directory this block recognizes links against.
-    fn link_check(&self) -> LinkCheck<'_> {
-        LinkCheck::new(
-            self.link_context.places.get(self.window.as_ref()),
-            self.link_context.server_local,
-            &self.link_context.local_cwd,
-        )
     }
 
     /// The rows this block occupies in its window's history.
@@ -557,7 +544,7 @@ impl Entry {
         }
         self.width = width;
         if self.document {
-            // Fitted rows arrive recognized; width is answered by the client's refit, place by relink.
+            // Fitted rows arrive recognized; width is answered by the client's refit.
             if self.styled.is_empty() {
                 self.styled.push(Line::default());
             }
@@ -604,18 +591,6 @@ impl Entry {
         wrap.feed(text, base, &mut self.starts);
         self.col = wrap.col;
         self.text.push_str(text);
-        // A drawn block keeps links current incrementally (the growing tail); a stale one waits for a draw.
-        if !self.links_stale {
-            let from = self.recognize_from.min(base);
-            let fresh = client::link::content_links(&self.text[from..], &self.link_check());
-            self.body_content.retain(|link| link.start < from);
-            self.body_content.extend(fresh.into_iter().map(|mut link| {
-                link.start += from;
-                link.end += from;
-                link
-            }));
-            self.recognize_from = tail_boundary(&self.text, from);
-        }
         let rebuilt = crate::link::project_ranges_from(
             &self.text,
             &self.starts,
@@ -859,21 +834,6 @@ fn cut(text: &str, width: usize) -> String {
     out
 }
 
-/// The byte just after the last token separator at or after `from`, or `from`.
-///
-/// # Invariant
-///
-/// A token never contains a separator, so recognizing from this byte covers any
-/// token that crosses an append boundary. The separators are the scanner's own.
-fn tail_boundary(text: &str, from: usize) -> usize {
-    text[from..]
-        .char_indices()
-        .rev()
-        .find(|(_, c)| c.is_whitespace() || *c == '·')
-        .map(|(i, c)| from + i + c.len_utf8())
-        .unwrap_or(from)
-}
-
 /// The greedy wrap state machine, movable so an append can pick it up mid-line.
 ///
 /// # Invariant
@@ -1021,8 +981,8 @@ pub struct Log {
     views: HashMap<Arc<str>, Ledger>,
     /// Open streams by window, then key; values are stable block identities.
     open: HashMap<Arc<str>, HashMap<String, BlockId>>,
-    /// The path context shared with every block, replaced when places change.
-    link_context: Rc<LinkContext>,
+    /// The session places every window's relative paths stand in, replaced when they move.
+    places: Rc<HashMap<String, LinkPlace>>,
     /// How many rows one block may fill. See [`Log::set_block_size`].
     block_size: usize,
     /// Columns a box leaves to its pane on each side, above or below its drawing. See [`Log::set_box_edge`].
@@ -1036,11 +996,7 @@ impl Default for Log {
             next_id: 0,
             views: HashMap::new(),
             open: HashMap::new(),
-            link_context: Rc::new(LinkContext {
-                places: Rc::new(HashMap::new()),
-                server_local: true,
-                local_cwd: std::env::current_dir().unwrap_or_default(),
-            }),
+            places: Rc::new(HashMap::new()),
             // The reservation's height, like TUI's `RenderConfig.block_size`. Unconfigured windows still reserve something.
             block_size: 8,
             edge: protocol::DEFAULT_BOX_EDGE,
@@ -1065,6 +1021,11 @@ impl Log {
     }
 
     /// Refreshes relative-path places from the session list.
+    ///
+    /// # Invariant
+    ///
+    /// Places are read when a link opens, never when a block is drawn: a block's links
+    /// come from its marks, so a place that moves re-links nothing.
     pub fn set_link_places(&mut self, listed: &[client::Listed]) {
         let places: HashMap<String, LinkPlace> = listed
             .iter()
@@ -1078,63 +1039,15 @@ impl Log {
                 )
             })
             .collect();
-        if places == *self.link_context.places {
+        if places == *self.places {
             return;
         }
-        // Only windows whose place moved recognize again: a new session's name no block wears yet.
-        let changed: HashSet<String> = places
-            .iter()
-            .filter(|(name, place)| self.link_context.places.get(*name) != Some(place))
-            .map(|(name, _)| name.clone())
-            .chain(
-                self.link_context
-                    .places
-                    .keys()
-                    .filter(|name| !places.contains_key(*name))
-                    .cloned(),
-            )
-            .collect();
-        let mut next = (*self.link_context).clone();
-        next.places = Rc::new(places);
-        self.link_context = Rc::new(next);
-        self.relink_windows(Some(&changed));
-    }
-
-    /// Sets whether server-local paths belong to this process's machine.
-    pub fn configure_links(&mut self, server_local: bool, local_cwd: PathBuf) {
-        if self.link_context.server_local == server_local
-            && self.link_context.local_cwd == local_cwd
-        {
-            return;
-        }
-        let mut next = (*self.link_context).clone();
-        next.server_local = server_local;
-        next.local_cwd = local_cwd;
-        self.link_context = Rc::new(next);
-        // The machine or the local cwd moves every window's relative paths.
-        self.relink_windows(None);
+        self.places = Rc::new(places);
     }
 
     /// The place one window's relative paths stand in.
     pub fn link_place(&self, window: &str) -> Option<&LinkPlace> {
-        self.link_context.places.get(window)
-    }
-
-    /// Re-recognizes links under the current path context, for the windows it moved.
-    ///
-    /// # Invariant
-    ///
-    /// `None` moves every window. A window whose place is unchanged keeps its ink:
-    /// recognition belongs to content and place, and nothing here re-wraps or
-    /// re-probes a block whose place stood still.
-    fn relink_windows(&mut self, only: Option<&HashSet<String>>) {
-        for entry in self.entries.values_mut() {
-            let moved = only.is_none_or(|set| set.contains(entry.window.as_ref()));
-            entry.link_context = self.link_context.clone();
-            if moved {
-                entry.relink();
-            }
-        }
+        self.places.get(window)
     }
 
     /// How many rows the fixed streaming reservation is drawn at.
@@ -1554,19 +1467,17 @@ impl Log {
                     name,
                     crate::LineKind::from_head(head.kind),
                     &head.name,
-                    call_detail(head),
+                    call_detail(head).0,
                     0,
-                    self.link_context.clone(),
                 );
                 entry.key = key.clone();
                 entry.call = Some(head.clone());
+                entry.call_links = call_detail(head).1;
                 // Build the fold only after the complete head is attached.
                 entry.rebuild(width);
                 entry
             }
-            PastRow::Line { kind, text, .. } => {
-                Entry::new(name, *kind, text.clone(), width, self.link_context.clone())
-            }
+            PastRow::Line { kind, text, .. } => Entry::new(name, *kind, text.clone(), width),
             PastRow::Block {
                 key,
                 kind,
@@ -1576,14 +1487,7 @@ impl Log {
                 code_blocks,
                 ..
             } => {
-                let mut entry = Entry::with_tag(
-                    name,
-                    *kind,
-                    tag,
-                    text.clone(),
-                    width,
-                    self.link_context.clone(),
-                );
+                let mut entry = Entry::with_tag(name, *kind, tag, text.clone(), width);
                 entry.key = key.clone();
                 // A page's answer arrives fitted, as the document of a streamed one does.
                 if !rows.is_empty() {
@@ -1609,7 +1513,7 @@ impl Log {
     /// a repeated line is never searched for or replaced by position in a table.
     pub fn push(&mut self, name: &str, kind: LineKind, text: impl Into<String>, index: i64) {
         let width = self.width_of(name);
-        let mut entry = Entry::new(name, kind, text.into(), width, self.link_context.clone());
+        let mut entry = Entry::new(name, kind, text.into(), width);
         entry.index = index;
         entry.sealed = true;
         let at = self.allocate(entry);
@@ -2211,13 +2115,13 @@ impl Log {
                     name,
                     crate::LineKind::ToolCall,
                     &head.name,
-                    call_detail(head),
+                    call_detail(head).0,
                     width,
-                    self.link_context.clone(),
                 );
                 entry.key = key.to_string();
                 entry.index = index;
                 entry.sealed = true;
+                entry.call_links = call_detail(head).1;
                 let at = self.allocate(entry);
                 self.attach(at);
                 at
@@ -2235,7 +2139,9 @@ impl Log {
         let Some(entry) = self.entries.get_mut(&at) else {
             return;
         };
-        entry.text = call_detail(head);
+        let (detail, detail_links) = call_detail(head);
+        entry.text = detail;
+        entry.call_links = detail_links;
         if index > 0 {
             entry.index = index;
         }
@@ -2375,14 +2281,7 @@ impl Log {
             }
             None => {
                 let width = self.width_of(name);
-                let mut entry = Entry::with_tag(
-                    name,
-                    kind,
-                    tag,
-                    text.to_string(),
-                    width,
-                    self.link_context.clone(),
-                );
+                let mut entry = Entry::with_tag(name, kind, tag, text.to_string(), width);
                 entry.key = key.to_string();
                 entry.index = index;
                 let at = self.allocate(entry);
@@ -2437,14 +2336,7 @@ impl Log {
             Some(at) => at,
             None => {
                 let width = self.width_of(name);
-                let mut entry = Entry::with_tag(
-                    name,
-                    kind,
-                    tag,
-                    String::new(),
-                    width,
-                    self.link_context.clone(),
-                );
+                let mut entry = Entry::with_tag(name, kind, tag, String::new(), width);
                 entry.key = key.to_string();
                 entry.index = index;
                 entry.document = true;

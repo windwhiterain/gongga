@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use url::Url;
 
-use super::{LinkPlace, LinkTarget, scan};
+use super::{LinkPlace, LinkTarget};
 
 /// Whether a server address names this process's own machine.
 ///
@@ -90,7 +90,7 @@ pub fn resolve(
             } else {
                 unwrapped.to_string()
             };
-            let (clean_path, _) = scan::split_position(&path_text);
+            let (clean_path, _) = split_position(&path_text);
             let placed = place_path(clean_path, place, server_local, local_cwd)?;
             let label = path_text;
             if placed.local {
@@ -128,7 +128,7 @@ fn place_path(
         let Some((name, tail)) = rest.split_once('/') else {
             return Err(format!("remote path names no machine or file: {clean:?}"));
         };
-        if !scan::is_absolute_path(tail) {
+        if !is_absolute_path(tail) {
             return Err(format!("remote:// path must be absolute: {clean:?}"));
         }
         let local_name = name.is_empty()
@@ -151,7 +151,7 @@ fn place_path(
 
     let remote = place.and_then(|p| p.remote.clone());
     let local = remote.is_none() && server_local;
-    if scan::is_absolute_path(clean) {
+    if is_absolute_path(clean) {
         return Ok(PlacedPath {
             remote,
             path: clean.to_string(),
@@ -211,4 +211,53 @@ fn safe_file_name(path: &str) -> String {
     } else {
         cleaned
     }
+}
+
+/// Whether a written path starts at a root of its machine: `/x`, `\\server\share`,
+/// or `C:\x` / `C:/x`.
+///
+/// # Invariant
+///
+/// By SPEC's spelling alone, never by this host's `Path`: a peer's path is judged in
+/// its own spelling, so a Windows path is absolute to a Linux reader and the reverse.
+pub(crate) fn is_absolute_path(text: &str) -> bool {
+    if text.starts_with('/') {
+        return text.chars().any(|c| c != '/');
+    }
+    if text.starts_with("\\\\") {
+        let tail = &text[2..];
+        return tail
+            .split(['\\', '/'])
+            .filter(|part| !part.is_empty())
+            .count()
+            >= 2;
+    }
+    let bytes = text.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'/' || bytes[2] == b'\\')
+}
+
+/// Splits a trailing `:line[:col]` locator without mistaking `C:` for one.
+pub(crate) fn split_position(text: &str) -> (&str, Option<u32>) {
+    let Some(last_colon) = text.rfind(':') else {
+        return (text, None);
+    };
+    if last_colon <= 1 || !text[last_colon + 1..].bytes().all(|b| b.is_ascii_digit()) {
+        return (text, None);
+    }
+    let Ok(line) = text[last_colon + 1..].parse::<u32>() else {
+        return (text, None);
+    };
+    let before = &text[..last_colon];
+    if let Some(prev_colon) = before.rfind(':')
+        && prev_colon > 1
+        && !before[prev_colon + 1..].is_empty()
+        && before[prev_colon + 1..].bytes().all(|b| b.is_ascii_digit())
+        && let Ok(_col) = before[prev_colon + 1..].parse::<u32>()
+    {
+        return (&before[..prev_colon], Some(line));
+    }
+    (before, Some(line))
 }

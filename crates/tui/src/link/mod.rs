@@ -4,8 +4,6 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use client::link::LinkCheck;
-
 use crate::LineKind;
 
 pub(crate) use client::link::{LinkRange, LinkTarget, ResolvedLink, lookup, resolve};
@@ -14,18 +12,15 @@ pub(crate) use client::link::{LinkRange, LinkTarget, ResolvedLink, lookup, resol
 ///
 /// # Invariant
 ///
-/// One recognition pass per document: the rows share one existence cache, so a
-/// path repeated over a page probes once. Called when fitted rows arrive or a
-/// place changes, never per frame or per width.
+/// A row's links are the targets its spans carry, so this pass reads and never
+/// recognises: no text is scanned and no filesystem is touched.
 pub(crate) fn document_lines(
     rows: &[Vec<client::render_wire::DocumentSpan>],
-    check: &LinkCheck<'_>,
 ) -> (Vec<Line<'static>>, Vec<Vec<LinkRange>>) {
     let mut lines = Vec::with_capacity(rows.len());
     let mut links = Vec::with_capacity(rows.len());
-    let mut cache = client::link::LinkCache::default();
     for row in rows {
-        let (line, ranges) = document_row(row, check, &mut cache);
+        let (line, ranges) = document_row(row);
         lines.push(line);
         links.push(ranges);
     }
@@ -62,41 +57,33 @@ pub(crate) fn document_lines_plain(
     (lines, links)
 }
 
-fn document_row(
-    row: &[client::render_wire::DocumentSpan],
-    check: &LinkCheck<'_>,
-    cache: &mut client::link::LinkCache,
-) -> (Line<'static>, Vec<LinkRange>) {
+fn document_row(row: &[client::render_wire::DocumentSpan]) -> (Line<'static>, Vec<LinkRange>) {
     let mut spans = Vec::new();
     let mut ranges = Vec::new();
     let mut column = 0usize;
     for span in row {
-        for piece in client::link::span_pieces_cached(span, check, cache) {
-            let class =
-                if span.class == client::render_wire::SpanClass::Link && piece.target.is_none() {
-                    client::render_wire::SpanClass::Text
-                } else {
-                    span.class
-                };
-            let base = crate::log::document_span_style(class);
-            let width = text_width(&piece.text);
-            let style = match &piece.target {
-                Some(target) => {
-                    let start = column;
-                    column += width;
-                    ranges.push(LinkRange {
-                        start,
-                        end: column,
-                        target: target.clone(),
-                    });
-                    link_style(base)
-                }
-                None => {
-                    column += width;
-                    base
-                }
-            };
-            push_span(&mut spans, piece.text, style);
+        let class = if span.class == client::render_wire::SpanClass::Link && span.target.is_none() {
+            client::render_wire::SpanClass::Text
+        } else {
+            span.class
+        };
+        let base = crate::log::document_span_style(class);
+        let width = text_width(&span.text);
+        match &span.target {
+            Some(target) => {
+                let start = column;
+                column += width;
+                ranges.push(LinkRange {
+                    start,
+                    end: column,
+                    target: target.clone(),
+                });
+                push_span(&mut spans, span.text.clone(), link_style(base));
+            }
+            None => {
+                column += width;
+                push_span(&mut spans, span.text.clone(), base);
+            }
         }
     }
     (Line::from(spans), ranges)
@@ -197,29 +184,29 @@ pub(crate) fn project_ranges_from(
     rows
 }
 
-/// Finds URLs and path tokens in one plain, unlabelled row.
-pub(crate) fn plain_ranges(text: &str, check: &LinkCheck<'_>) -> Vec<LinkRange> {
-    plain_ranges_cached(text, check, &mut client::link::LinkCache::default())
-}
-
-/// [`plain_ranges`] sharing one pass's existence verdicts with its caller.
-pub(crate) fn plain_ranges_cached(
-    text: &str,
-    check: &LinkCheck<'_>,
-    cache: &mut client::link::LinkCache,
-) -> Vec<LinkRange> {
+/// The links one folded call row draws: its summary's marks, kept where the row kept them.
+///
+/// # Invariant
+///
+/// The row is `cut(summary, room)`, so its first bytes are the summary's own: a mark
+/// starting in them is drawn where it starts, one the cut removed is no link, and a
+/// mark the cut broke ends at the row's end. Columns are the row's own.
+pub(crate) fn fold_links(head: &client::protocol::Head, row: &str) -> Vec<LinkRange> {
     let mut ranges = Vec::new();
-    let mut column = 0usize;
-    for piece in client::link::text_pieces_cached(text, check, cache) {
-        let width = text_width(&piece.text);
-        if let Some(target) = piece.target {
-            ranges.push(LinkRange {
-                start: column,
-                end: column + width,
-                target,
-            });
+    for link in client::link::summary_links(head) {
+        if link.start >= row.len() {
+            break;
         }
-        column += width;
+        let mut end = link.end.min(row.len());
+        while !row.is_char_boundary(end) {
+            end -= 1;
+        }
+        let start = text_width(&row[..link.start]);
+        ranges.push(LinkRange {
+            start,
+            end: start + text_width(&row[link.start..end]),
+            target: link.target,
+        });
     }
     ranges
 }

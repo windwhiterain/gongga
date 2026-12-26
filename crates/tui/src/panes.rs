@@ -247,11 +247,6 @@ impl Panes {
         }
     }
 
-    /// Configures machine locality and the local project directory for links.
-    pub fn configure_links(&mut self, server_local: bool, local_cwd: std::path::PathBuf) {
-        self.log.configure_links(server_local, local_cwd);
-    }
-
     /// The place one window's relative paths stand in.
     pub fn link_place(&self, window: &str) -> Option<&client::link::LinkPlace> {
         self.log.link_place(window)

@@ -2873,7 +2873,7 @@ async fn get_trajectory(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outc
         Ok(t) => t,
         Err(e) => return Outcome::err(e.to_string()),
     };
-    transcript_outcome(&name, t)
+    transcript_outcome(&name, t, &d.agent.tools())
 }
 
 /// The transcript as a window draws it, plus the answer still being written.
@@ -2925,7 +2925,10 @@ fn replay_transcript(
     let mut events: Vec<(Option<u64>, Event)> = read
         .messages
         .iter()
-        .filter_map(|row| row_event(name, row).map(|event| (Some(row.index.max(0) as u64), event)))
+        .filter_map(|row| {
+            row_event(name, row, &d.agent.tools())
+                .map(|event| (Some(row.index.max(0) as u64), event))
+        })
         .collect();
     // Published and not yet stored: what a window that reconnected has no other copy of.
     for part in &open {
@@ -3005,7 +3008,7 @@ async fn clone_session(d: &Dispatch, args: &Args) -> Outcome {
     match d.store.messages_between(report.id, 1, report.last_index) {
         Ok(transcript) => {
             for row in &transcript.messages {
-                if let Some(event) = row_event(&name, row) {
+                if let Some(event) = row_event(&name, row, &d.agent.tools()) {
                     d.bus.publish(event);
                 }
             }
@@ -3072,7 +3075,7 @@ async fn sync_session(d: &Dispatch, args: &Args) -> Outcome {
     publish_sessions(d);
     let mut sent = 0usize;
     for row in &transcript.messages {
-        if let Some(event) = row_event(&name, row) {
+        if let Some(event) = row_event(&name, row, &d.agent.tools()) {
             d.bus.publish(event);
             sent += 1;
         }
@@ -4562,7 +4565,7 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
 ///
 /// Split out from the handler so the shape the law names can be asserted without
 /// standing up an agent and a bus -- the fields are the contract here, not the I/O.
-fn transcript_outcome(name: &str, t: Transcript) -> Outcome {
+fn transcript_outcome(name: &str, t: Transcript, tools: &crate::tools::ToolRegistry) -> Outcome {
     let message = if t.messages.is_empty() {
         format!(
             "no rows in that range in {name} (transcript ends at index {})",
@@ -4580,7 +4583,9 @@ fn transcript_outcome(name: &str, t: Transcript) -> Outcome {
     let events = t
         .messages
         .iter()
-        .filter_map(|row| row_event(name, row).map(|event| (Some(row.index.max(0) as u64), event)))
+        .filter_map(|row| {
+            row_event(name, row, tools).map(|event| (Some(row.index.max(0) as u64), event))
+        })
         .collect();
     // The rows are the events; a long read is many small messages, not one that
     // cannot be carried.
@@ -4602,7 +4607,7 @@ fn transcript_outcome(name: &str, t: Transcript) -> Outcome {
 /// One arm per [`Kind`], none dropping the row: a kind nobody decided about does not
 /// compile, so everything the transcript holds is drawn. `REPLAY_TURN` keeps a re-sent
 /// row out of the block a running turn is still writing.
-fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
+fn row_event(name: &str, row: &MessageRow, tools: &crate::tools::ToolRegistry) -> Option<Event> {
     let said = |part: ResponsePart, call_id: Option<String>| {
         Event::Response(ResponseEvent {
             session: name.to_string(),
@@ -4659,7 +4664,14 @@ fn row_event(name: &str, row: &MessageRow) -> Option<Event> {
             session: name.to_string(),
             call_id: row.call_id.clone().unwrap_or_default(),
             index: row.index,
-            head: crate::agent::call_head(row.name.as_deref().unwrap_or_default(), &row.text),
+            head: crate::agent::call_head(
+                row.name.as_deref().unwrap_or_default(),
+                &row.text,
+                tools
+                    .get(row.name.as_deref().unwrap_or_default())
+                    .map(|tool| tool.spec())
+                    .as_ref(),
+            ),
             // A row that kept no start says 0: no earlier moment is claimed.
             started_at: row.started_at.unwrap_or(0),
         }),
