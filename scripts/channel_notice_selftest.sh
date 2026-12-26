@@ -114,6 +114,7 @@ key_env = "CHANNEL_NOTICE_SELFTEST_KEY"
   tier = "flash"
   context = 100000
   modalities = ["text"]
+  price = { input = 0.0, cache_read = 0.0, output = 0.0 }
 TOML
 export GONGGA_PROVIDERS_CATALOG="$work/channel-notice-roster.toml"
 export CHANNEL_NOTICE_SELFTEST_KEY=sk-fake
@@ -133,9 +134,14 @@ start_server() {
   wait_listening "$log" || { echo "the server never listened on 127.0.0.1:$port (run $run)" >&2; exit 1; }
   server_pid=$(child_pid)
   [[ -n "$server_pid" ]] || { echo "run $run wrote no server.lock" >&2; exit 1; }
+  # The CLI speaks HTTP: `--server` is that endpoint, never the UDP port this test dials,
+  # and a restart binds another one.
+  for _ in $(seq 1 50); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+  [[ -s "$home/server.http" ]] || { echo "run $run published no HTTP endpoint" >&2; exit 1; }
+  export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
+  cli=("$home/bin/gongga-cli" --home "$home" --server "$GONGGA_HTTP" --key "$(tr -d '\r\n' < "$home/server.key")")
 }
 start_server
-cli=("$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port")
 
 # One field of the answer, written with no trailing newline: Python on Windows ends a
 # `print` with `\r\n`, and `$( )` strips only the `\n`.
@@ -155,9 +161,11 @@ for line in text.splitlines():
 sys.stdout.write(str(value))' "$1" "$2"
 }
 # One field of the command's structured answer, `data`, with no trailing newline.
+# The answer is read from stdin: a trajectory is far past what one argument holds.
 data_field() {
   "$root/scripts/uv-python.sh" -c 'import json,sys
-text, key = sys.argv[1], sys.argv[2]
+key = sys.argv[1]
+text = sys.stdin.read()
 value = ""
 for line in text.splitlines():
     if "cmd_result" not in line:
@@ -169,12 +177,12 @@ for line in text.splitlines():
     if key in data:
         value = data[key]
     break
-sys.stdout.write(str(value))' "$1" "$2"
+sys.stdout.write(str(value))' "$1"
 }
 read_session() { "${cli[@]}" '{"name":"get_trajectory","args":{"session":"'"$1"'"}}' 2>&1; }
 # Where a session's transcript ends, and whether a turn is running.
-index_of() { data_field "$(read_session "$1")" last_index; }
-status_of() { data_field "$(read_session "$1")" status; }
+index_of() { read_session "$1" | data_field last_index; }
+status_of() { read_session "$1" | data_field status; }
 # A turn of its own, ended: what "the session finished" looks like to the store.
 settled() {
   local session=$1 deadline=$((SECONDS + 60)) last="" now=""
@@ -192,7 +200,7 @@ settled() {
 quiet=quiet
 waited=waited
 for session in $quiet $waited; do
-  "${cli[@]}" '{"name":"set_session","args":{"id":"'"$session"'","model":"fake/flash-fake","cwd":"'"$(native "$root")"'"}}' >/dev/null 2>&1
+  "${cli[@]}" '{"name":"set_session","args":{"id":"'"$session"'","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}' >/dev/null 2>&1
 done
 
 # 1. A session that has finished a turn: an assistant row is on its transcript, and
@@ -225,10 +233,12 @@ ok "the cancel ended the server" "$(alive "$server_pid" && echo 1 || echo 0)"
 # 5. The restart. `waited` is owed a turn for the end it was waiting on; `quiet` is not,
 #    and a queued row must not start one for it.
 start_server
-# Two ticks of the wake, which is what turns an inbox row into a turn.
+# Two ticks of the wake, which is what turns an inbox row into a turn. The queued
+# notice is delivered into the transcript at the restart, so the index moves; what
+# must not happen is a turn of its own.
 sleep 6
 ok "the ended session is not woken by a queued notice" \
-  "$([[ "$(index_of "$quiet")" == "$quiet_idle" ]] && echo 0 || echo 1)"
+  "$([[ "$(grep -c 'turn start session=quiet' "$log")" == 0 ]] && echo 0 || echo 1)"
 ok "the session waiting on a channel is told, and continues" \
   "$([[ "$(index_of "$waited")" -gt "$waited_before" ]] && echo 0 || echo 1)"
 settled "$waited" || true
