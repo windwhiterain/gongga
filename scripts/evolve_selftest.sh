@@ -30,6 +30,7 @@
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+win_root=$(cygpath -m "$root")
 source "$root/scripts/selftest_bin.sh"
 bin=$(selftest_bin "$root") || exit 1
 server_bin="$bin/gongga-server"; [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server.exe"
@@ -164,7 +165,7 @@ supervisor_pid=$(parent_of_win "$server_pid")
 [[ -n "$supervisor_pid" ]] && alive "$supervisor_pid"
 ok "its supervisor is alive (pid ${supervisor_pid:-none})" $?
 
-clean() { cli '{"name":"evolve","args":{"verb":"clean"}}'; }
+clean() { cli '{"name":"evolve","args":{"verb":"clean","root":"'"$win_root"'"}}'; }
 
 # ---- shape 1: a dead pid in a waiter file is no candidate
 "$fake" 300 >/dev/null 2>&1 </dev/null &
@@ -217,7 +218,7 @@ ok "the server is still running after it" $?
 grep -q "1 killed, 0 left running, 1 kept" <<<"$out"
 ok "and the summary counts what it kept" $?
 
-out=$(cli '{"name":"evolve","args":{"verb":"status"}}'); say "$out"
+out=$(cli '{"name":"evolve","args":{"verb":"status","root":"'"$win_root"'"}}'); say "$out"
 grep -q "current: 20200101-999999" <<<"$out"
 ok "status reports the current pointer" $?
 grep -q "server.lock: $server_pid" <<<"$out"
@@ -386,7 +387,7 @@ ok "the successor was started with the old argv" $?
 
 # ---- shape 5: a real handover on the temp home.
 cli '{"name":"new_session","args":{"id":"evolve-selftest","config":{"model_config":{"model":"fake/flash-fake"}}}}' >/dev/null 2>&1
-out=$(GONGGA_SESSION=evolve-selftest cli '{"name":"evolve","args":{"verb":"stage"}}'); say "$out"
+out=$(GONGGA_SESSION=evolve-selftest cli '{"name":"evolve","args":{"verb":"stage","root":"'"$win_root"'"}}'); say "$out"
 stamp=$(grep -oE 'next: evolve swap [0-9]{8}-[0-9]{6}' <<<"$out" | awk '{print $4}')
 [[ -n "${stamp:-}" ]]
 ok "stage answers a receipt naming the stamp before it builds (stamp ${stamp:-none})" $?
@@ -400,7 +401,7 @@ grep -q "evolve stage $stamp finished" <<<"$notice"
 ok "the build ran behind the answer and noticed its outcome to the session" $?
 [[ -f "$run/evolve-$stamp/gongga-server.exe" ]]
 ok "the staged binaries are beside the manifest" $?
-out=$(GONGGA_SESSION=evolve-selftest cli '{"name":"evolve","args":{"verb":"swap","stamp":"'"$stamp"'"}}'); say "$out"
+out=$(GONGGA_SESSION=evolve-selftest cli '{"name":"evolve","args":{"verb":"swap","stamp":"'"$stamp"'","root":"'"$win_root"'"}}'); say "$out"
 grep -q "started in the background" <<<"$out"
 ok "swap answers a receipt before the proof runs" $?
 new_pid=""
@@ -432,7 +433,7 @@ grep -q "cancelling now" <<<"$notice"
 ok "the swap outcome was noticed before the cancel and kept by the successor" $?
 [[ ! -d "$run/evolve-lease" ]]
 ok "the lease went with the handover" $?
-out=$(cli '{"name":"evolve","args":{"verb":"status"}}'); say "$out"
+out=$(cli '{"name":"evolve","args":{"verb":"status","root":"'"$win_root"'"}}'); say "$out"
 grep -q "server.lock: $new_pid" <<<"$out"
 ok "status on the successor reports the new claim" $?
 

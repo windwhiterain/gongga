@@ -47,6 +47,13 @@ the waiter gets no supervisor. The command is in `writes_harness_state` and in
 the whole-harness namespace guard; it is **not** in `OWN_CLOCK` any more, since
 `stage` and `swap` answer a receipt before their work runs.
 
+`stage`, `swap`, `status` and `clean` require a `root` argument: a directory in
+the checkout (any depth; the first `Cargo.toml` above it is the root the
+handover reads `.dev` under and builds). The checkout is stated by the caller,
+never inferred from `origin.session().cwd()`: one server serves sessions in
+different worktrees, so a session's cwd is no statement about which tree a
+handover builds.
+
 ## The call answers before the work runs (2026-12-25)
 
 `stage` and `swap` used to answer only when their work was done, and were
