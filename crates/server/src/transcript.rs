@@ -2,7 +2,7 @@
 //!
 //! See `docs/notes/server-store.md`.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -15,8 +15,9 @@ use crate::store::Kind;
 ///
 /// What comes back is the stored item, byte for byte, except for order inside a step: a
 /// step's calls come before the outputs they answered, because a request carries one
-/// assistant turn. It holds its own connection, and `upto_index` is fixed when the walk is
-/// made. See `docs/notes/server-transcript.md`.
+/// assistant turn, and a late output goes back with the call it answers. It holds its
+/// own connection, and `upto_index` is fixed when the walk is made. See
+/// `docs/notes/server-transcript.md`.
 pub struct Transcript {
     conn: Connection,
     session_id: i64,
@@ -42,6 +43,8 @@ struct Row {
     stored: crate::body::Stored,
     kind: Option<crate::store::Kind>,
     step: Option<(i64, i64)>,
+    /// The call a row names: the call it is, or the call an output answers.
+    call_id: Option<String>,
 }
 
 impl Transcript {
@@ -190,7 +193,7 @@ impl Transcript {
     pub fn load(&mut self) -> anyhow::Result<(usize, usize)> {
         static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
             format!(
-                "SELECT [index], content, kind, display, turn, step FROM messages
+                "SELECT [index], content, kind, display, turn, step, call_id FROM messages
               WHERE session_id = ?1 AND [index] > ?2 AND [index] <= ?3
                 AND {}
                 AND (?4 = 0 OR [index] <= ?5 OR [index] >= ?6
@@ -220,6 +223,7 @@ impl Transcript {
                 let display: String = row.get(3)?;
                 let turn: Option<i64> = row.get(4)?;
                 let step: Option<i64> = row.get(5)?;
+                let call_id: Option<String> = row.get(6)?;
                 let display_value: serde_json::Value =
                     serde_json::from_str(&display).unwrap_or_default();
                 // The attachments ride in `display`, what the row recorded: a copy is read
@@ -278,11 +282,13 @@ impl Transcript {
                     },
                     kind: Kind::parse(&kind),
                     step: turn.zip(step),
+                    call_id,
                 });
             }
         }
-        let count = queued.len();
-        self.prefetched = queued;
+        let ordered = attach_late_outputs(queued.into_iter().collect());
+        let count = ordered.len();
+        self.prefetched = ordered.into();
         Ok((bytes, count))
     }
 
@@ -303,4 +309,52 @@ impl Transcript {
         )?;
         Ok(found)
     }
+}
+
+/// Puts an output a repair wrote after a later row back with the step it answers.
+///
+/// # Invariant
+///
+/// A provider pairs an output with the call before it, so `call, row, output` is a
+/// request every provider refuses. Such an output goes to the end of its call's block,
+/// and the rows it was stored after follow. The call a result names decides the block,
+/// never a step label, which repeats across runs. See `docs/notes/server-transcript.md`.
+fn attach_late_outputs(rows: Vec<Row>) -> Vec<Row> {
+    let mut blocks: Vec<Vec<Row>> = Vec::new();
+    let mut call_block: HashMap<String, usize> = HashMap::new();
+    // One label is one run's step: a later run reuses it, so only the row right
+    // behind it joins.
+    let mut current: Option<(i64, i64)> = None;
+    for row in rows {
+        let step = row.step;
+        let answers = match (row.kind, row.call_id.as_deref()) {
+            (Some(Kind::ToolResult), Some(call_id)) => call_block.get(call_id).copied(),
+            _ => None,
+        };
+        if let Some(at) = answers
+            && let Some(block) = blocks.get_mut(at)
+        {
+            block.push(row);
+            continue;
+        }
+        let calls = match (row.kind, row.call_id.clone()) {
+            (Some(Kind::ToolCall), Some(call_id)) => Some(call_id),
+            _ => None,
+        };
+        if let Some(block) = blocks.last_mut()
+            && step.is_some()
+            && step == current
+        {
+            block.push(row);
+        } else {
+            current = step;
+            blocks.push(vec![row]);
+        }
+        if let Some(call_id) = calls
+            && let Some(at) = blocks.len().checked_sub(1)
+        {
+            call_block.insert(call_id, at);
+        }
+    }
+    blocks.into_iter().flatten().collect()
 }

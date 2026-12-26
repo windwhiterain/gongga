@@ -51,6 +51,26 @@ comes back exactly once, only later. The refusal it prevents used to be answered
 by a `thinking_mark` -- a fabricated user row saying a step was written without
 thinking, which was never true: the step thought, and the harness reordered it.
 
+## An output a repair wrote after a later row goes back with its call
+
+A session whose turn panicked mid-call leaves a step incomplete, and the row that
+wakes it -- a user message -- can land before the repair that closes the step. The
+synthesized answer is then stored after that row: `call, row, output`. Sent in stored
+order, deepseek's Responses face answers `400 No tool output found for tool call`
+(probed against the live endpoint: `call, output` is accepted, `call, user, output`
+is refused with that message).
+
+`attach_late_outputs` runs over the window once, before the walk starts, and puts such
+an output at the end of the block its call's step holds; the rows it was stored after
+follow in their own order. The stored rows are unchanged and every row still comes back
+exactly once. The call a result names decides the block -- never a step label alone,
+because a label repeats across runs -- so an output already behind its call, and every
+step a later run wrote under a reused label, keeps its stored order.
+
+New rows never land that way: the store repairs a session's incomplete steps before it
+writes a row that belongs to no step (`docs/notes/server-store.md`). This is the walk
+for a transcript that already holds one.
+
 ## Chat Completions groups the calls of one step
 
 The walk's `call, call, output, output` order is the Responses face's order. Chat

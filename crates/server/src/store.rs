@@ -1817,20 +1817,38 @@ impl Store {
         Ok(())
     }
 
-    /// Opens one step and repairs an older incomplete step if a failed repair left one.
+    /// Closes every step an earlier run left incomplete, oldest first.
+    ///
+    /// # Invariant
+    ///
+    /// Runs before a row that is not a step's own row is appended: a synthesized answer
+    /// written after the next user row would stand between a call and the output it is
+    /// owed, and a provider refuses a request carrying such a call
+    /// (`No tool output found for tool call`). Every repair is `repair_step_conn`'s, so
+    /// there is no second repair. See `docs/notes/server-store.md`.
+    fn repair_incomplete_conn(
+        conn: &rusqlite::Connection,
+        session_id: i64,
+    ) -> anyhow::Result<usize> {
+        let ids: Vec<i64> = {
+            let mut statement = conn.prepare(
+                "SELECT id FROM steps WHERE session_id = ?1 AND completed = 0 ORDER BY id",
+            )?;
+            let rows = statement.query_map(params![session_id], |row| row.get::<_, i64>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut repaired = 0;
+        for id in ids {
+            repaired += Self::repair_step_conn(conn, id)?;
+        }
+        Ok(repaired)
+    }
+
+    /// Opens one step, closing whatever a previous run left incomplete first.
     pub fn begin_step(&self, session_id: i64, turn: u64, step: u32) -> anyhow::Result<i64> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
-        let incomplete: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM steps WHERE session_id = ?1 AND completed = 0 ORDER BY id LIMIT 1",
-                params![session_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(id) = incomplete {
-            Self::repair_step_conn(&tx, id)?;
-        }
+        Self::repair_incomplete_conn(&tx, session_id)?;
         tx.execute(
             "INSERT INTO steps (session_id, turn, step, completed, created_at)
              VALUES (?1, ?2, ?3, 0, ?4)",
@@ -2912,6 +2930,8 @@ impl Store {
         mute_keepalive: bool,
         render: Option<&ToolResultRender>,
     ) -> anyhow::Result<i64> {
+        // An earlier run's step is closed first: a user row may not stand between a call and its answer.
+        Self::repair_incomplete_conn(tx, session_id)?;
         // Emptied: rows but no `text` one. Fresh: no rows, so its checkpoint stands.
         let no_text = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1)
