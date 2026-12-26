@@ -155,7 +155,11 @@ impl DetachedJob {
         if let Some(parent) = log.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let out = std::fs::File::create(log)?;
+        // Append: a retry of the same spawn keeps the log its earlier attempt wrote.
+        let out = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)?;
         let err = out.try_clone()?;
         command
             .stdin(Stdio::null())
