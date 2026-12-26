@@ -25,7 +25,6 @@ pub struct Parts {
 pub struct EvolveRequest {
     pub owner: u32,
     pub parts: Parts,
-    pub build: String,
     pub client: PathBuf,
     pub tui: PathBuf,
 }
@@ -47,20 +46,18 @@ pub struct Prepared {
 /// What the front-end needs to replace itself and its client.
 #[derive(Debug, Clone)]
 pub struct UiEvolve {
-    pub build: String,
     pub client: PathBuf,
     pub tui: PathBuf,
     /// The server binary to keep when server evolution was not selected.
     pub server_bin: Option<PathBuf>,
 }
 
-/// Validates the staged pair and its reported build.
+/// Validates the staged pair.
 ///
 /// # Invariant
 ///
 /// A request never executes a path merely because a server named it. Both files
-/// must be regular binaries beside one another, and each must report the build
-/// the request states.
+/// must be regular binaries beside one another.
 pub async fn prepare(request: &EvolveRequest) -> anyhow::Result<Prepared> {
     let client = request
         .client
@@ -79,8 +76,6 @@ pub async fn prepare(request: &EvolveRequest) -> anyhow::Result<Prepared> {
     if !program_named(&tui, "gongga-tui") {
         bail!("staged TUI is not a gongga-tui binary");
     }
-    version_of(&client, &request.build).await?;
-    version_of(&tui, &request.build).await?;
     Ok(Prepared {
         request: request.clone(),
         client,
@@ -91,32 +86,6 @@ pub async fn prepare(request: &EvolveRequest) -> anyhow::Result<Prepared> {
 fn program_named(path: &Path, stem: &str) -> bool {
     path.file_stem()
         .is_some_and(|name| name.to_string_lossy().starts_with(stem))
-}
-
-async fn version_of(path: &Path, wanted: &str) -> anyhow::Result<()> {
-    let output = tokio::process::Command::new(path)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .await
-        .with_context(|| format!("asking {} for its build", path.display()))?;
-    anyhow::ensure!(
-        output.status.success(),
-        "{} --version exited with {}",
-        path.display(),
-        output.status
-    );
-    let said = String::from_utf8_lossy(&output.stdout);
-    let reported = said.trim().split_whitespace().last().unwrap_or_default();
-    anyhow::ensure!(
-        reported == wanted,
-        "{} reports build {:?}, not {wanted:?}",
-        path.display(),
-        said.trim()
-    );
-    Ok(())
 }
 
 /// Hands the UI pipes and client-home claim to a staged client.

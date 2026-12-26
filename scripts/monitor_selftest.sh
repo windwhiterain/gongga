@@ -286,7 +286,7 @@ text = json.loads(first).get('text', '')
 assert text.startswith('<harness>@skill(providers)'), text[:80]
 assert 'A gongga session stopped because a provider would not serve it' in text
 assert 'session: broken' in text, 'the report names the session that failed'
-assert 'harness build:' in text and 'home:' in text
+assert 'home:' in text
 assert 'this turn runs on: deepseek-official/deepseek-flash' in text, text[-400:]
 # The literal spelling stays in the message: the index carries the body instead.
 assert 'provider 4xx' not in text

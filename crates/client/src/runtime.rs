@@ -529,7 +529,6 @@ pub async fn run(
                                 request.parts,
                             );
                             ui.evolve(&crate::evolve::UiEvolve {
-                                build: prepared.request.build.clone(),
                                 client: prepared.client,
                                 tui: prepared.tui,
                                 server_bin,

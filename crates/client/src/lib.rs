@@ -1037,8 +1037,7 @@ pub struct Client {
     draining: bool,
     /// One validated-by-the-runtime evolution request from the server's event log.
     evolve: Option<crate::evolve::EvolveRequest>,
-    /// Another build or home: part of the facts, which no note can wipe.
-    build_note: Option<String>,
+    /// Another home: part of the facts, which no note can wipe.
     home_note: Option<String>,
     /// SPEC's `active_quota` rows, newest request first, at most
     /// [`QUOTA_PROVIDERS`] of them.
@@ -1636,7 +1635,6 @@ impl Client {
             draining: false,
             evolve: None,
             server_changed: false,
-            build_note: None,
             home_note: None,
             quota: Vec::new(),
             store: None,
@@ -1819,8 +1817,6 @@ impl Client {
                 self.holed = false;
                 // The announcement is the facts: the model and the session count.
                 // A warning belongs beside them.
-                self.build_note = (!server.build.is_empty() && server.build != protocol::BUILD)
-                    .then(|| format!("build {}", server.build));
                 let mine = self.home.clone();
                 self.home_note = (!server.home.is_empty()
                     && !same_home(&server.home, mine.as_path()))
@@ -2979,10 +2975,7 @@ impl Client {
         } else {
             format!("offline — reconnecting (attempt {})", self.attempts)
         };
-        for note in [&self.build_note, &self.home_note, &self.copy_note]
-            .into_iter()
-            .flatten()
-        {
+        for note in [&self.home_note, &self.copy_note].into_iter().flatten() {
             facts.push_str(" | ");
             facts.push_str(note);
         }
@@ -4486,7 +4479,7 @@ pub async fn dial(endpoint: Endpoint) -> Result<(Link, Greeting), DialFailure> {
     };
 
     let msg = decode_server(&greeting)
-        .map_err(|e| DialFailure::Temporary(anyhow!(unreadable_greeting(&greeting, &e))))?;
+        .map_err(|e| DialFailure::Temporary(anyhow!("decoding server greeting: {e}")))?;
     if let ServerMessage::Denied { reason } = &msg {
         return Err(DialFailure::Fatal(anyhow!(
             "server refused the connection: {reason}"
@@ -4499,38 +4492,6 @@ pub async fn dial(endpoint: Endpoint) -> Result<(Link, Greeting), DialFailure> {
 /// server", never as a retry.
 fn no_listener(addr: SocketAddr) -> DialFailure {
     DialFailure::NoListener(anyhow!("nothing is listening at {addr}"))
-}
-
-/// Why a greeting could not be read, naming the build on each side.
-///
-/// # Invariant
-///
-/// One field of the raw bytes and nothing else: two builds whose messages have
-/// diverged keep the same protocol version, so the refusal has to say *which*
-/// builds met or the reader is left with a decoder's complaint. Never a second
-/// parser -- a greeting that is not JSON at all answers with what the decoder said.
-fn unreadable_greeting(raw: &[u8], error: &serde_json::Error) -> String {
-    let server = serde_json::from_slice::<serde_json::Value>(raw)
-        .ok()
-        .and_then(|json| {
-            json.pointer("/v/server/build")
-                .and_then(|build| build.as_str())
-                .map(str::to_owned)
-        });
-    match server {
-        // A pair is one protocol (SPEC): a build is the diagnosis, never the rule.
-        Some(build) if build != protocol::BUILD => format!(
-            "the server runs build {build}, this window is build {}, and its greeting could \
-             not be read: {error}. Compare the protocol both report (`gongga-cli --version`): \
-             a window and a server on different protocols cannot read each other.",
-            protocol::BUILD
-        ),
-        Some(build) => format!(
-            "the server answers as build {build}, the same as this window, and its greeting \
-             still could not be read: {error}"
-        ),
-        None => format!("decoding server greeting: {error}"),
-    }
 }
 
 /// The server's greeting, already decoded and opaque to a front-end.
@@ -4615,7 +4576,6 @@ async fn connect(args: &Args) -> anyhow::Result<(Client, Link)> {
 fn client_info() -> ClientInfo {
     ClientInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
-        build: protocol::BUILD.to_string(),
         label: client_label(),
         // Only this process knows whose shell it is: `subscribe` needs it.
         session: calling_session(),

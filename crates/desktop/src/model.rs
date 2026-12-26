@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use client::complete::Completion;
 use client::evolve::UiEvolve;
-use client::protocol::Head;
+use client::protocol::{self, Head};
 use client::render_wire::{CodeBlock, DocumentSpan, PastRow, RenderMessage};
 use client::{CALL_KEY, COMMAND_ROW_PREFIX, LineKind, RESULT_KEY};
 
@@ -598,13 +598,11 @@ impl Model {
             }
             RenderMessage::Vocabulary { .. } => return Effect::RefreshCompletion,
             RenderMessage::Evolve {
-                build,
                 client,
                 tui,
                 server_bin,
             } => {
                 return Effect::Evolve(UiEvolve {
-                    build,
                     client,
                     tui,
                     server_bin,

@@ -103,8 +103,6 @@ pub struct Args {
     pub parent: Option<u32>,
     /// The window's wire protocol; a mismatch cannot read this server.
     pub parent_protocol: Option<u32>,
-    /// A handover's old argv: a build hash, not a protocol, so not compared.
-    pub parent_build: Option<String>,
     /// Stop whatever holds `--bind` and listen anyway. Without it a taken port
     /// is an error: see `net::bind_address`.
     pub force: bool,
@@ -138,7 +136,6 @@ impl Default for Args {
             log_format: LogFormat::Text,
             parent: None,
             parent_protocol: None,
-            parent_build: None,
             force: false,
             check_config: false,
             dry_run: false,

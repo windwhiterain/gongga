@@ -290,7 +290,6 @@ try:
         shutil.copy2(source, stage)
     staged_client = os.path.join(stage, os.path.basename(client_bin))
     staged_tui = os.path.join(stage, os.path.basename(tui_bin))
-    build = subprocess.check_output([staged_client, "--version"], text=True).split()[-1]
 
     def request(parts):
         answer = cli(
@@ -299,7 +298,6 @@ try:
                 "args": {
                     "owner": str(int(tui_pid)),
                     "parts": parts,
-                    "build": build,
                     "client": staged_client.replace("\\", "/"),
                     "tui": staged_tui.replace("\\", "/"),
                 },

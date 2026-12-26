@@ -29,7 +29,7 @@ pub(super) fn report(d: &Dispatch, args: &protocol::Args, _origin: &Origin) -> O
     text.push_str(&format!("current: {current}\n"));
     let manifest = Manifest::read(&run.manifest(&current));
     if let Some(manifest) = &manifest {
-        for key in ["parts", "build", "owner", "stage"] {
+        for key in ["parts", "owner", "stage"] {
             text.push_str(&format!("{key}: {}\n", manifest.get(key).unwrap_or("")));
         }
         if manifest.get("clean") == Some("1") {
