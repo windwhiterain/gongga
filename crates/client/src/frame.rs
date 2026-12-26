@@ -10,17 +10,16 @@
 
 use crate::render_wire::CursorMessage;
 use std::collections::BTreeMap;
-/// One frame's bookkeeping: which windows it drew, how tall each pane is, and which
-/// commands were answered.
+/// One frame's bookkeeping: how tall each pane is and which commands were answered.
 ///
 /// # Invariant
 ///
 /// Nothing here outlives a frame, and nothing here is state. The state is the copy
 /// (the client's database, one handle, `Client`'s); a window is a runtime thing -- a
 /// pane, a height, a scroll -- so what is remembered about it lives exactly as long as
-/// the drawing does.
+/// the drawing does. A height is the one fact a refill reads from a frame, and a
+/// stale height sizes a page, never a decision.
 pub struct Frame {
-    drawn: Vec<String>,
     room: BTreeMap<String, usize>,
     settled: Vec<(u64, bool)>,
 }
@@ -28,7 +27,6 @@ pub struct Frame {
 impl Default for Frame {
     fn default() -> Self {
         Self {
-            drawn: Vec::new(),
             room: BTreeMap::new(),
             settled: Vec::new(),
         }
@@ -66,48 +64,20 @@ impl Frame {
         }
     }
 
-    /// The windows the last frame drew.
-    pub fn drawn(&self) -> &[String] {
-        &self.drawn
-    }
-
-    /// The rows a window's pane could draw last frame: what one page is sized by.
+    /// The rows a window's pane could draw last frame; `None` until one reports.
     ///
     /// # Invariant
     ///
-    /// A page is what a pane can show, never a constant, and a pane that has not
-    /// reported yet still asks for one row. See `docs/notes/client-store.md`.
-    pub fn room_of(&self, window: &str) -> usize {
-        self.room.get(window).copied().unwrap_or(1)
+    /// A page is what a pane can show, never a constant. A pane no frame has
+    /// measured is not asked for: the frame that draws it reports its height, and
+    /// the next update sizes the page by it. See `docs/notes/client-store.md`.
+    pub fn room_of(&self, window: &str) -> Option<usize> {
+        self.room.get(window).copied()
     }
 
     /// The commands the server answered since the last frame.
     pub fn take_settled(&mut self) -> Vec<(u64, bool)> {
         std::mem::take(&mut self.settled)
-    }
-
-    /// Starts a frame: nothing has been drawn yet.
-    pub fn begin_frame(&mut self) {
-        self.drawn.clear();
-    }
-
-    /// Says this window's rows were drawn this frame.
-    pub fn mark_drawn(&mut self, window: &str) {
-        if !self.drawn.iter().any(|name| name == window) {
-            self.drawn.push(window.to_string());
-        }
-    }
-
-    /// Says this window holds nothing on screen.
-    ///
-    /// # Invariant
-    ///
-    /// The rows stay: a window that left the frame lost its drawing, not the copy of
-    /// the server's state, and a page above them is still read from there.
-    pub fn forget_held(&mut self, window: &str) {
-        // Nothing is kept here: a window that left the frame lost its drawing, and
-        // where it stands is the `sync` row's to say.
-        let _ = window;
     }
 
     /// Records how many rows a pane could draw this frame.
@@ -123,7 +93,6 @@ impl Frame {
     /// rows, and a frame owns no database.
     pub fn forget(&mut self, window: &str) {
         self.room.remove(window);
-        self.drawn.retain(|held| held != window);
     }
 }
 

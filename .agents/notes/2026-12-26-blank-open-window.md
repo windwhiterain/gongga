@@ -106,16 +106,45 @@ report so far patched one of them (`4994dfd9` kept a view across the greeting,
 `set_shown` drop a newly shown window). The first fill is still driven by "did a
 report change?", not by "does a shown window have an empty run?".
 
-### Plan
+### Done (branch `fix/first-page-without-viewport`, commit `5ef0d2fe`)
 
-1. `Tui::set_layout` no longer adds `sticky_session` to `shown`; the client's
-   `layout.shown` is the only statement of which panes exist.
-2. Clear the TUI geometry caches on `Repoint` as well (`reset_client_geometry`).
-3. `then_some(local - 1)` → `then(|| local - 1)`.
-4. (needs the operator's word: changes the documented invariant "nothing is asked
-   for before a viewport report") let `Client::update` fill a window whose run is
-   empty without waiting for `window.view`: the empty-run target
-   `[server - room + 1, server]` does not read the view at all.
+The operator allowed the invariant change and said to close the class from the
+code rather than reproduce it:
+
+- `Client::update` sizes an empty run by the pane's height alone: `view?` is asked
+  for only on a target measured in the run's ordinals, and the "run's top" extend
+  reads the view through `if let Some(view)`.
+- `window_refill::update_windows` is driven by `Client::shown` and the reported
+  room (`WindowFacts::room_of` is `Option<usize>` now); the front-end's `drawn`
+  list, `Frame::drawn`/`mark_drawn`/`begin_frame` and `WindowFacts::drawn` are
+  gone. No report a front-end dedupes stands between showing a window and asking
+  for its first page.
+- `Client::set_shown` empties the window entry (`*window = Window::default()`)
+  instead of removing it, so the first update after a showing finds the entry and
+  does not wait for a report only a drawing makes.
+- `Tui::set_layout` no longer adds `sticky_session` to `shown`; a sticky target the
+  roster still lists is a target, not a pane.
+- `Tui::drop_windows` (the `Repoint` frame) clears `viewed`/`rooms`/`columns`.
+- `Screen::cell_at`: `then(|| local - 1)` and a saturating `tail_height`.
+
+Evidence (worktree `.worktrees/first-page`, `.dev/verify/5ef0d2fe-first-page.json`):
+
+- headless, no viewport intent at all: frames `[layout, status, render, server,
+  layout, status, replace]`, 9 rows `1..9` — exit 0. (Under the old rule `update`
+  returned on `window.view?` and no fill could be asked for.)
+- real TUI, 100x30, main shown at startup, click peer (solo), click main (solo):
+  exit 0, final grid holds main's pane with its history, 5 `get_trajectory`
+  requests.
+- real TUI, `/set_sticky session peer` then a layout frame: exit 0, one pane
+  (`[main]`), no `[peer]` pane header in any frame.
+- gates: `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`
+  (13 packages, 0 violations), `submodule_clean_check`, `git_check`,
+  `server_dry_run_selftest` (PASS · 5eb5b471), `skill_contract` (PASS 14),
+  `python_check` (PASS 4 projects · 5eb5b471), `migrate_chain_check`,
+  `mbx test -p gongga-client --lib` (5 passed), `mbx test -p gongga-tui --lib`
+  (10 passed), `mbx check -p gongga-desktop`: exit 0.
+- not run: `handoff_selftest` (no schema or handoff change), `ship.sh --check`
+  (no content change).
 
 ## Blockers (state, not code)
 
