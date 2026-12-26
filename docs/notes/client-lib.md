@@ -120,9 +120,9 @@ before a new watch lands — the cursor still steps, so the comparison stays who
 Roster and watermark events keep syncing for every session. When the window returns,
 `set_shown` empties it — interval, viewport and request — and the next update asks
 for the whole run again; the entry stays, so that update does not wait for a report
-only a drawing makes. The TUI's `Replace` preserves the old visible object's screen
-row by ordinal, so this refill does not move a scrolled reader to an unrelated
-numeric offset.
+only a drawing makes. The TUI's `Replace` reads the whole new run from its newest
+row: the old screen position named blocks that are gone, so the window opens at its
+newest row again rather than at an unrelated numeric offset.
 
 The target contains the viewport and a margin of two pane heights at each end.
 When the viewport reaches the run's first object, the target extends one pane

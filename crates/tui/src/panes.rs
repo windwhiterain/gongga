@@ -558,29 +558,14 @@ impl Panes {
     /// ordinal is. The old object's screen row is restored against the new run;
     /// a following pane still follows the newest row.
     pub fn replace(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
-        let anchor = self.get(window).and_then(|pane| {
-            if pane.follow || pane.last_height == 0 {
-                return None;
-            }
-            let ordinal = self
-                .log
-                .visible_history_anchor(window, pane.last_height, pane.offset)?;
-            let top = self.log.top_of(window, ordinal)?;
-            Some((ordinal, top - pane.offset))
-        });
         let added = self.log.replace(window, rows);
-        if let Some((ordinal, screen_row)) = anchor {
-            let ordinal = ordinal.min(rows.len().saturating_sub(1));
-            if let Some(top) = self.log.top_of(window, ordinal)
-                && let Some(pane) = self.get_mut(window)
-            {
-                pane.offset = top - screen_row;
-                pane.follow = false;
-                pane.resize_anchor = None;
-                pane.resize_origin = None;
-                pane.drawn_anchor = None;
-                pane.drawn_origin = None;
-            }
+        // `Replace` means the client held no run: the new run is read from its newest row.
+        if let Some(pane) = self.get_mut(window) {
+            pane.follow = true;
+            pane.resize_anchor = None;
+            pane.resize_origin = None;
+            pane.drawn_anchor = None;
+            pane.drawn_origin = None;
         }
         self.refresh_bounds(window);
         added
