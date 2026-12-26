@@ -48,7 +48,17 @@ pub async fn runner(endpoint: &Endpoint, answer: Duration) -> anyhow::Result<Run
         }
         None => None,
     };
-    let placed = place(endpoint).await?;
+    let placed = match place(endpoint).await {
+        Ok(placed) => placed,
+        Err(error) => {
+            return Err(match preferred {
+                Some(why) => anyhow::anyhow!(
+                    "the configured runner was refused first: {why}; then this build could not place its payload: {error}"
+                ),
+                None => error,
+            });
+        }
+    };
     match greet(endpoint, &placed, answer).await {
         Ok(runner) => Ok(runner),
         Err(error) => Err(anyhow::anyhow!(
@@ -237,9 +247,12 @@ fn local_payload(platform: &str) -> anyhow::Result<(std::path::PathBuf, std::pat
         if !path.is_file() {
             // Build another platform's pair only under `remote`. A missing pair names the switch, not a bare path to guess.
             let hint = match platform == native {
-                true => String::new(),
+                true => "; run the remote-sync repair from this checkout: scripts/build.sh --remote-only (the remote skill's \"When the peer is behind\")"
+                    .to_string(),
                 false => ", and this build carries no other platform's programs: \
-                         install one made with `--features remote`"
+                         install one made with `--features remote`, or run the remote-sync \
+                         repair from this checkout: scripts/build.sh --remote-only (the \
+                         remote skill's \"When the peer is behind\")"
                     .to_string(),
             };
             anyhow::bail!(

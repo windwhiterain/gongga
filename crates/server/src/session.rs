@@ -1301,6 +1301,14 @@ impl SessionManager {
         directory: &str,
     ) -> anyhow::Result<(String, Vec<(String, bool)>)> {
         let space = self.space_for(remote)?;
+        let probe = if directory.trim().is_empty() {
+            "."
+        } else {
+            directory.trim()
+        };
+        if let Err(why) = space.directory_exists(Path::new(probe)).await {
+            anyhow::bail!("remote {remote:?} did not answer about {directory:?}: {why}");
+        }
         // An empty path is that machine's own directory, as an empty `cwd` already is.
         let directory = match directory.trim() {
             "" => {
@@ -1376,19 +1384,21 @@ impl SessionManager {
             .space_for(Some(name))
             .map_err(|e| anyhow::anyhow!("remote {name:?} has no readable filesystem: {e}"))?;
         let path = directory.to_string_lossy();
-        let file = space
-            .stat(&path)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("remote {name:?} did not answer about {path}"))?;
-        if file.is_dir {
-            return Ok(());
+        if let Some(file) = space.stat(&path).await {
+            if file.is_dir {
+                return Ok(());
+            }
+            let fault = if file.exists {
+                "is not a directory"
+            } else {
+                "does not exist"
+            };
+            anyhow::bail!("--cwd {path} {fault} on remote {name:?}");
         }
-        let fault = if file.exists {
-            "is not a directory"
-        } else {
-            "does not exist"
-        };
-        anyhow::bail!("--cwd {path} {fault} on remote {name:?}")
+        if let Err(why) = space.directory_exists(directory).await {
+            anyhow::bail!("remote {name:?} did not answer about {path}: {why}");
+        }
+        anyhow::bail!("--cwd {path} does not exist on remote {name:?}")
     }
 
     /// The space a session on `remote` reads and runs in, its connection kept.
