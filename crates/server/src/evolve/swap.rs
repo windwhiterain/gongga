@@ -57,8 +57,9 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
     if stamp.is_empty() {
         return Outcome::err("evolve swap needs a stamp: evolve swap <stamp>");
     }
-    let Some(root) = checkout_of(d, origin) else {
-        return Outcome::err("evolve swap: no Cargo.toml above the session's directory");
+    let root = match checkout_of(args) {
+        Ok(root) => root,
+        Err(why) => return Outcome::err(format!("evolve swap: {why}")),
     };
     let run = Run::new(&root);
     let Some(manifest) = Manifest::read(&run.manifest(&stamp)) else {

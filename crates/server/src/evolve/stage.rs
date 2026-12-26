@@ -39,8 +39,9 @@ const PROGRAMS: [&str; 4] = [
 /// copies, the manifest and the pointer) runs in the spawned task and ends as a
 /// notice to the calling session.
 pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) -> Outcome {
-    let Some(root) = checkout_of(d, origin) else {
-        return Outcome::err("evolve stage: no Cargo.toml above the session's directory");
+    let root = match checkout_of(args) {
+        Ok(root) => root,
+        Err(why) => return Outcome::err(format!("evolve stage: {why}")),
     };
     let run = Run::new(&root);
     let parts = match Parts::of_args(args) {

@@ -15,9 +15,10 @@ use super::{
     same_as_server,
 };
 
-pub(super) fn report(d: &Dispatch, _args: &protocol::Args, origin: &Origin) -> Outcome {
-    let Some(root) = checkout_of(d, origin) else {
-        return Outcome::err("evolve status: no Cargo.toml above the session's directory");
+pub(super) fn report(d: &Dispatch, args: &protocol::Args, _origin: &Origin) -> Outcome {
+    let root = match checkout_of(args) {
+        Ok(root) => root,
+        Err(why) => return Outcome::err(format!("evolve status: {why}")),
     };
     let run = Run::new(&root);
     let home = d.agent.home.clone();
@@ -111,13 +112,14 @@ pub(super) fn report(d: &Dispatch, _args: &protocol::Args, origin: &Origin) -> O
     Outcome::ok(text)
 }
 
-pub(super) fn clean(d: &Dispatch, args: &protocol::Args, origin: &Origin) -> Outcome {
+pub(super) fn clean(d: &Dispatch, args: &protocol::Args, _origin: &Origin) -> Outcome {
     let artifacts = match flag_of(args, "artifacts") {
         Ok(value) => value.unwrap_or(false),
         Err(why) => return Outcome::err(why),
     };
-    let Some(root) = checkout_of(d, origin) else {
-        return Outcome::err("evolve clean: no Cargo.toml above the session's directory");
+    let root = match checkout_of(args) {
+        Ok(root) => root,
+        Err(why) => return Outcome::err(format!("evolve clean: {why}")),
     };
     let run = Run::new(&root);
     let home = d.agent.home.clone();

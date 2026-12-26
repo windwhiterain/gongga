@@ -284,15 +284,21 @@ fn root_of(start: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The checkout a handover builds: the session's cwd, else the server's own
-/// directory.
-fn checkout_of(d: &Dispatch, origin: &Origin) -> Option<PathBuf> {
-    let start = origin
-        .session()
-        .and_then(|name| d.sessions.get(name).ok())
-        .map(|session| session.cwd())
-        .or_else(|| std::env::current_dir().ok())?;
-    root_of(&start)
+/// The checkout a handover builds: `root` names a directory in it, and the
+/// first `Cargo.toml` above it is the root.
+///
+/// # Invariant
+///
+/// The checkout is stated by the caller and never inferred from a session's
+/// working directory: one server serves every session, whose cwd is a workspace
+/// of its own, and a handover must build the tree its caller means.
+fn checkout_of(args: &protocol::Args) -> Result<PathBuf, String> {
+    let stated = args.word("root").map(str::trim).unwrap_or("");
+    if stated.is_empty() {
+        return Err("needs `root`: the checkout directory to build and stage from".into());
+    }
+    root_of(Path::new(stated))
+        .ok_or_else(|| format!("no Cargo.toml above the stated root {stated:?}"))
 }
 
 /// A stage's name: `YYYYmmdd-HHMMSS` in UTC, sortable and human-readable.
