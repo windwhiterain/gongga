@@ -1,0 +1,83 @@
+# animation-benchmark: protocol-7 server vs the old whiting_main runner
+
+2026-12-26, session `remote_skill_cmd`, worktree `.worktrees/remote-payload-7`.
+
+## The report
+
+`run_benchmark_matrix.py` calls `server.new_session(... workspace cwd
+remote://whiting_main//workspace)` and gets `remote "whiting_main" did not answer about
+/workspace` before authoring starts. The benchmark's `authoring_isolation` also swaps
+`/home/whting/.gongga/payload/55fd5abc83e5a289/gongga-runner` for a docker-exec wrapper.
+
+## Reproduced
+
+- `C:/Users/17124/.gongga/bin/gongga-runner.exe runner` greets
+  `{"event":"hello","protocol":7,...,"http":{...}}`.
+- `ssh whting@192.168.1.3 'timeout 3 .../55fd5abc83e5a289/gongga-runner runner </dev/null'`
+  greets `{"event":"hello","protocol":5,"pid":111448}`.
+- `gongga_cli list_paths remote://whiting_main//home/whting` → exit 1,
+  `remote Some("whiting_main") did not list "/home/whting"`.
+- `~/.gongga/payload` on whiting_main: `5` (Dec 6, 160 MB debug pair) and
+  `55fd5abc83e5a289` (the Nov 22 bundle stamp; five files) — no `7`.
+- `C:\resource\gongga\target\debug\gongga-runner.linux-x86_64.exe` and
+  `gongga-relay.linux-x86_64.exe` do not exist (the build has no other-platform pair).
+- server.log, 2026-12-25T15:31:35.907715Z:
+  `WARN gongga_server::tools::channel: a channel could not be started ... why=remote
+  whiting_main: this build cannot place itself on a linux/x86_64 peer:
+  C:\resource\gongga\target\debug\gongga-runner.linux-x86_64.exe is not beside it, and
+  this build carries no other platform's programs: install one made with --features remote`
+
+## The cause chain
+
+1. The gongga update moved the runner protocol 5 → 6 → 7 (38d8b8e2, ce34bfbf). whiting_main's
+   configured runner (`remotes.toml`: `/home/whting/.gongga/payload/55fd5abc83e5a289/gongga-runner
+   runner`) is a protocol-5 ELF. `remote::pick::runner` greets it, gets `ProtocolMismatch`,
+   and is supposed to fall through to `place()`: names the payload by protocol
+   (`<peer home>/.gongga/payload/7/`) and copies it.
+2. `place()` cannot: `local_payload("linux/x86_64")` looks beside the running server's exe
+   for `gongga-runner.linux-x86_64.exe` / `gongga-relay.linux-x86_64.exe` and neither is
+   there (the dev build from `mbx build` carries no other-platform pair; only
+   `scripts/build.sh --remote-only` makes it). It returns the “cannot place itself” error.
+3. The callers that report this swallow it: `Space::stat` / `Space::list` end in
+   `.ok()?`, so `check_placement` says only `did not answer about /workspace` — the real
+   refusal is visible only in server.log. This is why the message looked like a dead peer.
+4. The benchmark isolation path is still blocked after (2) is cured: its
+   `benchmark/config.json` `authoring_isolation.runner_payload` is the old bundle-stamp
+   dir `.../55fd5abc83e5a289`, so `isolated_authoring.prepare` copies that protocol-5
+   runner into the container, and the wrapper greets protocol 5. The config's
+   `original_runner` default is the same old path. It must point at the protocol-7 pair.
+
+## Immediate repair performed (live machine, no source edit)
+
+- In this worktree: `CARGO=mbx bash scripts/build.sh --remote-only --profile dev` →
+  `target/payload/debug/gongga-runner.linux-x86_64.exe` 165794064 bytes
+  sha256 58189d18de1ef0c0f3bda6938416f2445a511d19d78f04191a8b5966f9b7eee4;
+  `gongga-relay.linux-x86_64.exe` 25615408 bytes
+  sha256 94da3e593c7d5c9270725a87743fc538a724ffb78f00617a50a4d9f7046a5ca3.
+- Copied both files to `C:\resource\gongga\target\debug\` (beside the live server exe,
+  unchanged source). Then `gongga_cli list_paths remote://whiting_main//home/whting` →
+  exit 0, 53 entries. server.log: `remote::pick: payload placed ... directory=
+  /home/whting/.gongga/payload/7`; the peer now has `payload/7/gongga-runner` (165794064)
+  and `payload/7/gongga-relay` (25615408).
+- The benchmark config was set (agent-animation working tree): `benchmark/config.json`
+  `authoring_isolation.runner_payload` → `/home/whting/.gongga/payload/7`, plus
+  `original_runner` → `/home/whting/.gongga/payload/7/gongga-runner runner`; and
+  `scripts/isolated_authoring.py` no longer defaults to the old path: `runner_payload` is
+  required and `original_runner` derives from it. `isolated_authoring.prepare` will now
+  copy the protocol-7 runner/relay into the container.
+
+## Gaps left in gongga (not fixed here)
+
+- `evolve stage` copies `PROGRAMS` = server, client, tui, relay only. A successor server
+  runs from `.dev/evolve-<stamp>/`, whose directory has no `gongga-runner(.exe)` and no
+  cross pair → `local_payload` cannot answer after any evolve. This is another way the
+  same refusal appears.
+- `mbx build` does not build the other-platform pair; only `scripts/build.sh --remote-only`
+  does. After every protocol bump someone must run it (and until then placement cannot
+  happen) — no build path makes it part of the normal build.
+- `Space::stat` / `list` turn every failure into `None`; the "did not answer" line names
+  an answer that never was. `Space::directory_exists` is the Result-shaped sibling that
+  keeps the reason; `check_placement` should use it.
+
+Not a candidate: a compatibility fallback (AGENTS.md forbids it), or an operator editing
+`<home>/ship`.
