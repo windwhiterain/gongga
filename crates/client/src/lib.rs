@@ -44,7 +44,7 @@ pub use protocol;
 use crate::store::Store;
 use crate::used::Used;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -1240,15 +1240,17 @@ struct Window {
     /// A head can be written after later rows already joined the run. The missing
     /// side is fetched as one page, including any gap, so `held` stays contiguous.
     owed: Option<Interval>,
-    /// The last empty answer for one range at one transcript end.
+    /// Rows an empty answer proved the transcript does not hold, at an edge the
+    /// run would have to grow through.
     ///
     /// # Invariant
     ///
-    /// A reserved head can leave indexes 1–5 absent while later rows exist; asking
-    /// again once per frame cannot make them appear. A write inside the range, a
-    /// different transcript end, and a viewport that moves all spend the mark, so
-    /// one empty answer never holds the operator where they left it.
-    stalled: Option<(Interval, i64)>,
+    /// An answer that joins nothing names the row the run's edge needed absent:
+    /// an Above answer joins only at `held.lo - 1`, a Below one only at
+    /// `held.hi + 1`. Asking again cannot make it appear; only a write of that row
+    /// or a window starting over drops the mark, never a new end or a moved view.
+    /// A refused range never holds another back: update asks the next side.
+    absent: BTreeSet<i64>,
     /// Set when the server refused a range, so a window cannot spin.
     ///
     /// # Invariant
@@ -1799,7 +1801,7 @@ impl Client {
                     window.fill = None;
                     window.snapshots.clear();
                     window.blocked = false;
-                    window.stalled = None;
+                    window.absent.clear();
                     // A new stream invalidates rows that were waiting above a gap.
                     window.waiting_rows.clear();
                     // An unfinished row needs a fresh run and a fresh answer.
@@ -2686,16 +2688,16 @@ impl Client {
                 Some(owed) => Interval::span(owed.lo.min(range.lo), owed.hi.max(range.hi)),
                 None => range,
             });
-            // The server says this range was written; an earlier empty answer did
-            // not prove it would stay empty.
-            window.stalled = None;
+            // The server says these rows were written; an earlier empty answer did
+            // not prove they would stay absent.
+            let written: Vec<i64> = window.absent.range(range.lo..=range.hi).copied().collect();
+            for row in written {
+                window.absent.remove(&row);
+            }
         }
-        // A row inside a marked range is that range's answer arriving.
-        if let Some(window) = self.windows.get_mut(session)
-            && let Some((asked, _)) = window.stalled
-            && asked.contains(index)
-        {
-            window.stalled = None;
+        // The row this announcement names exists now, whatever an older answer said.
+        if let Some(window) = self.windows.get_mut(session) {
+            window.absent.remove(&index);
         }
         let known = self.transcript_of(session).unwrap_or(0);
         let cut = first.is_none() && index < known;
@@ -2924,10 +2926,21 @@ impl Client {
             if whole {
                 window.joining = open.iter().filter_map(open_row).max();
             }
-            window.stalled = match joined.is_empty() {
-                true => Some((asked, last)),
-                false => None,
-            };
+            if joined.is_empty() {
+                // The answer named the row the edge needed absent; mark it only
+                // while it is still the edge.
+                let edge = match kind {
+                    FillKind::Above if window.held.lo > 1 && asked.hi == window.held.lo - 1 => {
+                        Some(asked.hi)
+                    }
+                    FillKind::Below if asked.lo == window.held.hi + 1 => Some(asked.lo),
+                    FillKind::Replace if window.held.is_empty() => Some(asked.hi),
+                    _ => None,
+                };
+                if let Some(row) = edge {
+                    window.absent.insert(row);
+                }
+            }
             if window
                 .owed
                 .is_some_and(|owed| window.held.contains_all(owed))
@@ -3144,9 +3157,9 @@ impl Client {
     ///
     /// The interval changes only by the delta handed to the window. `keep_rows`
     /// bounds it without cutting the viewport. One missing range is asked at a
-    /// time, and a row already held is never asked for. An empty run is asked for
-    /// by the pane's height alone: no viewport report stands between a window
-    /// being shown and its first page. See `docs/notes/client-lib.md`.
+    /// time; a row already held is never asked for, and an empty run is sized by
+    /// the pane's height alone. A refused side is skipped, never holding the other
+    /// back. See `docs/notes/client-lib.md`.
     pub fn update(
         &mut self,
         name: &str,
@@ -3179,7 +3192,10 @@ impl Client {
                     }
                     false => (Interval::span(held.hi + 1, owed.hi), FillKind::Below),
                 };
-                return self.begin_fill(name, rows, kind);
+                // A refused owed range is not the only missing side: ask the target.
+                if let Some(message) = self.begin_fill(name, rows, kind) {
+                    return Some(message);
+                }
             }
         }
         let server = self.transcript_of(name)?;
@@ -3226,19 +3242,24 @@ impl Client {
         if held.is_empty() {
             return self.begin_fill(name, target, FillKind::Replace);
         }
-        if target.lo < held.lo {
-            return self.begin_fill(
+        if target.lo < held.lo
+            && let Some(message) = self.begin_fill(
                 name,
                 Interval::span(target.lo, held.lo - 1),
                 FillKind::Above,
-            );
+            )
+        {
+            return Some(message);
         }
-        if joining.is_none() && target.hi > held.hi {
-            return self.begin_fill(
+        if joining.is_none()
+            && target.hi > held.hi
+            && let Some(message) = self.begin_fill(
                 name,
                 Interval::span(held.hi + 1, target.hi),
                 FillKind::Below,
-            );
+            )
+        {
+            return Some(message);
         }
         None
     }
@@ -3262,17 +3283,11 @@ impl Client {
     /// that viewport for `stamp_server` to fill.
     pub fn note_view(&mut self, name: &str, first: usize, last: usize, follows: bool) {
         let window = self.windows.entry(name.to_string()).or_default();
-        let view = View {
+        window.view = Some(View {
             first,
             last,
             follows,
-        };
-        // A stall answers one question at one viewport; a gesture that moves the
-        // viewport asks again.
-        if window.view != Some(view) {
-            window.stalled = None;
-        }
-        window.view = Some(view);
+        });
     }
 
     /// Forgets a session's rows in the copy, and its window with them.
@@ -3286,12 +3301,27 @@ impl Client {
     }
 
     /// Sends one `get_trajectory` request and remembers the interval it will change.
+    ///
+    /// # Invariant
+    ///
+    /// A range whose joining row an empty answer already named absent is refused:
+    /// one ask at a time, and the mark outlives any other fill, because answering
+    /// a different range says nothing about this one.
     fn begin_fill(&mut self, name: &str, rows: Interval, kind: FillKind) -> Option<ClientMessage> {
         if !self.connected || self.catalog.command("get_trajectory").is_none() {
             return None;
         }
-        let server = self.transcript_of(name)?;
-        if self.windows.get(name).and_then(|window| window.stalled) == Some((rows, server)) {
+        self.transcript_of(name)?;
+        let edge = match kind {
+            FillKind::Above | FillKind::Replace => rows.hi,
+            FillKind::Below => rows.lo,
+        };
+        // The row this fill joins through is not one an empty answer named absent.
+        if self
+            .windows
+            .get(name)
+            .is_some_and(|window| window.absent.contains(&edge))
+        {
             return None;
         }
         let id = self.next_id();
@@ -3300,7 +3330,6 @@ impl Client {
         args.insert("session".to_string(), name.to_string());
         args.insert("replay".to_string(), "true".to_string());
         let window = self.windows.entry(name.to_string()).or_default();
-        window.stalled = None;
         window.fill = Some(Fill {
             id,
             kind,

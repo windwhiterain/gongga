@@ -167,10 +167,11 @@ fill, and a wheel-up Above is a different range):
 - `show_row` clears `joining` when a row already whole in the run completes its write.
 
 Checks: `mbx build`, client/tui unit tests, fmt, comments, layout, submodule, git,
-skill, migrate, dry-run all exit 0. **未结案**: what made that first Below answer
-empty (a reserved-index hole at `held.hi+1`, or a stale-high `transcript`) was never
-pinned. Judgement to test next: if the pane self-heals when the session writes new
-rows it was the mark; if not and the bottom hint shows, it is the scroll bound.
+skill, migrate, dry-run all exit 0. **未结案 then, resolved below**: "what made that
+first Below answer empty" had no recorded answer at all -- the mentor session kept
+no range and no 0-event answer; the observation was the operator's symptom, and the
+root cause of "up then down" is `ca708bf6`. The lockout that remained is the
+refused Above range below (section "fill-edge").
 
 ### ca708bf6 — a replaced window opens at its newest row (the real offset bug)
 
@@ -194,6 +195,40 @@ the re-show the pane shows the session's newest rows at once, no wheel. Gates:
 build, fmt, comments, layout(13/0), submodule, git, skill, migrate, dry-run
 (PASS . 8d66817c), `mbx test -p gongga-tui --lib` (10 passed), source gates on
 merged main exit 0.
+
+### fill-edge — a refused Above range never swallows a Below
+
+Found while closing the chain from code (no live report needed). A window's run
+starts at `held.lo = 6` for every session whose head slots 1..5 were never stamped
+(42 of the 188 sessions in the operator's home; the first stored row is 6). The
+pane sits at the run's top (`view.first == 0`), so `target_of` plus the
+`view.first == 0 && held.lo > 1` extension puts `target.lo` at 1, and `update`
+
+    if target.lo < held.lo { return self.begin_fill(..., Above, span(1, 5)) }
+
+returned before the Below branch existed for it. `begin_fill` answered `None` when
+that range was the one marked `stalled`, so `update` returned `None` outright: a
+Below need (a row the stream stamped but did not deliver) was never asked while
+the pane sat at the bottom. `note_view`'s stale-spend and the end-keyed mark only
+made the same futile `1:5` ask repeat on every viewport move and on every transcript
+end change.
+
+Fix (`crates/client/src/lib.rs`): `Window::stalled` becomes `Window::absent`,
+the set of edge rows an empty answer proved the transcript does not hold (the last
+row asked for Above/Replace, the first for Below -- the only row a page can join
+through). It is refused in `begin_fill`, dropped only by a `Transcript` write that
+names the row (or a range covering it) or by a greeting/cut, and not by a viewport
+move, an end change or another fill. `update` asks the next missing side when a
+side is refused (owed range and ordinary target alike). `client-lib.md` and
+`client-refill.md` updated.
+
+Evidence: `.dev/fill-edge-check.sh` (real server + real `gongga-client`, headless
+frames; a session whose first row is 6, a row written behind the server's back plus
+a session-row republish so the stamp moves without a body). Old client (a4d11983):
+viewport moves re-asked (`requests 2 -> 6`) and the missing row 13 never arrived
+(`frames=["layout"]`, requests 7). New client: requests stay 2, row 13 fetched and
+drawn alone. `scripts/head_refill_selftest.sh` PASS · 11s. Data:
+`.dev/verify/<sha>-fill-edge.json`.
 
 ### Evolve (12:32 UTC, stamp 20261226-123253)
 
