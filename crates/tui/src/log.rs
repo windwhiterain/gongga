@@ -190,8 +190,7 @@ fn call_detail(call: &client::protocol::Head) -> (String, Vec<client::link::Cont
         }
         text.push_str(name);
         text.push(':');
-        // A mark is a byte of the value it was marked in: this is where that value is
-        // drawn, line by line, so it lands in the body at `base`.
+        // A mark is a byte of the value it marks: it lands at `base`.
         let marks = client::link::field_links(field);
         let mut value_at = 0usize;
         for (at, line) in field.value.split('\n').enumerate() {

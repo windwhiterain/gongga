@@ -2423,8 +2423,8 @@ impl Client {
         sink: &mut dyn Sink,
         source: EventSource,
     ) {
-        // The one place a call's head enters a window: a routed command's arguments take
-        // their marks from the catalog here, so every front-end reads marks alone.
+        // A routed command's arguments take their marks here, from the catalog,
+        // so a front-end reads marks and never types.
         crate::link::mark_routed_args(&mut e.head, &self.catalog);
         let command = e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX);
         let key = if command {

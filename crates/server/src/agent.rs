@@ -3301,14 +3301,11 @@ pub(crate) fn call_head(
 ///
 /// # Invariant
 ///
-/// The per-tool list is this crate's: it owns the tools, so it knows an `exec`
-/// call is summarised by `{bin, wait}` and that
-/// `command` is the detail's. The wire carries the verdict per field, so adding a
-/// tool touches nothing a front-end reads. Every argument is sent once: what the
-/// summary leaves out is here, so opening needs no request.
+/// `summary` is this crate's to say: it owns the tools, so `exec` folds by `{bin, wait}`
+/// and `command` is the detail's. Every argument is sent once.
 ///
-/// Each field also carries the paths its type declares: the tool's row is the only
-/// place an argument's type is known, so a call replayed without the row marks none.
+/// A field's marks are its argument type's, which only the tool's row knows: a call
+/// replayed without that row marks nothing.
 fn call_fields(
     tool: &str,
     value: &serde_json::Value,
@@ -3448,9 +3445,8 @@ fn command_fields(cmd: Option<&serde_json::Value>) -> Option<Vec<protocol::Field
         });
     }
     if let Some(args) = cmd.get("args") {
-        // No marks here: a routed command's argument types are its own row's, and the
-        // catalog that publishes them is the client's copy -- a front-end marks what the
-        // catalog types as a path. See `docs/notes/protocol-message.md`.
+        // Unmarked: a routed command's argument types are in the catalog, which the
+        // client marks this field from.
         fields.push(protocol::Field {
             label: "args".to_string(),
             value: match args {

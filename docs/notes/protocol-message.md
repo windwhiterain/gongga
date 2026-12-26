@@ -505,12 +505,24 @@ for it. `Head::summary` spells the mark once, and `Head::title` spells the open 
 first row, so neither front-end joins anything itself. A front-end may wrap that row:
 SPEC gives `toolcall` no `(line)`, so its summary is a block.
 
-So the wire carries `Field { label, value, summary }` and never a table of names. A
-front-end composes two rows from one list: the folded `summary` is the values marked
-`summary`, the open item is all of them, each under its label. Opening therefore costs
-no message -- both rows were sent, once. For `gongga_cli`, `cmd.name` and
+So the wire carries `Field { label, value, summary, marks }` and never a table of
+names. A front-end composes two rows from one list: the folded `summary` is the values
+marked `summary`, the open item is all of them, each under its label. Opening therefore
+costs no message -- both rows were sent, once. For `gongga_cli`, `cmd.name` and
 `cmd.skill` are summary fields and `cmd.args` is the detail, so the folded row names
 the routed command and skill instead of only the `gongga_cli` door.
+
+`marks` is `PathMark { start, end, path }`: the bytes of `value` that draw a file's
+path, and that path in SPEC's spelling. The server marks the arguments whose declared
+type is `path` (or `list[path]`, one token each) from the tool's own row, because only
+that row knows an argument's type; `Channel` and `SessionPath` are a session's
+namespace, not a file, so they carry no mark. A routed command's `args` field is the
+one exception: its types are the command's, which the catalog publishes, so the client
+marks that field from the catalog as the head enters it. `path` is the decoded value
+while the range covers the bytes drawn, because a JSON value prints `C:\\x` for `C:\x`.
+
+A front-end never scans text for a path: a link is a mark, a span target, or nothing.
+`docs/notes/tui-links.md` is the whole of the recognition.
 
 What the server must *not* send is a style. `HeadKind` is a closed semantic set that a
 front-end maps to its own glyph and palette; a `color: "green"` on the wire would be one
