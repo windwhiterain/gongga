@@ -506,8 +506,8 @@ fn flush(plain: &mut String, spans: &mut Vec<DocumentSpan>) {
 /// # Invariant
 ///
 /// A break falls where a space is when one is in reach, so a narrow pane still shows
-/// whole words; a run keeps its class on both sides of a break, and no character is
-/// lost -- a word longer than the row is broken rather than cut.
+/// whole words; a run keeps its class and its target on both sides of a break, and no
+/// character is lost -- a word longer than the row is broken rather than cut.
 fn wrap(spans: &[DocumentSpan], width: usize) -> Vec<Vec<DocumentSpan>> {
     let mut rows: Vec<Vec<DocumentSpan>> = Vec::new();
     let mut row: Vec<DocumentSpan> = Vec::new();
@@ -527,12 +527,12 @@ fn wrap(spans: &[DocumentSpan], width: usize) -> Vec<Vec<DocumentSpan>> {
             // A leading space on a block's first row is its indent, and that is structure:
             // a nested list flattens without it.
             } else if pending_space && (used != 0 || rows.is_empty()) {
-                push(&mut row, " ", span.class);
+                push(&mut row, " ", span);
                 used += 1;
             }
             pending_space = false;
             let mut buffer = [0u8; 4];
-            push(&mut row, character.encode_utf8(&mut buffer), span.class);
+            push(&mut row, character.encode_utf8(&mut buffer), span);
             used += wide;
             if used > width {
                 // Wider than the row itself: it ends here, and the next run starts one.
@@ -545,14 +545,24 @@ fn wrap(spans: &[DocumentSpan], width: usize) -> Vec<Vec<DocumentSpan>> {
     rows
 }
 
-fn push(row: &mut Vec<DocumentSpan>, text: &str, class: SpanClass) {
+/// Appends `text` to `row` as part of `span`: one run, its class and its target.
+///
+/// # Invariant
+///
+/// A span's target travels with every piece a wrap cuts from it; two pieces merge
+/// only when both class and target agree, or a link would point where its neighbour did.
+fn push(row: &mut Vec<DocumentSpan>, text: &str, span: &DocumentSpan) {
     if let Some(last) = row.last_mut() {
-        if last.class == class {
+        if last.class == span.class && last.target == span.target {
             last.text.push_str(text);
             return;
         }
     }
-    row.push(DocumentSpan::of(text.to_string(), class));
+    row.push(DocumentSpan {
+        text: text.to_string(),
+        class: span.class,
+        target: span.target.clone(),
+    });
 }
 
 fn flush_row(row: &mut Vec<DocumentSpan>, rows: &mut Vec<Vec<DocumentSpan>>) {
