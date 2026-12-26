@@ -140,4 +140,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # `message` and `data`, and a skill's projection pointer defaults to `/message`; SPEC's
 # `Result` is a channel tool's answer. Content 49 names `/output` in every generated
 # schema and in the declared `read` and `run_code` rows, so it must keep content 49.
-protocol = 50
+# 51: this build cuts a page answer that crosses the cap to whole lines and keeps it a
+# page with `next`, instead of the notice. Content 50's `read` describes only the page
+# facts and never `next`, so this build requires 51.
+protocol = 51
