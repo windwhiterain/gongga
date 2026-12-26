@@ -126,4 +126,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # Content 45 copies sentences into the config rows, spells `id`/`new_id` for those
 # commands, and appends the projection's text with no such line, so this build
 # requires 46.
-protocol = 46
+# 47: this build reads a declared function's `returns` shape -- its return annotation's
+# `TypedDict`, `x-type` per property -- to mark the paths a result spells. Content 46
+# publishes no `returns`, so this build requires 47.
+protocol = 47
