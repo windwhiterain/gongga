@@ -336,6 +336,7 @@ preprocess before saving to transcripts.
   - copy the media file to the transcript, dedup by path.
 - `@skill(<name>)` append path metadata to it `@skill(<name>) (path)`.
 - `@file(<path>)` no replace.
+- a file's text enters only through the plan: a message carries `@file(<path>)` as written, and nothing expands it.
 in cmd_input, those three should be auto complete.
 
 Detect the modality from the bytes and the model's accepted modalities from the roster.
@@ -349,7 +350,7 @@ provider file id in the transcript.
 ### Meta Prefix Cache Planning
 a cache tree is simulated for each model or (model, some config) that shares prefix cache.
 
-for the first user message to a empty session, find all meta references recursively with the prompt as the root, plan the price optimal meta content order in the cache tree, append the meta's content with its raw form (without replacement) as plan to the system prompt, then per session dynamic content. `prefix_cache_plan = false` skips this injection entirely: the head carries only instructions, card and parameters, and references travel in the messages that name them.
+for the first user message to a empty session, find all meta references recursively with the prompt as the root, plan the price optimal meta content order in the cache tree, append the meta's content with its raw form (without replacement) as plan to the system prompt, then per session dynamic content. `prefix_cache_plan = false` skips this injection entirely: the head carries only instructions, card and parameters, and a `@file(...)` in a message stays the path it is -- no file body enters that session.
 
 ## Live Compact
 - every session that starts in `all` mode opens the starting checkpoint before its first user message; a session created in read opens it when the agent switches from read to `all`. `chat` opens none. The checkpoint does not depend on the opt-in: the `live_compact` tool is always available.

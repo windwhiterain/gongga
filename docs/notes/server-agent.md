@@ -424,8 +424,8 @@ limited to the home's `[tools] max_output_chars`, the `read` tool's default answ
 a larger file contributes its prefix and a truncation notice, not its whole body.
 Whether it runs at all is the session's `prefix_cache_plan`: a session that states
 `false` (or follows a home default of `false`) gets no plan row -- the head is
-instructions, card and the section on shared arguments only, and references travel in
-the messages that name them.
+instructions, card and the section on shared arguments only, and a `@file(...)` in a
+message stays the path it is: no file body enters that session.
 The switch
 exists for a small-context model: the plan is stamped once and unmaskable, so a
 window it would fill must never be given it. Two arguments had to be
@@ -444,11 +444,10 @@ settled for that to be the right answer, and both were settled by measurement:
 
 
 Two facts are decided here and used everywhere after: the order (the cache's, not the
-message's) and `rooted`, the spellings the plan carries. `meta::expand` leaves exactly
-those literal, and `commands::expand_message` reads them off the stored row -- for a
-session with no row yet, it assumes the row about to be written will carry everything
-the message names, which is what makes the first turn's references both planned and
-literal instead of expanded twice. See `docs/notes/server-meta.md`.
+message's) and `rooted`, the spellings the plan carries. Every `@file(...)` mention is
+literal in every message, whether the plan carries it or not: the plan is the one place
+a file's text enters, so the row that stamped it and the row that names it late read the
+same spelling. See `docs/notes/server-meta.md`.
 
 ## Agent::step
 
