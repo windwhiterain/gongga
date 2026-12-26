@@ -126,6 +126,12 @@ code rather than reproduce it:
   roster still lists is a target, not a pane.
 - `Tui::drop_windows` (the `Repoint` frame) clears `viewed`/`rooms`/`columns`.
 - `Screen::cell_at`: `then(|| local - 1)` and a saturating `tail_height`.
+- The desktop made the same push in its model's Layout arm; it is gone too
+  (branch `fix/desktop-sticky-pane`, commit `a9d7b034`). `scripts/desktop_selftest.sh`
+  has 4 failures on main with and without that change (`running tool clock drawn`,
+  `click summary unfolds all call fields and result body`, `light theme toggle
+  changes window surface`, `scenario PNGs written and non-trivial`), so they are
+  not this change's.
 
 Evidence (worktree `.worktrees/first-page`, `.dev/verify/5ef0d2fe-first-page.json`):
 
