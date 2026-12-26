@@ -488,6 +488,8 @@ impl Frontend for PipeFrontend {
             client: request.client.clone(),
             tui: request.tui.clone(),
             server_bin: request.server_bin.clone(),
+            receipt: request.receipt.clone(),
+            server: request.server,
         });
     }
     fn repoint(&mut self, client_home: &Path, endpoint: &str) {

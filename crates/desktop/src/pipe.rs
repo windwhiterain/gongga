@@ -69,6 +69,8 @@ fn owned_args(args: &Args) -> Args {
         force: args.force,
         parent: None,
         evolve_from: None,
+        evolve_receipt: None,
+        evolve_wait_server: false,
         command: None,
     }
 }

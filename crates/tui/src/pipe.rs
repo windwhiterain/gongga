@@ -83,6 +83,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     // The loop owns the deadline. Fresh sleeps yield to other waits, letting frequent frames hold the row.
     let mut next_tick = tokio::time::Instant::now() + CLOCK;
     let mut handover = None;
+    let mut handoff_ok_written = args.evolve_receipt.is_none();
     let result = 'events: loop {
         tokio::select! {
             biased;
@@ -128,16 +129,33 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                         Ok(frame) => frame,
                         Err(error) => break 'events Err(error),
                     };
+                    if !handoff_ok_written
+                        && matches!(&frame, RenderMessage::Server { label: Some(_), .. })
+                        && let Some(path) = &args.evolve_receipt
+                        && client::protocol::evolve::write_receipt(
+                            path,
+                            true,
+                            std::process::id(),
+                            "successor client connected to the server",
+                        )
+                        .is_ok()
+                    {
+                        handoff_ok_written = true;
+                    }
                     if let RenderMessage::Evolve {
                         client,
                         tui,
                         server_bin,
+                        receipt,
+                        server,
                     } = frame
                     {
                         handover = Some(client::evolve::UiEvolve {
                             client,
                             tui,
                             server_bin,
+                            receipt,
+                            server,
                         });
                         break 'events Ok(());
                     }
@@ -181,7 +199,18 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     let draft = tui.input_line();
     let show_cover = tui.cover_visible();
     match handover {
-        Some(request) => crate::handoff::run(args, &request, draft, show_cover, &mut tui).await,
+        Some(request) => {
+            let outcome = crate::handoff::run(args, &request, draft, show_cover, &mut tui).await;
+            if let (Some(path), Err(error)) = (&request.receipt, &outcome) {
+                let _ = client::protocol::evolve::write_receipt(
+                    path,
+                    false,
+                    std::process::id(),
+                    &format!("staged TUI handoff failed: {error:#}"),
+                );
+            }
+            outcome
+        }
         None => Ok(()),
     }
 }
