@@ -3,8 +3,9 @@
 #
 # One temporary home, one TUI lifecycle: client-only keeps the TUI and server
 # pids; UI-only replaces the window and restarts the server binary it already
-# owned, once with the cover visible and once with it dismissed. One verdict line
-# at the end.
+# owned, once with the cover visible and once with it dismissed; then an
+# outer-supervisor owner with a receipt, a failed client handoff that keeps the
+# old client, and a follow-up handoff after it. One verdict line at the end.
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -134,6 +135,20 @@ def wait_pid(path, timeout=20.0, different=None):
             return pid
         time.sleep(0.1)
     return ""
+
+
+def read_receipt(path, timeout=20.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                value = json.load(handle)
+            if isinstance(value, dict) and isinstance(value.get("ok"), bool):
+                return value
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.1)
+    return {}
 
 
 def powershell(command):
@@ -273,6 +288,7 @@ try:
     if not tui_pid:
         raise RuntimeError("the TUI did not start")
     recorded.append(tui_pid)
+    root_tui_pid = tui_pid
     ok("the startup cover asked for a key", wait_output("press any key"))
     ok("the temporary server answers a real dial", wait_cli())
     server_pid = wait_pid(os.path.join(home, "server.lock"))
@@ -291,18 +307,16 @@ try:
     staged_client = os.path.join(stage, os.path.basename(client_bin))
     staged_tui = os.path.join(stage, os.path.basename(tui_bin))
 
-    def request(parts):
-        answer = cli(
-            {
-                "name": "request_evolve",
-                "args": {
-                    "owner": str(int(tui_pid)),
-                    "parts": parts,
-                    "client": staged_client.replace("\\", "/"),
-                    "tui": staged_tui.replace("\\", "/"),
-                },
-            }
-        )
+    def request(parts, owner=None, client=None, tui=None, receipt=None):
+        args = {
+            "owner": str(int(tui_pid if owner is None else owner)),
+            "parts": parts,
+            "client": (client or staged_client).replace("\\", "/"),
+            "tui": (tui or staged_tui).replace("\\", "/"),
+        }
+        if receipt is not None:
+            args["receipt"] = receipt.replace("\\", "/")
+        answer = cli({"name": "request_evolve", "args": args})
         ok("request_evolve accepted %s" % parts, answer.returncode == 0, answer.stdout)
         if answer.returncode != 0:
             raise RuntimeError("evolve request refused: " + answer.stdout)
@@ -374,6 +388,77 @@ try:
     conpty.write(b"x")
     ok("a key dismisses the inherited cover", wait_output_after(cover_output, b"Ctrl+Q"))
     ui_handoff("UI without cover", False)
+    ok(
+        "the outer TUI supervisor is a TUI ancestor of the active leaf",
+        alive(root_tui_pid) and root_tui_pid != tui_pid and child_pid(root_tui_pid, "gongga-tui.exe"),
+    )
+
+    probe = subprocess.run(
+        [server_bin, "--protocol-version"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    ok(
+        "server --protocol-version answers without a home",
+        probe.returncode == 0 and probe.stdout.strip().isdigit(),
+        probe.stdout + probe.stderr,
+    )
+
+    # Scenario: the caller names the outermost TUI supervisor as owner, not the active leaf.
+    outer_receipt = os.path.join(work, "outer-owner-receipt.json")
+    prior_client = client_pid
+    request("client", owner=root_tui_pid, receipt=outer_receipt)
+    outer_ok = read_receipt(outer_receipt)
+    next_client = wait_pid(os.path.join(client_home, "client.lock"), different=prior_client)
+    ok("outer-owner handoff wrote an ok receipt", outer_ok.get("ok") is True, str(outer_ok))
+    ok(
+        "outer-owner receipt pid is a live process and names the new client lock",
+        bool(next_client) and alive(str(outer_ok.get("pid", ""))) and int(outer_ok["pid"]) == int(next_client),
+        str(outer_ok),
+    )
+    ok("outer-owner handoff kept the active leaf TUI pid", alive(tui_pid))
+    ok("outer-owner handoff kept the server pid", read_pid(os.path.join(home, "server.lock")) == server_pid)
+    if next_client:
+        recorded.append(next_client)
+        client_pid = next_client
+
+    # Scenario: a staged client that exits at once must leave the old client, its lock and its window.
+    fail_stage = os.path.join(work, "fail-stage")
+    os.makedirs(fail_stage, exist_ok=True)
+    # The server binary given client argv rejects them in clap and exits non-zero at once.
+    shutil.copy2(server_bin, os.path.join(fail_stage, os.path.basename(client_bin)))
+    fail_client = os.path.join(fail_stage, os.path.basename(client_bin))
+    shutil.copy2(staged_tui, os.path.join(fail_stage, os.path.basename(tui_bin)))
+    fail_tui = os.path.join(fail_stage, os.path.basename(tui_bin))
+    fail_receipt = os.path.join(work, "failed-client-receipt.json")
+    stable_client = client_pid
+    request("client", owner=root_tui_pid, client=fail_client, tui=fail_tui, receipt=fail_receipt)
+    failed = read_receipt(fail_receipt)
+    ok("the failed handoff wrote a failure receipt", failed.get("ok") is False, str(failed))
+    ok("the failed handoff kept the old client alive", alive(stable_client))
+    lock_path = os.path.join(client_home, "client.lock")
+    lock_end = time.monotonic() + 10.0
+    while time.monotonic() < lock_end and read_pid(lock_path) != stable_client:
+        time.sleep(0.1)
+    ok(
+        "the failed handoff reclaimed client.lock for the old client",
+        read_pid(lock_path) == stable_client and alive(stable_client),
+        read_pid(lock_path),
+    )
+    ok("the failed handoff kept the TUI alive", alive(tui_pid) and alive(root_tui_pid))
+    ok("the failed handoff kept the server pid", read_pid(os.path.join(home, "server.lock")) == server_pid)
+
+    # Scenario: the same window can still hand off after the failed attempt.
+    after_receipt = os.path.join(work, "after-failure-receipt.json")
+    request("client", owner=root_tui_pid, receipt=after_receipt)
+    after_ok = read_receipt(after_receipt)
+    recovered_client = wait_pid(os.path.join(client_home, "client.lock"), different=stable_client)
+    ok("a handoff after the failure succeeded", after_ok.get("ok") is True and bool(recovered_client), str(after_ok))
+    if recovered_client:
+        recorded.append(recovered_client)
+        client_pid = recovered_client
+
     if tui_pid:
         conpty.write(b"\x11")
         ok("the successor TUI reads terminal input", wait_exit(tui_pid))

@@ -4,6 +4,16 @@
 SQLite database), the command catalog, and one runtime [`Window`] per session.
 The front-end owns panes, scrolling and drawing; it never owns transcript rows.
 
+## Greeting protocol check in `dial`
+
+Before `decode_server` runs on a greeting, `dial` reads `protocol` from the raw
+JSON `{"t":"hello","v":{"protocol":N}}`. A server speaking a `PROTOCOL_VERSION`
+different from this client's returns `DialFailure::Temporary` naming both
+numbers (`wire protocol mismatch`), before field-shape changes inside
+`ServerInfo` can turn the mismatch into a serde error. A `Temporary` failure
+leaves the window loop polling (or, during a handoff, refusing to prove success)
+rather than exiting with a fatal decode error.
+
 ## One interval per window
 
 A window's run is the closed index interval `Window::held = [lo, hi]`. `lo == 0`
