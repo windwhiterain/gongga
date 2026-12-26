@@ -196,6 +196,25 @@ build, fmt, comments, layout(13/0), submodule, git, skill, migrate, dry-run
 (PASS . 8d66817c), `mbx test -p gongga-tui --lib` (10 passed), source gates on
 merged main exit 0.
 
+### open-bottom — a fitted document grew after the run was placed (the "not at bottom" open)
+
+The operator's report after `fill-edge` and a rebuilt main window: opening a window on
+their own (long) session or on `dangling-row/probe` did not land at the bottom, wheel
+down did nothing, and up-then-down was needed. Reproduced in the real TUI on a copy of
+the live home and pinned with a temporary dump: a fitted **document** page block is
+built at width 0 (one placeholder row), the first layout's `rebuild` returned before
+styling it, so the blocks after it were placed one row apart; the rows only appeared
+when the frame first drew it (`ensure_links` → `document_lines`), and nothing re-placed
+the run — `bounds`/`max_scroll` ended 72 rows above the drawn end, `from_bottom() == 0`
+(no hint), so the wheel down clamped to the stale bound. Fix: `Entry::layout` styles a
+fitted document the first time a real width is laid out, before placement. Details,
+frames and the dump are in `@file(.agents/notes/2026-12-26-open-not-bottom.md)`.
+
+Evolved live at 15:55 UTC, stamp `20261226-155513`, `parts [client, ui]`, from
+`.worktrees/open-bottom` (branch `fix/open-bottom`, merged as `2037bdf2`); the window
+now runs `.worktrees/open-bottom/.dev/evolve-20261226-155513/gongga-{tui,client}.exe`
+(TUI 36256, client 61420). That worktree stays until the next evolve.
+
 ### fill-edge — a refused Above range never swallows a Below
 
 Found while closing the chain from code (no live report needed). A window's run
