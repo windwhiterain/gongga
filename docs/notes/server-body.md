@@ -88,6 +88,11 @@ Recovery therefore happens where the row is written, not where the request is bu
   `reasoning_content`, `tool_calls`), followed by the tool messages. Separate assistant
   messages would put the second call before the first call's tool output, which the
   provider refuses.
+- **A step is repaired before the next row lands** -- `Store::append_user_conn` closes
+  the session's incomplete steps first, so the answer an incomplete call is owed is
+  written behind its call and not after the user row. A transcript that already stores
+  `call, row, output` is still sent whole: `Transcript` puts that output back with its
+  call's step (`docs/notes/server-transcript.md`).
 - **A result whose call is missing** cannot arise from this server any more; if one
   does, it is a row it did not write, and it is sent as stored. Leaving a row out of a
   request is a silent rewrite of every item behind it.

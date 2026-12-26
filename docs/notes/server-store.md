@@ -76,6 +76,13 @@ all repair invariants, so a clean home does not scan completed transcript rows. 
 step repair settles drafts, seals unpaired calls, fills missing step labels and wire
 items, and adds missing reasoning arrays before it writes `completed = 1`.
 
+A row that belongs to no step -- a user message, an inbox line -- is written only after
+that session's incomplete steps are repaired (`Store::repair_incomplete_conn`). The
+answer an incomplete call is owed is appended at the tail, so a repair after the next
+user row would store `call, user, output` and every provider refuses a request that
+carries a call without its output behind it. `begin_step` runs the same repair for a step
+no row preceded.
+
 `backfill_wire_items` reads `content IS NULL` as "written before the split" and
 applies the same `Kind` and `wire_item` rules as the writer, so intentional `NULL`
 rows such as `system`, `tools` and notices keep their empty content. It is scoped to

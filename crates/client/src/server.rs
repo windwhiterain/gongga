@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::Context;
 
 use crate::commands::parse_args;
-use crate::{Args, COMMAND, Connection, Endpoint, dial};
+use crate::{Args, Connection, Endpoint, dial};
 
 /// The command that starts a server.
 const SERVE: &str = "serve";
@@ -52,8 +52,7 @@ pub fn serve(args: &Args, tokens: &[String]) -> anyhow::Result<()> {
         None => crate::home_of(args),
     };
     let server = server_program(&home)?;
-    // Before a shell can exist: the command it will type is this program, and the
-    // program that serves it sits beside it.
+    // Before the server exists: its `current_exe()` is not the name a shell reaches.
     install_commands(&home, &server);
     let cmd = server_command(&server, &home, &format!("127.0.0.1:{port}"));
     take_over(cmd, &server)
@@ -231,7 +230,7 @@ fn start(
 ) -> anyhow::Result<Option<u32>> {
     let server = server_program(home)?;
     std::fs::create_dir_all(home).with_context(|| format!("creating {}", home.display()))?;
-    // Before the server exists: its `current_exe()` is not what a shell should type.
+    // Before the server exists: its `current_exe()` is not the name a shell reaches.
     install_commands(home, &server);
     let log = log_path(home);
     let out = std::fs::OpenOptions::new()
@@ -326,24 +325,23 @@ fn find_server(home: &Path, named: Option<&Path>, me: Option<&Path>) -> anyhow::
     )
 }
 
-/// The two files a home's `bin` holds, put there by whoever starts a server.
+/// The server a home's `bin` holds, put there by whoever starts one.
 ///
 /// # Invariant
 ///
-/// `gongga` is this program and `gongga-server` is the one about to serve, both
-/// from one build and refreshed together: a shell reaches the build the server
-/// runs, not a copy an operator keeps in step by hand.
+/// The server only. The command is the home's Python shim, which the server writes
+/// when it starts (`shell_command::command`); this program is a `gongga-client`, so
+/// placing it under that name shadows the shim. See `docs/notes/client-server.md`.
 fn install_commands(home: &Path, server: &Path) {
     let (Ok(me), Ok(server)) = (std::env::current_exe(), server.canonicalize()) else {
         eprintln!(
-            "warning: cannot resolve the programs running now, so neither `{COMMAND}` nor \
-             `{SERVER}` can be installed in {}; a shell this home starts would have no command \
-             to drive the server with",
+            "warning: cannot resolve the programs running now, so `{SERVER}` cannot be \
+             installed in {}; a shell this home starts would reach the copy an earlier start left",
             home.display()
         );
         return;
     };
-    install_pair(home, &me, &server);
+    install_server(home, &server);
     install_runner(home, &me);
 }
 
@@ -370,24 +368,17 @@ fn install_runner(home: &Path, me: &Path) {
     }
 }
 
-/// The pair landing in `<home>/bin`, with both paths already resolved.
-///
-/// # Invariant
-///
-/// The server goes in first: a `gongga` refreshed without one beside it is a
-/// command whose server cannot be found.
-fn install_pair(home: &Path, cli: &Path, server: &Path) {
-    for (name, program) in [(SERVER, server), (COMMAND, cli)] {
-        if let Err(e) = place(home, name, program) {
-            // A copy in use is not worth a red line; missing is the case to report.
-            if home.join("bin").join(bindir::file_name(name)).is_file() {
-                continue;
-            }
-            eprintln!(
-                "warning: cannot install `{name}` in {}: {e}",
-                home.join("bin").display()
-            );
+/// The server landing in `<home>/bin`, its path already resolved.
+fn install_server(home: &Path, server: &Path) {
+    if let Err(e) = place(home, SERVER, server) {
+        // A copy in use is not worth a red line; missing is the case to report.
+        if home.join("bin").join(bindir::file_name(SERVER)).is_file() {
+            return;
         }
+        eprintln!(
+            "warning: cannot install `{SERVER}` in {}: {e}",
+            home.join("bin").display()
+        );
     }
 }
 

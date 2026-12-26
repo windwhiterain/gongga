@@ -260,11 +260,13 @@ reopened on a current `gongga-tui` (main's build, which carries `ab7a899a`);
 no evolve can hand a post-`4a0f2038` client to a pre-`4a0f2038` one.
 
 Staged but unused: `20261226-143044` (main `ab7a899a`, client) in
-`.worktrees/evolve-window/.dev`, and `20261226-145249` (`3075f046` + this fix,
-protocol 9) in `.worktrees/fill-edge/.dev`, which was built to match the protocol-9
-server the window had before the 22:43 server evolve. Disk was 97% used during all
-of this (13.7G free); the live client logged `磁盘空间不足 (os error 112)` at 22:16
-while the evolve build ran.
+`.worktrees/evolve-window/.dev`. A second stage, `20261226-145249` (`3075f046` +
+this fix, protocol 9) was built to match the protocol-9 server the window had
+before the 22:43 server evolve, and went with `.worktrees/fill-edge` (removed, with
+its branches) once that server was replaced. Disk was 97% used during all of this
+(13.7G free; 19G after the worktree was removed); the live client logged
+`磁盘空间不足 (os error 112)` at 22:16 while the evolve build ran, and the live
+window is in a reconnect loop until it is reopened on a current `gongga-tui`.
 
 ### Evolve (12:32 UTC, stamp 20261226-123253)
 

@@ -5,9 +5,9 @@
 The agent drives its own server with a command line, so that command has to be
 something its shell can find by name: `gongga-cli send_message --name x --message <text>`.
 
-Who puts it there is the CLI's business, not this module's: the server links
-itself into `<home>/bin` under that name as it comes up (`cli::server::place`).
-This module only makes the directory win, in the shape the child will read it.
+This module writes that name: the command is the home's Python shim, written into
+`<home>/bin` on every start (below). It also makes the directory win, in the shape
+the child will read it.
 
 Why a directory in the home instead of the program's own directory on `PATH`: the
 binary sits in `target/debug` during development, next to the server, the bridge
@@ -32,6 +32,9 @@ separately. Both shims run
 uses the shipped package environment rather than probing for a system Python. The
 project path is relative to `GONGGA_HOME`, which the shim resolves from its own location
 when the variable is absent. The project's `.venv` is ignored by the content repository.
+On Windows the same write drops a `gongga-cli.exe` in that directory: a pre-Python
+client installed itself under the command's name, and `CreateProcess` resolves a
+bare `gongga-cli` to the `.exe` before either shim.
 
 ## Why the `PATH` is rebuilt rather than inherited
 

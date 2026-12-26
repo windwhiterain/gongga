@@ -16,9 +16,10 @@ before a tokio runtime exists (`cli::main`), because the server builds the runti
 it wants to be stopped in, and a nested one would panic.
 
 Before the server exists -- and therefore before any shell it will start -- it
-puts *both* programs in the home's `bin` (`install_commands`, below): the one
-moment when the home, this command layer and the server it is about to run are all
-known for certain.
+puts the server in the home's `bin` (`install_commands`, below): the one moment
+when the home and the server it is about to run are both known for certain. The
+command a shell types is the home's Python shim, which the server writes when it
+starts.
 
 `<port>` is required and the address is localhost: a server that listened on every
 interface would need the operator to think about keys and firewalls, which is a
@@ -89,11 +90,9 @@ there" is a question only the wire can answer.
 **A refusal counts as an answer.** A server that says no is there, and starting a
 second one on the same home would be exactly the split this design refuses.
 
-It places the pair before spawning (`install_commands`), and that is not
+It places the server before spawning (`install_commands`), and that is not
 bookkeeping: the spawned process is `gongga-server`, whose own `current_exe()` is
-the wrong answer to "what should a shell type", so the server cannot install its
-own command. Before the split the child *was* `gongga-cli serve`, which installed
-itself on the way up; a window-started home now depends on this line.
+the staged copy it happens to run from rather than the name a shell reaches.
 
 A window that finds a server already answering still leaves the home's `bin`
 alone.
@@ -147,19 +146,19 @@ other side. If none of the three is there, the error names all three.
 
 ## install_commands
 
-The two commands a home's shells and scripts see: `gongga-cli` is *this* program,
-`gongga-server` is the one about to serve, and both are placed before the server
-exists -- the one moment when the home and both programs are known for certain.
+The one program a home's `bin` gets from whoever starts a server: `gongga-server`,
+the one about to serve. It is placed before the server exists -- the one moment when
+the home and the program that will serve it are both known for certain.
 
-The server goes in first. A `gongga-cli` refreshed without a `gongga-server` beside it
-would be a command whose server cannot be found, and the failure would show up one
-level down, in a `serve` nobody is watching.
+The command a shell types is **not** placed here. It is the home's Python shim, which
+the server writes when it starts (`server-shell-command.md`). This program is a
+`gongga-client`: it installed itself under the command's name from the days when the
+command layer was a Rust program, and on Windows a `gongga-cli.exe` is the client
+where the shim should be -- it answers `gongga-client speaks the pipe protocol; a
+command belongs to gongga-cli` to anything that starts it. `shell_command` drops
+such a file when it writes the shims.
 
-Both, or the pair drifts: an operator who updated `gongga-cli` by hand would leave an
-old server behind it, and the shells of that home would drive a build the server is
-not.
-
-A third program follows when the build has one: `gongga-runner`, the peer-side
+A second program follows when the build has one: `gongga-runner`, the peer-side
 program of a remote session (`server-remote.md`). It is installed only when it
 sits beside the command layer, which is what a bundle install does; a build of the
 command layer alone has none, and a remote whose `runner` names a path on the peer
@@ -168,23 +167,14 @@ person installed can be carried to a peer.
 
 ## place
 
-`<home>/bin/<name>.exe` on Windows, `<home>/bin/<name>` elsewhere, for each of the
-two programs. A link, not a wrapper script, and that is what makes one name
-enough:
-
-- bash resolves `gongga-cli` to `gongga-cli.exe` by itself,
-- a native process starting `gongga-cli` finds the same file,
-- so `subprocess.run(["gongga", ...])` in a script needs no path, no variable and
-  no knowledge of which platform it is on.
-
-`a_home_gets_both_programs_from_one_install` is the pair; `the_server_is_looked_for_in_three_named_places`
-is the lookup, including that a missing server reports every place it looked.
+`<home>/bin/<name>.exe` on Windows, `<home>/bin/<name>` elsewhere. A link, not a
+wrapper script.
 
 The link is a hard link on Windows and a symlink elsewhere. A symlink follows the
 path through a rebuild by itself; a hard link cannot, so each start compares size
 and modification time with the running program and replaces the name when they
-differ -- a last week's build answering to `gongga-cli` while this week's serves the
-home is exactly the skew `current_exe` exists to prevent.
+differ -- a last week's build answering to `gongga-server` while this week's serves
+the home is exactly the skew `current_exe` exists to prevent.
 
 It is placed beside its target and renamed in, because the command may be running
 right now -- and where Windows refuses to replace a running executable, the old
