@@ -60,9 +60,6 @@ disposable database.
 - `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`, `git_check`,
   `submodule_clean_check`, `server_dry_run_selftest`, `skill_contract`, `python_check`,
   `migrate_chain_check`: exit 0.
-- Not yet observed: the live server running this build, and the two stuck sessions
-  (`@monitor/providers`, `mbx`) answering a new message after the swap.
-
 ## Delivered live
 
 Merged to main as `1e913676`. `evolve stage 20261226-153738` (parts: server, root
