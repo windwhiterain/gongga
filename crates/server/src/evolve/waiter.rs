@@ -45,9 +45,15 @@ pub fn run(manifest_path: &Path) -> anyhow::Result<()> {
     let old_home = PathBuf::from(manifest.get("old_home").unwrap_or(""));
     let old_dir = PathBuf::from(manifest.get("old_dir").unwrap_or(""));
     let clean = manifest.get("clean") == Some("1");
-    let args: Vec<String> = std::fs::read_to_string(manifest.get("old_args").unwrap_or(""))
+    let mut args: Vec<String> = std::fs::read_to_string(manifest.get("old_args").unwrap_or(""))
         .map(|text| text.lines().map(str::to_string).collect())
         .unwrap_or_default();
+    // Invariant: `--parent` stays the console supervisor, but `--parent-protocol` must be ours.
+    if let Some(at) = args.iter().position(|arg| arg == "--parent-protocol")
+        && let Some(value) = args.get_mut(at + 1)
+    {
+        *value = protocol::PROTOCOL_VERSION.to_string();
+    }
     let parent = super::stage::flag_value(&args, "--parent");
 
     // The pid file holds the OS's own pid: every check downstream is a

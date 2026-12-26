@@ -261,9 +261,13 @@ pub async fn run(
     // Nothing owed a wait yet: the first dial is the first round's.
     let mut waiting: Option<Waiting> = None;
     let mut attempts: u32 = 0;
+    let mut client_receipt = args.evolve_receipt.clone();
+    let mut server_owned_by_swap = false;
     // A client starts its server once. A client-only successor skips this:
     // the unchanged UI still owns the server.
-    let spawned: Option<u32> = match starts_a_server(args.client_only) && args.evolve_from.is_none()
+    let spawned: Option<u32> = match starts_a_server(args.client_only)
+        && args.evolve_from.is_none()
+        && !args.evolve_wait_server
     {
         true => match crate::server_of(&conn) {
             Ok(addr) => match crate::stop(&conn, &home, addr).await {
@@ -523,6 +527,7 @@ pub async fn run(
                 {
                     match crate::evolve::prepare(&request).await {
                         Ok(prepared) if request.parts.ui => {
+                            server_owned_by_swap = request.parts.server;
                             let server_bin = crate::evolve::kept_server(
                                 &home,
                                 ui.server_is_ours(),
@@ -532,27 +537,45 @@ pub async fn run(
                                 client: prepared.client,
                                 tui: prepared.tui,
                                 server_bin,
+                                receipt: request.receipt.clone(),
+                                server: request.parts.server,
                             });
                             break 'events Ok(());
                         }
                         Ok(prepared) => {
-                            if let Err(error) = crate::evolve::handoff_client(
+                            match crate::evolve::handoff_client(
                                 args,
                                 &_held,
                                 &prepared.client,
                                 request.parts,
+                                request.receipt.as_deref(),
                             )
                             .await
                             {
-                                break 'events Err(error);
+                                Ok(()) => {
+                                    link = None;
+                                    ui.set_server(None);
+                                    break 'events Ok(());
+                                }
+                                // Invariant: a failed handoff keeps the predecessor's link alive.
+                                Err(error) => ui.sink().note(
+                                    LineKind::Error,
+                                    &format!("evolution failed, keeping this client: {error:#}"),
+                                ),
                             }
-                            link = None;
-                            ui.set_server(None);
-                            break 'events Ok(());
                         }
-                        Err(error) => ui
-                            .sink()
-                            .note(LineKind::Error, &format!("evolution refused: {error}")),
+                        Err(error) => {
+                            if let Some(path) = request.receipt.as_deref() {
+                                let _ = protocol::evolve::write_receipt(
+                                    path,
+                                    false,
+                                    std::process::id(),
+                                    &format!("evolution refused: {error:#}"),
+                                );
+                            }
+                            ui.sink()
+                                .note(LineKind::Error, &format!("evolution refused: {error}"));
+                        }
                     }
                 }
                 crate::window_sync::settle(&client, &mut state, &mut pending, &mut *ui);
@@ -599,6 +622,21 @@ pub async fn run(
                         greeting.apply(&mut client, ui.sink().as_mut());
                         // The window's last read is already in the copy. The ledger is the row, so the greeting states only the server's side.
                         link = Some(open);
+                        if let Some(path) = client_receipt.clone() {
+                            let pid = std::process::id();
+                            match protocol::evolve::write_receipt(
+                                &path,
+                                true,
+                                pid,
+                                &format!("client pid {pid} connected to the server"),
+                            ) {
+                                Ok(()) => client_receipt = None,
+                                Err(error) => ui.sink().note(
+                                    LineKind::Error,
+                                    &format!("writing the handoff receipt failed: {error}"),
+                                ),
+                            }
+                        }
                         // The watch belongs to the connection: a new one owes it.
                         last_watch = None;
                     }
@@ -660,7 +698,10 @@ pub async fn run(
 
     // SPEC's stop, for the server the bar drew as own, and nothing for one that is
     // somebody else's: one answer decides both.
-    if ui.server_is_ours()
+
+    // While a swap owns the server handover, its waiter cancels the old server, not us.
+    if !server_owned_by_swap
+        && ui.server_is_ours()
         && let Some(open) = link.as_mut()
     {
         open.cancel().await;

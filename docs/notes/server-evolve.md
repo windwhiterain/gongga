@@ -34,16 +34,17 @@ in the agent's shell:
 
 | file | what it owns |
 | --- | --- |
-| `evolve.rs` | `Run` paths, `Manifest` (key=value, bash-era compatible), `Parts`, lease, `evolve-current`, root walk, stamp, `same_as_server`, verb dispatch |
-| `evolve/stage.rs` | answer a receipt → lease → background: `mbx build` → `migrate_chain_check` → copy four binaries → own facts → owner validation → manifest + pointer → notice the outcome |
-| `evolve/swap.rs` | answer a receipt (current/lease/staged/session checks) → background: snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → `request_evolve` in-process → notice, then `cancel(keep_alive)` in-process |
-| `evolve/waiter.rs` | `gongga-server --evolve-wait <manifest>`: std-only loop, supersede exit, hung-shape escalation, takeover (cd `server.cwd`, spawn old argv; unix exec) |
+| `evolve.rs` | `Run` paths (incl. `receipt_file` = `evolve-<stamp>-receipt.json`), `Manifest` (key=value, bash-era compatible), `Parts`, lease, `evolve-current`, root walk, stamp, `same_as_server`, `active_tui_owner`, verb dispatch |
+| `evolve/stage.rs` | answer a receipt → lease → background: `mbx build` → `migrate_chain_check` → copy four binaries → own facts → resolve `owner` to active leaf TUI (`active_tui_owner`) → manifest + pointer → notice the outcome |
+| `evolve/swap.rs` | answer a receipt (current/lease/staged/session checks) → background: cross-protocol server guard (`--protocol-version`) → snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → `request_evolve` in-process with `receipt` → wait for `ok` receipt naming a live pid (no total deadline; owner exit or failure receipt refuses) → notice, then `cancel(keep_alive)` in-process (or notice only and release lease when no server part) |
+| `evolve/waiter.rs` | `gongga-server --evolve-wait <manifest>`: std-only loop, supersede exit, hung-shape escalation, takeover (cd `server.cwd`, spawn old argv with `--parent-protocol` rewritten to the successor's `PROTOCOL_VERSION`; unix exec) |
 | `evolve/status.rs` | `status` and `clean` (pid-only kills, server/parent guard, lease release, `artifacts`) |
 | `evolve/os.rs` | alive / image / terminate / port probe / disk free, no shell per tick |
 | `evolve/snapshot.rs` | the disposable home copy for the dry run: one SQLite backup step, on a thread the runtime does not own |
 
-`main.rs` carries `--evolve-wait`; `supervise::answers_alone` includes it, so
-the waiter gets no supervisor. The command is in `writes_harness_state` and in
+`main.rs` carries `--evolve-wait` and the hidden `--protocol-version` query; both
+are in `supervise::answers_alone`, so the waiter gets no supervisor and the
+protocol query starts no child. The command is in `writes_harness_state` and in
 the whole-harness namespace guard; it is **not** in `OWN_CLOCK` any more, since
 `stage` and `swap` answer a receipt before their work runs.
 
@@ -111,13 +112,20 @@ Two defects from the 2026-12-25 incident:
   old server and the turn exactly as they were.
 - waiter alive + fresh heartbeat before cancel; the proof waits on the child's
   own exit instead of a budget.
+- a selected client/UI part is proved connected by its `ok` receipt naming a
+  live pid before any server cancel; `request_evolve` owner is resolved down
+  direct TUI-to-TUI successor children to the active leaf TUI.
+- a staged server speaking another wire protocol is refused for a
+  server-only swap; select `client` too so the window's client moves with it.
 - only the newest stage takes the home; the lease admits one handover at a
-  time; a failed stage releases it.
+  time; a failed stage releases it (and a failed non-server `swap` releases its
+  own lease).
 - no total wait deadline; the only escalated shape is port-free/pid-alive held
   past the grace (`GONGGA_EVOLVE_HUNG_GRACE`, default 60s, self-test seam).
 - kills pid-only, image-guarded, supervisor-first, never a tree.
 - the successor lands in `server.cwd`, carries the old argv including
-  `--parent`, and does not inherit `GONGGA_SUPERVISED/SUPERVISOR/LAST_EXIT`.
+  `--parent` with `--parent-protocol` set to its own `PROTOCOL_VERSION`, and
+  does not inherit `GONGGA_SUPERVISED/SUPERVISOR/LAST_EXIT`.
 - the waiter writes no `detached_jobs` row: an abandoned waiter is a pid file
   and a heartbeat, reaped by `clean`, never an adopted job.
 - `stage`/`swap` answer a receipt before the work; the outcome is a notice to
@@ -165,7 +173,11 @@ Three independent causes, diagnosed against the live server:
 3. **`request_evolve` accepted owners that could never run.** A request
    naming a dead pid (after an agent killed the window) or a non-TUI process
    returned ok and was a silent no-op. It now refuses a dead owner and an
-   owner whose image is not `gongga-tui[.exe]`.
+   owner whose image is not `gongga-tui[.exe]`. Later (2026-12-26) the same
+   check gained `active_tui_owner`: a UI-handoff ancestor TUI is accepted and
+   resolved to its live leaf TUI, because after a UI handoff the server's
+   `--parent` is still the outer console supervisor while `client.lock` and
+   `--parent` on the live client belong to the leaf.
 
 Still open (design): evolve requests are one-shot broadcasts. `sync_session`
 resends transcript rows but not event records, so a client that misses the

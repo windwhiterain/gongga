@@ -83,6 +83,13 @@ pub async fn run(
         request.client.display()
     );
     let mut arguments = client::child::window_arguments(args);
+    if request.server {
+        arguments.push("--evolve-wait-server".to_string());
+    }
+    if let Some(path) = &request.receipt {
+        arguments.push("--evolve-receipt".to_string());
+        arguments.push(path.to_string_lossy().into_owned());
+    }
     // A dismissed cover stays dismissed; only a cover still visible at handoff is
     // shown again by the successor.
     if !show_cover && !args.no_cover {
@@ -120,6 +127,15 @@ pub async fn run(
         .wait()
         .await
         .with_context(|| format!("waiting for staged TUI {pid}"))?;
+    // Invariant: first-writer-wins keeps an earlier `ok` receipt intact.
+    if let Some(path) = &request.receipt {
+        let _ = client::protocol::evolve::write_receipt(
+            path,
+            false,
+            std::process::id(),
+            &format!("staged TUI {pid} exited with {status}"),
+        );
+    }
     ensure!(status.success(), "staged TUI {pid} exited with {status}");
     Ok(())
 }

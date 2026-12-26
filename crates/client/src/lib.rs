@@ -134,6 +134,12 @@ pub struct Args {
     /// The client process that spawned this successor during a client-only handoff.
     #[arg(long, hide = true, global = true)]
     pub evolve_from: Option<u32>,
+    /// Local receipt file a handoff successor writes once connected.
+    #[arg(long, hide = true, global = true)]
+    pub evolve_receipt: Option<PathBuf>,
+    /// Skip this client's initial server stop/spawn: an `evolve swap` owns it.
+    #[arg(long, hide = true, global = true)]
+    pub evolve_wait_server: bool,
     #[command(subcommand)]
     pub command: Option<Sub>,
 }
@@ -168,6 +174,8 @@ impl Args {
                 "--client-only",
                 "--parent",
                 "--evolve-from",
+                "--evolve-receipt",
+                "--evolve-wait-server",
                 "--force",
             ];
             if let Some(flag) = ordered
@@ -4507,6 +4515,16 @@ pub async fn dial(endpoint: Endpoint) -> Result<(Link, Greeting), DialFailure> {
         });
     };
 
+    // Invariant: check `Hello.protocol` before full decode so a new field cannot hide a mismatch.
+    if let Some(other) = greeting_protocol(&greeting)
+        && other != protocol::PROTOCOL_VERSION
+    {
+        return Err(DialFailure::Temporary(anyhow!(
+            "wire protocol mismatch: server speaks {other}, this client speaks {}; \
+             stage and swap with client/ui parts so this client is replaced too",
+            protocol::PROTOCOL_VERSION
+        )));
+    }
     let msg = decode_server(&greeting)
         .map_err(|e| DialFailure::Temporary(anyhow!("decoding server greeting: {e}")))?;
     if let ServerMessage::Denied { reason } = &msg {
@@ -4515,6 +4533,15 @@ pub async fn dial(endpoint: Endpoint) -> Result<(Link, Greeting), DialFailure> {
         )));
     }
     Ok((Link { sink: wire, stream }, Greeting(msg)))
+}
+
+/// The protocol number a greeting states, read without decoding `ServerInfo`.
+fn greeting_protocol(bytes: &[u8]) -> Option<u32> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    if value.get("t")?.as_str()? != "hello" {
+        return None;
+    }
+    u32::try_from(value.get("v")?.get("protocol")?.as_u64()?).ok()
 }
 
 /// The one spelling of a refusal: a front-end reads `NoListener` as "start a

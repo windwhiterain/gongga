@@ -84,6 +84,9 @@ fn program() -> anyhow::Result<PathBuf> {
 pub(crate) fn arguments(args: &Args) -> Vec<String> {
     let mut out = vec!["--parent".to_string(), std::process::id().to_string()];
     out.extend(window_arguments(args));
+    if args.evolve_wait_server {
+        out.push("--evolve-wait-server".to_string());
+    }
     out
 }
 

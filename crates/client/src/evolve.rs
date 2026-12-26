@@ -27,6 +27,8 @@ pub struct EvolveRequest {
     pub parts: Parts,
     pub client: PathBuf,
     pub tui: PathBuf,
+    #[serde(default)]
+    pub receipt: Option<PathBuf>,
 }
 
 impl EvolveRequest {
@@ -50,6 +52,9 @@ pub struct UiEvolve {
     pub tui: PathBuf,
     /// The server binary to keep when server evolution was not selected.
     pub server_bin: Option<PathBuf>,
+    pub receipt: Option<PathBuf>,
+    /// Whether `evolve swap` owns cancelling and replacing the server.
+    pub server: bool,
 }
 
 /// Validates the staged pair.
@@ -92,19 +97,57 @@ fn program_named(path: &Path, stem: &str) -> bool {
 ///
 /// # Invariant
 ///
-/// The predecessor stays alive until the successor exits. It holds no reader or
-/// writer on the UI pipes after spawning, but keeping the process alive preserves
-/// the console lifetime the UI is waiting on.
+/// Before the successor connects, an error leaves this predecessor alive, its
+/// `client.lock` reclaimed and a failure receipt (never overwriting an `ok`
+/// receipt) written. The predecessor then waits for the successor without
+/// touching the pipes; an exit after an `ok` receipt is not a failed handoff.
 pub async fn handoff_client(
     args: &Args,
     lock: &HomeLock,
     client: &Path,
     parts: Parts,
+    receipt: Option<&Path>,
+) -> anyhow::Result<()> {
+    match run_handoff(args, lock, client, parts, receipt).await {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let confirmed = receipt
+                .and_then(protocol::evolve::read_receipt)
+                .is_some_and(|r| r.ok);
+            if confirmed {
+                return Ok(());
+            }
+            if let Some(path) = receipt {
+                let _ = protocol::evolve::write_receipt(
+                    path,
+                    false,
+                    std::process::id(),
+                    &format!("client handoff failed: {error:#}"),
+                );
+            }
+            if let Err(reclaim) = lock.reclaim() {
+                return Err(error.context(format!("reclaiming client lock failed: {reclaim}")));
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn run_handoff(
+    args: &Args,
+    lock: &HomeLock,
+    client: &Path,
+    parts: Parts,
+    receipt: Option<&Path>,
 ) -> anyhow::Result<()> {
     let predecessor = std::process::id();
     let owner = args.parent.unwrap_or(predecessor);
     let mut arguments = vec!["--parent".to_string(), owner.to_string()];
     arguments.extend(crate::child::window_arguments(args));
+    if let Some(path) = receipt {
+        arguments.push("--evolve-receipt".to_string());
+        arguments.push(path.to_string_lossy().into_owned());
+    }
     let mut command = tokio::process::Command::new(client);
     if !parts.server
         && let Some(server) = crate::server::server_program(&crate::home_of(args)).ok()

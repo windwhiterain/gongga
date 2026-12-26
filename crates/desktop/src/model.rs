@@ -601,11 +601,15 @@ impl Model {
                 client,
                 tui,
                 server_bin,
+                receipt,
+                server,
             } => {
                 return Effect::Evolve(UiEvolve {
                     client,
                     tui,
                     server_bin,
+                    receipt,
+                    server,
                 });
             }
             RenderMessage::Completion {

@@ -4101,21 +4101,31 @@ pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
     else {
         return Outcome::err("request_evolve needs a non-zero --owner pid");
     };
-    // A request to a gone window is a silent no-op once published: refuse it here.
-    if !crate::evolve::os::alive(owner) {
-        return Outcome::err(format!(
-            "request_evolve: owner pid {owner} is not alive; a handover to a gone window can never run"
-        ));
-    }
-    match crate::evolve::os::image(owner).as_deref() {
-        Some("gongga-tui" | "gongga-tui.exe") => {}
-        other => {
-            return Outcome::err(format!(
-                "request_evolve: owner pid {owner} is {}, not gongga-tui",
-                other.unwrap_or("unknown")
-            ));
+    // Invariant: an outer TUI supervisor still matches once resolved to its active leaf.
+    let owner = match crate::evolve::active_tui_owner(owner) {
+        Ok(owner) => owner,
+        Err(why) => return Outcome::err(format!("request_evolve: {why}")),
+    };
+    let receipt = match args
+        .word("receipt")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(word) => {
+            let path = std::path::PathBuf::from(word);
+            if !path.is_absolute() {
+                return Outcome::err("request_evolve needs an absolute --receipt path");
+            }
+            if path.exists() {
+                return Outcome::err(format!(
+                    "request_evolve: --receipt {} already exists; use a fresh path per handoff",
+                    path.display()
+                ));
+            }
+            Some(path)
         }
-    }
+        None => None,
+    };
     let Some(stated) = args.word("parts") else {
         return Outcome::err("request_evolve needs --parts");
     };
@@ -4186,6 +4196,7 @@ pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
         "parts": { "server": server, "client": client, "ui": ui },
         "client": client_path,
         "tui": tui_path,
+        "receipt": receipt,
     });
     d.agent.log_event(None, "evolve", &payload);
     Outcome::ok(format!("requested {stated} evolution for UI pid {owner}"))

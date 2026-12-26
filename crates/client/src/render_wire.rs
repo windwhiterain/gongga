@@ -256,6 +256,10 @@ pub enum RenderMessage {
         tui: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_bin: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        receipt: Option<PathBuf>,
+        #[serde(default)]
+        server: bool,
     },
     /// The candidates for one `Complete` intent, and the token they replace.
     ///
