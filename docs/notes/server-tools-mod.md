@@ -193,10 +193,14 @@ The `description` is in there because a dump is read later, out of context -- a 
 keeping the full output is being able to find the right one again. `slug()` in
 `spill.rs` is what makes it safe for a path.
 
-A page answer -- `read`'s `{path, total_lines, text, ...}` -- has the text as its
-payload: the cap measures the characters of `text`, the spill holds that text, and the
-facts beside it stay in the answer. Reading a spill back therefore costs the page's own
-characters and not the JSON around them.
+A page answer -- `read`'s `{path, total_lines, first, returned, whole, text}` -- is
+exempt from the notice: it is already paged, so the cap cuts it to the whole lines that
+fit instead. The text is the payload (the cap measures its characters, not the JSON
+around it), `returned` becomes the lines kept, `whole` is false, and `next` is the
+offset that continues the page. A page whose first line alone is over the cap has no
+line boundary to cut at and takes the notice like any other answer; a line is never
+split, so `first + returned` always names a whole line. Reading a spill back therefore
+costs the page's own characters and not the JSON around them.
 
 ## standing_dir
 

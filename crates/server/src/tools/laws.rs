@@ -20,8 +20,9 @@ pub const ALL: &[(&str, &str, &str)] = &[
     (
         "max_output",
         "integer",
-        "The longest answer this call returns, in characters. Past it the middle is cut and \
-         the whole of it goes to a file the answer names.",
+        "The longest answer this call returns, in characters. Past it a page answer is cut \
+         to the whole lines that fit and `next` continues it; any other answer is the \
+         notice alone and the whole output goes to a file the answer names.",
     ),
 ];
 

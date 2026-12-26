@@ -120,9 +120,10 @@ done -- so the ceiling never costs the work, only the turn's hold on it.
 ## ToolsConfig::max_output_chars
 
 The longest answer one tool call returns, in characters: over it the answer is the
-notice alone and the whole thing is written to disk. Without it a single `cat`
-of a source file parks tens of kilobytes in the transcript and every later step pays
-for it again.
+notice alone and the whole thing is written to disk, except a page answer (`read`),
+which is cut to the whole lines that fit and carries `next`, the offset that continues
+it. Without it a single `cat` of a source file parks tens of kilobytes in the transcript
+and every later step pays for it again.
 
 One cap for every tool call, whatever answer it carries, and a call's own `max_output`
 overrides it for that call. A tool that capped as well would be a second answer to the

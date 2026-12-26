@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Where the whole of a capped output is written, and how its path is spelled.
 ///
@@ -20,7 +20,8 @@ pub struct Place<'a> {
     pub peer: bool,
 }
 
-/// Caps a call's answer: over `max` characters the answer is the notice alone.
+/// Caps a call's answer: over `max` the notice alone replaces it, except a page, cut to
+/// whole lines (`cut_page`).
 ///
 /// # Invariant
 ///
@@ -71,6 +72,14 @@ pub fn cap_output(
 /// channel owes its session are capped by the same rule. `output` is the payload -- a
 /// string, or a document, whose `text` is the payload; `id`, `time`, `waited`,
 /// `matched` and `exit` are facts about the channel and are not what the model reads.
+///
+/// # Invariant
+///
+/// A page answer (`read`'s `{text, first, returned, total_lines, whole}`) is not
+/// replaced by the notice: over the cap it is cut to the whole lines that fit and stays
+/// a page, `whole` false and `next` the offset that continues it. A page whose first
+/// line alone is over the cap has no line boundary to cut at and takes the notice. See
+/// `docs/notes/server-tools-mod.md`.
 pub fn cap_answer(
     prompts: &crate::prompts::Prompts,
     answer: &Value,
@@ -89,13 +98,17 @@ pub fn cap_answer(
     if payload.chars().count() <= max {
         return answer.clone();
     }
-    let notice = cap_output(prompts, &payload, max, Some(place), label);
     let replaced = match card {
-        Some(mut card) => {
-            card.insert("text".to_string(), Value::String(notice));
-            Value::Object(card)
-        }
-        None => Value::String(notice),
+        Some(card) => match cut_page(&card, max) {
+            Some(page) => page,
+            None => {
+                let notice = cap_output(prompts, &payload, max, Some(place), label);
+                let mut card = card;
+                card.insert("text".to_string(), Value::String(notice));
+                Value::Object(card)
+            }
+        },
+        None => Value::String(cap_output(prompts, &payload, max, Some(place), label)),
     };
     match envelope {
         Some(mut envelope) => {
@@ -132,6 +145,74 @@ fn page_of(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
     let page = card.get("text")?.as_str()?.to_string();
     card.get("path")?;
     Some((page, card))
+}
+
+/// A page cut to the cap: the whole lines that fit, and `next`, the continuing offset.
+///
+/// # Invariant
+///
+/// A page card states `first`, `returned`, `total_lines` and `whole` beside `text`, and
+/// its text is exactly the lines returned. A card without them, or with no whole line
+/// that fits, takes the notice: a line is never split, so `first + returned` is always
+/// the next line. See `docs/notes/server-tools-mod.md`.
+fn cut_page(card: &serde_json::Map<String, Value>, max: usize) -> Option<Value> {
+    let text = card.get("text")?.as_str()?;
+    let first = card.get("first")?.as_u64()?;
+    let returned = usize::try_from(card.get("returned")?.as_u64()?).ok()?;
+    card.get("total_lines")?.as_u64()?;
+    card.get("whole")?.as_bool()?;
+    let lines = python_lines(text);
+    if lines.len() != returned {
+        return None;
+    }
+    let mut kept = 0usize;
+    let mut used = 0usize;
+    for line in &lines {
+        let length = line.chars().count();
+        if used + length > max {
+            break;
+        }
+        used += length;
+        kept += 1;
+    }
+    if kept == 0 || kept >= lines.len() {
+        return None;
+    }
+    let mut page = card.clone();
+    page.insert("text".to_string(), Value::String(lines[..kept].concat()));
+    page.insert("returned".to_string(), json!(kept));
+    page.insert("whole".to_string(), Value::Bool(false));
+    page.insert("next".to_string(), json!(first + kept as u64));
+    Some(Value::Object(page))
+}
+
+/// A page's lines by the file skill's `_lines` split (Python `splitlines`, endings kept).
+fn python_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut chars = text.char_indices().peekable();
+    while let Some((_, c)) = chars.next() {
+        let boundary = match c {
+            '\n' | '\u{000b}' | '\u{000c}' | '\u{001c}' | '\u{001d}' | '\u{001e}' | '\u{0085}'
+            | '\u{2028}' | '\u{2029}' => true,
+            '\r' => {
+                if matches!(chars.peek(), Some((_, '\n'))) {
+                    chars.next();
+                }
+                true
+            }
+            _ => false,
+        };
+        if boundary {
+            let end = chars.peek().map_or(text.len(), |&(index, _)| index);
+            lines.push(&text[start..end]);
+            start = end;
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
 }
 
 /// An answer split into the envelope the cap keeps and the field it replaces.
