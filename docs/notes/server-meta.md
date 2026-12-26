@@ -76,12 +76,11 @@ them -- and nothing else about the file. So `rooted` does not carry `@file(AGENT
 anymore, which is also what the warm-prefix walk needs: it must see the chain that really
 went out, and that chain starts at the first root the plan ordered.
 
-Where a message names it decides what its mention becomes, the same as for any other file: in
-the first message it stays literal -- the plan carries the text under that spelling, and a
-literal mention points at it -- while a message sent later, whose plan is already stamped,
-is inlined by the message that names it (`which message's references reach the plan`). So
-the rules travel twice only when someone names them again, which is the price of every late
-reference and not a reason to keep a second copy anywhere else. The file is read when the prompt row is stamped, like every root, so an edit reaches
+A message that names it leaves the spelling exactly as written and carries no text of its
+own: a file body reaches a request through the plan and through nothing else. So the rules
+are never sent twice, and a message that quotes another session's text quotes a
+`@file(...)` rather than a body. The file is read when the prompt row is stamped, like
+every root, so an edit reaches
 the next row rather than a request already sent: `scripts/append_only_selftest.sh` pins
 that an edit to it moves no head.
 
@@ -177,17 +176,16 @@ start rather than sending a prompt with a hole in it.
 `prompt_in_force` returns that row from then on (see `server-agent.md`), so "when was
 this named" decides whether it is in there at all:
 
-| named in | `@file(...)`, `@skill(...)` |
+| named in | `@file(...)` | `@skill(...)` |
 | --- | --- | --- |
 | the session's first user message | in the plan; the mention stays as written | in the plan; the mention becomes `@skill(<name>) (<path>)` |
 | a message already queued when that row was written | the queue is read too, so it is in the plan as well | same |
-| any later message | inlined by the message itself -- the mention, its path for the machine that holds it, and the file's text -- because the plan is stamped once and never grows | expanded to `@skill(<name>) (<its SKILL.md>)`; the body is not in the plan, so the reader opens the file itself |
+| any later message | not in the plan -- it is stamped once and never grows -- and the mention stays as written: a file body is never a message's | expanded to `@skill(<name>) (<its SKILL.md>)`; the body is not in the plan, so the reader opens the file itself |
 
-`expand_message` reads `rooted` off the stored row and hands it to `meta::expand`: a
-`@file` spelling the row carries stays as written, and one it does not is carried by the
-message that names it. Before that row exists -- the session's first message -- every
-spelling is treated as about to be in it, which is what keeps the first message's
-references literal and planned rather than carried twice.
+`meta::expand` gives no message a `@file` body, whatever the plan holds: the mention is
+the path, and the plan is the one place a file's text enters. So a late reference costs a
+`read` rather than a copy in every later request, and a message that quotes another
+session's text carries its `@file(...)` spellings rather than that session's files.
 
 One more row, because skills name each other: a root's own mentions are walked, so a
 first message naming `@skill(chain)` whose body says `@skill(leaf)` carries both bodies.

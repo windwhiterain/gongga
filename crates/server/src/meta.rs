@@ -466,19 +466,16 @@ pub async fn embed(machines: &Machines<'_>, home: &Path, text: &str) -> String {
 ///
 /// # Invariant
 ///
-/// A `@skill(...)` mention keeps its spelling and gains the `SKILL.md` it names, even
-/// when the plan already carries that body: a body never says where it lives.
-///
-/// An unresolvable reference stays in the text verbatim: an unreadable picture or
-/// an unknown skill must still be a message. `llm` is `None` when no client
-/// resolved, and then only skill references are expanded.
+/// A `@skill(...)` mention keeps its spelling and gains the `SKILL.md` it names: a body
+/// never says where it lives. A `@file(...)` mention is never content of a message -- a
+/// file enters only through the plan's closure (`roots`) -- and stays verbatim when
+/// unreadable. `llm` is `None` when no client resolved: only skills expand then.
 pub async fn expand(
     store: &crate::store::Store,
     machines: &Machines<'_>,
     home: &Path,
     text: &str,
     llm: Option<&LlmClient>,
-    rooted: Option<&[String]>,
 ) -> Expanded {
     let mut out = Expanded::default();
     let imports = crate::tools::skill::imported(machines.sessions, machines.name).await;
@@ -488,36 +485,9 @@ pub async fn expand(
             continue;
         }
         let (replacement, media) = match mention.kind {
-            // A session mention is a literal pointer, not content this message inlines.
-            Reference::Session => continue,
-            // A file the plan carries stays as written; one it does not, this message carries.
-            Reference::File => {
-                if rooted.is_none_or(|keys| keys.iter().any(|key| *key == spelling(&mention))) {
-                    continue;
-                }
-                let space = machines.in_space(mention.remote.as_deref());
-                let Some(body) = content(
-                    machines,
-                    home,
-                    &spelling(&mention),
-                    mention.remote.as_deref(),
-                    &mention.value,
-                    0,
-                )
-                .await
-                else {
-                    continue;
-                };
-                (
-                    format!(
-                        "@{}({}) ({})\n{body}",
-                        Reference::File.name(),
-                        spelled(mention.remote.as_deref(), &mention.value),
-                        space.spell(home, &mention.value)
-                    ),
-                    None,
-                )
-            }
+            // A session mention is a literal pointer and a file mention is the plan's
+            // path: neither is content this message carries.
+            Reference::Session | Reference::File => continue,
             Reference::Skill => match crate::tools::skill::find(
                 &machines.in_space(mention.remote.as_deref()),
                 home,

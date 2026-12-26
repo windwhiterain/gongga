@@ -1391,8 +1391,8 @@ async fn send_message(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
 ///
 /// A message is expanded once, so a stored row never carries a reference a later
 /// retry would resolve differently. A session whose provider cannot be resolved still
-/// takes its message: only the skills are expanded then. A `@file` the prompt row's
-/// plan carries stays as written; one it does not, this message carries.
+/// takes its message: only the skills are expanded then. A `@file` mention stays as
+/// written: `meta::roots` is the one place a file's text enters.
 /// See `docs/notes/server-meta.md`.
 async fn expand_message(
     d: &Dispatch,
@@ -1406,24 +1406,7 @@ async fn expand_message(
     let llm = d.agent.route(session.name(), &session.tuning()).ok();
     let llm = llm.as_ref().map(|(client, _, _)| client.as_ref());
     let home = session.cwd();
-    let prompt = d.store.prompt(session.id()).map_err(|e| e.to_string())?;
-    // No head yet: planning assumes a plan to come; opted-out assumes an empty plan.
-    let empty: [String; 0] = [];
-    let rooted = match prompt.as_ref() {
-        Some(row) => Some(row.rooted.as_slice()),
-        None => {
-            let plan_on = session
-                .tuning()
-                .prefix_cache_plan
-                .unwrap_or(d.agent.config.now().agent.prefix_cache_plan);
-            if plan_on {
-                None
-            } else {
-                Some(empty.as_slice())
-            }
-        }
-    };
-    Ok(crate::meta::expand(&d.store, &machines, &home, &message, llm, rooted).await)
+    Ok(crate::meta::expand(&d.store, &machines, &home, &message, llm).await)
 }
 
 /// Writes one turn under a gate the caller already holds, and runs it.
