@@ -14,6 +14,7 @@ pub fn version_line() -> &'static str {
 pub mod argschema;
 pub mod argtype;
 pub mod channel;
+pub mod evolve;
 pub mod frame;
 pub mod marks;
 pub mod message;

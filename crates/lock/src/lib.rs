@@ -125,6 +125,39 @@ impl HomeLock {
         Ok(())
     }
 
+    /// Restores this process's claim after a handoff to a successor that died.
+    ///
+    /// # Invariant
+    ///
+    /// Never takes a claim a live third party holds: rewrites only a missing
+    /// claim, its own claim, or a claim naming a pid that is no longer alive.
+    pub fn reclaim(&self) -> anyhow::Result<()> {
+        for _ in 0..ATTEMPTS {
+            let holder = match read_holder(&self.path) {
+                Holder::Reading => wait_out_claim(&self.path),
+                other => other,
+            };
+            match holder {
+                Holder::Pid(held) if held == self.pid => return Ok(()),
+                Holder::Pid(held) if alive(held) => {
+                    anyhow::bail!(
+                        "another live process ({held}) holds {}; cannot reclaim it",
+                        self.path.display()
+                    );
+                }
+                Holder::Pid(_) => take_over(&self.path)?,
+                Holder::Missing | Holder::Reading => {}
+            }
+            if claim(&self.path, self.pid)? {
+                return Ok(());
+            }
+        }
+        anyhow::bail!(
+            "could not reclaim {}: it kept changing hands",
+            self.path.display()
+        )
+    }
+
     /// Adopts the claim a live predecessor has just handed to this process.
     ///
     /// # Invariant
