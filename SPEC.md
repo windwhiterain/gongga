@@ -76,6 +76,7 @@ fn exec(
   args: list[str],
   input: optional[str] = none,
   persistent: bool = false,
+  detached: bool = false,
   id: Channel = "/{bin}/default",
   wait: optional[time] = none, #summary
   until: optional[str] = channel_default(),
@@ -85,6 +86,11 @@ fn exec(
   # `persistent` is read only when a channel starts. A non-persistent channel ends
   # after its first successful `until` match; timeout and interruption never end it.
   # An existing channel keeps the value it was started with.
+  # `detached` is read only when a channel starts too, and stays for its whole life:
+  # a stop of this server (`cancel`, a signal, the server closing) never ends a
+  # detached channel, and a later start adopts it. The harness still lists it, reads
+  # and writes it and notices its end, and `del_channel` or `del_session` still ends
+  # it. An existing channel keeps the value it was started with.
   # create a channel running the binary at `bin` if `id` does not exists.
   # if `id` exists and `bin` arg doesn't match the channel's `bin`, report error.
   # `cwd` says where the program runs and so which machine: it settles the channel's
@@ -105,6 +111,10 @@ fn gongga_cli(
   # equal to gongga_cli(Cmd{name: <tool>, args: args})
 ```
 - channel: a sub-process that can detached and adopted to live across server restart.
+  # a channel started with `detached = true` is detached for its whole life: no stop of
+  # this server ends it, an adopted one is not armed into the server's life again, and
+  # `del_channel` or `del_session` is what ends it. Any other channel is kept across a
+  # stop only by `cancel(keep_alive)`.
   # a channel is non-persistent by default and ends after its first successful `until`
   # match. `persistent = true` at startup keeps it for later input. Timeout, cancellation
   # and an arriving message never end it.
@@ -161,9 +171,11 @@ Cmd := {
 }
 Session := path # sticky
 SessionPath := path # sticky; a path in a session's namespace: a session's own name or a prefix of one
-fn new_channel(id: optional[Channel] = none, name: str, cwd: optional[path] = none, persistent: bool = false, session: Session = caller()):
+fn new_channel(id: optional[Channel] = none, name: str, cwd: optional[path] = none, persistent: bool = false, detached: bool = false, session: Session = caller()):
   # a name in use is refused: `exec` speaks to that one.
   # `persistent` is read only here, at startup; later calls inherit it.
+  # `detached` is read only here, at startup, and stays for the channel's life: a stop
+  # of this server never ends it, and a later start adopts it.
   # `cwd` is where its program runs, and so which machine: a stated one that names a
   # machine is there, else the session's own.
 fn new_channel_id(prefix: optional[path] = none, session: Session = caller()) -> Channel
@@ -263,7 +275,7 @@ cancel(keep_alive: bool = false):
   # queue following notices.
   # for running sessions that are not waiting, set canceled flag to them, restart will auto continue session with cancel flag.
   # for running sessions that are waiting, set waiting flag to them, restart will continue their waiting for the lefting time.
-  # interrupt every running session, then quit, by default kill all channel, if keep_alive, make every channel detached, retart will adopt them.
+  # interrupt every running session, then quit, by default kill all channel except a detached one, if keep_alive, make every channel detached, restart will adopt them.
   # killing channel/failed to adopting channel will produce channel end notice.
 live_compact(settled: str, next: str, continue: bool = true, session: Session = caller())
   # `next` is stored as a user turn, so the request after the checkpoint answers it

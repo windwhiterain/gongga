@@ -46,6 +46,12 @@ impl Cmd for ExecTool {
                 .get("persistent")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            // SPEC: detachment is startup state too; an existing channel keeps the
+            // value it was started with.
+            let detached = args
+                .get("detached")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             // SPEC: `gongga_cli` selects the command route; `exec` owns its wait.
             let command_route = bin == Some("gongga_cli");
             // A stateless row names its channel after the call, so no earlier program is
@@ -220,6 +226,7 @@ impl Cmd for ExecTool {
                         &cwd,
                         &env,
                         persistent,
+                        detached,
                         &id,
                     )
                     .await

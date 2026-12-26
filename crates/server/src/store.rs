@@ -3553,12 +3553,14 @@ impl Store {
         relay: Option<(u32, i64)>,
         // Whether the channel survives command exit and successful `until` matches.
         persistent: bool,
+        // Whether this channel is detached from this server for its whole life.
+        detached: bool,
     ) -> anyhow::Result<i64> {
         let conn = self.lock();
         conn.execute(
             "INSERT INTO channels (session, path, program, remote, dir, pid, started_at, \
-             relay_pid, relay_started_at, persistent)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             relay_pid, relay_started_at, persistent, detached)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 session,
                 path,
@@ -3570,6 +3572,7 @@ impl Store {
                 relay.map(|(pid, _)| i64::from(pid)),
                 relay.map(|(_, at)| at),
                 persistent,
+                detached,
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -3590,12 +3593,22 @@ impl Store {
         program: &str,
         remote: Option<&str>,
         persistent: bool,
+        detached: bool,
     ) -> anyhow::Result<i64> {
         let conn = self.lock();
         conn.execute(
-            "INSERT INTO channels (session, path, program, remote, dir, pid, started_at, persistent) \
-             VALUES (?1, ?2, ?3, ?4, '', 0, ?5, ?6)",
-            params![session, path, program, remote, now_millis(), persistent],
+            "INSERT INTO channels (session, path, program, remote, dir, pid, started_at, \
+             persistent, detached)
+             VALUES (?1, ?2, ?3, ?4, '', 0, ?5, ?6, ?7)",
+            params![
+                session,
+                path,
+                program,
+                remote,
+                now_millis(),
+                persistent,
+                detached
+            ],
         )?;
         Ok(conn.last_insert_rowid())
     }
@@ -3642,7 +3655,7 @@ impl Store {
     pub fn channels_of(&self, session: &str) -> anyhow::Result<Vec<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached
              FROM channels WHERE session = ?1 ORDER BY path",
         )?;
         let rows = stmt
@@ -3660,7 +3673,7 @@ impl Store {
     pub fn every_channel(&self) -> anyhow::Result<Vec<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached
              FROM channels ORDER BY id",
         )?;
         let rows = stmt
@@ -3673,7 +3686,7 @@ impl Store {
     pub fn channel_of(&self, session: &str, path: &str) -> anyhow::Result<Option<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached
              FROM channels WHERE session = ?1 AND path = ?2",
         )?;
         let mut rows = stmt.query(params![session, path])?;
@@ -3687,7 +3700,7 @@ impl Store {
     pub fn channel_by_id(&self, id: i64) -> anyhow::Result<Option<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached
              FROM channels WHERE id = ?1",
         )?;
         let mut rows = stmt.query(params![id])?;
@@ -3761,11 +3774,12 @@ impl Store {
     /// A state, not an argument: the flag outlives the stop that wrote it, so a
     /// later stop that asked for nothing spares these too. This is the whole of
     /// SPEC's "make every channel detached" -- a row that carries it is one the next
-    /// start may adopt.
-    pub fn mark_detached(&self) -> anyhow::Result<usize> {
+    /// start may adopt. A channel started detached is not marked: it is not the next
+    /// start's to adopt.
+    pub fn mark_keep_alive(&self) -> anyhow::Result<usize> {
         Ok(self
             .lock()
-            .execute("UPDATE channels SET detached = 1", [])?)
+            .execute("UPDATE channels SET keep_alive = 1 WHERE detached = 0", [])?)
     }
 
     /// Clears the flag on one channel: the relay was adopted, or the channel ended.
@@ -3774,22 +3788,22 @@ impl Store {
     ///
     /// Adoption is what clears it, so a second start does not offer the same relay
     /// again. A row that ends takes its flag with it either way.
-    pub fn clear_detached(&self, id: i64) -> anyhow::Result<()> {
+    pub fn clear_keep_alive(&self, id: i64) -> anyhow::Result<()> {
         self.lock().execute(
-            "UPDATE channels SET detached = 0 WHERE id = ?1",
+            "UPDATE channels SET keep_alive = 0 WHERE id = ?1",
             params![id],
         )?;
         Ok(())
     }
 
-    /// The channels a start may adopt: a `cancel` marked them, and this is where the
-    /// relay's identity lives.
-    pub fn detached_channels(&self) -> anyhow::Result<Vec<ChannelRow>> {
+    /// The channels a `cancel --keep_alive` asks the next start to adopt; not a detached one.
+    pub fn kept_channels(&self) -> anyhow::Result<Vec<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
             "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, \
-             wait_marker, until_sentinel, detached, relay_pid, relay_started_at, start_error, persistent
-             FROM channels WHERE detached = 1 ORDER BY id",
+             wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, \
+             persistent, detached
+             FROM channels WHERE keep_alive = 1 AND detached = 0 ORDER BY id",
         )?;
         let rows = stmt
             .query_map([], channel_row)?
@@ -4440,7 +4454,15 @@ pub struct ChannelRow {
     ///
     /// A state, not an argument: it survives the stop that set it, so a later stop
     /// that did not ask spares it too. `stop_every` reads this; nothing else writes
-    /// it but `mark_detached` and `clear_detached`.
+    /// it but `mark_keep_alive` and `clear_keep_alive`.
+    pub keep_alive: bool,
+    /// Whether this channel was started detached, so no stop of this server ends it.
+    ///
+    /// # Invariant
+    ///
+    /// A startup property of the channel, not of a stop: written once by the start
+    /// and kept for the channel's life. `stop_every` spares it, its relay is not
+    /// armed into the server's life, and no adoption clears it.
     pub detached: bool,
     /// The relay's pid, not [`Self::pid`]; `None` is a row written before the column, or a
     /// channel on a peer.
@@ -4478,11 +4500,12 @@ fn channel_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelRow> {
         wrote_at: row.get(9)?,
         wait_marker: row.get(10)?,
         until_sentinel: row.get(11)?,
-        detached: row.get::<_, i64>(12)? != 0,
+        keep_alive: row.get::<_, i64>(12)? != 0,
         relay_pid: row.get(13)?,
         relay_started_at: row.get(14)?,
         start_error: row.get(15)?,
         persistent: row.get::<_, i64>(16)? != 0,
+        detached: row.get::<_, i64>(17)? != 0,
     })
 }
 

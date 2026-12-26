@@ -115,4 +115,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # Content 41 teaches the older match-only lifetime, so a protocol-41 build must keep 41.
 # 44: this build publishes `set_session_alias`, which the unknown-argument refusal
 # names. Content 43 teaches neither the command nor its name, so this build requires 44.
-protocol = 44
+# 45: this build publishes startup-only `detached` on `exec` and `new_channel`, and
+# needs the `25-to-26.py` step that keeps `cancel --keep_alive`'s column and adds the
+# channel's own. Content 44 neither teaches the option nor carries the migrator.
+protocol = 45

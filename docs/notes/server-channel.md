@@ -20,7 +20,7 @@ directory under `<home>/channels/ch-<opaque>/`:
 
 A row whose `session` is `NULL` is the harness's own. It is absent from the doors
 that ask by session (`ls_channel`, `del_session`) and present in every door that asks
-by process (`mark_detached`, `stop_every`, `adopt`, `adopt_kept`). Its end is a log
+by process (`mark_keep_alive`, `stop_every`, `adopt`, `adopt_kept`). Its end is a log
 line, because there is no session to queue a notice for.
 
 A channel *here* starts in a directory this machine has, whatever the session's own
@@ -162,6 +162,32 @@ row is false.
 
 A session's tool head is append-only. A session stamped before protocol 41 keeps the
 schema it was sent; start a new session to offer the new `persistent` argument.
+
+## A detached channel is never the server's (`detached`)
+
+`detached` is the channel's own startup property beside `persistent`: what `exec`
+(`detached = true`) or `new_channel --detached` states when it starts, and a later call
+keeps the value it was started with. It governs the channel's relation to this server,
+not its program's exit: a detached channel is not this server's to stop.
+
+- **No job object.** On Windows a relay is put under an armed job (`KILL_ON_JOB_CLOSE`)
+  so the server's death takes it; a detached channel's relay is spawned unarmed
+  (`Arming::Never`), so a signal, a window leaving or a killed server cannot reach it.
+  On every platform `stop_every` skips the row, with the rows a handover kept: `cancel`
+  ends every channel that is neither `keep_alive` nor `detached`.
+- **The flag stays.** `adopt_kept` takes over the rows a `cancel --keep_alive` kept and
+  clears `keep_alive` once their relay is re-armed; a detached row is never in that
+  list (`kept_channels` excludes it) and `detached` is never cleared. It needs no arm:
+  its relay was never the server's to hold.
+- **Still the harness's.** The row is what it always was: `ls_channel` lists it,
+  `exec` and `input_channel` read and write it, the watcher notices its end for a wait
+  flag, `adopt` notices and reaps one that ended while no server ran, and `del_channel`
+  (or `del_session`, which ends the channels its session started) still sends `kill`
+  and removes the row. A non-persistent detached channel still ends on command exit or
+  a successful `until` match, as any other channel does.
+- **The flag is renamed, not reused.** The handover flag `cancel --keep_alive` writes
+  is `keep_alive`; `detached` is the channel's own. `25-to-26.py` renames the old
+  column (which only ever meant the handover) and adds `detached`.
 
 ## A call streams what it waits on
 
@@ -469,7 +495,7 @@ slice that removes their last caller removes them.
 
 ## Adopting what a stop kept (`Channels::adopt`, `Channels::adopt_kept`, `Channels::stop_every`)
 
-`cancel --keep_alive` marks every row `detached` and says the next start adopts them.
+`cancel --keep_alive` marks every row `keep_alive` and says the next start adopts them.
 A channel is not a process the server owns -- it is a program a relay keeps,
 read and written through its files -- so "adopted" is not a step taken at start: it is
 the relay's watcher speaking for a row that is still live. What a start can say is the
@@ -478,11 +504,11 @@ has ended is told to its session as a channel end notice -- what it printed, and
 it ended with -- and then removed (`Channels::reap`). The notice goes before the turns
 that would read it, which is why `run` adopts before it resumes anything.
 
-**The flag is a state, not the stop's argument.** `detached` is a column, so it
+**The flag is a state, not the stop's argument.** `keep_alive` is a column, so it
 outlives the stop that wrote it: a later stop that asked for nothing spares those rows
 too. That is the whole fix -- before it, `keep_alive` was read once and forgotten, so
 any default `cancel` after the handover ended what the handover had kept (a window
-leaving, a second evolve). `stop_every` now skips a row carrying the flag.
+leaving, a second evolve). `stop_every` skips a row carrying `keep_alive` or `detached`.
 
 **Adoption needs the relay's own id.** The row's `pid` is the *program's*, read from the
 relay's `status`, so a successor holding only that can see the program is gone but cannot

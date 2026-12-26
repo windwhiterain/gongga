@@ -391,6 +391,10 @@ CREATE TABLE IF NOT EXISTS channels (
     -- Without it a later stop that did not ask -- a window leaving, a signal --
     -- ends what an earlier one kept, and `keep_alive` would mean only "until the
     -- next stop". See `docs/notes/server-channel.md`.
+    keep_alive INTEGER NOT NULL DEFAULT 0,
+    -- Whether this channel was started detached: it is not this server's to stop.
+    -- Read at startup and kept for the channel's life; `stop_every` spares it and
+    -- its relay is never armed into the server's life. See `docs/notes/server-channel.md`.
     detached INTEGER NOT NULL DEFAULT 0,
     -- The relay's own pid, which is not the program's: `pid` is what the program
     -- runs as, read from the relay's `status`. A successor that only has `pid`

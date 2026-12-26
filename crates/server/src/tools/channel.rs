@@ -333,6 +333,7 @@ impl Channels {
         cwd: &Path,
         env: &[(String, String)],
         persistent: bool,
+        detached: bool,
         id: &str,
     ) -> Result<ChannelRow, String> {
         self.start_as(
@@ -344,6 +345,7 @@ impl Channels {
             cwd,
             env,
             persistent,
+            detached,
             id,
             false,
         )
@@ -360,6 +362,7 @@ impl Channels {
         cwd: &Path,
         env: &[(String, String)],
         persistent: bool,
+        detached: bool,
         id: &str,
         split_streams: bool,
     ) -> Result<ChannelRow, String> {
@@ -409,11 +412,11 @@ impl Channels {
             // That machine's own environment: the caller passes what the machine owns.
             Some(machine) => {
                 // A peer without Gongga runs as its SSH user; no token jail is promised. See `docs/notes/server-explore.md`.
-                self.begin(session, &path, bin, machine, words, persistent)
+                self.begin(session, &path, bin, machine, words, persistent, detached)
                     .await
             }
             None => {
-                let (place, pid, relay) = self.start_here(&words, mode).await?;
+                let (place, pid, relay) = self.start_here(&words, mode, detached).await?;
                 let id = self
                     .store
                     .add_channel(
@@ -425,6 +428,7 @@ impl Channels {
                         pid,
                         relay.map(|relay| (relay.pid, relay.started_at)),
                         persistent,
+                        detached,
                     )
                     .map_err(quiet)?;
                 let row = self
@@ -457,10 +461,11 @@ impl Channels {
         machine: &str,
         words: crate::relay::Words,
         persistent: bool,
+        detached: bool,
     ) -> Result<ChannelRow, String> {
         let id = self
             .store
-            .begin_channel(session, path, bin, Some(machine), persistent)
+            .begin_channel(session, path, bin, Some(machine), persistent, detached)
             .map_err(quiet)?;
         let cancel = CancellationToken::new();
         self.bringing_up
@@ -552,6 +557,7 @@ impl Channels {
         &self,
         words: &crate::relay::Words,
         mode: crate::explore::Mode,
+        detached: bool,
     ) -> Result<(Where, u32, Option<RelayId>), String> {
         let dir = self
             .root
@@ -566,7 +572,7 @@ impl Channels {
         std::fs::write(dir.join("in"), b"").map_err(|e| format!("could not write `in`: {e}"))?;
         let log = dir.join("relay.log");
         let place = Where::Here(dir);
-        let opened = self.open_channel(&place, &log, words, mode).await;
+        let opened = self.open_channel(&place, &log, words, mode, detached).await;
         match opened {
             // The relay's own id, not the program's: a successor with only the pid can see
             // it is gone but cannot find the relay.
@@ -594,9 +600,10 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
         mode: crate::explore::Mode,
+        detached: bool,
     ) -> Result<(u32, RelayId), Refused> {
         match self
-            .launch_relay(&self.relay_program(), place, log, words, mode)
+            .launch_relay(&self.relay_program(), place, log, words, mode, detached)
             .await
         {
             Ok(pid) => Ok(pid),
@@ -604,7 +611,10 @@ impl Channels {
             // is already the answer.
             Err(refused) if refused.may_be_out_of_date() => {
                 match self.home().and_then(crate::shell_command::refresh_relay) {
-                    Some(fresh) => self.launch_relay(&fresh, place, log, words, mode).await,
+                    Some(fresh) => {
+                        self.launch_relay(&fresh, place, log, words, mode, detached)
+                            .await
+                    }
                     // Nothing to update from: the words name the two protocols, and
                     // that is what this start can say.
                     None => Err(refused),
@@ -629,6 +639,7 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
         mode: crate::explore::Mode,
+        detached: bool,
     ) -> Result<(u32, RelayId), Refused> {
         #[cfg(not(windows))]
         if mode == crate::explore::Mode::Read {
@@ -637,7 +648,8 @@ impl Channels {
                 words: "read mode requires the Windows restricted-token launcher".to_string(),
             });
         }
-        let (pid, started_at, held) = self.launch_as_server(relay, place, log, words, mode)?;
+        let (pid, started_at, held) =
+            self.launch_as_server(relay, place, log, words, mode, detached)?;
         let relay_id = RelayId { pid, started_at };
         self.await_status(place, &log.display().to_string(), held)
             .await
@@ -653,6 +665,7 @@ impl Channels {
         log: &Path,
         words: &crate::relay::Words,
         mode: crate::explore::Mode,
+        detached: bool,
     ) -> Result<(u32, i64, Held), Refused> {
         let mut args = vec![
             "--relay".to_string(),
@@ -665,8 +678,13 @@ impl Channels {
         if mode == crate::explore::Mode::Read {
             args.push("--read-only".to_string());
         }
-        let mut job = crate::tools::detached::DetachedJob::launch_program(
-            relay, &args, &self.root, log, &words.env,
+        // A detached channel's relay is never armed: no stop of this server reaches it.
+        let arming = match detached {
+            true => crate::tools::detached::Arming::Never,
+            false => crate::tools::detached::Arming::Server,
+        };
+        let mut job = crate::tools::detached::DetachedJob::launch_program_armed(
+            relay, &args, &self.root, log, &words.env, arming,
         )
         .map_err(|e| Refused {
             code: None,
@@ -678,7 +696,7 @@ impl Channels {
         })?;
         // In this server's tree: only a `cancel` lets it go. A failed arm is said below.
         #[cfg(windows)]
-        if !crate::tools::job::arm(job.pid) {
+        if !detached && !crate::tools::job::arm(job.pid) {
             tracing::warn!(
                 pid = job.pid,
                 program = %words.program,
@@ -1275,6 +1293,7 @@ impl Channels {
                     "dir": row.dir,
                     "started_at": row.started_at,
                     "persistent": row.persistent,
+                    "detached": row.detached,
                 "unread": unread,
             }));
         }
@@ -1439,7 +1458,7 @@ impl Channels {
     /// leaving later, or a second handover, spares these too. That is the whole
     /// difference between this and passing `keep_alive` once.
     pub async fn mark_kept(&self) -> usize {
-        match self.store.mark_detached() {
+        match self.store.mark_keep_alive() {
             Ok(marked) => marked,
             Err(e) => {
                 tracing::warn!("could not mark the channels to keep: {e}");
@@ -1455,7 +1474,8 @@ impl Channels {
     ///
     /// `kill` in the command file and the row gone together: a row left behind would be
     /// adopted by the next start as a channel that answers nothing. A row carrying
-    /// `detached` is spared, because a handover kept it.
+    /// `keep_alive` is spared, because a handover kept it; a row carrying `detached`
+    /// is spared because it was never this server's to stop.
     pub async fn stop_every(&self) -> usize {
         let rows = match self.store.every_channel() {
             Ok(rows) => rows,
@@ -1469,7 +1489,7 @@ impl Channels {
         // once, however many rows it owns.
         let deadline = tokio::time::Instant::now() + self.config.now().endpoint.answer_timeout;
         for row in rows {
-            if row.detached {
+            if row.keep_alive || row.detached {
                 continue;
             }
             if row.dir.is_empty() {
@@ -1572,9 +1592,10 @@ impl Channels {
     /// The flag is what makes this possible, and the relay's own id is on the row because
     /// the program's pid cannot name it. A relay whose pid is gone, or no longer matches
     /// `relay_started_at`, ended while no server held it: the row goes and the channel is
-    /// noticed. A row with no relay id is left marked.
+    /// noticed. A row with no relay id is left marked. A detached one is never here:
+    /// its relay is not the server's to arm.
     pub async fn adopt_kept(&self) -> usize {
-        let rows = match self.store.detached_channels() {
+        let rows = match self.store.kept_channels() {
             Ok(rows) => rows,
             Err(e) => {
                 tracing::warn!("could not read the channels to adopt: {e}");
@@ -1607,7 +1628,7 @@ impl Channels {
             }
             // The flag is spent: the relay is this server's now, and one more start must
             // not offer it again.
-            let _ = self.store.clear_detached(row.id);
+            let _ = self.store.clear_keep_alive(row.id);
             adopted += 1;
         }
         if adopted > 0 {
