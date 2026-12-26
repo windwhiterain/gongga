@@ -76,9 +76,17 @@ remote://whiting_main//workspace)` and gets `remote "whiting_main" did not answe
   runs from `.dev/evolve-<stamp>/`, whose directory has no `gongga-runner(.exe)` and no
   cross pair → `local_payload` cannot answer after any evolve. This is another way the
   same refusal appears.
-- `mbx build` does not build the other-platform pair; only `scripts/build.sh --remote-only`
-  does. After every protocol bump someone must run it (and until then placement cannot
-  happen) — no build path makes it part of the normal build.
+- The `gongga-bundle` crate's `remote` feature exists (`crates/bundle/Cargo.toml`
+  `remote = []`, default off: `default = ["payload"]`). `crates/bundle/build.rs` passes
+  `--local-only` to `scripts/build.sh` unless `CARGO_FEATURE_REMOTE` is set; with it the
+  bundle embeds the other-platform runner and relay. But it is not in effect for this
+  live server: `gongga-bundle` is not in the workspace `default-members` (plain `mbx
+  build` never builds it), and the process is `C:\resource\gongga\target\debug\gongga-server.exe`,
+  a plain server build whose directory has no pair. A bundle built with
+  `--features remote` and installed would carry the pair. Our `scripts/build.sh
+  --remote-only` call is the same build work that feature path performs (build.rs runs
+  exactly this script when the feature is on). After every protocol bump the pair must
+  still be rebuilt somehow: no default build path does it.
 - `Space::stat` / `list` turn every failure into `None`; the "did not answer" line names
   an answer that never was. `Space::directory_exists` is the Result-shaped sibling that
   keeps the reason; `check_placement` should use it.
