@@ -35,7 +35,7 @@ in the agent's shell:
 | file | what it owns |
 | --- | --- |
 | `evolve.rs` | `Run` paths, `Manifest` (key=value, bash-era compatible), `Parts`, lease, `evolve-current`, root walk, stamp, `same_as_server`, verb dispatch |
-| `evolve/stage.rs` | answer a receipt → lease → background: `mbx build` → `migrate_chain_check` → copy four binaries → build id → own facts → owner validation → manifest + pointer → notice the outcome |
+| `evolve/stage.rs` | answer a receipt → lease → background: `mbx build` → `migrate_chain_check` → copy four binaries → own facts → owner validation → manifest + pointer → notice the outcome |
 | `evolve/swap.rs` | answer a receipt (current/lease/staged/session checks) → background: snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → `request_evolve` in-process → notice, then `cancel(keep_alive)` in-process |
 | `evolve/waiter.rs` | `gongga-server --evolve-wait <manifest>`: std-only loop, supersede exit, hung-shape escalation, takeover (cd `server.cwd`, spawn old argv; unix exec) |
 | `evolve/status.rs` | `status` and `clean` (pid-only kills, server/parent guard, lease release, `artifacts`) |

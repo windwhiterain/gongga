@@ -914,8 +914,8 @@ impl Agent {
             return Ok(kept);
         }
         let prompts = crate::prompts::shared();
-        // The prose carries no value at all: the card below states the name, the
-        // build, the first minute and the directory.
+        // The prose carries no value at all: the card below states the name,
+        // the first minute and the directory.
         let instructions = prompts.system();
         let home = std::path::PathBuf::from(&here);
         let tail = Some(prompts.render(
@@ -927,7 +927,6 @@ impl Agent {
             },
             &[
                 ("session", name),
-                ("build", protocol::BUILD),
                 ("now", &crate::clock::now()),
                 ("cwd", &here),
                 ("remote", remote.unwrap_or_default()),
@@ -1007,7 +1006,6 @@ impl Agent {
             parameters: self.shared_arguments(),
             model: Some(model.to_string()),
             remote: session.remote_name(),
-            build: protocol::BUILD.to_string(),
             event: "first".to_string(),
         };
         self.store.write_head_once(id, &tool_set)?;
@@ -3187,7 +3185,6 @@ mod tests {
                     parameters: None,
                     model: None,
                     remote: None,
-                    build: String::new(),
                     event: String::new(),
                 },
             )

@@ -1,24 +1,14 @@
 //! Wire protocol and reliable-UDP transport for the server, CLI and TUI.
 //! See `docs/notes/protocol-lib.md`.
 
-/// Which code this is: the commit, one id for all three programs.
+/// What `--version` answers: this build's package version, and nothing else.
 ///
 /// # Invariant
 ///
-/// The whole identity, and the only one. "Are these three one build" is then a
-/// comparison rather than a guess, and a bug report carries the answer instead of
-/// a release number that cannot tell two builds of that release apart.
-pub const BUILD: &str = env!("GONGGA_BUILD");
-
-/// What `--version` answers: which code this is, and nothing else.
-///
-/// # Invariant
-///
-/// `BUILD` alone. `0.2.0` is a release number that cannot tell two builds of one
-/// release apart, so it is a second thing to read and a weaker answer than the
-/// commit it would sit next to. One identity, one line, every program.
+/// One line, every program, read from the package version; no compile-time
+/// checkout identity.
 pub fn version_line() -> &'static str {
-    BUILD
+    env!("CARGO_PKG_VERSION")
 }
 
 pub mod argschema;

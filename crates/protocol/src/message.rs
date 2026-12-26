@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -228,8 +228,6 @@ pub enum ClientMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientInfo {
     pub version: String,
-    /// The build of the program dialing: see [`crate::BUILD`].
-    pub build: String,
     /// Free-form label shown by the server in logs, e.g. `gongga-tui/pid-1234`.
     ///
     /// # Invariant
@@ -325,8 +323,6 @@ pub enum ServerMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerInfo {
     pub version: String,
-    /// The build of the program that owns this session: see [`crate::BUILD`].
-    pub build: String,
     pub pid: u32,
     pub started_at: i64,
     /// The home this server owns, so a client can tell it reached its own.

@@ -224,24 +224,22 @@ for this reason.
 
 ## dynamic_tail
 
-The session's start card: name, the model it runs on, the harness and the commit it
-runs, the minute of the **first** turn, and the directory that turn stood in. Stamped
-once into the first prompt row and replayed verbatim from the store after that, so what
-a request has sent is never rewritten.
+The session's start card: name, the model it runs on, the minute of the **first**
+turn, and the directory that turn stood in. Stamped once into the first prompt row
+and replayed verbatim from the store after that, so what a request has sent is never
+rewritten.
 
 `{{model}}` is the one field that can change under a session: `set_session --model`
 swaps it without moving anything. The prompt row records the model the card was
 stamped for, and a swap re-stamps the card the way a move already does -- otherwise a
 session would keep reading a card that names a model it no longer runs on, and "which
-model am I" is a question the card exists to answer. `{{build}}` is `protocol::BUILD`, the same identity a bug report carries, so a
-model reading its own prompt can say which build it is.
+model am I" is a question the card exists to answer.
 
 It is not part of `instructions` and not a message of its own: `RequestBody` puts it in
 front of the text of the session's first user message, which is where SPEC puts it now.
 See `docs/notes/server-body.md` for the three positions tried and what each measured.
 What it buys: a session that is asked "what time is it" or "where are you" answers
-without a tool call, and a transcript replayed later says when it happened and which
-build said it.
+without a tool call, and a transcript replayed later says when it happened.
 
 ## dynamic_tail_remote
 

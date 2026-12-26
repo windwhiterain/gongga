@@ -167,11 +167,10 @@ card = json.loads(c.execute(
 for value in ("`reader`", "$GONGGA_SESSION"):
     assert value not in prose, prose[:200]
 assert "{{" not in prose and "}}" not in prose, prose[:200]
-# The card states the session, the build and the directory. Which sentence carries
-# them is the prompt's to choose -- this check is about the facts arriving, never
-# about the words around them.
+# The card states the session and the directory. Which sentence carries them is
+# the prompt's to choose -- this check is about the facts arriving, never about
+# the words around them.
 assert "reader" in card, card
-assert re.search(r"[0-9a-f]{7,}", card), card
 cwd = sys.argv[2].replace("\\", "/").lower()
 assert cwd in card.replace("\\", "/").lower(), card
 INNER

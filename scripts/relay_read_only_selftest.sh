@@ -59,7 +59,6 @@ words = {
     "cwd": str(workspace),
     "env": [],
     "split_streams": False,
-    "build": "selftest",
 }
 (root / "cmd").write_text(json.dumps(words), encoding="utf-8")
 (root / "in").write_bytes(b"")

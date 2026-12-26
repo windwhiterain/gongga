@@ -4086,14 +4086,13 @@ async fn trigger_event(d: &Dispatch, args: &Args) -> Outcome {
     Outcome::ok(format!("event `{event}` published"))
 }
 
-/// Asks one local window to replace the selected processes from a staged build.
+/// Asks one local window to replace the selected processes from a staged pair.
 ///
 /// # Invariant
 ///
 /// The request travels as the event log's existing free-form `Record`, not as a new
-/// wire variant. The client still validates the paths and every binary's build before
-/// it executes anything; this command only refuses malformed requests and publishes
-/// the accepted one.
+/// wire variant. The client still validates the paths before it executes anything;
+/// this command only refuses malformed requests and publishes the accepted one.
 pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
     let Some(owner) = args
         .word("owner")
@@ -4145,10 +4144,6 @@ pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
     if !client && !ui {
         return Outcome::err("request_evolve needs client or ui; server-only uses evolve swap");
     }
-    let build = args.word("build").unwrap_or("").trim();
-    if build.is_empty() {
-        return Outcome::err("request_evolve needs --build");
-    }
     let named_client = args.word("client").unwrap_or("").trim();
     let named_tui = args.word("tui").unwrap_or("").trim();
     if named_client.is_empty() || named_tui.is_empty() {
@@ -4189,14 +4184,11 @@ pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
     let payload = json!({
         "owner": owner,
         "parts": { "server": server, "client": client, "ui": ui },
-        "build": build,
         "client": client_path,
         "tui": tui_path,
     });
     d.agent.log_event(None, "evolve", &payload);
-    Outcome::ok(format!(
-        "requested {stated} evolution for UI pid {owner} from build {build}"
-    ))
+    Outcome::ok(format!("requested {stated} evolution for UI pid {owner}"))
 }
 
 /// `set_goal`: writes a session's standing instruction and starts the turn that answers it.

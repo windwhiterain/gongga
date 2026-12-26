@@ -173,7 +173,6 @@ async fn work(
         let mut request = protocol::Args::new();
         request.insert("owner", owner.to_string());
         request.insert("parts", manifest.get("parts").unwrap_or("").to_string());
-        request.insert("build", manifest.get("build").unwrap_or("").to_string());
         request.insert("client", manifest.get("client").unwrap_or("").to_string());
         request.insert("tui", manifest.get("tui").unwrap_or("").to_string());
         let answered = crate::commands::request_evolve(d, &request).await;
@@ -191,9 +190,8 @@ async fn work(
                 let _ = std::fs::remove_dir_all(run.lease());
             }
             return Ok(Done::Requested(format!(
-                "evolve: requested {} evolution for UI pid {owner} from build {}",
-                manifest.get("parts").unwrap_or(""),
-                manifest.get("build").unwrap_or("")
+                "evolve: requested {} evolution for UI pid {owner}",
+                manifest.get("parts").unwrap_or("")
             )));
         }
     }

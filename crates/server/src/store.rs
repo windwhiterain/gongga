@@ -31,7 +31,7 @@ pub struct Prompt {
     /// still sent inside `plan`.
     #[serde(default)]
     pub agents_md: Option<String>,
-    /// The start card: name, build, the first turn's time and cwd. Stamped once.
+    /// The start card: name, the first turn's time and cwd. Stamped once.
     #[serde(default)]
     pub tail: Option<String>,
     /// Legacy field, never sent. Current heads keep shared arguments in the tool row.
@@ -91,9 +91,6 @@ pub struct ToolSet {
     /// The peer of the first request: a record, never compared.
     #[serde(default)]
     pub remote: Option<String>,
-    /// The build that rendered it: a record, never compared.
-    #[serde(default)]
-    pub build: String,
     /// Which stored change wrote this row: `first`, read by a person only.
     #[serde(default)]
     pub event: String,

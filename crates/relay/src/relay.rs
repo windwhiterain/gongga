@@ -19,8 +19,8 @@ use std::time::Duration;
 /// # Invariant
 ///
 /// Bumped when `Words` or `Status` changes in a way the other side would misread, and
-/// only then. Compatibility is this number, never a build id: SPEC pairs the latest
-/// *compatible protocol*, so two commits that left these alone still pair.
+/// only then. Compatibility is this number: SPEC pairs the latest *compatible
+/// protocol*, so two commits that left these alone still pair.
 pub const PROTOCOL: u32 = 2;
 
 /// The code a refusal uses: not a program that failed, a pair that cannot work.
@@ -38,9 +38,6 @@ pub struct Words {
     /// Whether the program's stderr is its own file, `err`, and not more of `out`.
     #[serde(default)]
     pub split_streams: bool,
-    /// The build that wrote this file, so a relay started by another build can say so.
-    #[serde(default)]
-    pub build: String,
 }
 
 /// What `status` says: enough to know a channel without this process.
@@ -245,15 +242,8 @@ fn start(words: &Words, read_only: bool) -> anyhow::Result<Program> {
 /// Runs one channel. `read_only` is a launch flag an older relay refuses, never ignores.
 pub fn run(dir: &Path, read_only: bool) -> anyhow::Result<()> {
     let words: Words = serde_json::from_slice(&std::fs::read(dir.join("cmd"))?)?;
-    // SPEC's "validate" is the protocol and not the build: a peer's relay is whatever
-    // that machine installed.
-    if !words.build.is_empty() && words.build != protocol::version_line() {
-        eprintln!(
-            "gongga-relay: this relay is build {} and the file was written by {}: one shape,              two builds, which is what the protocol check above is for",
-            protocol::version_line(),
-            words.build
-        );
-    }
+    // SPEC's "validate" is the protocol: a peer's relay is whatever that machine
+    // installed.
     let mut child = start(&words, read_only)?;
     let pid = child.id();
     // Its streams are pumped into `out` here: Git's bash cannot write to an inherited

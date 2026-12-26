@@ -485,7 +485,6 @@ impl Frontend for PipeFrontend {
     }
     fn evolve(&mut self, request: &gongga_client::evolve::UiEvolve) {
         self.send(RenderMessage::Evolve {
-            build: request.build.clone(),
             client: request.client.clone(),
             tui: request.tui.clone(),
             server_bin: request.server_bin.clone(),

@@ -934,7 +934,6 @@ name = "gongga-relay"
 version = "0.2.0"
 dependencies = [
  "anyhow",
- "gongga-protocol",
  "libc",
  "serde",
  "serde_json",
