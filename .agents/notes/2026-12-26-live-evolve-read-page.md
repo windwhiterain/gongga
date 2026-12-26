@@ -21,4 +21,6 @@ cut to lines, and `a952f014` from `fix/exec-args-existing-channel`).
 
 The successor logs to
 `.worktrees/live-read-page/.dev/evolve-20261226-112610-launch.log`; the home's
-`server.log` ends at the old server's stop line.
+`server.log` ends at the old server's stop line. That was this handover's
+behavior; `e7bc15ac` makes the next handover append to `<home>/server.log`
+(`2026-12-26-evolve-friction-fixes.md`).
