@@ -35,9 +35,8 @@ reading.
   viewport and that block's screen row -- after either. No interval change writes
   `offset`.
 * `replace` drops the whole window and builds a new run from zero. `Panes::replace`
-  captures the old visible object's ordinal and screen row first, then restores that
-  row against the new run when the ordinal still exists. A following pane still
-  follows the newest row.
+  reads the new run from its newest row: the client sends `Replace` only for a run it
+  no longer holds, so no screen row of the old run names a row of the new one.
 * `trim` removes indexed objects outside the client's closed interval. Index-zero
   live objects stay, and every object that stays keeps its position.
 
