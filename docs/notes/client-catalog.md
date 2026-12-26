@@ -274,9 +274,11 @@ or `@session(...)` first, then the value each one names -- a path for a picture 
 file, a skill's name for a skill, a session's path for a session. Two steps, because
 the prefix is a decision and the value is a lookup.
 
-Session values use the same next-component candidates as `--session`: a parent keeps
-its trailing `/` so the next Tab descends, and a complete session closes the group.
-The reference stays literal when sent; it does not inline another session's history.
+Session values use the same next-component candidates as `--session`: a complete
+session closes the group, and the same segment as a parent keeps its trailing `/`
+so the next Tab descends. When a segment is both, the complete session stands
+before the parent. The reference stays literal when sent; it does not inline
+another session's history.
 
 The `@` need not open the word. The server reads `看下@file(src/meta.rs)` as a
 reference (`docs/notes/server-meta.md`), so the popup asks from the `@` rather than
@@ -295,8 +297,9 @@ the current replacement text: an equal target finishes the string, while a diffe
 candidate keeps the caret inside the closing quote.
 
 Session candidates stop at the next existing component below the typed parent.
-Typing `work/a` offers `work/api` or `work/api/`, never `work/api/deep`; a segment
-with children keeps its trailing `/` so the next Tab can descend.
+Typing `work/a` offers `work/api` and/or `work/api/`, never `work/api/deep`; a
+segment that is both a complete session and a parent offers both, the complete
+session first and then its trailing `/` so the next Tab can descend.
 
 One function completes a path, whether it stands in `@file(...)` or as an argument's
 value, and it reads the token's prefix first: `remote://` alone offers the machine names,

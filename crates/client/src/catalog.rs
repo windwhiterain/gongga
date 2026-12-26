@@ -1060,15 +1060,21 @@ fn remote_paths(ctx: &Ctx, remote: &str, token: &str) -> Vec<Item> {
 /// # Invariant
 ///
 /// A candidate never skips a level: a name below the typed parent contributes only
-/// its next segment, and a segment with children keeps the trailing `/` that lets
-/// the next Tab descend. See `docs/notes/client-catalog.md`.
+/// its next segment. A segment that is both a session and a parent yields two
+/// candidates, the complete session first and then the same segment with its
+/// trailing `/` that lets the next Tab descend. See `docs/notes/client-catalog.md`.
 fn session_paths(sessions: &[SessionInfo], token: &str) -> Vec<Item> {
     let typed = token.trim_start_matches('/');
     let (parent, prefix) = match typed.rfind('/') {
         Some(at) => (&typed[..at + 1], &typed[at + 1..]),
         None => ("", typed),
     };
-    let mut items: Vec<Item> = Vec::new();
+    struct Segment {
+        base: String,
+        exact: bool,
+        children: bool,
+    }
+    let mut segments: Vec<Segment> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     for session in sessions {
         let Some(rest) = session.name.strip_prefix(parent) else {
@@ -1084,19 +1090,33 @@ fn session_paths(sessions: &[SessionInfo], token: &str) -> Vec<Item> {
             continue;
         }
         let base = format!("{parent}{next}");
-        let deeper = rest.contains('/');
-        let label = if deeper {
-            format!("{base}/")
-        } else {
-            base.clone()
-        };
-        if let Some(&index) = seen.get(&base) {
-            if deeper {
-                items[index] = Item::path(label, "session");
+        let index = match seen.get(&base) {
+            Some(&index) => index,
+            None => {
+                let index = segments.len();
+                seen.insert(base.clone(), index);
+                segments.push(Segment {
+                    base,
+                    exact: false,
+                    children: false,
+                });
+                index
             }
+        };
+        let segment = &mut segments[index];
+        if rest.contains('/') {
+            segment.children = true;
         } else {
-            seen.insert(base, items.len());
-            items.push(Item::path(label, "session"));
+            segment.exact = true;
+        }
+    }
+    let mut items: Vec<Item> = Vec::new();
+    for segment in segments {
+        if segment.exact {
+            items.push(Item::path(segment.base.clone(), "session"));
+        }
+        if segment.children {
+            items.push(Item::path(format!("{}/", segment.base), "session"));
         }
     }
     items
