@@ -153,7 +153,8 @@ against, and why the comparison is the larger of the removed and added lines, is
 Whether a session's head carries the one-shot meta plan at all. `true` (the default)
 plans the references the first message names and stamps them into the prompt row;
 `false` skips the injection entirely, so the head is only instructions, card and
-parameters, and each reference travels in the message that names it. The switch is
+parameters, and a `@file(...)` in a message stays the path it is: no file body enters
+that session. The switch is
 for a small-context model whose window the planned head would fill: the plan is
 stamped once and no `memorize` can mask it, so a session that cannot afford it must
 never be given it.
