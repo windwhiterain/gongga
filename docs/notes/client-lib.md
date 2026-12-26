@@ -28,11 +28,19 @@ replay event for every stored row, including empty rows, so a refill answer is
 contiguous. The client keeps its original edge and adjacency checks; viewport
 ordinals remain transcript row numbers.
 
-An empty answer marks its asked range and transcript end in `Window::stalled`.
-The same empty question is not sent again on every frame: reserved head indexes
-can be absent for as long as the session has not started, and polling cannot
-write them. A range announcement clears the mark because the server says those
-rows now exist; a different transcript end also makes it a new question.
+An empty answer marks the row the run would have grown through in
+`Window::absent`: the last row asked when it is the run's `lo - 1` (an Above fill
+or a replacement), the first row asked when it is the run's `hi + 1` (a Below
+fill). That row is the whole question, because no page joins without it: an Above
+answer joins only when it ends at `lo - 1`, a Below answer only when it starts at
+`hi + 1`. So the same empty question is not sent again on every frame: reserved
+head indexes can be absent for as long as the session has not started, and
+polling cannot write them. A new transcript end and a moved viewport make no row
+appear and spend nothing; only the stream naming the row -- a `Transcript` write
+at that index, or a range write covering it -- drops the mark. A refused range
+never holds another one back: `update` asks the next missing side (Above, then
+Below), so an Above range the transcript cannot join never stands between a
+window at its newest row and the Below page it needs.
 
 The server's transcript watermark can move backwards when a failed step or a
 checkpoint cuts rows. A whole-write `Transcript` announcement lowers the stored

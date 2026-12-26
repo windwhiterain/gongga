@@ -10,7 +10,10 @@ For each window it calls `Client::update` with the pane's last reported height
 and the client's `keep_rows`, once a frame has measured that pane. The client
 returns either no work or one `get_trajectory --replay true` command for the
 missing part of the interval. The front-end is not asked whether a row is missing
-and does not anchor a request in a row number.
+and does not anchor a request in a row number. A side the transcript cannot join
+-- the row beside the run is one an empty answer named absent -- is refused, and
+the next missing side is asked instead: an Earlier page nothing can extend never
+holds the window's newer rows back.
 
 An empty run is sized by the pane's height alone: it has no ordinal for a viewport
 to report, so the first page waits for a height and for nothing else. Every other
