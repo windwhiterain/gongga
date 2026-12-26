@@ -59,6 +59,10 @@ remote://whiting_main//workspace)` and gets `remote "whiting_main" did not answe
   exit 0, 53 entries. server.log: `remote::pick: payload placed ... directory=
   /home/whting/.gongga/payload/7`; the peer now has `payload/7/gongga-runner` (165794064)
   and `payload/7/gongga-relay` (25615408).
+- `~/.agents/remotes.toml` `[remotes.whiting_main].runner` was changed to
+  `/home/whting/.gongga/payload/7/gongga-runner runner` and `update_remotes` ran (exit 0:
+  "remotes re-read; the changed view was republished"): the next list_paths took 0.76 s
+  (was 8.98 s including the one-time placement).
 - The benchmark config was set (agent-animation working tree): `benchmark/config.json`
   `authoring_isolation.runner_payload` → `/home/whting/.gongga/payload/7`, plus
   `original_runner` → `/home/whting/.gongga/payload/7/gongga-runner runner`; and
