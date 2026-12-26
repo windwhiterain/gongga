@@ -361,12 +361,30 @@ pub fn document(text: String) -> Value {
 /// JSON projection, so the same default is safe for every skill result shape.
 pub(crate) const SKILL_UNESCAPE: &str = "/output";
 
-/// Projects one string below its JSON; a missing or non-string path changes nothing.
+/// Projects one string below its JSON; a missing, non-string or blank path changes nothing.
+///
+/// # Invariant
+///
+/// The projection states a value the answer already carries, never one it invents: a
+/// string with nothing in it keeps its own spelling, because a placeholder with no text
+/// below it reads as the tool having said those very words.
+///
+/// # Invariant
+///
+/// The line between the envelope and the text names the pointer it projects and says
+/// what the rest of the answer is, so a reader that knows nothing of this projection
+/// still knows which field the text belongs to.
 pub(crate) fn unescaped_result(result: &Value, path: &str) -> Option<String> {
     let text = result.pointer(path)?.as_str()?;
+    if text.trim().is_empty() {
+        return None;
+    }
     let mut projected = result.clone();
     *projected.pointer_mut(path)? = Value::String("<unescape>".into());
-    Some(format!("{}\n{text}", projected.to_string()))
+    Some(format!(
+        "{}\n<unescape {path}: the text below, to the end, is that field's value>\n{text}",
+        projected.to_string()
+    ))
 }
 
 /// A tool the model can call; a boxed future instead of `async_trait`, one macro less.

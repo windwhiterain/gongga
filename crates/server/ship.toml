@@ -121,6 +121,9 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 46: this build reads a declared function's description and its arguments' sentences
 # from the docstring, through the manifest's `descriptions` and each argument's
 # `description`, and reads SPEC's `path`/`source`/`dest` for `del_channel`,
-# `del_schedule` and `clone_session`. Content 45 copies sentences into the config rows
-# and spells `id`/`new_id` for those commands, so this build requires 46.
+# `del_schedule` and `clone_session`; and a projected result names its pointer on the
+# line between the envelope and the text, with an empty string not projected at all.
+# Content 45 copies sentences into the config rows, spells `id`/`new_id` for those
+# commands, and appends the projection's text with no such line, so this build
+# requires 46.
 protocol = 46
