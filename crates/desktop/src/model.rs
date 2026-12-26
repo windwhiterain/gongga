@@ -477,17 +477,15 @@ impl Model {
             }
             RenderMessage::Layout { layout } => {
                 self.sessions = layout.listed;
+                // `shown` is the client's statement of the panes there are; a
+                // sticky target no session holds is gone.
                 self.shown = layout.shown;
                 self.command = layout.command;
                 self.quota = layout.quota;
-                if let Some(sticky) = self.sticky.clone() {
-                    if self.sessions.iter().any(|row| row.name == sticky) {
-                        if !self.shown.contains(&sticky) {
-                            self.shown.push(sticky);
-                        }
-                    } else {
-                        self.sticky = None;
-                    }
+                if let Some(sticky) = self.sticky.clone()
+                    && !self.sessions.iter().any(|row| row.name == sticky)
+                {
+                    self.sticky = None;
                 }
                 self.unseen.retain(|name| !self.shown.contains(name));
             }
