@@ -118,6 +118,14 @@ impl Cmd for ExecTool {
             } else {
                 bin
             };
+            // Invariant: an existing channel refuses `args`: the channel already exists.
+            if running.is_some() && args.get("args").is_some_and(|a| !a.is_null()) {
+                return ToolOutcome::err(format!(
+                    "channel {id:?} already exists: `args` starts a program, and this channel \
+                     is already running; give the call another `id`, write to it with \
+                     `input`, or `del_channel path={id:?}` first"
+                ));
+            }
             // SPEC: `args` are words that start a program; a name already running is spoken to.
             let mut words = match args.get("args") {
                 None | Some(Value::Null) => Vec::new(),
