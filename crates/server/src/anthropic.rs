@@ -44,7 +44,7 @@ pub fn head(
     planning: (Framing, Option<&str>),
     parameters: Option<&str>,
     card: Option<&str>,
-) -> Vec<u8> {
+) -> crate::body::Head {
     let (framing, plan) = planning;
     let mut body = json!({
         "model": model,
@@ -68,43 +68,39 @@ pub fn head(
     if let Some(temperature) = temperature {
         body["temperature"] = json!(temperature);
     }
-    let mut head = body.to_string();
-    head.pop();
-    head.push_str(",\"messages\":[");
+    let mut prefix = body.to_string();
+    prefix.pop();
+    prefix.push_str(",\"messages\":[");
+    let mut head = crate::body::Head::new(prefix.into_bytes());
     // The shared-argument section opens the messages: it follows the tool block.
     if let Some(parameters) = parameters.filter(|text| !text.is_empty()) {
-        head.push_str(
+        head.item(
             &json!({"role": "user", "content": [{"type": "text", "text": parameters}]}).to_string(),
         );
-        head.push(',');
     }
     if !framing.opening.is_empty() {
-        head.push_str(
+        head.item(
             &json!({"role": "user", "content": [{"type": "text", "text": framing.opening}]})
                 .to_string(),
         );
-        head.push(',');
     }
     if !framing.separator.is_empty() && plan.is_some() {
-        head.push_str(
+        head.item(
             &json!({"role": "assistant", "content": [{"type": "text", "text": framing.separator}]})
                 .to_string(),
         );
-        head.push(',');
     }
     if let Some(plan) = plan.filter(|plan| !plan.is_empty()) {
-        head.push_str(
+        head.item(
             &json!({"role": "user", "content": [{"type": "text", "text": plan}]}).to_string(),
         );
-        head.push(',');
     }
     if let Some(card) = card.filter(|card| !card.is_empty()) {
-        head.push_str(
+        head.item(
             &json!({"role": "user", "content": [{"type": "text", "text": card}]}).to_string(),
         );
-        head.push(',');
     }
-    head.into_bytes()
+    head
 }
 
 /// One tool, in this face's spelling: `input_schema` where Responses says `parameters`.

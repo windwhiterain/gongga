@@ -17,6 +17,49 @@ use crate::llm::Face;
 use crate::multimodal::{MediaRef, files::Files};
 use crate::transcript::Transcript;
 
+/// A request's head: the bytes up to and including its item array's `[`, and whether
+/// that array already holds an item.
+///
+/// # Invariant
+///
+/// The head never ends with a comma: an array no row extends must still parse, so the
+/// separator before the first row is this body's, written exactly when the head wrote
+/// an item. See `docs/notes/server-body.md`.
+#[derive(Debug, Clone, Default)]
+pub struct Head {
+    bytes: Vec<u8>,
+    wrote: bool,
+}
+
+impl Head {
+    /// A head whose item array is still empty.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            wrote: false,
+        }
+    }
+
+    /// Appends one item to the array, with the comma that separates it from the last.
+    pub fn item(&mut self, item: &str) {
+        if self.wrote {
+            self.bytes.push(b',');
+        }
+        self.wrote = true;
+        self.bytes.extend_from_slice(item.as_bytes());
+    }
+
+    /// How many bytes the head is, which is what the probe records.
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// The bytes, and whether an item was written.
+    pub fn into_parts(self) -> (Vec<u8>, bool) {
+        (self.bytes, self.wrote)
+    }
+}
+
 /// A model request's body, assembled once from the stored rows.
 pub struct RequestBody {
     /// Which shape the rows are written in: Responses is copied, the others converted.
@@ -70,23 +113,24 @@ pub struct RequestBody {
 impl RequestBody {
     pub fn new(
         face: Face,
-        head: Vec<u8>,
+        head: Head,
         rows: Transcript,
         files: Files,
         counter: Arc<AtomicUsize>,
         memory_mask: bool,
         encrypted_reasoning: bool,
     ) -> Self {
+        let (bytes, wrote) = head.into_parts();
         Self {
             face,
             memory_mask,
             encrypted_reasoning,
-            head: Some(head),
+            head: Some(bytes),
             rows: Some(rows),
             files,
             ready: VecDeque::new(),
             tail: Some(b"]}".to_vec()),
-            wrote: false,
+            wrote,
             counter,
             held: None,
             calls: None,

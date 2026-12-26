@@ -218,7 +218,7 @@ impl RequestSource {
     async fn open(
         &self,
         face: Face,
-        head: &[u8],
+        head: &crate::body::Head,
         uploader: std::sync::Arc<Uploader>,
         memory_mask: bool,
         encrypted_reasoning: bool,
@@ -229,7 +229,7 @@ impl RequestSource {
         let files = crate::multimodal::files::Files::new(self.store.clone(), uploader);
         let body = crate::body::RequestBody::new(
             face,
-            head.to_vec(),
+            head.clone(),
             rows,
             files,
             counter,
@@ -1007,7 +1007,7 @@ impl LlmClient {
         answer: u32,
         memory: Option<&MemoryView>,
         encrypted_reasoning: bool,
-    ) -> Vec<u8> {
+    ) -> crate::body::Head {
         // The plan travels as a message, never in the system text.
         // See `docs/reference/prefix-cache.md`.
         let plan = plan.filter(|plan| !plan.is_empty());
@@ -1096,43 +1096,41 @@ impl LlmClient {
         }
         // Reopened at `input`, whose array the body fills as the network asks: the
         // transcript is never one value.
-        let mut head = body.to_string();
-        head.pop();
-        head.push_str(",\"input\":[");
+        let mut prefix = body.to_string();
+        prefix.pop();
+        prefix.push_str(",\"input\":[");
+        let mut head = crate::body::Head::new(prefix.into_bytes());
         // The shared-argument section opens the messages: it follows the tool block.
         if let Some(parameters) = parameters.filter(|text| !text.is_empty()) {
-            head.push_str(
+            head.item(
                 &json!({
                     "role": "user",
                     "content": [{"type": "input_text", "text": parameters}],
                 })
                 .to_string(),
             );
-            head.push(',');
         }
         // The opening and separator come after it: the plan is never the first message.
         let framing = plan_framing();
         if !framing.opening.is_empty() {
-            head.push_str(
+            head.item(
                 &json!({
                     "role": "user",
                     "content": [{"type": "input_text", "text": framing.opening}],
                 })
                 .to_string(),
             );
-            head.push(',');
         }
         // Input messages spell text `input_text` (docs/notes/server-llm.md).
         if !framing.separator.is_empty() && plan.is_some() {
             let separator = &framing.separator;
-            head.push_str(
+            head.item(
                 &json!({
                     "role": "assistant",
                     "content": [{"type": "input_text", "text": separator}],
                 })
                 .to_string(),
             );
-            head.push(',');
         }
         if let Some(plan) = plan {
             // A long `user` turn against a ceiling far below the window: assistant turns
@@ -1145,14 +1143,14 @@ impl LlmClient {
             let turns = split_plan(plan, bridge, PLAN_CHUNK_CHARS);
             for turn in turns {
                 match turn {
-                    PlanTurn::User(text) => head.push_str(
+                    PlanTurn::User(text) => head.item(
                         &json!({
                             "role": "user",
                             "content": [{"type": "input_text", "text": text}],
                         })
                         .to_string(),
                     ),
-                    PlanTurn::Assistant(text) => head.push_str(
+                    PlanTurn::Assistant(text) => head.item(
                         &json!({
                             "role": "assistant",
                             "content": [{"type": "input_text", "text": text}],
@@ -1160,20 +1158,18 @@ impl LlmClient {
                         .to_string(),
                     ),
                 }
-                head.push(',');
             }
         }
         if let Some(card) = card.filter(|card| !card.is_empty()) {
-            head.push_str(
+            head.item(
                 &json!({
                     "role": "user",
                     "content": [{"type": "input_text", "text": card}],
                 })
                 .to_string(),
             );
-            head.push(',');
         }
-        head.into_bytes()
+        head
     }
 }
 

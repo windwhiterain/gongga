@@ -30,7 +30,7 @@ pub fn head(
     planning: (crate::anthropic::Framing, Option<&str>),
     parameters: Option<&str>,
     card: Option<&str>,
-) -> Vec<u8> {
+) -> crate::body::Head {
     let (framing, plan) = planning;
     let mut body = json!({
         "model": model,
@@ -86,19 +86,14 @@ pub fn head(
         messages.push(message("user", card));
     }
 
-    let mut head = body.to_string();
-    head.pop();
-    head.push_str(",\"messages\":[");
-    for (index, message) in messages.iter().enumerate() {
-        if index > 0 {
-            head.push(',');
-        }
-        head.push_str(&message.to_string());
+    let mut prefix = body.to_string();
+    prefix.pop();
+    prefix.push_str(",\"messages\":[");
+    let mut head = crate::body::Head::new(prefix.into_bytes());
+    for message in &messages {
+        head.item(&message.to_string());
     }
-    if !messages.is_empty() {
-        head.push(',');
-    }
-    head.into_bytes()
+    head
 }
 
 /// One tool, in this face's spelling: Chat Completions nests it under `function`.
