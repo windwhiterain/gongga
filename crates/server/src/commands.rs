@@ -1207,7 +1207,7 @@ pub(crate) fn trajectory_session(cmd: &protocol::Cmd, caller: Option<&str>) -> O
     }
     let named = match cmd.name.as_str() {
         "set_session" | "new_session" | "interrupt_session" | "sync_session" => cmd.args.word("id"),
-        "clone_session" => cmd.args.word("new_id"),
+        "clone_session" => cmd.args.word("dest"),
         _ => None,
     };
     named.map(path_of).filter(|name| !name.is_empty())
@@ -1270,7 +1270,7 @@ pub(crate) fn guard_harness_control(
             Some(path)
         }
         "clone_session" => {
-            for key in ["source", "new_id"] {
+            for key in ["source", "dest"] {
                 if let Some(target) = args.word(key).map(path_of)
                     && !under(&target, caller)
                 {
@@ -2604,7 +2604,7 @@ async fn del_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         Ok(session) => session,
         Err(refusal) => return refusal,
     };
-    let id = path_of(args.word("id").unwrap_or_default());
+    let id = path_of(args.word("path").unwrap_or_default());
     // SPEC: a path takes what is under it, so a name in the middle of one ends
     // every channel below it as well.
     let doomed: Vec<String> = match d.agent.channels.list(&session).await {
@@ -3004,8 +3004,8 @@ fn replay_transcript(
 /// first, then the same rows as the events they streamed as.
 /// See `docs/notes/server-commands.md`.
 async fn clone_session(d: &Dispatch, args: &Args) -> Outcome {
-    let source = path_of(args.word("id").unwrap_or_default());
-    let name = path_of(args.word("new_id").unwrap_or_default());
+    let source = path_of(args.word("source").unwrap_or_default());
+    let name = path_of(args.word("dest").unwrap_or_default());
     let dreamer = match flag_of(args, "dream_of") {
         Ok(value) => value.unwrap_or(false),
         Err(e) => return Outcome::err(format!("--dream_of: {e}")),
@@ -3892,7 +3892,7 @@ async fn ls_schedule(d: &Dispatch, args: &Args) -> Outcome {
 /// what is *below* a path, this asks what *is* that path. A job whose id only starts the
 /// same way -- `/wake/1` when the call says `/wake` -- is a different job and stays.
 async fn del_schedule(d: &Dispatch, args: &Args) -> Outcome {
-    let id = path_of(args.word("id").unwrap_or_default());
+    let id = path_of(args.word("path").unwrap_or_default());
     if let Some(refusal) = checked_path("schedule id", &id) {
         return Outcome::err(refusal);
     }

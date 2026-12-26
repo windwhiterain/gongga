@@ -165,12 +165,14 @@ impl ToolSpec {
     ///
     /// # Invariant
     ///
-    /// The function names its arguments, kinds them and says which are required; the row
-    /// adds only what a signature cannot say -- a sentence, a hint, a place on an operator's
-    /// line. A name the function does not take is dropped, and a kind the row states is
-    /// ignored: one statement, or none.
-    pub fn from_declared(self, declared: &[Argument]) -> Self {
+    /// The function states the command's words: its docstring's first paragraph is the
+    /// tool's description, its signature names the arguments and says which are required,
+    /// its `Args:` entries are their sentences. The row adds only what a signature cannot
+    /// carry -- a hint, a place on an operator's line. A kind or sentence it states is
+    /// ignored: the function is the one statement of both.
+    pub fn from_declared(self, declared: &crate::tools::DeclaredFunction) -> Self {
         let parameters = declared
+            .arguments
             .iter()
             .map(|given| {
                 let said = self.parameters.iter().find(|row| row.name == given.name);
@@ -181,6 +183,13 @@ impl ToolSpec {
                         said = %said.kind,
                         function = %given.kind,
                         "this argument is typed by the function it forwards to: the row's kind is ignored"
+                    );
+                }
+                if let Some(said) = said.filter(|said| said.sentence.is_some()) {
+                    tracing::debug!(
+                        argument = %given.name,
+                        row = %said.sentence.as_deref().unwrap_or_default(),
+                        "this argument's sentence is the function's docstring: the row's is ignored"
                     );
                 }
                 Argument {
@@ -196,7 +205,7 @@ impl ToolSpec {
                     completion: said
                         .map(|said| said.completion.clone())
                         .unwrap_or_default(),
-                    sentence: said.and_then(|said| said.sentence.clone()),
+                    sentence: given.sentence.clone(),
                     examples: said
                         .map(|said| said.examples.clone())
                         .unwrap_or_default(),
@@ -204,7 +213,11 @@ impl ToolSpec {
             })
             .collect();
         for row in &self.parameters {
-            if !declared.iter().any(|given| given.name == row.name) {
+            if !declared
+                .arguments
+                .iter()
+                .any(|given| given.name == row.name)
+            {
                 tracing::debug!(
                     argument = %row.name,
                     "this argument is not one the function takes: the row's is dropped"
@@ -218,7 +231,11 @@ impl ToolSpec {
                 ..self
             };
         }
-        Self { parameters, ..self }
+        Self {
+            summary: declared.summary.clone(),
+            parameters,
+            ..self
+        }
     }
 
     /// The canonical schema: what the row declares, used for coercion and validation.

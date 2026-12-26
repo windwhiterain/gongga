@@ -781,7 +781,21 @@ pub struct ToolRegistry {
     settings: Settings,
 }
 
-/// The arguments each declared command's function takes, by the command's name.
+/// One command the content declares: its docstring's first sentence, and its signature.
+///
+/// # Invariant
+///
+/// The one place a declared command's words come from: the config row carries none, so
+/// the model's schema, the operator's catalog and the call check all read the docstring.
+#[derive(Debug, Clone, Default)]
+pub struct DeclaredFunction {
+    /// The docstring's first paragraph: what the function does.
+    pub summary: Option<String>,
+    /// What the function's signature takes, in its own order.
+    pub arguments: Vec<spec::Argument>,
+}
+
+/// The declaration of each published command, by the command's name.
 ///
 /// # Invariant
 ///
@@ -790,7 +804,7 @@ pub struct ToolRegistry {
 /// model is offered, what a call is checked against and what an operator completes all
 /// come from the function's signature. Empty until the content is first read.
 pub type Declared =
-    std::sync::Arc<std::sync::RwLock<std::collections::BTreeMap<String, Vec<spec::Argument>>>>;
+    std::sync::Arc<std::sync::RwLock<std::collections::BTreeMap<String, DeclaredFunction>>>;
 
 /// What this build hands a command the config names.
 ///

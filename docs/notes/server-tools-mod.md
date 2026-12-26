@@ -75,8 +75,9 @@ shell counterparts in one clause. Measured: the sentences that describe the two
 machines went from 3391 to 2269 characters, with `check_python` added rather than
 dropped.
 
-A description is also what a config rewords (`[tool_text]`, see `server-tools-text.md`),
-so a sentence a model misreads is fixed without a build.
+A description is also what a row rewords (`[tool.<name>]` for a row this build carries;
+a declared command's words are its docstring's, see `server-commands.md`), so a sentence a
+model misreads is fixed without a build.
 
 A description says what the tool *is* and stops there. How the two machines relate --
 one name space, which of them holds `default`, what a remote tool does not offer, what
@@ -251,7 +252,10 @@ names (`ToolRegistry::run`, the runner the command door `tool_cmd::run` reaches)
 - **The schema a model is offered.** `general_parameters` renders a tool's schema by
   handing it to `laws::schema`, so a row that declares neither name still offers both. It
   is one call rather than a per-tool block, which is the whole point: a tool added
-  tomorrow cannot forget them, and nothing in `tools/*.rs` names either one.
+  tomorrow cannot forget them, and nothing in `tools/*.rs` names either one. Each gets its
+  kind *and* its sentence there: the sentence is `laws::ALL`'s, so the definition a model
+  reads sits on the property it writes and no prompt paragraph restates it. `description`
+  is optional (SPEC's `optional[str] = none`), and nothing refuses a call that omits it.
 - **The reader that takes them off.** `ToolRegistry::call` calls `Given::take` before the
   command the call wraps reads the arguments. A command would answer for a name its
   handler has no parameter for, and a skill's function cannot bind one at all, so taking
@@ -295,7 +299,8 @@ model still writes them, and the call comes back "takes cwd, limit, offset, path
 remote". One list makes that unrepresentable rather than a thing to remember.
 
 A shared name is still a schema name: `laws::schema` writes it under `properties` with its
-kind, so a provider's validator accepts what the call layer reads. `null` comes out of
+kind and its sentence, so a provider's validator accepts what the call layer reads and the
+model reads what the argument is for. `null` comes out of
 every kind, because a provider compiles a union only when the other branch is a string --
 handed `["integer","null"]`, `qwen4-max-preview` wrote the string `"120000"`, and handed
 `["array","object"]` it wrote the JSON text of the array. A model is offered the kind

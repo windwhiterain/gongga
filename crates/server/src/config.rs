@@ -290,13 +290,14 @@ pub struct ToolsConfig {
     pub channels: std::collections::BTreeMap<String, crate::tools::spec::ChannelSpec>,
 }
 
-/// Adds the configured channel names and persistent-shell contract to every exec row.
+/// Adds the configured channel names to every exec row's `bin` examples.
 ///
 /// # Invariant
 ///
-/// The names come from the same expanded channel table the runner reads, so an alias
-/// is advertised exactly when it can be started. `examples` does not restrict `bin`:
-/// a caller may still name any program or path.
+/// The names come from the same expanded channel table the runner reads, so an alias is
+/// advertised exactly when it can be started. `examples` does not restrict `bin`: a caller
+/// may still name any program or path. The words about them are the row's own: this
+/// function writes no sentence, so nothing a model reads about `exec` has two authors.
 fn expand_exec_schema(
     rows: &mut std::collections::BTreeMap<String, crate::tools::spec::ToolSpec>,
     channels: &std::collections::BTreeMap<String, crate::tools::spec::ChannelSpec>,
@@ -305,24 +306,6 @@ fn expand_exec_schema(
     for row in rows.values_mut().filter(|row| row.cmd == "exec") {
         if let Some(bin) = row.parameters.iter_mut().find(|arg| arg.name == "bin") {
             bin.examples = names.clone();
-            if !names.is_empty() {
-                let sentence = bin.sentence.get_or_insert_with(String::new);
-                if !sentence.contains("Configured channel names:") {
-                    sentence.push_str(" Configured channel names: ");
-                    sentence.push_str(&names.join(", "));
-                    sentence.push('.');
-                }
-            }
-        }
-        let summary = row.summary.get_or_insert_with(String::new);
-        if !summary.contains("Persistent shell:") {
-            summary.push_str(
-                " Persistent shell: start an interactive configured channel (for example `bash`) \
-                 with no `args` and `persistent = true`, then send later commands with the \
-                 same `id` and `input`; omit `bin` on later calls. The process, cwd and \
-                 environment persist until `del_channel` or the server ends it. Without \
-                 `persistent = true`, command exit or the first successful `until` match ends it.",
-            );
         }
     }
 }

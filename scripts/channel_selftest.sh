@@ -308,7 +308,7 @@ say "$refused"
 ok "a machine that cannot be reached is refused, not run here" "$([[ "$(field "$refused" id)" == "" ]] && has "$refused" 'no remote named' && echo 0 || echo 1)"
 
 # 7. A command is reached by a tool call, not by a channel: SPEC's `fn <tool>(**args)`.
-cloned=$("${cli[@]}" '{"name":"clone_session","args":{"id":"main","new_id":"copy"}}' 2>&1)
+cloned=$("${cli[@]}" '{"name":"clone_session","args":{"source":"main","dest":"copy"}}' 2>&1)
 say "$cloned"
 ok "a command runs as itself" "$(has "$cloned" '"ok":true' && echo 0 || echo 1)"
 copied=$("${cli[@]}" '{"name":"get_trajectory","args":{"session":"copy"}}' 2>&1)
@@ -318,7 +318,7 @@ ok "the cmd really ran" "$(has "$copied" 'last_index' && echo 0 || echo 1)"
 listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)
 say "$listed"
 ok "ls_channel lists the channels" "$(has "$listed" "$shell_id" && echo 0 || echo 1)"
-ended=$("${cli[@]}" '{"name":"del_channel","args":{"session":"main","id":"'"$shell_id"'"}}' 2>&1)
+ended=$("${cli[@]}" '{"name":"del_channel","args":{"session":"main","path":"'"$shell_id"'"}}' 2>&1)
 ok "del_channel ends a channel" "$(has "$ended" 'ended channel' && echo 0 || echo 1)"
 
 # 8. A subscription runs one command per match: the log row is what a match leaves.
@@ -355,7 +355,7 @@ plain=$("${cli[@]}" '{"name":"input_channel","args":{"session":"main","id":"'"$g
 say "$plain"
 ok "a file is still a file: rm -f goes through" \
   "$([[ ! -e "$work/channel-probe" ]] && echo 0 || echo 1)"
-"${cli[@]}" '{"name":"del_channel","args":{"session":"main","id":"'"$guarded_id"'"}}' >/dev/null 2>&1
+"${cli[@]}" '{"name":"del_channel","args":{"session":"main","path":"'"$guarded_id"'"}}' >/dev/null 2>&1
 
 took=$(( $(date +%s) - began ))
 sha=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)

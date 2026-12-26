@@ -128,7 +128,11 @@ sid = c.execute("select id from sessions where name='fresh'").fetchone()[0]
 rows = {index: json.loads(display) for index, display in
         c.execute("select [index], display from messages where session_id=? and [index] in (2,5)", (sid,))}
 section = rows[2].get("parameters")
-assert section and "description" in section, rows[2]
+assert section and "remote://" in section, rows[2]
+for tool in rows[2].get("tools") or []:
+    function = tool.get("function") or {}
+    for name, property_ in ((function.get("parameters") or {}).get("properties") or {}).items():
+        assert property_.get("description"), (function.get("name"), name)
 assert rows[5].get("parameters") in (None, ""), rows[5]
 bodies = [json.loads(line) for line in open(dump, encoding="utf-8") if line.strip()]
 assert bodies, "no request reached the endpoint"

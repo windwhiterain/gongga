@@ -55,6 +55,10 @@ struct Manifest {
     name: String,
     skill: String,
     function: String,
+    /// The docstring's first paragraph, as the package answered it: what the
+    /// function does, in the docstring's own words.
+    #[serde(default)]
+    description: Option<String>,
     arguments: Vec<Signature>,
     #[serde(default)]
     unescape: Option<String>,
@@ -73,6 +77,9 @@ struct Signature {
     type_of: Option<String>,
     /// What an array's elements are, when the annotation named one.
     items: Option<String>,
+    /// What the function's docstring `Args:` block says about it, when it says anything.
+    #[serde(default)]
+    description: Option<String>,
 }
 
 /// What a published name runs: the function, and the skill that holds it.
@@ -227,7 +234,10 @@ impl ContentCommands {
         for manifest in manifests {
             table.insert(
                 manifest.name.clone(),
-                manifest.arguments.iter().map(argument_of).collect(),
+                crate::tools::DeclaredFunction {
+                    summary: manifest.description.clone(),
+                    arguments: manifest.arguments.iter().map(argument_of).collect(),
+                },
             );
         }
     }
@@ -345,6 +355,7 @@ impl ContentCommands {
             name: declaration.name.clone(),
             skill: declaration.skill.clone(),
             function: declaration.function.clone(),
+            description: description_of(&reply, &declaration.function),
             arguments: signature_of(&reply, &declaration.function)?,
             unescape: declaration.unescape.clone(),
         })
@@ -401,9 +412,10 @@ async fn ask(
 ///
 /// # Invariant
 ///
-/// The signature's own answer: a name, whether a call must carry it, and the JSON Schema
-/// type the annotation named. A type it did not name stays empty, which is the one thing a
-/// row is still allowed to state. See `tools::Declared`.
+/// The signature's own answer: a name, whether a call must carry it, the JSON Schema type
+/// the annotation named, and the sentence the docstring's `Args:` block gives it. A type
+/// it did not name stays empty, which is the one thing a row is still allowed to state.
+/// See `tools::Declared`.
 fn argument_of(signature: &Signature) -> Row {
     Row {
         name: signature.name.clone(),
@@ -418,7 +430,7 @@ fn argument_of(signature: &Signature) -> Row {
         hint: signature.hint.clone(),
         completion: Default::default(),
         examples: Vec::new(),
-        sentence: None,
+        sentence: signature.description.clone(),
     }
 }
 
@@ -467,11 +479,12 @@ fn argued<'a>(row: &'a ToolSpec, name: &str) -> Option<&'a Row> {
 ///
 /// # Invariant
 ///
-/// The argument names, and which of them a call must carry, are the function's own --
-/// the contract's answer, never this file's opinion. A row of the same name adds only
-/// what prose can say: its sentences, a value's shape, its place on a line.
+/// The words and the argument names are the function's own -- the docstring says what it
+/// does and what its arguments are for, the signature says what it takes, and this file
+/// adds no opinion: a row of the same name contributes only what prose cannot say, a
+/// value's shape and its place on a line.
 fn spec_of(manifest: &Manifest, row: Option<&ToolSpec>) -> CommandSpec {
-    let description = row.and_then(|row| row.summary.clone()).unwrap_or_else(|| {
+    let description = manifest.description.clone().unwrap_or_else(|| {
         format!(
             "Run `{}` of the `{}` skill.",
             manifest.function, manifest.skill
@@ -499,9 +512,7 @@ fn spec_of(manifest: &Manifest, row: Option<&ToolSpec>) -> CommandSpec {
                 completions: said.map(|said| said.completion()).unwrap_or(completions),
                 type_of,
                 name: argument.name.clone(),
-                description: said
-                    .and_then(|said| said.sentence.clone())
-                    .unwrap_or_default(),
+                description: argument.description.clone().unwrap_or_default(),
                 required: argument.required,
                 sticky_to: None,
                 schema: None,
@@ -558,9 +569,31 @@ fn signature_of(reply: &Value, function: &str) -> Result<Vec<Signature>, String>
                 hint: row.get("hint").and_then(Value::as_str).map(str::to_string),
                 type_of: row.get("type").and_then(Value::as_str).map(str::to_string),
                 items: row.get("items").and_then(Value::as_str).map(str::to_string),
+                description: row
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string),
             })
         })
         .collect())
+}
+
+/// The docstring's first paragraph for one function, as the package answered it.
+///
+/// # Invariant
+///
+/// The sentence belongs to the docstring and nowhere else: the package writes it into the
+/// manifest reply's `descriptions` map, so a function the package gives no paragraph
+/// leaves it absent rather than named twice.
+fn description_of(reply: &Value, function: &str) -> Option<String> {
+    reply
+        .get("descriptions")
+        .and_then(Value::as_object)
+        .and_then(|descriptions| descriptions.get(function))
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
 }
 
 /// The one JSON object a manifest request answered: its last non-empty stdout line.
