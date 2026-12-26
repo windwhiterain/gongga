@@ -152,25 +152,75 @@ Evidence (worktree `.worktrees/first-page`, `.dev/verify/5ef0d2fe-first-page.jso
 - not run: `handoff_selftest` (no schema or handoff change), `ship.sh --check`
   (no content change).
 
+## Later in the same session: the scroll complaints
+
+### 4d83ad3a — one empty answer must not hold the viewport (stalled/joining)
+
+After the first-page fix the operator still saw "wheel down is stuck; wheel up then
+down reveals new rows". Three gates could refuse a Below fill for longer than their
+reason, and `stalled` matched the symptom exactly (begin_fill clears it on ANY new
+fill, and a wheel-up Above is a different range):
+
+- `note_view` spends `Window::stalled` whenever the reported viewport changes;
+- `announce_transcript` spends it when a row lands inside the marked range (any
+  write, not only a range write);
+- `show_row` clears `joining` when a row already whole in the run completes its write.
+
+Checks: `mbx build`, client/tui unit tests, fmt, comments, layout, submodule, git,
+skill, migrate, dry-run all exit 0. **未结案**: what made that first Below answer
+empty (a reserved-index hole at `held.hi+1`, or a stale-high `transcript`) was never
+pinned. Judgement to test next: if the pane self-heals when the session writes new
+rows it was the mark; if not and the bottom hint shows, it is the scroll bound.
+
+### ca708bf6 — a replaced window opens at its newest row (the real offset bug)
+
+Reproduced live (733-row session, 100x30): show it, `wheel up 10`, hide it, show
+another, show it again -> after the re-show the pane sits at the TOP of the page and
+`wheel down 6` does not move it; `wheel up` then `wheel down` moves it. Root cause in
+the TUI, not in fetching:
+
+`Panes::replace` restored `offset` from the OLD run's (ordinal, screen_row) anchor.
+`Replace` is only sent for a run the client no longer holds (set_shown reset, cut),
+and `log.replace` leaves the new run's positions at 0 (width 0) until the next
+layout, so `top_of(ordinal)` read 0 and `offset = -screen_row` -- outside the new run,
+`follow = false`, and `settle` will not clamp it (geometry unchanged). The pane held
+the top of the page and the clamp could not reach the bottom. An Above fill's
+`insert_page` -> `restore_reader` rewrote a legal offset, which is why up-then-down
+worked.
+
+Fix: `Panes::replace` follows the newest row again (`follow = true`, anchors cleared,
+`refresh_bounds`); `tui-panes.md`, `tui-log.md`, `client-lib.md` updated. Live: after
+the re-show the pane shows the session's newest rows at once, no wheel. Gates:
+build, fmt, comments, layout(13/0), submodule, git, skill, migrate, dry-run
+(PASS . 8d66817c), `mbx test -p gongga-tui --lib` (10 passed), source gates on
+merged main exit 0.
+
+### Evolve (12:32 UTC, stamp 20261226-123253)
+
+Staged from `.worktrees/evolve-window` (branch `evolve/window`, main a4d11983) with
+`parts [server, client, ui]`; build `a4d119834941`; swapped; the operator's window
+now runs `.worktrees/evolve-window/.dev/evolve-20261226-123253/gongga-{server,tui,client}.exe`
+(server 67880/78664, tui 76712, client 78588, old owner pid 77904).
+**That worktree must stay** until the next evolve: the successor runs from it.
+Measured: stage 6m12s (mbx build ~2.5 min cold target, 4 hits/15 misses, 575 MiB
+stored on a 95% full disk; migrate_chain_check 0.26 s), swap 42 s (home snapshot
++ successor dry run + waiter proof). Next time reuse a warm worktree, and for a
+window-only change `parts [client, ui]`.
+
 ## Blockers (state, not code)
 
-- The live window (`gongga-tui` pid 66008, started 17:31) still runs `b63e169f`.
-  `mbx build` in `main` fails with `failed to remove file
-  target/debug/gongga-tui.exe — 拒绝访问` because that process holds the file and
-  its hard link was broken by an earlier `mv`/`cp`; the operator has to Ctrl+Q
-  once before a rebuild, and after that the file is mbx-managed again.
-- `crates/server/ship.toml` reads protocol 45 while the `ship/` content repo is
-  at 44 (its gitlink pin is older still, 43): any fresh worktree's server fails
-  `ship validate failed`, which is why the live runs needed a home whose ship
-  copy was edited to say 45. The `ship` pointer and the content need publishing
-  together.
-- `evolve` cannot run while the build cannot replace that binary; the owner
-  check also refused pid 49184 earlier because its image file had been deleted
-  (fixed by the operator restarting the window).
+- The old blockers here (window on b63e169f, target/debug locked, ship protocol 45
+  vs content 44, evolve blocked) are gone: the window runs the evolved build and
+  `crates/server/ship.toml` reads 50, matching the home's ship.
+- New, from this round: main is ahead of origin; nothing was pushed.
 
 ## References
 
 @file(docs/notes/tui-log.md) @file(docs/notes/tui-panes.md)
+@file(docs/notes/client-lib.md) @file(docs/notes/client-refill.md)
+@file(docs/notes/tui-render.md) @file(docs/notes/tui-lib.md)
 @file(.agents/notes/2026-12-23-offset-invariant.md)
 @file(.agents/notes/2026-12-25-frame-carries-its-row.md)
+@file(.dev/verify/5ef0d2fe-first-page.json)
 @file(scripts/tui_gate.py)
+@skill(evolve) @skill(whiting-dev) @skill(handoff)
