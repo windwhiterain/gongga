@@ -4659,6 +4659,7 @@ fn row_event(name: &str, row: &MessageRow, tools: &crate::tools::ToolRegistry) -
             text: render.text.clone(),
             done: true,
             head: Some(render.head.clone()),
+            links: row.links.clone(),
         })
     };
     Some(match Kind::parse(&row.kind) {
@@ -4682,6 +4683,7 @@ fn row_event(name: &str, row: &MessageRow, tools: &crate::tools::ToolRegistry) -
             head: row
                 .ok
                 .map(|ok| crate::agent::result_head(ok, row.elapsed_ms.unwrap_or(0))),
+            links: row.links.clone(),
         }),
         // The call itself, as the item it was asked as: one event, never a stream.
         Some(Kind::ToolCall) => Event::ToolCall(protocol::ToolCallEvent {
@@ -4725,6 +4727,7 @@ fn row_event(name: &str, row: &MessageRow, tools: &crate::tools::ToolRegistry) -
             stream: ToolStream::Stdout,
             text: String::new(),
             done: true,
+            links: Vec::new(),
             head: Some(row.head.clone().unwrap_or_else(|| {
                 let kind = if row.ok.unwrap_or(true) {
                     protocol::HeadKind::Ok

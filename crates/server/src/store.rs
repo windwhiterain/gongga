@@ -4664,6 +4664,14 @@ pub struct MessageRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub text: String,
+    /// The paths this row's own text draws, where the server marked them.
+    ///
+    /// # Invariant
+    ///
+    /// Written with a result's text and read back beside it: a replay of a result
+    /// carries the marks its row stored, and never reads the text for them again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<protocol::PathMark>,
     /// The request this row answered, within its turn: 0 for a row no step wrote.
     pub step: Option<u64>,
     /// A `tool_result`'s verdict, as the turn it belongs to recorded it.
@@ -4789,6 +4797,10 @@ impl MessageRow {
             call_id: None,
             name: None,
             text: String::new(),
+            links: value
+                .get("links")
+                .and_then(|links| serde_json::from_value(links.clone()).ok())
+                .unwrap_or_default(),
             step: value.get("step").and_then(|v| v.as_u64()),
             ok: None,
             elapsed_ms: None,

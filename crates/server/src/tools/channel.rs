@@ -120,6 +120,7 @@ impl Tail<'_> {
                 text: sent.clone(),
                 done: false,
                 head: None,
+                links: Vec::new(),
             })
             .await
             .is_ok();

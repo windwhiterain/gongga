@@ -122,6 +122,22 @@ fn packages() -> Vec<Arc<Package>> {
     fresh
 }
 
+/// The shape one declared function answers with, when its schema states one.
+///
+/// # Invariant
+///
+/// The function's own `returns` member, read from the schema file its row was built
+/// from: it is the shape its return annotation declared, never a table of result keys
+/// this crate keeps. A function that declares none answers `None`.
+pub fn returns(name: &str) -> Option<Value> {
+    for package in packages() {
+        if let Some(schema) = package.functions.get(name) {
+            return schema.get("returns").cloned();
+        }
+    }
+    None
+}
+
 /// The rows the server runs itself, each named by the package skill that declares it.
 ///
 /// # Invariant

@@ -300,6 +300,8 @@ pub struct ToolOutcome {
     /// The result row the command stored itself; `Some` means the loop reads it,
     /// not appends a second.
     pub result_index: Option<i64>,
+    /// The paths this answer's own text draws, read off the command's return shape.
+    pub links: Vec<protocol::PathMark>,
 }
 
 impl ToolOutcome {
@@ -320,7 +322,14 @@ impl ToolOutcome {
             ok,
             end_turn: false,
             result_index: None,
+            links: Vec::new(),
         }
+    }
+
+    /// States the marks this answer's text carries.
+    pub fn with_links(mut self, links: Vec<protocol::PathMark>) -> Self {
+        self.links = links;
+        self
     }
 
     /// States the exact provider text for this answer, leaving `output` unchanged.
@@ -629,6 +638,7 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
         ));
     };
     let began = std::time::Instant::now();
+    let routed = cmd.name.clone();
     let done = layer.run(session, cmd, Some(call_id)).await;
     let rows = answer_rows(&done.events);
     let unescape = done.unescape.clone();
@@ -648,7 +658,10 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     let wire_output = unescape
         .clone()
         .and_then(|path| unescaped_result(&answer, &path));
-    let mut outcome = ToolOutcome::of(answer, done.ok).with_unescape(unescape);
+    let marks = result_marks(&routed, &answer, &answer_text(&answer));
+    let mut outcome = ToolOutcome::of(answer, done.ok)
+        .with_unescape(unescape)
+        .with_links(marks);
     if let Some(projected) = wire_output {
         outcome = outcome.with_wire_output(projected);
     }
@@ -662,6 +675,42 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
         outcome.result_index = data.get("result_index").and_then(Value::as_i64);
     }
     outcome
+}
+
+/// The marks a command's answer carries: the paths its return shape declares.
+///
+/// # Invariant
+///
+/// Read from the function's published `returns`: each property whose `x-type` is `path`
+/// marks the string `data` holds under that key, where the answer's own text draws it.
+/// A command that declares no shape, and a key of any other type, marks nothing.
+fn result_marks(command: &str, answer: &serde_json::Value, text: &str) -> Vec<protocol::PathMark> {
+    let Some(shape) = crate::skill_commands::returns(command) else {
+        return Vec::new();
+    };
+    let Some(properties) = shape
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let Some(data) = answer.get("data") else {
+        return Vec::new();
+    };
+    let mut paths: Vec<String> = Vec::new();
+    for (key, property) in properties {
+        let kind = property
+            .get("x-type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if !protocol::argtype::is_path(kind) {
+            continue;
+        }
+        if let Some(path) = data.get(key).and_then(serde_json::Value::as_str) {
+            paths.push(path.to_string());
+        }
+    }
+    protocol::json_path_marks(text, &paths)
 }
 
 /// The rows an answer carries, in the spelling its connection would have sent them.
