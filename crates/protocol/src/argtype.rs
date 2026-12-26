@@ -169,6 +169,22 @@ pub fn named_sticky(spec: &str) -> Option<&'static str> {
     sticky(&name)
 }
 
+/// Whether a SPEC type is one file's path: `path` or `optional[path]`, nothing else.
+///
+/// # Invariant
+///
+/// By the type, never by the argument's name: `Channel` and `SessionPath` name a
+/// session's namespace and a session's name, never a file, so a value of those is not
+/// a link even though SPEC aliases both to `path` the type. See `docs/notes/protocol-message.md`.
+pub fn is_path(spec: &str) -> bool {
+    bare(spec).is_some_and(|name| name == "path")
+}
+
+/// Whether a SPEC type holds a list of file paths: `list[path]`.
+pub fn is_path_list(spec: &str) -> bool {
+    item_spec(spec).is_some_and(is_path)
+}
+
 /// The one type a spelling names: `optional[X]` is `X`, and a union names no one type.
 fn bare(spec: &str) -> Option<String> {
     let parts = union(spec);

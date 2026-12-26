@@ -6,7 +6,6 @@
 //! it looks on the theme. Kinds keep the TUI's mark and hue family (`render.rs`).
 
 use client::LineKind;
-use client::link::LinkCheck;
 use client::render_wire::{DocumentSpan, SpanClass};
 use rune::{Color, Span, TextStyle, oklch};
 use rune_kit::Kit;
@@ -156,7 +155,7 @@ pub struct DocumentInk {
 ///
 /// `Span` and `Link` address UTF-8 bytes from `text.len()`. `Link.id` is serialized
 /// `LinkTarget`, never display text; `href` holds the clean URL or raw path.
-pub fn document(rows: &[Vec<DocumentSpan>], check: &LinkCheck<'_>, k: &Kit) -> DocumentInk {
+pub fn document(rows: &[Vec<DocumentSpan>], k: &Kit) -> DocumentInk {
     let mut text = String::new();
     let mut spans = Vec::new();
     let mut strikes = Vec::new();
@@ -166,31 +165,29 @@ pub fn document(rows: &[Vec<DocumentSpan>], check: &LinkCheck<'_>, k: &Kit) -> D
             text.push('\n');
         }
         for span in row {
-            for piece in client::link::span_pieces(span, check) {
-                let start = text.len();
-                text.push_str(&piece.text);
-                let end = text.len();
-                if start == end {
-                    continue;
+            let start = text.len();
+            text.push_str(&span.text);
+            let end = text.len();
+            if start == end {
+                continue;
+            }
+            if span.class == SpanClass::Strike {
+                strikes.push((start, end, Some(k.c.text_muted)));
+            }
+            let class = if span.class == SpanClass::Link && span.target.is_none() {
+                SpanClass::Text
+            } else {
+                span.class
+            };
+            let styled = class_span(Span::new(start, end), class, k);
+            if let Some(target) = &span.target {
+                let linked = styled.color(k.c.info.fg).underline(k.c.info.fg);
+                spans.push(linked);
+                if let Some(link) = rune_link(start..end, target, &span.text) {
+                    links.push(link);
                 }
-                if span.class == SpanClass::Strike {
-                    strikes.push((start, end, Some(k.c.text_muted)));
-                }
-                let class = if span.class == SpanClass::Link && piece.target.is_none() {
-                    SpanClass::Text
-                } else {
-                    span.class
-                };
-                let styled = class_span(Span::new(start, end), class, k);
-                if let Some(target) = &piece.target {
-                    let linked = styled.color(k.c.info.fg).underline(k.c.info.fg);
-                    spans.push(linked);
-                    if let Some(link) = rune_link(start..end, target, &piece.text) {
-                        links.push(link);
-                    }
-                } else if span.class != SpanClass::Strike {
-                    spans.push(styled);
-                }
+            } else if span.class != SpanClass::Strike {
+                spans.push(styled);
             }
         }
     }
@@ -202,26 +199,33 @@ pub fn document(rows: &[Vec<DocumentSpan>], check: &LinkCheck<'_>, k: &Kit) -> D
     }
 }
 
-/// Builds link spans and pressable ranges for bare URLs and paths in plain text.
-pub fn plain_links(text: &str, check: &LinkCheck<'_>, k: &Kit) -> (Vec<Span>, Vec<rune::Link>) {
+/// Builds link spans and pressable ranges for the links a value's marks name.
+///
+/// # Invariant
+///
+/// Each interval is one mark, covering the bytes it was marked on: the label is those
+/// bytes of `text`, and a mark outside `text` draws nothing.
+pub fn marked_links(
+    text: &str,
+    links: &[client::link::ContentLink],
+    k: &Kit,
+) -> (Vec<Span>, Vec<rune::Link>) {
     let mut spans = Vec::new();
-    let mut links = Vec::new();
-    let mut offset = 0usize;
-    for piece in client::link::text_pieces(text, check) {
-        let start = offset;
-        offset += piece.text.len();
-        if let Some(target) = &piece.target {
-            spans.push(
-                Span::new(start, offset)
-                    .color(k.c.info.fg)
-                    .underline(k.c.info.fg),
-            );
-            if let Some(link) = rune_link(start..offset, target, &piece.text) {
-                links.push(link);
-            }
+    let mut pressable = Vec::new();
+    for link in links {
+        let Some(label) = text.get(link.start..link.end) else {
+            continue;
+        };
+        spans.push(
+            Span::new(link.start, link.end)
+                .color(k.c.info.fg)
+                .underline(k.c.info.fg),
+        );
+        if let Some(pressed) = rune_link(link.start..link.end, &link.target, label) {
+            pressable.push(pressed);
         }
     }
-    (spans, links)
+    (spans, pressable)
 }
 
 fn rune_link(

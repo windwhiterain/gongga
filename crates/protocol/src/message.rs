@@ -803,6 +803,29 @@ pub struct Field {
     pub value: String,
     /// Whether SPEC puts it in the `abstract`, the folded row.
     pub summary: bool,
+    /// The paths this value names, and where its own text draws them.
+    ///
+    /// # Invariant
+    ///
+    /// The server's: it owns every argument's type, so it alone says which part of a
+    /// value is a path. A front-end links what is marked and scans nothing, so a path
+    /// nobody declared is not a link and one declared is a link where it is drawn.
+    pub marks: Vec<PathMark>,
+}
+
+/// One path a value's text draws, and where it sits in that text.
+///
+/// # Invariant
+///
+/// `start` and `end` are byte offsets into the value this mark belongs to, half-open,
+/// covering the path as the value prints it -- a JSON value prints it escaped, and the
+/// mark still covers the bytes drawn. `path` is the path itself in SPEC's spelling:
+/// relative to the session's directory, or `remote://<machine>/<absolute>`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PathMark {
+    pub start: usize,
+    pub end: usize,
+    pub path: String,
 }
 
 impl Head {
@@ -816,6 +839,7 @@ impl Head {
                 label: String::new(),
                 value: text.into(),
                 summary: true,
+                marks: Vec::new(),
             }],
         }
     }
@@ -854,6 +878,7 @@ impl Head {
                         other => other.to_string(),
                     },
                     summary: label != "message",
+                    marks: Vec::new(),
                 })
                 .collect(),
         }
@@ -897,6 +922,43 @@ impl Head {
             parts.push(self.description.as_str());
         }
         parts.join("\u{b7}")
+    }
+
+    /// The paths [`Self::summary`] prints, placed in that text.
+    ///
+    /// # Invariant
+    ///
+    /// The ranges are byte offsets into `summary()`'s own text, so a folded row links
+    /// what it draws: the walk is the composition's, field by field, and the separator
+    /// is the one byte it joins them with. A summary field's mark is a range in the
+    /// field's value, which is what the row shows.
+    pub fn summary_marks(&self) -> Vec<PathMark> {
+        let mut marks: Vec<PathMark> = Vec::new();
+        let mut at = 0usize;
+        let mut parts = 0usize;
+        let field = |one: &Field, at: usize, marks: &mut Vec<PathMark>| {
+            marks.extend(one.marks.iter().map(|mark| PathMark {
+                start: at + mark.start,
+                end: at + mark.end,
+                path: mark.path.clone(),
+            }));
+        };
+        if !self.name.is_empty() {
+            at += self.name.len();
+            parts += 1;
+        }
+        for one in self.fields.iter().filter(|field| field.summary) {
+            if one.value.is_empty() {
+                continue;
+            }
+            if parts != 0 {
+                at += "\u{b7}".len();
+            }
+            field(one, at, &mut marks);
+            at += one.value.len();
+            parts += 1;
+        }
+        marks
     }
 
     /// The open item: the title, then one row per argument.

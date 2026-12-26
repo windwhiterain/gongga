@@ -2486,9 +2486,6 @@ impl Tui {
         self.open_sender = Some(open_sender);
         self.server_local = server_local;
         self.links_live = true;
-        self.screen
-            .panes
-            .configure_links(server_local, self.local_cwd.clone());
     }
 
     /// The last raw link this window accepted, for front-end observation.

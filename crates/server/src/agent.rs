@@ -1636,7 +1636,11 @@ impl Agent {
                         session: name.to_string(),
                         call_id: call_id.clone(),
                         index: call_index.unwrap_or(0),
-                        head: call_head(&tool, &arguments),
+                        head: call_head(
+                            &tool,
+                            &arguments,
+                            self.tools().get(&tool).map(|one| one.spec()).as_ref(),
+                        ),
                         started_at,
                     }));
                     self.announce_row(name, call_row);
@@ -3263,7 +3267,7 @@ mod tests {
         let value = serde_json::json!(
             {"description": "check the state", "max_output": 8000, "path": "a-file"}
         );
-        let head = call_head("read", &value.to_string());
+        let head = call_head("read", &value.to_string(), None);
         assert_eq!(head.description, "check the state");
         let keys: Vec<&str> = head.fields.iter().map(|f| f.label.as_str()).collect();
         assert!(keys.contains(&"max_output"), "{keys:?}");
@@ -3277,7 +3281,11 @@ mod tests {
 /// Kind and text only -- never a glyph or a colour. This crate knows what a tool
 /// is; how that looks belongs to the front-end, so restyling is a change to one
 /// crate and nothing on the wire moves. See `docs/notes/protocol-message.md`.
-pub(crate) fn call_head(tool: &str, arguments: &str) -> protocol::Head {
+pub(crate) fn call_head(
+    tool: &str,
+    arguments: &str,
+    spec: Option<&crate::tools::spec::ToolSpec>,
+) -> protocol::Head {
     let value: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
     // The title comes from the list the call layer reads, never a second literal: the row
     // still carries `max_output`.
@@ -3285,7 +3293,7 @@ pub(crate) fn call_head(tool: &str, arguments: &str) -> protocol::Head {
     protocol::Head::call(
         tool,
         title.as_deref().unwrap_or_default(),
-        call_fields(tool, &value),
+        call_fields(tool, &value, spec),
     )
 }
 
@@ -3293,12 +3301,16 @@ pub(crate) fn call_head(tool: &str, arguments: &str) -> protocol::Head {
 ///
 /// # Invariant
 ///
-/// The per-tool list is this crate's: it owns the tools, so it knows an `exec`
-/// call is summarised by `{bin, wait}` and that
-/// `command` is the detail's. The wire carries the verdict per field, so adding a
-/// tool touches nothing a front-end reads. Every argument is sent once: what the
-/// summary leaves out is here, so opening needs no request.
-fn call_fields(tool: &str, value: &serde_json::Value) -> Vec<protocol::Field> {
+/// `summary` is this crate's to say: it owns the tools, so `exec` folds by `{bin, wait}`
+/// and `command` is the detail's. Every argument is sent once.
+///
+/// A field's marks are its argument type's, which only the tool's row knows: a call
+/// replayed without that row marks nothing.
+fn call_fields(
+    tool: &str,
+    value: &serde_json::Value,
+    spec: Option<&crate::tools::spec::ToolSpec>,
+) -> Vec<protocol::Field> {
     let summary = summary_keys(tool);
     // SPEC's `toolcall{tool_name, ...}`: the name rides on the head.
     let mut fields = Vec::new();
@@ -3308,6 +3320,7 @@ fn call_fields(tool: &str, value: &serde_json::Value) -> Vec<protocol::Field> {
             label: String::new(),
             value: command_text(command),
             summary: false,
+            marks: Vec::new(),
         });
     }
     let mut routed = false;
@@ -3339,16 +3352,61 @@ fn call_fields(tool: &str, value: &serde_json::Value) -> Vec<protocol::Field> {
     }
     for key in ordered {
         let label = spec_name(&key).to_string();
+        let printed = match &value[&key] {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        let argument = spec.and_then(|row| row.parameters.iter().find(|one| one.name == key));
         fields.push(protocol::Field {
-            value: match &value[&key] {
-                serde_json::Value::String(text) => text.clone(),
-                other => other.to_string(),
-            },
+            marks: path_marks(argument, &value[&key], &printed),
+            value: printed,
             summary: summary.contains(&label.as_str()),
             label,
         });
     }
     fields
+}
+
+/// One field's marks: the bytes of its value that name a file, read off its argument type.
+///
+/// # Invariant
+///
+/// By the argument's type alone, never by how the value reads: a `path` argument marks
+/// its whole value, a `list[path]` marks each element's own JSON token, and an argument
+/// of any other type marks nothing -- `bin` is a program or a path, and its type is what
+/// says which. See `docs/notes/protocol-message.md`.
+fn path_marks(
+    argument: Option<&crate::tools::spec::Argument>,
+    given: &serde_json::Value,
+    printed: &str,
+) -> Vec<protocol::PathMark> {
+    let Some(argument) = argument else {
+        return Vec::new();
+    };
+    if protocol::argtype::is_path(&argument.kind) {
+        return match given {
+            serde_json::Value::String(path) if !path.is_empty() => vec![protocol::PathMark {
+                start: 0,
+                end: printed.len(),
+                path: path.clone(),
+            }],
+            _ => Vec::new(),
+        };
+    }
+    if protocol::argtype::is_path_list(&argument.kind) {
+        let paths: Vec<String> = given
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        return protocol::json_path_marks(printed, &paths);
+    }
+    Vec::new()
 }
 
 /// The routed command's summary fields and its argument detail.
@@ -3375,6 +3433,7 @@ fn command_fields(cmd: Option<&serde_json::Value>) -> Option<Vec<protocol::Field
             label: "name".to_string(),
             value: name.to_string(),
             summary: true,
+            marks: Vec::new(),
         });
     }
     if let Some(skill) = cmd.get("skill").and_then(serde_json::Value::as_str) {
@@ -3382,9 +3441,12 @@ fn command_fields(cmd: Option<&serde_json::Value>) -> Option<Vec<protocol::Field
             label: "skill".to_string(),
             value: skill.to_string(),
             summary: true,
+            marks: Vec::new(),
         });
     }
     if let Some(args) = cmd.get("args") {
+        // Unmarked: a routed command's argument types are in the catalog, which the
+        // client marks this field from.
         fields.push(protocol::Field {
             label: "args".to_string(),
             value: match args {
@@ -3392,6 +3454,7 @@ fn command_fields(cmd: Option<&serde_json::Value>) -> Option<Vec<protocol::Field
                 other => other.to_string(),
             },
             summary: false,
+            marks: Vec::new(),
         });
     }
     Some(fields)

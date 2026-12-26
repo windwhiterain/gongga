@@ -1,6 +1,8 @@
 # `crates/protocol/src/reference.rs`
 
-One list of four spellings, in the crate both sides already share.
+One list of four spellings, in the crate both sides already share, and one reader
+(`reference::written`, `reference::written_all`, `reference::split_machine`): the
+server resolves a mention from it and the client draws one as a link from it.
 
 The server parses `@multimodal(...)`, `@skill(...)`, `@file(...)` and `@session(...)`
 in `crates/server/src/meta.rs`; the client completes them in
