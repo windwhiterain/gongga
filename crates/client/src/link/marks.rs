@@ -19,6 +19,16 @@ pub struct ContentLink {
     pub target: LinkTarget,
 }
 
+/// The links a result's marks name, over the text they were marked in.
+///
+/// # Invariant
+///
+/// Each mark is one link at its own bytes; the mark's `path` is the target, so a
+/// result's links read no text.
+pub fn mark_links(marks: &[crate::protocol::PathMark]) -> Vec<ContentLink> {
+    links_of(marks)
+}
+
 /// The links one field's value draws.
 ///
 /// # Invariant

@@ -126,6 +126,9 @@ pub enum RenderMessage {
         text: String,
         done: bool,
         index: i64,
+        /// The paths the block's own text draws, read off the answer's return shape.
+        #[serde(default)]
+        links: Vec<protocol::PathMark>,
     },
     Status {
         text: String,
@@ -542,6 +545,19 @@ impl Sink for WireSink {
         text: &str,
         done: bool,
     ) {
+        self.stream_links(window, key, kind, prefix, text, done, &[]);
+    }
+
+    fn stream_links(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        prefix: &str,
+        text: &str,
+        done: bool,
+        links: &[protocol::PathMark],
+    ) {
         let index = self.row_of(window);
         self.render.push(RenderMessage::Stream {
             window: window.to_string(),
@@ -551,7 +567,21 @@ impl Sink for WireSink {
             text: text.to_string(),
             done,
             index,
+            links: links.to_vec(),
         });
+    }
+
+    fn replace_stream_links(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        prefix: &str,
+        text: &str,
+        links: &[protocol::PathMark],
+    ) {
+        self.rewrite(window, key, text);
+        self.stream_links(window, key, kind, prefix, "", true, links);
     }
 
     fn status(&mut self, text: &str) {

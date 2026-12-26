@@ -604,6 +604,36 @@ pub trait Sink {
     ) {
         self.stream(window, key, kind, prefix, text, true);
     }
+
+    /// [`Sink::stream`] with the paths this text draws; a markless site stays on it.
+    fn stream_links(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        prefix: &str,
+        text: &str,
+        done: bool,
+        links: &[protocol::PathMark],
+    ) {
+        let _ = links;
+        self.stream(window, key, kind, prefix, text, done);
+    }
+
+    /// [`Sink::replace_stream`] for a body whose own text draws paths.
+    fn replace_stream_links(
+        &mut self,
+        window: &str,
+        key: &str,
+        kind: LineKind,
+        prefix: &str,
+        text: &str,
+        links: &[protocol::PathMark],
+    ) {
+        let _ = links;
+        self.replace_stream(window, key, kind, prefix, text);
+    }
+
     /// Describes a call with structured fields, and when it began:
     /// `started_at`, epoch ms, `0` when no row kept one.
     fn tool_call(
@@ -2521,9 +2551,9 @@ impl Client {
         };
         // A verdict changes the existing result's label, never its identity.
         if replace {
-            sink.replace_stream(&e.session, &key, kind, &outcome, &e.text);
+            sink.replace_stream_links(&e.session, &key, kind, &outcome, &e.text, &e.links);
         } else {
-            sink.stream(&e.session, &key, kind, &outcome, &e.text, done);
+            sink.stream_links(&e.session, &key, kind, &outcome, &e.text, done, &e.links);
         }
         if done {
             sink.relabel(&e.session, &key, &outcome, kind);

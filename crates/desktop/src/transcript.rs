@@ -558,7 +558,8 @@ fn expanded_body(state: &State, window: &str, entry: &Entry, live: bool, k: &Kit
         document_rows_view(entry, window, k)
     } else {
         let ink = kind_ink(entry.kind, k);
-        let (spans, links) = marked_links(&entry.text, &[], k);
+        let marked = client::link::mark_links(&entry.links);
+        let (spans, links) = marked_links(&entry.text, &marked, k);
         with_links(
             text(entry.text.clone())
                 .font(ink.style(k))

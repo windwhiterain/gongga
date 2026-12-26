@@ -770,9 +770,11 @@ impl Panes {
         text: &str,
         done: bool,
         index: i64,
+        links: &[client::protocol::PathMark],
     ) {
         let anchor = self.reader_anchor(name);
-        self.log.stream(name, key, kind, prefix, text, done, index);
+        self.log
+            .stream(name, key, kind, prefix, text, done, index, links);
         self.restore_reader(name, anchor);
         self.refresh_bounds(name);
     }

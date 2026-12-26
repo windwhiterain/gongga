@@ -1526,6 +1526,7 @@ impl Tui {
         text: &str,
         done: bool,
         index: i64,
+        links: &[client::protocol::PathMark],
     ) {
         // The verdict ends the call this output belongs to: its row stops counting.
         if done {
@@ -1534,7 +1535,7 @@ impl Tui {
         if kind != LineKind::Assistant {
             self.screen
                 .panes
-                .stream(name, key, kind, prefix, text, done, index);
+                .stream(name, key, kind, prefix, text, done, index, links);
             self.dirty = true;
         }
     }

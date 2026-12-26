@@ -116,7 +116,8 @@ fn draw(tui: &mut Tui, frame: RenderMessage) {
             text,
             done,
             index,
-        } => tui.stream(&window, &key, kind, &prefix, &text, done, index),
+            links,
+        } => tui.stream(&window, &key, kind, &prefix, &text, done, index, &links),
         RenderMessage::Status { text } => {
             // The server's own facts: a note this window made is over.
             tui.set_status_kind(LineKind::System);
