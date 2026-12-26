@@ -105,3 +105,13 @@ script writing next to the binary is fragile); a default-members payload crate w
 build.rs makes every `mbx build` carry the pair (costs a cross compile on every build,
 which is why the bundle `remote` feature is off); or no code and a protocol-bump gate that
 runs `scripts/cross_payload.sh` and checks the pair exists.
+
+## User verdict (2026-12-26)
+
+"远端版本出问题要报错，要让调用者知道，然后调用者去跑cross-payload evolve。"
+
+So: no automatic cross build in a normal build. When the remote runner is the wrong
+version, the server must return that as an error the caller can read (not `did not answer
+about ...`), and the error tells the caller to run the cross-payload evolve (build the
+peer pair for this build from the checkout with scripts/build.sh --remote-only, then the
+next pick places it into <peer home>/.gongga/payload/<protocol>/).
