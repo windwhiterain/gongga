@@ -9,10 +9,16 @@ worth more than the bytes.
 
 ## Exact protocol
 
-Protocol 8 is lockstep. `decode_server` decodes the exact `ServerMessage` shape; an
+The protocol is lockstep. `decode_server` decodes the exact `ServerMessage` shape; an
 unknown tag, missing field, or unreadable event is an error. There is no unknown-event
 fallback and no serde defaults. A client and server pair only when their wire protocol
 numbers match, so a new event or field ships with the protocol bump that declares it.
+
+## No build field (protocol 10)
+
+`ClientInfo` and `ServerInfo` no longer carry `build`. Protocol 10 removes the field:
+an older peer cannot decode a message without it, so the shape change moves the
+protocol number. `version` stays the package version.
 
 ## ClientMessage::Watch
 

@@ -1,30 +1,28 @@
-//! The relay as a program: `gongga-relay --relay <dir> [--protocol <n>] [--build <id>]`.
+//! The relay as a program: `gongga-relay --relay <dir> [--protocol <n>]`.
 //!
 //! # Invariant
 //!
 //! `--protocol` is the pair's version, and another one is refused here, where both
-//! numbers can be named, instead of starting channels whose `exit` is never written. The
-//! build is identity, not compatibility: SPEC pairs one *protocol*, not one commit.
+//! numbers can be named, instead of starting channels whose `exit` is never written.
 
 use gongga_relay::relay::{PROTOCOL, REFUSED};
 use std::path::Path;
 use std::process::ExitCode;
 
 fn usage() -> ExitCode {
-    eprintln!("usage: gongga-relay --relay <dir> [--protocol <n>] [--read-only] [--build <id>]");
+    eprintln!("usage: gongga-relay --relay <dir> [--protocol <n>] [--read-only]");
     ExitCode::from(2)
 }
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let mut dir = None;
-    let mut build = None;
     let mut protocol_asked: Option<u32> = None;
     let mut read_only = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--version") | Some("-V") => {
-                println!("gongga-relay {}", protocol::version_line());
+                println!("gongga-relay {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             Some("--relay") => match args.next() {
@@ -39,10 +37,6 @@ fn main() -> ExitCode {
                 }
             }
             Some("--read-only") => read_only = true,
-            Some("--build") => match args.next() {
-                Some(value) => build = Some(value.to_string_lossy().into_owned()),
-                None => return usage(),
-            },
             _ => return usage(),
         }
     }
@@ -54,13 +48,9 @@ fn main() -> ExitCode {
     {
         eprintln!(
             "gongga-relay: this relay speaks protocol {PROTOCOL}, and the server that asked \
-             speaks {asked}{}; a channel's `cmd` and `status` are a contract of one protocol -- \
+             speaks {asked}; a channel's `cmd` and `status` are a contract of one protocol -- \
              install that server's own relay beside it (`gongga relay` from the same build, or \
-             the bundle it came from)",
-            match &build {
-                Some(build) => format!(" (build {build}, relay {})", protocol::BUILD),
-                None => String::new(),
-            }
+             the bundle it came from)"
         );
         return ExitCode::from(REFUSED);
     }

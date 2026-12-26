@@ -229,7 +229,7 @@ tui_stand="$run/gongga-tui.exe"
 cp "$(command -v sleep).exe" "$tui_stand" 2>/dev/null || cp "$(command -v sleep)" "$tui_stand"
 client_stand="$run/gongga-client.exe"
 cp "$(command -v sleep).exe" "$client_stand" 2>/dev/null || cp "$(command -v sleep)" "$client_stand"
-req_args='"parts":"client,ui","build":"visibility-probe","client":"'"$run/gongga-client.exe"'","tui":"'"$run/gongga-tui.exe"'"'
+req_args='"parts":"client,ui","client":"'"$run/gongga-client.exe"'","tui":"'"$run/gongga-tui.exe"'"'
 out=$(cli '{"name":"request_evolve","args":{"owner":"999999999",'"$req_args"'}}'); say "$out"
 grep -q 'not alive' <<<"$out"
 ok "request_evolve refuses a dead owner" $?

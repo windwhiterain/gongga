@@ -113,7 +113,7 @@ protocol=$(sed -n 's/^pub const PROTOCOL: u32 = \([0-9][0-9]*\);/\1/p' "$root/cr
 [[ -n "$protocol" ]] || { echo "no PROTOCOL in crates/relay/src/relay.rs" >&2; exit 1; }
 
 # 0. The rule at the program itself, with no server in the way: a relay is held to the
-#    protocol, never to the commit. `deadbeef` is a build no one has; it must not matter.
+#    protocol and nothing else.
 probe() {
   local dir="$work/probe-$1"
   rm -rf "$dir"; mkdir -p "$dir"
@@ -122,9 +122,9 @@ probe() {
   shift
   "$relay" --relay "$dir" "$@" >"$dir/words" 2>&1
 }
-probe same-build --protocol "$protocol" --build deadbeef; code=$?
-ok "another build of the same protocol is a pair" "$([[ $code == 0 ]] && echo 0 || echo 1)"
-probe silent --build deadbeef; code=$?
+probe same-protocol --protocol "$protocol"; code=$?
+ok "the relay's own protocol is a pair" "$([[ $code == 0 ]] && echo 0 || echo 1)"
+probe silent; code=$?
 ok "a server that names no protocol is accepted, the way an older one asks" \
   "$([[ $code == 0 ]] && echo 0 || echo 1)"
 probe other-protocol --protocol "$((protocol + 1))"; code=$?
@@ -193,7 +193,7 @@ ok "and it is refused at once, not at the deadline (${CH_MS}ms)" \
   "$([[ "$CH_MS" -lt 5000 ]] && echo 0 || echo 1)"
 ok "no channel is left behind" "$([[ "$(channels)" == "$before" ]] && echo 0 || echo 1)"
 
-build=${GONGGA_BUILD:-$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)}
+build=$(cd "$root" && git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 verdict=$([[ "$fails" == 0 ]] && echo PASS || echo FAIL)
 printf '%s · %ss · %s failures · %s\n' "$verdict" "$(( $(date +%s) - began ))" "$fails" "$build"
 exit $([[ "$fails" == 0 ]] && echo 0 || echo 1)

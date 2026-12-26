@@ -394,7 +394,6 @@ impl Channels {
         let words = crate::relay::Words {
             // The row keeps `bin`; only the program a spawn starts may be another file.
             program: program.unwrap_or(bin).to_string(),
-            build: protocol::version_line().to_string(),
             args: if args.is_empty() {
                 grammar.spawn.clone()
             } else {
@@ -629,10 +628,10 @@ impl Channels {
     ///
     /// # Invariant
     ///
-    /// The protocol travels, not the commit: a relay that reads `cmd` and `status` the
-    /// way this build writes them holds the channel whatever it was built from. The
-    /// build rides along for the refusal's own words alone. A read channel asks the relay
-    /// for its restricted launcher; an older relay refuses that flag.
+    /// The protocol travels: a relay that reads `cmd` and `status` the
+    /// way this build writes them holds the channel whatever it was built from.
+    /// A read channel asks the relay for its restricted launcher; an older relay
+    /// refuses that flag.
     async fn launch_relay(
         &self,
         relay: &Path,
@@ -673,8 +672,6 @@ impl Channels {
             place.dir(),
             "--protocol".to_string(),
             crate::relay::PROTOCOL.to_string(),
-            "--build".to_string(),
-            protocol::BUILD.to_string(),
         ];
         if mode == crate::explore::Mode::Read {
             args.push("--read-only".to_string());

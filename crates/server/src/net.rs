@@ -315,7 +315,6 @@ pub async fn serve(
 pub(crate) fn server_info(cfg: &Config, d: &Dispatch) -> ServerInfo {
     ServerInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
-        build: protocol::BUILD.to_string(),
         pid: std::process::id(),
         started_at: crate::store::now_millis(),
         home: cfg.home.display().to_string(),
@@ -738,7 +737,6 @@ async fn authenticate(
                         %peer,
                         conn_id,
                         label = %client.label,
-                        build = %client.build,
                         parent = client.parent.as_deref().unwrap_or("-"),
                         "client connected"
                     );

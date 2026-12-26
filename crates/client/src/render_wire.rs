@@ -250,9 +250,8 @@ pub enum RenderMessage {
     Vocabulary {
         version: u64,
     },
-    /// Replace this window and its client from a validated staged build.
+    /// Replace this window and its client from a validated staged pair.
     Evolve {
-        build: String,
         client: PathBuf,
         tui: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -575,10 +575,9 @@ pub fn poll(state: &mut State, _: f64, tx: &mut Tx) -> bool {
                             state.measurements.borrow_mut().clear();
                             state.follows.clear();
                             state.model.ended = None;
-                            state.model.note(
-                                LineKind::System,
-                                format!("client evolved to {}", request.build),
-                            );
+                            state
+                                .model
+                                .note(LineKind::System, "client evolved".to_string());
                         } else {
                             state.model.note(
                                 LineKind::Error,

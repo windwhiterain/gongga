@@ -129,14 +129,12 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                         Err(error) => break 'events Err(error),
                     };
                     if let RenderMessage::Evolve {
-                        build,
                         client,
                         tui,
                         server_bin,
                     } = frame
                     {
                         handover = Some(client::evolve::UiEvolve {
-                            build,
                             client,
                             tui,
                             server_bin,

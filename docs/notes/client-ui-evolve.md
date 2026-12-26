@@ -7,14 +7,13 @@ of the handover.
 ## Request path
 
 `evolve swap` calls the native `request_evolve` command with the target TUI pid,
-selected parts, staged build, and staged client/TUI paths. The server validates the
+selected parts, and staged client/TUI paths. The server validates the
 request and writes it through `Agent::log_event` as a free-form event-log record:
 
 ```json
 {
   "owner": 1234,
   "parts": { "server": false, "client": true, "ui": false },
-  "build": "...",
   "client": ".../gongga-client.exe",
   "tui": ".../gongga-tui.exe"
 }
@@ -23,7 +22,7 @@ request and writes it through `Agent::log_event` as a free-form event-log record
 This reuses `Event::Record`; the wire protocol does not change. Every client receives
 the broadcast, but only the client whose `--parent` matches `owner` acts on it.
 Before executing anything, the client canonicalizes both paths, requires them to be
-beside one another, checks their program names, and runs `--version` on each.
+beside one another, and checks their program names.
 
 ## Client-only handoff
 
@@ -64,7 +63,7 @@ successor may use the staged server; otherwise `GONGGA_SERVER_BIN` pins the old 
 
 ## Failure direction
 
-- Missing paths, mismatched builds, or a different owner leave the old processes up.
+- Missing paths or a different owner leave the old processes up.
 - A client lock handoff failure kills the just-started successor before the old
   client exits.
 - A UI successor that cannot start leaves the terminal restored by the failed

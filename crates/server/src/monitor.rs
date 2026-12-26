@@ -294,7 +294,6 @@ fn quota_report(home: &Path, payload: &str, mine: &str) -> String {
                 "rows",
                 "(no transcript: nothing ran, the allowance could not be read)",
             ),
-            ("build", &protocol::version_line()),
             ("home", &home.display().to_string()),
             ("pid", &std::process::id().to_string()),
             (
@@ -606,7 +605,6 @@ fn report_as(
                     failure.last_index
                 ),
             ),
-            ("build", &protocol::version_line()),
             ("home", &home.display().to_string()),
             ("pid", &std::process::id().to_string()),
             (
@@ -706,7 +704,6 @@ fn disk_report(home: &Path, payload: &str) -> String {
                 },
             ),
             ("cwd", &text("cwd")),
-            ("build", &protocol::version_line()),
             ("pid", &std::process::id().to_string()),
             (
                 "server_cwd",

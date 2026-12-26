@@ -161,8 +161,6 @@ async fn build_and_manifest(
             .map_err(|e| format!("copying {program}: {e}"))?;
     }
 
-    let build = build_id(root);
-
     // This process is the old server: its own words are the successor's argv.
     let argv: Vec<String> = std::env::args_os()
         .skip(1)
@@ -225,7 +223,6 @@ async fn build_and_manifest(
     manifest.set("stamp", stamp);
     manifest.set("stage", stage.to_string_lossy());
     manifest.set("parts", parts.stated());
-    manifest.set("build", &build);
     manifest.set(
         "owner",
         owner
@@ -296,35 +293,6 @@ fn tail(text: &str, chars: usize) -> String {
         Some((start, _)) => format!("…{}\n", &trimmed[start..]),
         None => format!("{trimmed}\n"),
     }
-}
-
-/// The build a stage carries: `GONGGA_BUILD` when stated, else the checkout's
-/// sha with a dirty marker.
-fn build_id(root: &Path) -> String {
-    if let Ok(build) = std::env::var("GONGGA_BUILD") {
-        if !build.trim().is_empty() {
-            return build;
-        }
-    }
-    let sha = std::process::Command::new("git")
-        .args(["rev-parse", "--short=12", "HEAD"])
-        .current_dir(root)
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .unwrap_or_default();
-    if sha.is_empty() {
-        return "unknown".into();
-    }
-    let dirty = std::process::Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(root)
-        .output()
-        .ok()
-        .map(|out| !out.stdout.is_empty())
-        .unwrap_or(false);
-    if dirty { format!("{sha}-dirty") } else { sha }
 }
 
 /// The value after a flag in an argv, empty when it was not named.

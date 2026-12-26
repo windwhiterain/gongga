@@ -136,7 +136,7 @@ def main():
 
     hello = json.dumps({
         "t": "hello",
-        "client": {"version": "probe", "build": "probe", "label": "probe"},
+        "client": {"version": "probe", "label": "probe"},
         "key": args.key,
     }).encode("utf-8")
     sock.send(frame(DATA | ACK, conn_id, 1, 0, 1, 0, 1, hello))

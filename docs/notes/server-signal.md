@@ -94,27 +94,17 @@ the same `PROTOCOL_VERSION` while the messages they speak have diverged, so the
 window sits in `reconnecting` or dies decoding the greeting, and the successor
 sits waiting to die with a window that will never serve it.
 
-The flag that decides this is the **protocol version**, not the build. SPEC knows
-one refusal -- a peer whose protocol does not match -- and no build comparison.
-The build changes on every compile, so comparing it made a freshly rebuilt window
-unfollow the server it had just started: closing that window left a process holding
-the port and the home lock with nobody to stop it. A window that speaks another
-protocol is left unfollowed; a window of the same protocol follows, whatever its
-build.
+The flag that decides this is the **protocol version**. SPEC knows one refusal -- a
+peer whose protocol does not match -- and no build comparison. A window that speaks
+another protocol is left unfollowed; a window of the same protocol follows.
 
 So the window names its protocol: `--parent-protocol <version>` is the
 `protocol::PROTOCOL_VERSION` of the tui that spawned the server, and a successor
 speaking another version leaves that pid unfollowed (`signal::follow_pid`). The
 number is the whole test -- no probing, no timeout, no guessing what the window
-can read. A window that says nothing is followed, which is what a build older
-than this flag gets; the old `--parent-build` spelling is still parsed from a
-handover's carried argv, but a build hash names no protocol and is not compared.
-`server.owner` in the greeting answers `None` only for a window left unfollowed,
+can read. A window that says nothing is followed, which is what an older window
+gets. `server.owner` in the greeting answers `None` only for a window left unfollowed,
 so a window that can stop its server says so.
-
-The refusal is stated in words too: a client that cannot decode a greeting names
-both builds (`client::unreadable_greeting`), because "decoding server greeting"
-alone leaves a reader looking for a corrupt frame that is not there.
 
 ## What a signal cannot fix
 
