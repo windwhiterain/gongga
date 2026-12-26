@@ -41,7 +41,9 @@ cost, next to no `waited` at all.
 
 ## Not this change's reds
 
-- `content_selftest.sh`: its fixture `ship.toml` has no `ptc` field (pre-existing).
+- `content_selftest.sh`'s fixture `ship.toml` had no `ptc` field and copied from a
+  `python/` directory the content no longer ships; fixed later in
+  `2026-12-26-selftest-reds.md`.
 - `async_skill_selftest.sh`'s fixture skill `asink` had no docstrings, which the
   protocol-46 generator requires; added the docstring paragraphs so the test runs.
 - `channel_notice_selftest.sh` is stale in four places (recorded in

@@ -64,7 +64,7 @@ version() { # name, description, body
 }
 commit() { git -C "$content" add -A && git -C "$content" commit -qm "$1" && git -C "$content" rev-parse HEAD; }
 seed_content() {
-  rm -rf "$content"; mkdir -p "$content/skills/alpha" "$content/skills/beta" "$content/config" "$content/python"
+  rm -rf "$content"; mkdir -p "$content/skills/alpha" "$content/skills/beta" "$content/config"
   git -C "$content" init -q
   git -C "$content" branch -m main
   git -C "$content" config user.email selftest@example.invalid
@@ -74,12 +74,18 @@ protocol = $protocol
 
 config = "config/config.toml"
 
-python = "python"
+python = "skills/gongga"
+
+ptc = "skills/ptc"
 
 [skills]
 harness = "skills"
 TOML
-  cp "$from"/python/*.py "$content/python/"
+  # The runtime lives in the gongga skill and the PTC project beside it, as the real
+  # content declares them; a home reads both out of the checkout.
+  cp -r "$from/skills/gongga" "$content/skills/gongga"
+  cp -r "$from/skills/ptc" "$content/skills/ptc"
+  rm -rf "$content/skills/gongga/.venv" "$content/skills/ptc/.venv"
   cp "$from/config/config.toml" "$content/config/config.toml"
   version alpha "v1 handoff" "body one" > "$content/skills/alpha/SKILL.md"
   version beta "v1 remote" "body one" > "$content/skills/beta/SKILL.md"
@@ -131,10 +137,12 @@ start() {
     tail -20 "$log" >&2
     exit 1
   fi
+  for _ in $(seq 1 50); do [[ -s "$home/server.http" ]] && break; sleep 0.1; done
+  [[ -s "$home/server.http" ]] || { echo "the server published no HTTP endpoint" >&2; exit 1; }
   report=$(grep -o 'content: this home reads the checkout in place.*' "$log" | head -1)
   say "$report"
   # A session to ask with: `ls_skill` is always asked by one.
-  ask '{"name":"new_session","args":{"id":"main"}}' >/dev/null 2>&1
+  ask '{"name":"new_session","args":{"id":"main","config":{}}}' >/dev/null 2>&1
 }
 # Identity is the live command line, never a pid this script remembers: a remembered
 # pid outlives its process, and the number is handed to the next process that asks for
@@ -154,7 +162,12 @@ stop() {
   fi
   server_pid=""
 }
-ask() { "$home/bin/gongga-cli" --home "$home" --server "127.0.0.1:$port" "$1" 2>&1; }
+# The CLI speaks HTTP: `--server` is that endpoint, never the UDP port this test dials.
+ask() {
+  "$home/bin/gongga-cli" --home "$home" \
+    --server "$(tr -d '\r\n' < "$home/server.http")" \
+    --key "$(tr -d '\r\n' < "$home/server.key")" "$1" 2>&1
+}
 
 mkdir -p "$home"
 
@@ -179,17 +192,17 @@ listed=$(ask '{"name":"ls_skill","args":{"session":"main"}}')
 [[ "$listed" == *"edited in the checkout"* ]]
 ok "a skill edited under a running server is the skill it lists" $?
 say "$listed"
-# The config is the checkout's own file, and it is read again on the next call:
-# a broken one is named in the log, and the server keeps the last good read.
+# The config is the checkout's own file, and an explicit read installs it:
+# a broken one is refused by name, and the server keeps the last good read.
 cp "$home/ship/config/config.toml" "$work/config.keep"
 printf '
 [model]
 duplicate = "table"
 ' >> "$home/ship/config/config.toml"
-ask '{"name":"ls_skill","args":{"session":"main"}}' >/dev/null
-grep -q "config.toml" "$log" && grep -q "did not parse" "$log"
-ok "the config is read again on the next call, and a broken one is named" $?
-say "$(grep 'did not parse' "$log" | head -1)"
+broken=$(ask '{"name":"update_config","args":{}}')
+{ [[ "$broken" == *'"ok":false'* && "$broken" == *"config.toml"* ]]; }
+ok "an explicit config read is refused, and names the file" $?
+say "$broken"
 cp "$work/config.keep" "$home/ship/config/config.toml"
 stop
 
@@ -200,6 +213,12 @@ cp "$home/ship/config/config.toml" "$home/.ship-base/home/config.toml"
 echo 'deadbeef' > "$home/.ship-pin"
 cp "$home/ship/skills/gongga/gongga_skill.py" "$home/lib/gongga_skill.py"
 start
+# The start is answered before the background update that runs the tidy, so the
+# removals are awaited rather than assumed done when the socket is up.
+for _ in $(seq 1 100); do
+  [[ ! -e "$home/config.toml" && ! -e "$home/lib/gongga_skill.py" ]] && break
+  sleep 0.2
+done
 [[ ! -e "$home/config.toml" ]]
 ok "a config that was the content's own copy is gone" $?
 [[ ! -e "$home/.ship-base" && ! -e "$home/.ship-pin" ]]

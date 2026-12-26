@@ -48,9 +48,10 @@ build does not write.
 - [x] Docs: `docs/notes/server-tools-mod.md`.
 - [ ] Gates, commit, merge.
 
-## channel_notice_selftest is red before this change
+## channel_notice_selftest was stale before this change
 
-It has four separate drifts from the current API, none of them from the projection:
+It had four separate drifts from the current API, none of them from the projection;
+all four are fixed in `2026-12-26-selftest-reds.md`:
 
 1. `cli` passed the UDP `$port` as `--server`, which the CLI reads as `GONGGA_HTTP`;
    a restart binds another HTTP port, so the endpoint must be re-read after each
@@ -64,5 +65,6 @@ It has four separate drifts from the current API, none of them from the projecti
    "not woken"; the log shows no `turn start` for it until its own message.
 
 With 1-3 fixed locally, nine of ten checks pass, including every notice-text check;
-the tenth is 4. Reverted here rather than rewrite another test's meaning.
+4 needed the test to read the log's `turn start` count instead of the transcript
+index, which is what `2026-12-26-selftest-reds.md` does.
 
