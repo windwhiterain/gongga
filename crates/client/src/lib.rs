@@ -1245,10 +1245,10 @@ struct Window {
     ///
     /// # Invariant
     ///
-    /// A reserved head can leave indexes 1–5 absent while later rows already exist.
-    /// Asking the same empty range once per frame cannot make those rows appear: the
-    /// server announces the range when it writes them, and that announcement clears
-    /// this mark. A different transcript end also makes the question new.
+    /// A reserved head can leave indexes 1–5 absent while later rows exist; asking
+    /// again once per frame cannot make them appear. A write inside the range, a
+    /// different transcript end, and a viewport that moves all spend the mark, so
+    /// one empty answer never holds the operator where they left it.
     stalled: Option<(Interval, i64)>,
     /// Set when the server refused a range, so a window cannot spin.
     ///
@@ -2068,6 +2068,11 @@ impl Client {
         }
         // Rows in the interval are whole. Later events are copies; an empty terminal closes without redrawing.
         if window.held.contains(row) {
+            // A row already whole closes the write it named: left set, the mark
+            // would hold every row below it back.
+            if window.joining == Some(row) {
+                window.joining = None;
+            }
             if matches!(&event, Event::Response(e)
                 if e.done && e.text.is_empty()
                     && !matches!(e.part, ResponsePart::Input | ResponsePart::Inject))
@@ -2689,6 +2694,13 @@ impl Client {
             // not prove it would stay empty.
             window.stalled = None;
         }
+        // A row inside a marked range is that range's answer arriving.
+        if let Some(window) = self.windows.get_mut(session)
+            && let Some((asked, _)) = window.stalled
+            && asked.contains(index)
+        {
+            window.stalled = None;
+        }
         let known = self.transcript_of(session).unwrap_or(0);
         let cut = first.is_none() && index < known;
         let pending = if first.is_none() && !cut {
@@ -3256,11 +3268,18 @@ impl Client {
     /// A restored layout may report before its greeting creates the window; keep
     /// that viewport for `stamp_server` to fill.
     pub fn note_view(&mut self, name: &str, first: usize, last: usize, follows: bool) {
-        self.windows.entry(name.to_string()).or_default().view = Some(View {
+        let window = self.windows.entry(name.to_string()).or_default();
+        let view = View {
             first,
             last,
             follows,
-        });
+        };
+        // A stall answers one question at one viewport; a gesture that moves the
+        // viewport asks again.
+        if window.view != Some(view) {
+            window.stalled = None;
+        }
+        window.view = Some(view);
     }
 
     /// Forgets a session's rows in the copy, and its window with them.
