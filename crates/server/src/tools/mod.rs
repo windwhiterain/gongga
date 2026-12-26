@@ -357,9 +357,9 @@ pub fn document(text: String) -> Value {
 ///
 /// # Invariant
 ///
-/// `/output` projects only a top-level string. An object or array keeps its ordinary
+/// `/message` projects only a top-level string. An object or array keeps its ordinary
 /// JSON projection, so the same default is safe for every skill result shape.
-pub(crate) const SKILL_UNESCAPE: &str = "/output";
+pub(crate) const SKILL_UNESCAPE: &str = "/message";
 
 /// Projects one string below its JSON; a missing, non-string or blank path changes nothing.
 ///
@@ -646,18 +646,15 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
             cmd.name
         ));
     };
-    let began = std::time::Instant::now();
     let done = layer.run(session, cmd, Some(call_id)).await;
     let rows = answer_rows(&done.events);
     let unescape = done.unescape.clone();
     // A JSON command answer stays an object, not a string a reader must unescape.
     let output = document(done.message);
+    // A command answers with its own shape; SPEC's `Result` is a channel tool's answer.
     let mut answer = json!({
-        "id": Value::Null,
-        "output": output,
-        "time": format!("{:.3}s", began.elapsed().as_secs_f64()),
-        "matched": false,
-        "exit": if done.ok { 0 } else { 1 },
+        "ok": done.ok,
+        "message": output,
         "data": done.data,
     });
     if !rows.is_empty() {

@@ -129,4 +129,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 47: this build reads a declared function's `returns` shape -- its return annotation's
 # `TypedDict`, `x-type` per property -- to mark the paths a result spells. Content 46
 # publishes no `returns`, so this build requires 47.
-protocol = 47
+# 50: this build answers a directly run command with the command's own shape, `ok`,
+# `message` and `data`, and a skill's projection pointer defaults to `/message`; SPEC's
+# `Result` is a channel tool's answer. Content 49 names `/output` in every generated
+# schema and in the declared `read` and `run_code` rows, so it must keep content 49.
+protocol = 50

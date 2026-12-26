@@ -290,7 +290,7 @@ try:
     value = json.loads(envelope)
 except json.JSONDecodeError:
     sys.exit(1)
-result = value.get("output", value) if isinstance(value, dict) else value
+result = value.get("message", value.get("output", value)) if isinstance(value, dict) else value
 ok = (
     isinstance(result, dict)
     and result.get("view") == "text"

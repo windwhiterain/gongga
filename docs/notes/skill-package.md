@@ -86,11 +86,11 @@ checks with `--check` before it publishes. Every reader trusts the file: the cat
 skill's own prose. So one API has one document, and a signature that moved without the file
 regenerated is caught by `--check`, not by a disagreement between two readings.
 
-Each function entry also carries `unescape`: one JSON Pointer in its tool-facing `Result`
-to append below the JSON. The generator writes `/output` for every function, and a
+Each function entry also carries `unescape`: one JSON Pointer in its tool-facing answer
+to append below the JSON. The generator writes `/message` for every function, and a
 package declares a narrower field with the module global `RESULT_UNESCAPE`, a mapping
 from a public function name to an absolute JSON Pointer. The default accepts every
-answer: `/output` only replaces a top-level string; an object or array is untouched.
+answer: `/message` only replaces a top-level string; an object or array is untouched.
 
 Each function's arguments carry the publisher's SPEC type beside JSON Schema's own: `type`
 is what a model reads (`string`, `boolean`, `object`), `x-type` is SPEC's spelling

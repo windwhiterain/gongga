@@ -92,17 +92,19 @@ a note, so no description defers to prose that is not itself a tool.
 
 ## Command result unescape
 
-A command declaration may name one optional JSON Pointer in its tool-facing
-`Result`. `tools::unescaped_result` keeps the result's JSON, replaces that string
+A command declaration may name one optional JSON Pointer in its tool-facing answer.
+`tools::unescaped_result` keeps the answer's JSON, replaces that string
 with `<unescape>`, and writes the original string below it, introduced by one line
-naming the pointer: `<unescape /output: the text below, to the end, is that field's
-value>`. That line is the whole convention stated where the text is, so a reader that
-knows nothing of it still knows what the two halves are; `general_parameters` says the
-same once for every tool. A path that is absent, names a non-string, or holds nothing
-but whitespace leaves the ordinary JSON projection alone: a placeholder with no text
-below it reads as the tool having said those very words, which is what an empty
-channel answer and an empty file both produced. There is no recursive field walk: one
-command configures one path.
+naming the pointer: `<unescape /message/text: the text below, to the end, is that
+field's value>`. That line is the whole convention stated where the text is, so a
+reader that knows nothing of it still knows what the two halves are;
+`general_parameters` says the same once for every tool. A path that is absent, names a
+non-string, or holds nothing but whitespace leaves the ordinary JSON projection alone:
+a placeholder with no text below it reads as the tool having said those very words,
+which is what an empty channel answer and an empty file both produced. There is no
+recursive field walk: one command configures one path. A skill function addresses the
+command's own answer, so its default is `/message`; a channel tool addresses SPEC's
+`Result` and names `/output`.
 
 A skill function carries the same optional path in its own `schema.json` entry.
 When the entry names none, a `Cmd.skill` answer defaults to `/output`: a top-level
@@ -287,10 +289,12 @@ names (`ToolRegistry::run`, the runner the command door `tool_cmd::run` reaches)
   the home default cannot cut first.
 - **The operator's line.** `tool_cmd::catalog` lists only the tool's own arguments: a
   command line has no universal argument, and its answer is not capped.
-- **The command door keeps a document a document.** `run_command` builds SPEC's `Result`
-  for a command or skill; when the command's answer is a JSON object or array it rides in
-  `output` as that value, never as text inside a string. A page answer is therefore
-  `{"id": null, "output": {"bytes": … , "text": …}}`: one escaping level, and a reader
+- **The command door keeps a document a document.** `run_command` answers with the
+  command's own shape -- `ok`, `message`, `data` -- and never with SPEC's `Result`: that
+  envelope (`id`, `output`, `time`, `waited`, `matched`, `exit`) is a channel tool's
+  answer. When the command's answer is a JSON object or array it rides in `message` as
+  that value, never as text inside a string. A page answer is therefore
+  `{"ok": true, "message": {"bytes": … , "text": … }}`: one escaping level, and a reader
   that wants `text` reads a field instead of unescaping a string twice.
 - **`ToolOutcome.output` is a JSON value for every tool.** `exec` hands up its `Result`
   object, a skill's printed JSON is parsed by `tools::document`, and a plain sentence
