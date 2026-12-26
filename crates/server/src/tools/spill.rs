@@ -81,9 +81,9 @@ pub fn cap_answer(
     if max == 0 {
         return answer.clone();
     }
-    let (envelope, output) = match result_split(answer) {
-        Some((envelope, output)) => (Some(envelope), output),
-        None => (None, answer.clone()),
+    let (envelope, output, field) = match result_split(answer) {
+        Some((envelope, output, field)) => (Some(envelope), output, field),
+        None => (None, answer.clone(), "output"),
     };
     let (payload, card) = payload_of(&output);
     if payload.chars().count() <= max {
@@ -99,7 +99,7 @@ pub fn cap_answer(
     };
     match envelope {
         Some(mut envelope) => {
-            envelope.insert("output".to_string(), replaced);
+            envelope.insert(field.to_string(), replaced);
             Value::Object(envelope)
         }
         None => replaced,
@@ -134,14 +134,23 @@ fn page_of(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
     Some((page, card))
 }
 
-/// A SPEC `Result` answer as its envelope and its `output`, when it is one.
-fn result_split(answer: &Value) -> Option<(serde_json::Map<String, Value>, Value)> {
+/// An answer split into the envelope the cap keeps and the field it replaces.
+///
+/// # Invariant
+///
+/// SPEC's `Result` is a channel tool's answer and carries `output`; a command's own
+/// answer carries `message`. A capped command keeps its `ok` and its `data`.
+fn result_split(answer: &Value) -> Option<(serde_json::Map<String, Value>, Value, &'static str)> {
     let Value::Object(envelope) = answer else {
         return None;
     };
-    let output = envelope.get("output")?.clone();
-    envelope.get("id")?;
-    Some((envelope.clone(), output))
+    if envelope.get("id").is_some() {
+        let output = envelope.get("output")?.clone();
+        return Some((envelope.clone(), output, "output"));
+    }
+    envelope.get("ok")?;
+    let output = envelope.get("message")?.clone();
+    Some((envelope.clone(), output, "message"))
 }
 
 /// Writes the whole output under the place's directory, returning the path as a reader

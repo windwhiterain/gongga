@@ -216,13 +216,21 @@ if row is not None:
     for (display,) in c.execute(
             "select display from messages where session_id=? and kind='tool_result' "
             "order by [index] desc limit 1", (row[0],)):
-        raw = json.loads(display).get("output", "")
+        answer = json.loads(display)
+        # A channel tool answers with SPEC's `Result` under `output`; a command answers
+        # with its own shape, the payload in `message`.
+        if isinstance(answer, dict) and "message" in answer and "ok" in answer:
+            raw = answer["message"]
+        elif isinstance(answer, dict):
+            raw = answer.get("output", "")
+        else:
+            raw = answer
         if isinstance(raw, dict):
-            output = raw.get("output", "")
+            output = raw.get("output", raw)
             text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
         else:
             text = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
-        # An over-cap answer is not the envelope any more: the cap replaces it with the
+        # An over-cap answer keeps its envelope: the cap replaces the payload with the
         # head, a notice, and the tail. The notice names the file; nothing else does.
         named = re.search(r"the whole output is in (\S+)", text)
         claimed = re.search(r"output: (\d+) characters", text)
@@ -231,16 +239,7 @@ if row is not None:
         out["path"] = named.group(1) if named else None
         out["claimed_total"] = int(claimed.group(1)) if claimed else None
         out["cap"] = int(cap.group(1)) if cap else None
-        try:
-            envelope = raw if isinstance(raw, dict) else json.loads(text)
-            window = envelope.get("output", "")
-            if not isinstance(window, str):
-                window = json.dumps(window, ensure_ascii=False)
-            out["chars"] = len(window)
-        except Exception:
-            # Over the cap the envelope is replaced by the head, the notice and the tail:
-            # what the model reads is that text, and that is the length a cap governs.
-            out["chars"] = len(text)
+        out["chars"] = len(text)
 print(json.dumps(out))
 PY
 }

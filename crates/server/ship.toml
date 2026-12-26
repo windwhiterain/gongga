@@ -136,4 +136,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # no `mode` or `must_create` argument on `set_session`/`new_session`; `new_session` is
 # the same command with an internal create-only refusal. Content 48 publishes the two
 # arguments and refuses `config.mode` as an unknown field, so this build requires 49.
-protocol = 49
+# 50: this build answers a directly run command with the command's own shape, `ok`,
+# `message` and `data`, and a skill's projection pointer defaults to `/message`; SPEC's
+# `Result` is a channel tool's answer. Content 49 names `/output` in every generated
+# schema and in the declared `read` and `run_code` rows, so it must keep content 49.
+protocol = 50

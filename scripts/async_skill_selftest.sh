@@ -159,16 +159,27 @@ import asyncio
 
 
 async def slow(text: str = "", seconds: float = 0):
+    """Await, then print the answer.
+
+    Args:
+        text: the word the answer carries.
+        seconds: how long to wait before answering.
+    """
     await asyncio.sleep(seconds)
     print(f"ASYNC_ANSWER:{text}", flush=True)
     return 0
 
 
 def quick(text: str = ""):
+    """Answer at once.
+
+    Args:
+        text: the word the answer carries.
+    """
     return f"SYNC_ANSWER:{text}"
 PY
 # The same generator writes this skill's schema, so the selftest also proves that a
-# schemaless function still gets the top-level `/output` projection from the server.
+# schemaless function still gets the top-level `/message` projection from the server.
 "$root/scripts/uv-python.sh" "$content/python/schemas.py" "$checkout/.agents/skills" || {
   echo "could not write the test skill's schema" >&2
   exit 2
@@ -344,7 +355,7 @@ fake_up "gongga_cli" '{"cmd":{"name":"quick","skill":"asink","args":{"text":"via
 wait_turn reader || { say "the skill turn never ended"; fails=$((fails + 1)); }
 projected=$(last_projected_tool reader)
 say "$projected"
-[[ "$projected" == *'"output":"<unescape>"'* && "$projected" == *'SYNC_ANSWER:via-model'* ]]
+[[ "$projected" == *'"message":"<unescape>"'* && "$projected" == *'SYNC_ANSWER:via-model'* ]]
 ok "a skill's top-level string answer is projected below its JSON" $?
 
 # A cap that replaces the answer projects the notice it wrote, never the discarded
@@ -355,7 +366,7 @@ fake_up "gongga_cli" "$capped_args"
 wait_turn reader || { say "the capped skill turn never ended"; fails=$((fails + 1)); }
 capped=$(last_projected_tool reader)
 say "$capped"
-[[ "$capped" == *'"output":"<unescape>"'* && "$capped" == *"over this call's cap of 80"* ]]
+[[ "$capped" == *'"message":"<unescape>"'* && "$capped" == *"over this call's cap of 80"* ]]
 ok "a capped skill answer projects the cap notice below its JSON" $?
 
 # The model's own door: exec starts the CLI as a channel and owns its wait. The
