@@ -118,4 +118,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 45: this build publishes startup-only `detached` on `exec` and `new_channel`, and
 # needs the `25-to-26.py` step that keeps `cancel --keep_alive`'s column and adds the
 # channel's own. Content 44 neither teaches the option nor carries the migrator.
-protocol = 45
+# 46: a projected result names its pointer on the line between the envelope and the
+# text, and an empty string is not projected at all; `general_parameters` and
+# `[tool.exec]` describe that shape and the channel answer's fields. Content 45 tells
+# the model that `<unescape>` stands alone, so a protocol-45 build must keep 45.
+protocol = 46

@@ -93,9 +93,15 @@ a note, so no description defers to prose that is not itself a tool.
 
 A command declaration may name one optional JSON Pointer in its tool-facing
 `Result`. `tools::unescaped_result` keeps the result's JSON, replaces that string
-with `<unescape>`, and appends the original string below it. A path that is absent
-or names a non-string leaves the ordinary JSON projection alone. There is no
-recursive field walk: one command configures one path.
+with `<unescape>`, and writes the original string below it, introduced by one line
+naming the pointer: `<unescape /output: the text below, to the end, is that field's
+value>`. That line is the whole convention stated where the text is, so a reader that
+knows nothing of it still knows what the two halves are; `general_parameters` says the
+same once for every tool. A path that is absent, names a non-string, or holds nothing
+but whitespace leaves the ordinary JSON projection alone: a placeholder with no text
+below it reads as the tool having said those very words, which is what an empty
+channel answer and an empty file both produced. There is no recursive field walk: one
+command configures one path.
 
 A skill function carries the same optional path in its own `schema.json` entry.
 When the entry names none, a `Cmd.skill` answer defaults to `/output`: a top-level
