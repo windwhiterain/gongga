@@ -75,7 +75,7 @@ Desktop transport path: `Model::apply_frame` returns `Effect::PathChunk` (never 
 - **A path in prose**: `crates/client/src/link/scan.rs` and its token scanner are gone (`只识别显示的`).
 - **A bare URL**: where it ends is ambiguous in prose (`https://x/a(b)`), and a wrong end is a wrong link.
 - **An existence verdict**: the server's mark is a statement about a type, not a claim about a disk; `@file(x)` pointing at a peer's file, an `exec` `cwd` not created yet, and a `bin` that is a program name all link, and a click that finds nothing says so on the status line.
-- **`list_paths` result rows**: the answer is one JSON body the server spells as text with no marks; linking inside it needs a carrier on the result side, which is not built yet.
+- **A result row's paths** are the command's declared shape's: `run_command` walks the function's `returns` (`$ref` into the package's `$defs`, `properties`, `items`, `anyOf`, `additionalProperties`) and marks every leaf whose `x-type` is `path` in the answer's own text. The marks ride `ToolAnswerEvent.links`, the stored result row's `"links"`, and `RenderMessage::Stream.links`; the TUI keeps them as `Entry::result_links` and Desktop as `Entry::links`. A command that declares no return shape links nothing.
 
 ## Verification boundary
 
