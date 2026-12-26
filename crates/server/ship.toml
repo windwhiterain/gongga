@@ -126,4 +126,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 47: this build reads a declared function's `returns` shape -- its return annotation's
 # `TypedDict`, `x-type` per property -- to mark the paths a result spells. Content 46
 # publishes no `returns`, so this build requires 47.
-protocol = 47
+# 48: this build walks a result's `returns` shape recursively -- `$ref` into the
+# package's `$defs`, `items`, `anyOf`, `additionalProperties` -- and reads `x-type` on
+# every leaf. Content 47 states a flat shape with no `$defs`, so this build requires 48.
+protocol = 48

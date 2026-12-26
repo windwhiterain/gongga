@@ -685,32 +685,86 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
 /// marks the string `data` holds under that key, where the answer's own text draws it.
 /// A command that declares no shape, and a key of any other type, marks nothing.
 fn result_marks(command: &str, answer: &serde_json::Value, text: &str) -> Vec<protocol::PathMark> {
-    let Some(shape) = crate::skill_commands::returns(command) else {
-        return Vec::new();
-    };
-    let Some(properties) = shape
-        .get("properties")
-        .and_then(serde_json::Value::as_object)
-    else {
+    let Some((shape, defs)) = crate::skill_commands::returns(command) else {
         return Vec::new();
     };
     let Some(data) = answer.get("data") else {
         return Vec::new();
     };
     let mut paths: Vec<String> = Vec::new();
-    for (key, property) in properties {
-        let kind = property
-            .get("x-type")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
-        if !protocol::argtype::is_path(kind) {
-            continue;
+    declared_paths(&shape, &defs, data, &mut paths);
+    protocol::json_path_marks(text, &paths)
+}
+
+/// Every path `data` holds at the places `shape` declares.
+///
+/// # Invariant
+///
+/// The walk is the shape's own: a `$ref` into `defs` is followed, so a nested named
+/// type is read once and recursed through; `properties` pick their key, `items` walks
+/// an array, `anyOf` tries every branch, `additionalProperties` walks a mapping's
+/// values. A leaf whose `x-type` is a path is collected; nothing is guessed from how
+/// the value reads.
+fn declared_paths(
+    shape: &serde_json::Value,
+    defs: &serde_json::Value,
+    data: &serde_json::Value,
+    out: &mut Vec<String>,
+) {
+    if let Some(name) = shape
+        .get("$ref")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|reference| reference.strip_prefix("#/$defs/"))
+    {
+        if let Some(target) = defs.get(name) {
+            declared_paths(target, defs, data, out);
         }
-        if let Some(path) = data.get(key).and_then(serde_json::Value::as_str) {
-            paths.push(path.to_string());
+        return;
+    }
+    let kind = shape
+        .get("x-type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if protocol::argtype::is_path(kind) {
+        if let Some(path) = data.as_str() {
+            out.push(path.to_string());
+        }
+        return;
+    }
+    if let Some(properties) = shape
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+    {
+        for (key, property) in properties {
+            if let Some(child) = data.get(key) {
+                declared_paths(property, defs, child, out);
+            }
+        }
+        return;
+    }
+    if let Some(items) = shape.get("items")
+        && let Some(list) = data.as_array()
+    {
+        for one in list {
+            declared_paths(items, defs, one, out);
+        }
+        return;
+    }
+    if let Some(options) = shape.get("anyOf").and_then(serde_json::Value::as_array) {
+        for option in options {
+            declared_paths(option, defs, data, out);
+        }
+        return;
+    }
+    if let Some(values) = shape
+        .get("additionalProperties")
+        .filter(|one| one.is_object())
+        && let Some(map) = data.as_object()
+    {
+        for one in map.values() {
+            declared_paths(values, defs, one, out);
         }
     }
-    protocol::json_path_marks(text, &paths)
 }
 
 /// The rows an answer carries, in the spelling its connection would have sent them.

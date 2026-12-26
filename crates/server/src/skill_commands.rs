@@ -34,6 +34,8 @@ struct Package {
     directory: PathBuf,
     stamp: Stamp,
     functions: Map<String, Value>,
+    /// The named types the package's shapes mention, as its `$defs` member states them.
+    defs: Value,
 }
 
 /// Every package skill that publishes a schema, re-read only when a file moved.
@@ -97,11 +99,13 @@ fn packages() -> Vec<Arc<Package>> {
                     .and_then(Value::as_object)
                     .cloned()
                     .unwrap_or_default();
+                let defs = document.get("$defs").cloned().unwrap_or_default();
                 fresh.push(Arc::new(Package {
                     skill: skill.name.clone(),
                     directory,
                     stamp,
                     functions,
+                    defs,
                 }));
             }
             Err(why) => tracing::warn!(
@@ -122,17 +126,20 @@ fn packages() -> Vec<Arc<Package>> {
     fresh
 }
 
-/// The shape one declared function answers with, when its schema states one.
+/// The shape one declared function answers with, and the named types it mentions.
 ///
 /// # Invariant
 ///
-/// The function's own `returns` member, read from the schema file its row was built
-/// from: it is the shape its return annotation declared, never a table of result keys
-/// this crate keeps. A function that declares none answers `None`.
-pub fn returns(name: &str) -> Option<Value> {
+/// The function's own `returns` and its package's `$defs`, from the schema file its row
+/// was built from: no table of result keys this crate keeps. The reader resolves a
+/// `$ref` against those defs, so a nested named type is one more hop. A function that
+/// declares no shape answers `None`.
+pub fn returns(name: &str) -> Option<(Value, Value)> {
     for package in packages() {
         if let Some(schema) = package.functions.get(name) {
-            return schema.get("returns").cloned();
+            return schema
+                .get("returns")
+                .map(|shape| (shape.clone(), package.defs.clone()));
         }
     }
     None
