@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::{Dispatch, Origin, Outcome, flag_of};
 
-use super::{Manifest, Parts, Run, checkout_of, disk_line, os, running_pid, stamp, take_lease};
+use super::{Manifest, Parts, Run, checkout_of, disk_line, running_pid, stamp, take_lease};
 
 /// The programs a stage copies aside: the server and everything a client/UI
 /// handover may need beside it.
@@ -183,31 +183,13 @@ async fn build_and_manifest(
         ));
     }
 
-    let owner = owner_arg.or_else(|| old_owner.parse::<u32>().ok());
+    let mut owner = owner_arg.or_else(|| old_owner.parse::<u32>().ok());
     if parts.client {
-        let Some(owner) = owner else {
-            return Err(
-                "evolve: client/UI evolution needs --owner <tui-pid>; this server names no --parent"
-                    .into(),
-            );
-        };
-        if !os::alive(owner) {
-            return Err(format!("evolve: TUI owner pid {owner} is not alive"));
-        }
-        match os::image(owner).as_deref() {
-            Some("gongga-tui" | "gongga-tui.exe") => {}
-            other => {
-                return Err(format!(
-                    "evolve: owner pid {owner} is {}, not gongga-tui",
-                    other.unwrap_or("unknown")
-                ));
-            }
-        }
-        if !old_owner.is_empty() && old_owner != owner.to_string() {
-            return Err(format!(
-                "evolve: server belongs to window {old_owner}, not requested window {owner}"
-            ));
-        }
+        let stated = owner.ok_or_else(|| {
+            "evolve: client/UI evolution needs --owner <tui-pid>; this server names no --parent"
+                .to_string()
+        })?;
+        owner = Some(super::active_tui_owner(stated).map_err(|why| format!("evolve: {why}"))?);
     }
 
     let args_file = run.args_file(stamp);

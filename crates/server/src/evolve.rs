@@ -111,6 +111,10 @@ impl Run {
         self.dir.join(format!("evolve-{stamp}-dry-run.log"))
     }
 
+    fn receipt_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-receipt.json"))
+    }
+
     fn read_current(&self) -> Option<String> {
         std::fs::read_to_string(self.current())
             .ok()
@@ -421,6 +425,64 @@ fn lease_holder(run: &Run) -> Option<String> {
 fn same_as_server(candidate: u32, server_pid: u32) -> bool {
     server_pid != 0
         && (candidate == server_pid || crate::process::parent_of(server_pid) == Some(candidate))
+}
+
+/// The live TUI that owns the window's client pipes, resolved from any layer.
+///
+/// # Invariant
+///
+/// A live `gongga-tui` whose direct OS parent is also `gongga-tui` is a UI
+/// handoff successor, not a second window: its parent only supervises the
+/// console. Walk down only over `gongga-tui` children from one snapshot; two
+/// live TUI children at one layer is ambiguous and refused, never guessed. The
+/// answered pid is alive and `gongga-tui`.
+pub(crate) fn active_tui_owner(owner: u32) -> Result<u32, String> {
+    if !os::alive(owner) {
+        return Err(format!("owner pid {owner} is not alive"));
+    }
+    if !is_tui(owner) {
+        return Err(format!(
+            "owner pid {owner} is {}, not gongga-tui",
+            os::image(owner).unwrap_or_else(|| "unknown".into())
+        ));
+    }
+    let mut children: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (pid, parent) in crate::process::pairs() {
+        children.entry(parent).or_default().push(pid);
+    }
+    let mut visited = std::collections::BTreeSet::from([owner]);
+    let mut current = owner;
+    loop {
+        let tui_children: Vec<u32> = children
+            .get(&current)
+            .into_iter()
+            .flatten()
+            .filter(|pid| is_tui(**pid))
+            .copied()
+            .collect();
+        if tui_children.is_empty() {
+            return Ok(current);
+        }
+        if tui_children.len() > 1 {
+            return Err(format!(
+                "TUI pid {current} has multiple live TUI successor children ({tui_children:?}); \
+                 refusing to guess the owner"
+            ));
+        }
+        let next = tui_children[0];
+        if !visited.insert(next) {
+            return Err(format!("TUI successor chain loops at pid {next}"));
+        }
+        current = next;
+    }
+}
+
+fn is_tui(pid: u32) -> bool {
+    os::alive(pid)
+        && matches!(
+            os::image(pid).as_deref(),
+            Some("gongga-tui" | "gongga-tui.exe")
+        )
 }
 
 /// The pid holding the home's claim, when it is alive.

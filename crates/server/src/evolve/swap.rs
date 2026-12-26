@@ -4,8 +4,9 @@
 //!
 //! The order is the whole safety: snapshot the home and run the successor's
 //! `--dry-run` on the copy, start the waiter outside this server's job and
-//! prove it is beating, and only then cancel. Every refusal before the cancel
-//! leaves the old server and the running turn exactly as they were.
+//! prove it is beating, and only then cancel. A client part is also confirmed
+//! by its `ok` handoff receipt (naming a live pid) before any server cancel. A
+//! refusal before cancel leaves the old server running.
 //!
 //! # Invariant
 //!
@@ -114,6 +115,9 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
             }
             Ok(Done::Requested(text)) => super::notice(&worker, &session, text, true).await,
             Err(why) => {
+                if !parts.server && super::lease_holder(&run).as_deref() == Some(asked.as_str()) {
+                    let _ = std::fs::remove_dir_all(run.lease());
+                }
                 super::notice(
                     &worker,
                     &session,
@@ -154,6 +158,16 @@ async fn work(
     let home = d.agent.home.clone();
     let mut waiter_pid = 0u32;
     if parts.server {
+        let staged_protocol = staged_protocol(exe).await?;
+        if staged_protocol != protocol::PROTOCOL_VERSION && !parts.client {
+            return Err(format!(
+                "evolve: staged server speaks wire protocol {staged_protocol} and this server \
+                 speaks {}; a server-only swap would strand the window's client. Stage and swap \
+                 with parts [\"server\",\"client\"] or [\"server\",\"ui\"] so the client is \
+                 replaced in the same handoff",
+                protocol::PROTOCOL_VERSION
+            ));
+        }
         prove_on_snapshot(run, stamp, exe, &home, root).await?;
         // The waiter is proved before any request: a failed proof must not have
         // replaced a window.
@@ -161,20 +175,21 @@ async fn work(
     }
 
     if parts.client {
-        let owner = match manifest.pid("owner") {
+        let stated_owner = match manifest.pid("owner") {
             Some(pid) => pid,
             None => return Err(format!("evolve: stage {stamp} has no TUI owner")),
         };
-        if !os::alive(owner) {
-            return Err(format!(
-                "evolve: TUI owner pid {owner} is gone; nothing was requested"
-            ));
-        }
+        let owner = super::active_tui_owner(stated_owner).map_err(|why| {
+            format!("evolve: TUI owner for stage {stamp} cannot run the handoff: {why}")
+        })?;
+        let receipt_path = run.receipt_file(stamp);
+        let _ = std::fs::remove_file(&receipt_path);
         let mut request = protocol::Args::new();
         request.insert("owner", owner.to_string());
         request.insert("parts", manifest.get("parts").unwrap_or("").to_string());
         request.insert("client", manifest.get("client").unwrap_or("").to_string());
         request.insert("tui", manifest.get("tui").unwrap_or("").to_string());
+        request.insert("receipt", receipt_path.to_string_lossy().into_owned());
         let answered = crate::commands::request_evolve(d, &request).await;
         if !answered.ok {
             return Err(format!(
@@ -183,15 +198,42 @@ async fn work(
                 answered.message
             ));
         }
+        // The wait has no total deadline: the receipt or the owner's exit ends it.
+        let receipt = loop {
+            if let Some(receipt) = protocol::evolve::read_receipt(&receipt_path) {
+                break receipt;
+            }
+            if !os::alive(owner) {
+                return Err(format!(
+                    "evolve: TUI owner pid {owner} exited before the {} handoff was confirmed; \
+                     not cancelling the server",
+                    manifest.get("parts").unwrap_or("")
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        };
+        if !receipt.ok {
+            return Err(format!(
+                "evolve: the {} handoff failed; no server cancel was sent: {}",
+                manifest.get("parts").unwrap_or(""),
+                receipt.message
+            ));
+        }
+        if !os::alive(receipt.pid) {
+            return Err(format!(
+                "evolve: the handoff receipt named pid {}, which is not alive; not cancelling",
+                receipt.pid
+            ));
+        }
         if !parts.server {
-            // A client-only handover is complete once the request is published;
-            // nothing waits for the home, so the lease goes back.
+            // The successor is proved connected; only a server part still holds the lease.
             if super::lease_holder(run).as_deref() == Some(stamp) {
                 let _ = std::fs::remove_dir_all(run.lease());
             }
             return Ok(Done::Requested(format!(
-                "evolve: requested {} evolution for UI pid {owner}",
-                manifest.get("parts").unwrap_or("")
+                "evolve: {} handoff confirmed for UI pid {owner}: {}",
+                manifest.get("parts").unwrap_or(""),
+                receipt.message
             )));
         }
     }
@@ -228,6 +270,33 @@ async fn work(
         exe.display()
     ));
     Ok(Done::Cancel(report))
+}
+
+/// The wire protocol the staged server binary speaks, asked of the binary itself.
+async fn staged_protocol(exe: &Path) -> Result<u32, String> {
+    let output = tokio::process::Command::new(exe)
+        .arg("--protocol-version")
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("evolve: running {} --protocol-version: {e}", exe.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "evolve: {} --protocol-version failed ({})",
+            exe.display(),
+            output.status
+        ));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u32>()
+        .map_err(|e| {
+            format!(
+                "evolve: {} --protocol-version printed {:?}: {e}",
+                exe.display(),
+                String::from_utf8_lossy(&output.stdout).trim()
+            )
+        })
 }
 
 /// The successor's `--dry-run`, asked on a disposable SQLite-backup snapshot

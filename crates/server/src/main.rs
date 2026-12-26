@@ -59,6 +59,9 @@ struct Command {
     /// successor mode, run by `evolve swap`.
     #[arg(long, value_name = "MANIFEST")]
     evolve_wait: Option<PathBuf>,
+    /// Print this build's wire protocol number and exit, without a home or a child.
+    #[arg(long, hide = true)]
+    protocol_version: bool,
 }
 
 impl From<Command> for Args {
@@ -117,6 +120,10 @@ fn main() -> anyhow::Result<()> {
     // starts the new one.
     if let Some(manifest) = command.evolve_wait {
         return gongga_server::evolve::waiter::run(&manifest);
+    }
+    if command.protocol_version {
+        println!("{}", protocol::PROTOCOL_VERSION);
+        return Ok(());
     }
     // A failure here is an explanation, not a crash: exit 2, which is not retried.
     match gongga_server::main(command.into()) {

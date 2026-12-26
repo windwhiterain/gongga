@@ -221,6 +221,8 @@ pub fn answers_alone() -> bool {
             // The waiter is its own process outside the old server; a
             // supervisor would restart the wait after the takeover.
             || arg == "--evolve-wait"
+            // Like `--version`, asked of a binary without starting a server.
+            || arg == "--protocol-version"
     })
 }
 
