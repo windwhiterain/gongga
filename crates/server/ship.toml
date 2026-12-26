@@ -132,4 +132,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 48: this build walks a result's `returns` shape recursively -- `$ref` into the
 # package's `$defs`, `items`, `anyOf`, `additionalProperties` -- and reads `x-type` on
 # every leaf. Content 47 states a flat shape with no `$defs`, so this build requires 48.
-protocol = 48
+# 49: this build reads `mode` inside `SessionConfig` (the session's tool permission) and
+# no `mode` or `must_create` argument on `set_session`/`new_session`; `new_session` is
+# the same command with an internal create-only refusal. Content 48 publishes the two
+# arguments and refuses `config.mode` as an unknown field, so this build requires 49.
+protocol = 49

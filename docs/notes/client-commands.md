@@ -38,9 +38,9 @@ An optional parameter ahead of the cursor takes the word first: on
 `--ctx_limit 30 high`, `high` is the model, since the cursor stopped at the
 parameter after `--ctx_limit`. And a cursor past the last parameter wraps to the
 first unfilled one, which is what keeps a flag that sits early from stranding the
-required parameter behind it: `--must_create true main` still binds `main` to
-name, and `--model flash main` binds it to thinking, then refuses the missing
-name. The rule lives in `next_unfilled`, with `after_arg` for the cursor a flag
+required parameter behind it: `--source main copy` still binds `copy` to `dest`, and
+`--model flash main` binds it to `thinking`, then refuses the missing name. The rule
+lives in `next_unfilled`, with `after_arg` for the cursor a flag
 leaves, and the completion replays the same two steps (`bound_words`). The spec is the only syntax the client
 knows -- the transparent wrapper keeps no command list of its own -- so a
 `--word` that names nothing in it is a typo said as such, and a bare word with

@@ -2,8 +2,7 @@
 
 SPEC's `SessionConfig`, the one object `new_session` and `set_session` take, flattened
 into the typed settings the handler reads. The flat names are internal to that conversion:
-the command surface accepts `id`, `config`, `mode` and `must_create`, and refuses every
-other root field.
+the command surface accepts `id` and `config`, and refuses every other root field.
 
 ## One object in, flat names out
 
@@ -38,6 +37,13 @@ yet; `None` follows the home's `[agent] prefix_cache_plan`.
 considers dreaming when its cached context is near expiry. Server-created monitor
 sessions override that default to `true`; dream clones explicitly turn it off.
 Existing rows keep the value they already stored.
+
+`mode` is a leaf of the closed set `all` / `read` / `chat`, default `default()` (`all`):
+what tools the session may run. It is stored in the row's `mode` column and read at
+every call, and a change appends one notice after the stored head. Any caller may set
+any session's mode: a mode is a tool permission, not a role, so a `read` or `chat`
+orchestrator still creates and configures sessions. `new_session` is `set_session`
+with an internal `create_only` that refuses a taken name; that is not an argument.
 
 `harness_control` is a plain `bool` leaf, default `true`. When `false`, harness
 commands may only address the caller session itself or its descendants: another
@@ -83,8 +89,8 @@ so a leaf added here states its type.
 argument's own `kind` is `config` (`SessionConfig`),
 the `model_config` field carries `model_config` (`ModelConfig`), its `model` leaf carries
 `model` (`Model`), and the `workspace` field carries `workspace` (`Workspace`). A field
-carries a *named* type's kind only: `dream`, `harness_control` and the two `model_config`
-switches carry none because SPEC marks no scalar sticky, and a leaf's entry would beat
+carries a *named* type's kind only: `dream`, `mode`, `harness_control` and the two
+`model_config` switches carry none because SPEC marks no scalar sticky, and a leaf's entry would beat
 the wider object's entry the fill reads.
 
 `ArgSpec::update` separates `new_session` as a value and for `set_session` as a
@@ -111,7 +117,7 @@ under `session_config` (`ship/skills/gongga/schemas.py`), the owner's schema bes
 machine layers -- the layers `skill::Roots::all` reads, not a project layer, because a
 session setting does not come from one checkout. The first skill to declare a name
 owns it; a second is refused a warning, and a name the server gives a session
-(`model_config`, `workspace`, `dream`, `harness_control`) is no skill's to add.
+(`model_config`, `workspace`, `dream`, `mode`, `harness_control`) is no skill's to add.
 
 A declared value is validated **deep** against the declaring skill's schema
 (`json_schema.rs`): `type`, `properties`, `required`, `additionalProperties`, `items`,

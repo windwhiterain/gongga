@@ -134,7 +134,7 @@ fn gongga_cli(
   was given, or less when the marker matched or the program ended.
 
 ## Exec Permission
-A session's mode decides which tools may run. `chat` refuses every tool call before lookup
+A session's mode (`SessionConfig.mode`) decides which tools may run. `chat` refuses every tool call before lookup
 or execution, states the refusal reason, and leaves the request's stored tool head unchanged;
 native server commands are not tools. Every mode change appends one explanatory notice after
 the stored head; it never re-renders that head. `all` runs programs as this server. `read` keeps the
@@ -203,6 +203,7 @@ SessionConfig := { # sticky
   model_config: ModelConfig = gongga_free_default(),
   workspace: Workspace = default(),
   dream: bool = false, # if auto send message to interrup waiting when approaching the cache alive deadline.
+  mode: "all" | "read" | "chat" = default(), # which tools this session may run; default all
   # plus the fields installed skills declare for it: a package skill's schema.json
   # states them under `session_config`, and the server spells no skill's field itself.
 }

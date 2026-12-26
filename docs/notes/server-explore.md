@@ -39,14 +39,14 @@ can greet the server as any session. The jail stops writes as this process, not
 impersonation of a writing session. Low-integrity objects, devices, hard-link aliases and
 AppContainer package ACLs retain the boundaries documented in `server-exec.md`.
 
-## The ladder, and who may move a session
+## Who may set a mode
 
-`chat` is the top of the ladder, `all` the floor. A session may tighten its own mode
-(`all` -> `read` -> `chat`) and may not widen it; it may not change another session's mode at all;
-and it may not create a session in a looser mode than its own, including by omitting the
-mode and taking the default. The operator — the caller that names no session — is free
-in all three. `Mode::looser_than` is the one comparison, so a ladder added later is
-added there.
+Any caller may set any session's mode. A mode is a tool permission, not a role: an
+orchestrator that runs in `read` or `chat` still creates sessions and changes the
+harness's configuration, including giving a session it configures `all`. The guard that
+compared a caller's mode with the requested one (`guard_mode`, `Mode::looser_than`) is
+gone; what still bounds a session is `harness_control`, which is a namespace boundary
+and has nothing to do with a mode.
 
 ## Mode
 
