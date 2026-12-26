@@ -112,27 +112,22 @@ that is neither on `REQUIRED` nor in the shipped content.
 
 `complained` is why the same damaged file does not produce one line per request.
 
-## PARAMETERS: the shared arguments, said once
+## PARAMETERS: what no schema states — a path's spelling
 
 SPEC gives every call two arguments its tool does not declare: `description` and
-`max_output`. Their names reach a model through `general_parameters`, which injects a type and
-nothing else, so for a long time the schema of each tool was the only place they appeared
-and no place said what they were for. The effect was measurable in this repository's own
-sessions: `description` was almost never written, because omitting it costs a token and
-nothing ever named a reason to spend one.
+`max_output`. Their names reach a model through `tools::laws::schema`, which injects a
+type and a sentence per name; for a long time it injected the type and nothing else, so
+the schema of each tool was the only place they appeared and no place said what they were
+for. The effect was measurable in this repository's own sessions: `description` was
+almost never written, because omitting it costs a token and nothing ever named a reason
+to spend one.
 
-The fix is the section this template is, and three things it deliberately is not.
-It is not a sentence on each tool's schema: the two names are the call layer's, and a
-paragraph copied into six tools is the same paragraph sent six times in every request.
-Where they are declared is `tools::laws` -- one list, which is also what keeps a new tool
-from silently dropping them. It is not the system instructions: those bytes are identity
-and open every request of every directory, while this is a fact about calls. It is in
-[`REQUIRED`]: content without the section refuses startup.
-
-It belongs to the tool row: its words are about a call's arguments, so it is stamped
-with the schema and sent as the message right after the tool block -- the first message
-of a request. One text in one row rather than a row of its own, because a reader who
-opens the tool block is exactly the reader it is for.
+The fix is on the property itself: `laws::ALL` holds the one sentence of each name, and
+`laws::schema` writes it beside the kind, so the definition sits where the model writes
+the argument and no prompt paragraph restates it. The template this section is keeps only
+what no schema can state -- the `**path**` spelling rule -- and stays in [`REQUIRED`]:
+content without it refuses startup. It is stamped with the tool row and sent as the
+message right after the tool block -- the first message of a request.
 
 ## reference_index
 

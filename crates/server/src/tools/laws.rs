@@ -6,11 +6,10 @@ use serde_json::{Value, json};
 ///
 /// # Invariant
 ///
-/// One list, and every part of the tool call reads it: the schema a model is offered,
-/// the check, and the reader that takes them off at the tool call layer
-/// (`ToolRegistry::call`), outside the command it wraps. A command door reads none of
-/// them: a command has no universal argument. A sentence belongs here rather than on
-/// each tool's row.
+/// One list, read by every part of the tool call: the schema a model is offered, the
+/// check, and the reader that takes them off at `ToolRegistry::call`, outside the
+/// command it wraps. A command door reads none of them. A sentence belongs here and
+/// on no tool's row: this is the one statement of what the two names mean.
 pub const ALL: &[(&str, &str, &str)] = &[
     (
         "description",
@@ -31,16 +30,17 @@ pub const ALL: &[(&str, &str, &str)] = &[
 /// # Invariant
 ///
 /// Injected in the model-facing schema only, so a provider's validator accepts what the
-/// call layer reads. A property the row already declares wins. `null` comes out of every
-/// kind: a provider compiles a union only when the other branch is a string. Two kinds are
-/// offered as none -- constrained decoding compiles no union; the sentence says both.
+/// call layer reads. A property the row already declares wins, sentence included. `null`
+/// comes out of every kind: a provider compiles a union only when the other branch is a
+/// string. Two kinds are offered as none -- constrained decoding compiles no union; the
+/// sentence says both.
 pub fn schema(declared: Value) -> Value {
     let mut schema = declared;
     if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-        for (name, kind, _) in ALL {
+        for (name, kind, sentence) in ALL {
             properties
                 .entry((*name).to_string())
-                .or_insert_with(|| json!({ "type": kind }));
+                .or_insert_with(|| json!({ "type": kind, "description": sentence }));
         }
         for property in properties.values_mut() {
             without_null(property);

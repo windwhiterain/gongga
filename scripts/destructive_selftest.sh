@@ -228,7 +228,7 @@ answer=$(cli '{"name":"input_channel","args":{"session":"main","id":"'"$held"'",
 say "$answer"
 refused "a line written into it is refused too"
 ok "and the home survived that as well" "$([[ -f "$home/gongga.db" ]] && echo 0 || echo 1)"
-cli '{"name":"del_channel","args":{"session":"main","id":"'"$held"'"}}' >/dev/null 2>&1
+cli '{"name":"del_channel","args":{"session":"main","path":"'"$held"'"}}' >/dev/null 2>&1
 
 # A clean stop, so the watchdog does not leave a server behind this run.
 cli '{"name":"cancel","args":{}}' >/dev/null 2>&1

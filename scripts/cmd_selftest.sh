@@ -137,7 +137,7 @@ ok "a call writes through the session's shell" $?
 listed=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"main/shell","input":"cat cmd-selftest.txt","wait":8000}}' 2>&1)
 [[ "$listed" == *"from-cmd"* ]]
 ok "the next call reads what that shell kept" $?
-"${cli[@]}" '{"name":"del_channel","args":{"session":"main","id":"main/shell"}}' >/dev/null 2>&1
+"${cli[@]}" '{"name":"del_channel","args":{"session":"main","path":"main/shell"}}' >/dev/null 2>&1
 
 # 8. An interpreter is a channel now: a name and the program, from the environment.
 made=$("${cli[@]}" '{"name":"new_channel","args":{"session":"main","id":"main/python","name":"python","persistent":true}}' 2>&1)
@@ -149,7 +149,7 @@ ok "new_channel starts a python channel" $?
 "${cli[@]}" '{"name":"input_channel","args":{"session":"main","id":"main/python","input":"pass","wait":8000}}' >/dev/null 2>&1
 grep -rq 42 "$home/channels" 2>/dev/null; py_rc=$?
 ok "and it answers 42, in its own log" $py_rc
-"${cli[@]}" '{"name":"del_channel","args":{"session":"main","id":"main/python"}}' >/dev/null 2>&1
+"${cli[@]}" '{"name":"del_channel","args":{"session":"main","path":"main/python"}}' >/dev/null 2>&1
 
 # 9. A subscription armed with a command; trigger_event fires it; the command runs
 #     in the session that armed it, and its log row is the record.

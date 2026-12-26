@@ -16,12 +16,12 @@ pub const REVISION: &str = "reference_revision";
 /// The start card: what the session is, where it stands, and when. Stamped once.
 pub const TAIL: &str = "dynamic_tail";
 
-/// What a call may carry besides the arguments its own row lists, said once.
+/// What a call may carry that no tool's schema can state: a path's spelling, said once.
 ///
 /// # Invariant
-/// In [`REQUIRED`], and deliberately not a sentence on the shared arguments of each
-/// tool's schema: the same names would be spelled once per tool in every request,
-/// and they belong to the call layer rather than to any tool.
+/// In [`REQUIRED`]. The shared arguments (`description`, `max_output`) are stated on
+/// each tool's schema by `tools::laws`, so this template names neither; it carries only
+/// what belongs to no property.
 pub const PARAMETERS: &str = "general_parameters";
 
 /// What opens the request, before the plan. See `docs/reference/prefix-cache.md`.

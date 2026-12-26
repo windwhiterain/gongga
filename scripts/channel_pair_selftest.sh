@@ -166,7 +166,7 @@ ok "the installed pair holds a channel" "$(grep -q 'started: bash' <<<"$CH_ANSWE
 
 # 2b. `del_channel` takes the files with the row: a channel nobody can name is litter.
 before=$(channels)
-"${cli[@]}" '{"name":"del_channel","args":{"id":"two","session":"pair"}}' >/dev/null 2>&1
+"${cli[@]}" '{"name":"del_channel","args":{"path":"two","session":"pair"}}' >/dev/null 2>&1
 for _ in $(seq 1 40); do [[ "$(channels)" == "$((before - 1))" ]] && break; sleep 0.1; done
 ok "a deleted channel leaves no directory" "$([[ "$(channels)" == "$((before - 1))" ]] && echo 0 || echo 1)"
 ok "and the one still named is still there" "$([[ "$(channels)" == 1 ]] && echo 0 || echo 1)"

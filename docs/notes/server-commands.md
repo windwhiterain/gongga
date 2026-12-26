@@ -877,10 +877,12 @@ empty name. A command whose session SPEC does *not* default -- `send_message`,
 
 SPEC names three roles and the signature keeps the word: `session` is the session a
 command acts *within* (`send_message`, `get_trajectory`, `ls_channel`, `ls_skill`), `id`
-the one entity being addressed (`set_session`, `interrupt_session`, `clone_session`,
-`del_channel`, `rename_channel`, `new_channel`, `input_channel`), and `path` a place in a
-namespace, which is a subtree rather than a name (`ls_session`, `del_session`,
-`ls_channel`, `ls_subscription`, `del_subscription`, `ls_skill`). None of that picks a
+the one entity being addressed (`set_session`, `interrupt_session`, `rename_channel`,
+`new_channel`, `input_channel`), and `path` a place in a namespace, which is a subtree
+rather than a name (`ls_session`, `del_session`, `ls_channel`, `del_channel`,
+`del_subscription`, `ls_subscription`, `ls_skill`, `del_schedule`). `clone_session` names
+its two places `source` and `dest`, since neither is the one thing the call is about.
+None of that picks a
 kind or a completion: the type does. `Session` and `Subscription` name a session (`id` is
 one too); `path` names a directory; `subscribe`'s optional name is `id`, typed
 `Subscription`, SPEC's `id: option[Subscription] = none`.

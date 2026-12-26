@@ -88,31 +88,24 @@ WHY
   fi
 fi
 
-# A tool's sentences live in the content (`[tool_text.<tool>]`), and a tool added
-# without them is a schema a model reads with bare argument names. A running server
-# no longer refuses that: refusing it left a home with no server at all, because the
-# refusal happens after the old server was already cancelled. The check is a test
-# instead (`crates/server/src/tools/text.rs`), and this is the last moment both sides
-# are in one working tree -- the content is a submodule, so its edits never appear in
-# this index, and only the code side can trigger the check.
+# A tool row states only what no function states: a declared command's words are its
+# docstring's, and a row of this repository's own is the one source of its words. A
+# row that copied a sentence, or left a property unworded, is a model reading a bare
+# name or a sentence that drifts. The content is a submodule, so its edits never
+# appear in this index; only the code side can trigger the check, and it reads the
+# working tree, so an uncommitted fix in `ship/` is enough to pass.
 if git diff --cached --name-only | grep -qE '^crates/server/src/(tools/|config\.rs)'; then
-  if ! command -v cargo >/dev/null 2>&1; then
-    echo "pre-commit: cargo is not on PATH, so the tool words were not checked" >&2
-    exit 1
-  fi
-  if ! out=$(timeout 600 mbx test -q -p gongga-server --lib tools::text::tests 2>&1); then
+  if ! out=$(bash scripts/uv-python.sh scripts/tool_words_check.py 2>&1); then
     printf '%s\n' "$out" | tail -n 20 | sed 's/^/  /' >&2
     cat >&2 <<'WHY'
 
-pre-commit: a tool this build carries has no words in the shipped config.
+pre-commit: a tool row and its words disagree about where the words live.
 
-  Every tool, and every argument its schema declares, needs a sentence in
-  `ship/config/config.toml` under `[tool_text.<tool>]` and
-  `[tool_text.<tool>.arguments]` -- including the tunnel's own `description`,
-  which `[tool_text.general]` does not cover.
+  A command `ship/ship.toml` declares has its description and its arguments'
+  sentences in the docstring (`ship/skills/<skill>/__init__.py`); its row in
+  `ship/config/config.toml` must state neither. A row with no declared function
+  (`exec`, `wait`, `gongga_cli`) is the one source of its own words.
 
-  Add the words in `ship/`, then commit: the test reads the working tree, so an
-  uncommitted sentence there is enough for this check to pass.
 WHY
     exit 1
   fi

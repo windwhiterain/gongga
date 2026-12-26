@@ -101,7 +101,7 @@ impl Cmd for ExecTool {
                 {
                     return ToolOutcome::err(format!(
                         "channel {id:?} runs {:?}, not {bin:?}: give the call another `id`, or \
-                         `del_channel {id}` first",
+                         `del_channel path={id:?}` first",
                         row.program
                     ));
                 }

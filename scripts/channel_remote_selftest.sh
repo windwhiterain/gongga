@@ -328,7 +328,7 @@ ok "a channel survives the server it was started from" \
   "$([[ "$(field "$after" output | tr -d '\r\n')" == after-restart ]] && echo 0 || echo 1)"
 
 # 5. `del_channel` ends it: the program is gone, and the row with it.
-ended=$("${cli[@]}" '{"name":"del_channel","args":{"session":"main","id":"'"$shell_id"'"}}' 2>&1)
+ended=$("${cli[@]}" '{"name":"del_channel","args":{"session":"main","path":"'"$shell_id"'"}}' 2>&1)
 say "$ended"
 ok "del_channel ends a channel on $peer_name" "$(has "$ended" 'ended channel' && echo 0 || echo 1)"
 gone=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$shell_id"'","wait":0}}' 2>&1)
