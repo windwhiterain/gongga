@@ -115,3 +115,23 @@ version, the server must return that as an error the caller can read (not `did n
 about ...`), and the error tells the caller to run the cross-payload evolve (build the
 peer pair for this build from the checkout with scripts/build.sh --remote-only, then the
 next pick places it into <peer home>/.gongga/payload/<protocol>/).
+
+### The whole remote-sync repair flow (user, 2026-12-26)
+
+Not a lone cross-payload build: the full flow must let the agent repair itself when it
+meets the problem, from diagnosis through verification, and must name every step:
+
+1. The failed remote call says `the endpoint's runner speaks protocol N, and this server
+   speaks protocol M` (not `did not answer ...`), and tells the agent which remote and
+   which repair flow to run (`list_remotes(check=True)` gives `server.usable=false, reason=
+   protocol, peer_protocol, server_protocol`).
+2. From the session's checkout: `scripts/build.sh --remote-only --target <peer triple>`
+   (same as scripts/cross_payload.sh) writes `gongga-runner.<os>-<arch>.exe` and
+   `gongga-relay.<os>-<arch>.exe` beside the server exe where `pick::local_payload`
+   reads them.
+3. Call any remote path once: `pick::runner` greets the configured runner, sees the
+   mismatch, falls to `place()` and writes `<peer home>/.gongga/payload/<protocol>/`.
+4. Set `[remotes.<name>].runner` to `<peer home>/.gongga/payload/<protocol>/gongga-runner
+   runner`; `update_remotes`.
+5. Verify: `list_remotes(check=True)` -> `server.usable=true`, `list_paths` exit 0;
+   retry the original call. Every step is idempotent.
