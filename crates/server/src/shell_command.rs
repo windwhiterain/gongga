@@ -192,6 +192,10 @@ fn command_in(bin: &Path) -> Option<PathBuf> {
     let project = project(home);
     let _ = write(bin, CLI, &sh(CLI, &contract, &project));
     let _ = write(bin, "gongga-cli.cmd", &cmd(CLI, &contract, &project));
+    // Invariant: one answer to the name; a stale `gongga-cli.exe` (an old client
+    // install) shadows both shims.
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(bin.join(bindir::file_name(CLI)));
     let ptc_contract = ptc_contract(home);
     let ptc_project = ptc_project(home);
     let ptc_skills = relative(home, &crate::ship::skills(home));
