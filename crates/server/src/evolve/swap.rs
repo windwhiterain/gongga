@@ -157,7 +157,7 @@ async fn work(
         prove_on_snapshot(run, stamp, exe, &home, root).await?;
         // The waiter is proved before any request: a failed proof must not have
         // replaced a window.
-        waiter_pid = start_waiter(run, stamp, exe, root).await?;
+        waiter_pid = start_waiter(run, stamp, exe, root, &home).await?;
     }
 
     if parts.client {
@@ -311,7 +311,13 @@ async fn prove_on_snapshot(
 /// The proof has no total deadline: either the waiter beats (it is in its
 /// loop) or the child exits (it failed to start, and the swap refuses). A
 /// bound on the wait would turn a slow start into a failed handover.
-async fn start_waiter(run: &Run, stamp: &str, exe: &Path, root: &Path) -> Result<u32, String> {
+async fn start_waiter(
+    run: &Run,
+    stamp: &str,
+    exe: &Path,
+    root: &Path,
+    home: &Path,
+) -> Result<u32, String> {
     let _ = std::fs::remove_file(run.pid_file(stamp));
     let _ = std::fs::remove_file(run.beat_file(stamp));
     // Detached: an own group, and on Windows not in any job of this server.
@@ -323,7 +329,7 @@ async fn start_waiter(run: &Run, stamp: &str, exe: &Path, root: &Path) -> Result
         exe,
         &args,
         root,
-        &run.log_file(stamp),
+        &home.join("server.log"),
         &[],
         crate::tools::detached::Arming::Never,
     )
@@ -331,7 +337,7 @@ async fn start_waiter(run: &Run, stamp: &str, exe: &Path, root: &Path) -> Result
     let child = job
         .take_child()
         .ok_or_else(|| "evolve: the successor was started without a child handle".to_string())?;
-    prove_beating(run, stamp, child).await
+    prove_beating(run, stamp, child, home).await
 }
 
 /// Waits for the pid file and first beat; the child's own exit is the
@@ -340,12 +346,13 @@ async fn prove_beating(
     run: &Run,
     stamp: &str,
     mut child: tokio::process::Child,
+    home: &Path,
 ) -> Result<u32, String> {
     loop {
         if let Ok(Some(status)) = child.try_wait() {
             return Err(format!(
                 "evolve: the successor exited ({status}) before it began waiting; see {}",
-                run.log_file(stamp).display()
+                home.join("server.log").display()
             ));
         }
         let pid = std::fs::read_to_string(run.pid_file(stamp))

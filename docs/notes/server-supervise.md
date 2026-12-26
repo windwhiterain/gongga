@@ -67,7 +67,8 @@ That is the shape of an unbounded wait -- the same trade `llm.rs` makes with
 at all.
 
 Each decision writes one line to the same log, prefixed `watchdog:`, so
-`server.log` is still the only file a reader needs.
+`server.log` is still the only file a reader needs -- an `evolve` successor
+appends to that same `<home>/server.log` (`docs/notes/server-evolve.md`).
 
 ## What the supervisor does not do
 

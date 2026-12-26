@@ -15,6 +15,7 @@ description: 替换正在运行的 server、client 或 TUI。原生服务端命�
 ```
 
 - `root` 必填（stage / swap / status / clean）：checkout 目录（任意一层，向上找最近的 `Cargo.toml` 定为根）。stage 在这个 checkout 里 `mbx build`；status/clean 读这个 checkout 的 `.dev`。不从调用 session 的 cwd 推——一台 server 服务很多 session，各自的 worktree 不一样。
+- staged 二进制与 manifest 留在 `<root>/.dev/evolve-<stamp>/`，继任者就在那份副本上跑，所以这个 checkout 要留到下一次 evolve（旧 stamp 由 `clean --artifacts` 清）。`root` 用 worktree，不能是主 checkout：`target/debug` 里是正在跑的二进制。
 - 参数：`verb`（stage / swap / status / clean）；`stamp`（swap）；`parts`（默认 `server`，`ui` 自动包含 `client`）；`owner`（TUI pid）；`clean`（stage：继任者接管前跑 `mbx clean`）；`artifacts`（clean：删旧 stamp 的文件）。
 - client/UI 只支持本机 TUI：`owner` 省略时取本 server 的 `--parent`，否则必须显式给出，且镜像必须是 `gongga-tui`。
 - **没有 `launch`**：继任者由 `swap` 自己以 detached 方式拉起（server 本身不在任何 channel job 里），不需要借道 relay channel。
@@ -48,12 +49,14 @@ staged server 二进制的一个模式：无 runtime、无 lock、无 bind、无
 
 ## 怎么证明成功
 
-不要只看 `server.lock` 变了。server 替换要看继任者日志里的：
+不要只看 `server.lock` 变了。server 替换看 `<home>/server.log`（交接前是旧 server 的日志，继任者接着往同一个文件写）：
 
 ```text
-replaying a turn
-turn start ... resumed=true
+resuming turns left pending by the last run resumed=N
+turn start session=<name> ...
 ```
+
+resume 是静默的，不会另给被恢复的会话发消息；换手后新进程的 `ExecutablePath` 应是 `<root>/.dev/evolve-<stamp>/gongga-server.exe`，`server.lock` 的 pid 是它。
 
 client/UI 替换看真实进程和锁：
 

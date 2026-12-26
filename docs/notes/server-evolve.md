@@ -54,6 +54,20 @@ never inferred from `origin.session().cwd()`: one server serves sessions in
 different worktrees, so a session's cwd is no statement about which tree a
 handover builds.
 
+The staged binaries and manifest stay in `<root>/.dev/evolve-<stamp>/`; the
+successor runs from that copy for its whole life, so the checkout named by
+`root` must survive until the next evolve (`clean --artifacts` removes old
+stamps).
+
+The successor's stdout/stderr and the waiter's own `evolve:` lines append to
+`<home>/server.log` -- the same file a client-started server writes
+(`crates/client/src/server.rs::log_path`). A handover continues that server's
+life, so the one log a reader knows must not stop at the old server's
+`server stopped` (`docs/notes/server-supervise.md`). That file also holds the
+proof that turns were resumed (`resuming turns left pending by the last run
+resumed=N`, then `turn start session=...`); no message is sent to a resumed
+session.
+
 ## The call answers before the work runs (2026-12-25)
 
 `stage` and `swap` used to answer only when their work was done, and were

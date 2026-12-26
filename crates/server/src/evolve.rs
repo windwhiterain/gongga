@@ -95,10 +95,6 @@ impl Run {
         self.dir.join(format!("evolve-{stamp}-launch.beat"))
     }
 
-    fn log_file(&self, stamp: &str) -> PathBuf {
-        self.dir.join(format!("evolve-{stamp}-launch.log"))
-    }
-
     fn outside_file(&self, stamp: &str) -> PathBuf {
         self.dir.join(format!("evolve-{stamp}-launch.outside"))
     }

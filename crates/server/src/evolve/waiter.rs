@@ -260,10 +260,11 @@ fn take_home(
         .env_remove(crate::supervise::SUPERVISED)
         .env_remove(crate::supervise::SUPERVISOR)
         .env_remove(crate::supervise::LAST_EXIT);
+    // The successor keeps the home's one log (`docs/notes/server-supervise.md`).
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(run.log_file(stamp))?;
+        .open(old_home.join("server.log"))?;
     command.stdout(log.try_clone()?).stderr(log);
 
     #[cfg(unix)]
