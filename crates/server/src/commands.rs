@@ -2648,6 +2648,11 @@ async fn new_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         Ok(None) => false,
         Err(why) => return Outcome::err(format!("--persistent: {why}")),
     };
+    let detached = match flag_of(args, "detached") {
+        Ok(Some(detached)) => detached,
+        Ok(None) => false,
+        Err(why) => return Outcome::err(format!("--detached: {why}")),
+    };
     let handle = match d.sessions.get(&session) {
         Ok(handle) => handle,
         Err(e) => return Outcome::err(e.to_string()),
@@ -2680,6 +2685,7 @@ async fn new_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             &cwd,
             &env,
             persistent,
+            detached,
             &id,
         )
         .await

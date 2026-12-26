@@ -85,6 +85,19 @@ pub struct DetachedJob {
     noticed: bool,
 }
 
+/// Whether a spawned tree is put under this server's life.
+///
+/// # Invariant
+///
+/// An armed tree ends when this server does, unless a `cancel` lets it go; an unarmed
+/// one is never the server's to end, which is what a channel started with
+/// `detached = true` asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Arming {
+    Server,
+    Never,
+}
+
 impl DetachedJob {
     /// Starts `cmd` on its own, writing its output to `log`, in a group of its own.
     pub fn launch(
@@ -105,7 +118,7 @@ impl DetachedJob {
         for (k, v) in env {
             command.env(k, v);
         }
-        Self::spawn(command, log, cmd)
+        Self::spawn(command, log, cmd, Arming::Server)
     }
 
     /// Starts one program with its words, on its own, writing to `log`.
@@ -113,13 +126,15 @@ impl DetachedJob {
     /// # Invariant
     ///
     /// No shell reads the words: a worker is named by the same spellings the server
-    /// has, and a path with a space in it must reach it as one path.
-    pub fn launch_program(
+    /// has, and a path with a space in it must reach it as one path. `arming` decides
+    /// whether this tree is the server's to end; see [`Arming`].
+    pub fn launch_program_armed(
         program: &Path,
         args: &[String],
         cwd: &Path,
         log: &Path,
         env: &[(String, String)],
+        arming: Arming,
     ) -> anyhow::Result<Self> {
         let mut command = Command::new(program);
         command.args(args).current_dir(cwd);
@@ -127,11 +142,16 @@ impl DetachedJob {
             command.env(k, v);
         }
         let label = format!("{} {}", program.display(), args.join(" "));
-        Self::spawn(command, log, &label)
+        Self::spawn(command, log, &label, arming)
     }
 
     /// The one place a detached process is started: in a group of its own, with a log.
-    fn spawn(mut command: Command, log: &Path, label: &str) -> anyhow::Result<Self> {
+    fn spawn(
+        mut command: Command,
+        log: &Path,
+        label: &str,
+        arming: Arming,
+    ) -> anyhow::Result<Self> {
         if let Some(parent) = log.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -176,7 +196,7 @@ impl DetachedJob {
         #[cfg(windows)]
         {
             let pid = child.id().unwrap_or(0);
-            if !crate::tools::job::arm(pid) {
+            if arming == Arming::Server && !crate::tools::job::arm(pid) {
                 tracing::warn!(
                     pid,
                     "a detached process has no job object: it outlives this server whether \
