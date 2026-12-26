@@ -123,4 +123,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # `description`, and reads SPEC's `path`/`source`/`dest` for `del_channel`,
 # `del_schedule` and `clone_session`. Content 45 copies sentences into the config rows
 # and spells `id`/`new_id` for those commands, so this build requires 46.
-protocol = 46
+# 47: this build reads a declared function's `returns` shape -- its return annotation's
+# `TypedDict`, `x-type` per property -- to mark the paths a result spells. Content 46
+# publishes no `returns`, so this build requires 47.
+protocol = 47
