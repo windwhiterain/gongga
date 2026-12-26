@@ -93,3 +93,15 @@ remote://whiting_main//workspace)` and gets `remote "whiting_main" did not answe
 
 Not a candidate: a compatibility fallback (AGENTS.md forbids it), or an operator editing
 `<home>/ship`.
+
+## Follow-up: a non-bundle build producing the pair
+
+`bash scripts/cross_payload.sh` is the existing non-bundle entry (a wrapper for
+`scripts/build.sh --remote-only --target x86_64-unknown-linux-musl --out target`): it writes
+`target/debug/gongga-runner.linux-x86_64.exe` and `gongga-relay.linux-x86_64.exe`, the names
+`pick::local_payload` reads. Nothing in `mbx build` calls it. Options discussed: a
+`gongga-server` cargo feature + build.rs that runs the same script (opt-in, but a build
+script writing next to the binary is fragile); a default-members payload crate whose
+build.rs makes every `mbx build` carry the pair (costs a cross compile on every build,
+which is why the bundle `remote` feature is off); or no code and a protocol-bump gate that
+runs `scripts/cross_payload.sh` and checks the pair exists.
