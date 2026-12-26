@@ -8,7 +8,7 @@ mod resolve;
 
 pub use crate::render_wire::LinkTarget;
 pub use fetch::{FetchProgress, SnapshotFetcher};
-pub use marks::{ContentLink, field_links, summary_links};
+pub use marks::{ContentLink, field_links, mark_links, summary_links};
 pub use resolve::{ResolvedLink, resolve, server_is_local};
 
 /// Where one window's relative paths stand: its session's `cwd` and machine.
