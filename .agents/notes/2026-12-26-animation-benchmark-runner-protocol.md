@@ -135,3 +135,20 @@ meets the problem, from diagnosis through verification, and must name every step
    runner`; `update_remotes`.
 5. Verify: `list_remotes(check=True)` -> `server.usable=true`, `list_paths` exit 0;
    retry the original call. Every step is idempotent.
+
+## Implemented (2026-12-26)
+
+- `crates/server/src/remote/pick.rs::runner`: when `place()` fails after a refused
+  configured runner, the error now carries the refusal (`the configured runner was
+  refused first: ... speaks protocol 5 ... this server speaks protocol 7; then this
+  build could not place its payload: ...`) instead of only the placement error;
+  `local_payload`'s refusal names the remote-sync repair (`scripts/build.sh
+  --remote-only`, remote skill "When the peer is behind").
+- `crates/server/src/session.rs::list_paths`/`check_placement`: call
+  `Space::directory_exists` on the error path so the real answer (protocol numbers
+  included) reaches the caller instead of `did not answer about ...`.
+- `docs/notes/server-remote.md`: the wrong-version refusal and the full caller repair
+  flow recorded; `ship/skills/remote/SKILL.md` "When the peer is behind" now states
+  the whole flow (confirm verdict -> build pair -> call to place -> set runner and
+  update_remotes -> verify and retry), shipped as `ship` commit 581cbae.
+- Gates run: mbx fmt --check 0, mbx build 0, comments-check 0, test-layout-check 0.

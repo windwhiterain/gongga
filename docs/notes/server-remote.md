@@ -661,3 +661,17 @@ desktop -- a window on someone else's screen, caused by a tool call here. The
 creation flags carry `CREATE_NO_WINDOW` next to the `CREATE_SUSPENDED` the
 suspended start already needed, because the standard library replaces the flags
 rather than adding to them: the two have to be computed together.
+
+## A wrong remote version is a refusal the caller is told, and the repair is theirs
+
+A configured runner that greets another protocol must not become `did not answer about
+...`: `pick::runner` keeps the `ProtocolMismatch` when `place()` also fails, so the
+message reads `the configured runner was refused first: the endpoint's runner speaks
+protocol 5, and this server speaks protocol 7; then this build could not place its
+payload: ...`. The refusal names the remote-sync repair in the checkout:
+`scripts/build.sh --remote-only` builds this build's pair for the peer beside the server
+exe, the next remote call's `place()` writes `<peer home>/.gongga/payload/<protocol>/`,
+and the caller sets `[remotes.<name>].runner` to that runner and calls `update_remotes`
+before verifying with `list_remotes(check=True)` and retrying the original call. Every
+step is idempotent; `list_paths` and `check_placement` use `Space::directory_exists` so
+the reason reaches the caller instead of a bare no-answer.
