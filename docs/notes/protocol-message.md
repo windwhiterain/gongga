@@ -516,9 +516,9 @@ the routed command and skill instead of only the `gongga_cli` door.
 path, and that path in SPEC's spelling. The server marks the arguments whose declared
 type is `path` (or `list[path]`, one token each) from the tool's own row, because only
 that row knows an argument's type; `Channel` and `SessionPath` are a session's
-namespace, not a file, so they carry no mark. A routed command's `args` field is the
-one exception: its types are the command's, which the catalog publishes, so the client
-marks that field from the catalog as the head enters it. `path` is the decoded value
+namespace, not a file, so they carry no mark. A routed command's `args` field is marked from the
+command's own published row: `commands::command_row` reads the generated package schema
+synchronously, so the server marks it where the head is written. `path` is the decoded value
 while the range covers the bytes drawn, because a JSON value prints `C:\\x` for `C:\x`.
 
 A front-end never scans text for a path: a link is a mark, a span target, or nothing.
