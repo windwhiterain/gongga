@@ -228,7 +228,43 @@ a session-row republish so the stamp moves without a body). Old client (a4d11983
 viewport moves re-asked (`requests 2 -> 6`) and the missing row 13 never arrived
 (`frames=["layout"]`, requests 7). New client: requests stay 2, row 13 fetched and
 drawn alone. `scripts/head_refill_selftest.sh` PASS · 11s. Data:
-`.dev/verify/<sha>-fill-edge.json`.
+`.dev/verify/71aa7347-fill-edge.json`.
+
+### Delivery: the live window could not be handed the new client (and is now stuck)
+
+Merged as `ab7a899a`; `evolve stage 20261226-143044` (parts client, build
+`ab7a899a72cf`, root `.worktrees/evolve-window`) and `evolve swap` were run. The
+swap asked the window and nothing happened. Two independent reasons, both in the
+handover chain rather than in this change:
+
+1. **Owner pid.** `evolve` names the pid the *server's* `--parent` carries (77904,
+   the TUI the window was opened from) and `stage` refuses any other owner. After
+   the 12:32 UI evolve the active window is its child TUI 76712 and the live
+   client was started with `--parent 76712`; a client acts on an evolve record only
+   when `record.owner == its --parent`. So the record was ignored. A direct
+   `request_evolve(owner=76712)` went through, still ignored, this time by
+   reason 2.
+2. **Build identity.** The live client is `a4d11983`, whose `prepare` runs the
+   staged pair's `--version` and requires its last word to equal the request's
+   `build`. The staged pair is `ab7a899a`, which includes `4a0f2038` (remove the
+   compile-time build identity): `--version` prints `gongga-client 0.2.0`. The
+   main server's `request_evolve` payload no longer carries `build` at all, which
+   the old client's `EvolveRequest` requires, so it cannot even deserialize one.
+
+At 22:43:56 another session (`cap`) evolved the **server** to main `e0017f41`
+(build `e0017f417d45`, protocol 10) with the old client (protocol 9) left in
+place: the live client now reconnects in a loop (server.log: "the window this
+server was started for speaks another protocol; not following it ... window=9
+this=10") and `~/.gongga-client/.../state.db` stops at 22:47. The window has to be
+reopened on a current `gongga-tui` (main's build, which carries `ab7a899a`);
+no evolve can hand a post-`4a0f2038` client to a pre-`4a0f2038` one.
+
+Staged but unused: `20261226-143044` (main `ab7a899a`, client) in
+`.worktrees/evolve-window/.dev`, and `20261226-145249` (`3075f046` + this fix,
+protocol 9) in `.worktrees/fill-edge/.dev`, which was built to match the protocol-9
+server the window had before the 22:43 server evolve. Disk was 97% used during all
+of this (13.7G free); the live client logged `磁盘空间不足 (os error 112)` at 22:16
+while the evolve build ran.
 
 ### Evolve (12:32 UTC, stamp 20261226-123253)
 
