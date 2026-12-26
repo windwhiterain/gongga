@@ -62,3 +62,17 @@ disposable database.
   `migrate_chain_check`: exit 0.
 - Not yet observed: the live server running this build, and the two stuck sessions
   (`@monitor/providers`, `mbx`) answering a new message after the swap.
+
+## Delivered live
+
+Merged to main as `1e913676`. `evolve stage 20261226-153738` (parts: server, root
+`.worktrees/tool-result-order`) and `evolve swap 20261226-153738` replaced the live
+server: old pid 68392 stopped, successor supervisor 64460 / server 78220 runs
+`.worktrees/tool-result-order/.dev/evolve-20261226-153738/gongga-server.exe`.
+
+- `@monitor/providers` resumed on the successor (15:39:12Z) and its request went
+  through: `step start`, `tool start`, `provider usage` rows and no
+  `No tool output found` after the swap; it wrote rows 594..599.
+- The live walk over that session's stored rows (551..590) yields `575 tool_call`,
+  `579 tool_result`, `576 text`, `581 text`.
+- The worktree is kept: the successor runs from its `.dev/evolve-20261226-153738/`.
