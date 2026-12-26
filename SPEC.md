@@ -93,6 +93,7 @@ fn exec(
   # it. An existing channel keeps the value it was started with.
   # create a channel running the binary at `bin` if `id` does not exists.
   # if `id` exists and `bin` arg doesn't match the channel's `bin`, report error.
+  # if `id` exists and `args` is given, report error: the channel already exists.
   # `cwd` says where the program runs and so which machine: it settles the channel's
   # machine when the channel is created, and a channel keeps it. `bin` is a program on
   # that machine, found there. The name `gongga_cli` selects the server-command route:

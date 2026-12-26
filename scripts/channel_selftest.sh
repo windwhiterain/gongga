@@ -172,6 +172,11 @@ shell_id=$(field "$started" id)
 ok "exec bash opens a channel" "$([[ -n "$shell_id" ]] && echo 0 || echo 1)"
 say "id=$shell_id"
 
+# 1b. A channel already running is spoken to: `args` starts a program, so it is refused.
+taken=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$shell_id"'","args":["-lc","echo taken"],"wait":1000}}' 2>&1)
+say "$taken"
+ok "an existing channel refuses args and says it already exists" "$(has "$taken" 'already exists' && echo 0 || echo 1)"
+
 # 2. One command, framed by `[channel.bash]`: output and status, marker gone.
 one=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$shell_id"'","input":"echo one","wait":5000}}' 2>&1)
 say "$one"
