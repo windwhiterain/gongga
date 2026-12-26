@@ -35,8 +35,10 @@ does not need the guess — and the guess was where the mis-recognition came fro
 - `protocol::PathMark { start, end, path }` on `Field.marks`, `protocol::marks`
   (`json_path_marks`, `typed_paths`), `protocol::argtype::is_path` / `is_path_list`.
 - server: `call_head`/`call_fields` take the tool's `ToolSpec` and mark a `path` /
-  `list[path]` argument; replay passes the registry through `row_event`.
-- client: `client::link::marks` (`field_links`, `summary_links`, `mark_routed_args`),
+  `list[path]` argument; replay passes the registry through `row_event`. `gongga_cli`'s
+  routed `args` is marked here too, from `commands::command_row` (the generated package
+  schema, read synchronously) -- not from the client's catalog, as the first cut did.
+- client: `client::link::marks` (`field_links`, `summary_links`),
   `Head::summary_marks`; `scan.rs`, `LinkCheck`, `LinkCache`, the existence verdict and
   the place-driven `relink` are deleted.
 - TUI: a call's body links come from `call_links` (the walk that composes `call_detail`);
@@ -48,6 +50,8 @@ does not need the guess — and the guess was where the mis-recognition came fro
 
 - `list_paths` result rows: the answer is one JSON text block with no marks. Linking
   inside it needs a carrier on the result side (`ToolAnswerEvent` + the stored row), and
-  the offset arithmetic through JSON escaping. Not built in this change.
+  the offset arithmetic through JSON escaping. Not built in this change. (The command
+  itself writes `data.path` at `commands.rs::list_paths`, so the producer knows it; the
+  generated `schema.json` declares arguments only.)
 - `exec`'s `bin` is `path`-typed in SPEC, so a call row now links `bash`. That is the
   rule (`path` 类参数) applied without a special case; a click reports the miss.

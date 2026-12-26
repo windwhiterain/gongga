@@ -3428,7 +3428,8 @@ fn command_fields(cmd: Option<&serde_json::Value>) -> Option<Vec<protocol::Field
         _ => return None,
     };
     let mut fields = Vec::new();
-    if let Some(name) = cmd.get("name").and_then(serde_json::Value::as_str) {
+    let routed = cmd.get("name").and_then(serde_json::Value::as_str);
+    if let Some(name) = routed {
         fields.push(protocol::Field {
             label: "name".to_string(),
             value: name.to_string(),
@@ -3445,19 +3446,43 @@ fn command_fields(cmd: Option<&serde_json::Value>) -> Option<Vec<protocol::Field
         });
     }
     if let Some(args) = cmd.get("args") {
-        // Unmarked: a routed command's argument types are in the catalog, which the
-        // client marks this field from.
+        let printed = match args {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
         fields.push(protocol::Field {
+            marks: routed
+                .map(|name| routed_marks(name, &printed))
+                .unwrap_or_default(),
             label: "args".to_string(),
-            value: match args {
-                serde_json::Value::String(text) => text.clone(),
-                other => other.to_string(),
-            },
+            value: printed,
             summary: false,
-            marks: Vec::new(),
         });
     }
     Some(fields)
+}
+
+/// The marks of a routed command's own arguments, from the row the package declares.
+///
+/// # Invariant
+///
+/// By the command's declared argument types, read from the same generated schema its
+/// row was built from (`crates/server/src/skill_commands.rs`): a `path` argument marks
+/// the value it names, and a command nobody declares marks nothing.
+fn routed_marks(command: &str, printed: &str) -> Vec<protocol::PathMark> {
+    let Some(row) = crate::commands::command_row(command) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(printed) else {
+        return Vec::new();
+    };
+    let paths = protocol::typed_paths(&value, &|key| {
+        row.args
+            .iter()
+            .find(|arg| arg.name == key)
+            .map(|arg| arg.type_of.clone())
+    });
+    protocol::json_path_marks(printed, &paths)
 }
 
 /// A `command` argument as one line of text, whichever shape it came in.

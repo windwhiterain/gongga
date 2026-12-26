@@ -2419,13 +2419,10 @@ impl Client {
     /// The call id pairs this block with its result; their bodies stay separate.
     fn handle_tool_call(
         &mut self,
-        mut e: protocol::ToolCallEvent,
+        e: protocol::ToolCallEvent,
         sink: &mut dyn Sink,
         source: EventSource,
     ) {
-        // A routed command's arguments take their marks here, from the catalog,
-        // so a front-end reads marks and never types.
-        crate::link::mark_routed_args(&mut e.head, &self.catalog);
         let command = e.call_id.starts_with(protocol::COMMAND_CALL_PREFIX);
         let key = if command {
             command_call_key(e.index)

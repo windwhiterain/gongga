@@ -707,6 +707,47 @@ fn native_cache(remotes: &[String]) -> std::sync::Arc<Vec<CommandSpec>> {
     rows
 }
 
+/// One command's row as this build publishes it without a catalog.
+///
+/// # Invariant
+///
+/// The tables [`Dispatch::catalog`] starts from -- the native rows the package schemas
+/// declare, then the functions skills declare -- read synchronously so a call's head can
+/// mark its routed arguments where it is written. Only script-registered rows are
+/// missing, and a script declares no argument types.
+pub(crate) fn command_row(name: &str) -> Option<CommandSpec> {
+    published_rows()
+        .iter()
+        .find(|row| row.name == name)
+        .cloned()
+}
+
+/// Every native and skill-declared row, rebuilt when a package's schema file moved.
+fn published_rows() -> std::sync::Arc<Vec<CommandSpec>> {
+    struct Built {
+        generation: u64,
+        rows: std::sync::Arc<Vec<CommandSpec>>,
+    }
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Built>>> = std::sync::OnceLock::new();
+    let cell = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let mut kept = cell.lock().unwrap_or_else(|held| held.into_inner());
+    let generation = crate::skill_commands::generation();
+    if let Some(built) = kept.as_ref()
+        && built.generation == generation
+    {
+        return built.rows.clone();
+    }
+    let native = server_catalog_static();
+    let mut rows = native.as_ref().clone();
+    rows.extend(crate::skill_commands::rows(&native));
+    let rows = std::sync::Arc::new(rows);
+    *kept = Some(Built {
+        generation,
+        rows: rows.clone(),
+    });
+    rows
+}
+
 fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
     let mut rows = crate::skill_commands::native_rows(NATIVE);
     for name in ["set_session", "new_session"] {

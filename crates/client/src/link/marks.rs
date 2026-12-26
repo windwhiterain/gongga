@@ -1,8 +1,7 @@
-//! The links a call's fields carry: the server's marks, and a routed command's.
+//! The links a call's fields carry: the marks the server put on them.
 //!
 //! See `docs/notes/tui-links.md`.
 
-use crate::catalog::Catalog;
 use crate::protocol::{Field, Head};
 use crate::render_wire::LinkTarget;
 
@@ -53,42 +52,4 @@ fn links_of(marks: &[crate::protocol::PathMark]) -> Vec<ContentLink> {
             },
         })
         .collect()
-}
-
-/// Marks a routed command's own arguments, from the catalog's argument types.
-///
-/// # Invariant
-///
-/// `gongga_cli` names a command instead of a row of its own, so its argument types are
-/// the command's, which the catalog publishes: a `path` argument's value is marked in
-/// the `args` field, and no other argument is. The server's own marks are left as they
-/// came; a head that is not a routed command is not touched.
-pub fn mark_routed_args(head: &mut Head, catalog: &Catalog) {
-    if head.name != "gongga_cli" {
-        return;
-    }
-    let command = head
-        .fields
-        .iter()
-        .find(|field| field.label == "name")
-        .map(|field| field.value.clone());
-    let Some(command) = command else {
-        return;
-    };
-    let Some(spec) = catalog.command(&command) else {
-        return;
-    };
-    let Some(field) = head.fields.iter_mut().find(|field| field.label == "args") else {
-        return;
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&field.value) else {
-        return;
-    };
-    let paths = crate::protocol::typed_paths(&value, &|key| {
-        spec.args
-            .iter()
-            .find(|arg| arg.name == key)
-            .map(|arg| arg.type_of.clone())
-    });
-    field.marks = crate::protocol::json_path_marks(&field.value, &paths);
 }
