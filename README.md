@@ -13,6 +13,7 @@
 - Per-session dynamic agentic plugin import/delete.
 - Python PTC.
 - Tool call is mapped generally to any command to avoid shell escape hell.
+- Structured tool result is projected to xml to avoid json escape.
 - Agents can do whatever user can do to the harness even where themself live.
 - Fully async tool call with with any shell installed, persistant or one-time.
 - Auto image reference replacement, so that agent can create arbitary tool return any contents with images embedded, no need seperate `read_image` tool call.
