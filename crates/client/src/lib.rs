@@ -134,9 +134,12 @@ pub struct Args {
     /// The client process that spawned this successor during a client-only handoff.
     #[arg(long, hide = true, global = true)]
     pub evolve_from: Option<u32>,
-    /// Local receipt file a handoff successor writes once connected.
+    /// Local receipt file a handoff successor writes once ready.
     #[arg(long, hide = true, global = true)]
     pub evolve_receipt: Option<PathBuf>,
+    /// Local phase baton a handoff successor advances.
+    #[arg(long, hide = true, global = true)]
+    pub evolve_phase: Option<PathBuf>,
     /// Skip this client's initial server stop/spawn: an `evolve swap` owns it.
     #[arg(long, hide = true, global = true)]
     pub evolve_wait_server: bool,
@@ -175,6 +178,7 @@ impl Args {
                 "--parent",
                 "--evolve-from",
                 "--evolve-receipt",
+                "--evolve-phase",
                 "--evolve-wait-server",
                 "--force",
             ];

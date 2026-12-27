@@ -140,6 +140,17 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                         )
                         .is_ok()
                     {
+                        if let Some(phase) = args.evolve_phase.as_deref() {
+                            let _ = client::protocol::evolve::mark_phase(
+                                phase,
+                                client::protocol::evolve::HandoffPhase::Ready,
+                                std::process::id(),
+                                &format!(
+                                    "successor TUI ready at protocol {}",
+                                    client::protocol::PROTOCOL_VERSION
+                                ),
+                            );
+                        }
                         handoff_ok_written = true;
                     }
                     if let RenderMessage::Evolve {
@@ -147,6 +158,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                         tui,
                         server_bin,
                         receipt,
+                        phase,
                         server,
                     } = frame
                     {
@@ -155,6 +167,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                             tui,
                             server_bin,
                             receipt,
+                            phase,
                             server,
                         });
                         break 'events Ok(());
@@ -207,6 +220,13 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                 let _ = client::protocol::evolve::write_receipt(
                     path,
                     false,
+                    std::process::id(),
+                    &format!("staged TUI handoff failed: {error:#}"),
+                );
+            }
+            if let (Some(path), Err(error)) = (&request.phase, &outcome) {
+                let _ = client::protocol::evolve::fail_phase(
+                    path,
                     std::process::id(),
                     &format!("staged TUI handoff failed: {error:#}"),
                 );

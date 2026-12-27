@@ -95,6 +95,10 @@ pub async fn run(
         arguments.push("--evolve-receipt".to_string());
         arguments.push(path.to_string_lossy().into_owned());
     }
+    if let Some(path) = &request.phase {
+        arguments.push("--evolve-phase".to_string());
+        arguments.push(path.to_string_lossy().into_owned());
+    }
     // A dismissed cover stays dismissed; only a cover still visible at handoff is
     // shown again by the successor.
     if !show_cover && !args.no_cover {
@@ -137,6 +141,15 @@ pub async fn run(
         let _ = client::protocol::evolve::write_receipt(
             path,
             false,
+            std::process::id(),
+            &format!("staged TUI {pid} exited with {status}"),
+        );
+    }
+    if let Some(path) = &request.phase
+        && !status.success()
+    {
+        let _ = client::protocol::evolve::fail_phase(
+            path,
             std::process::id(),
             &format!("staged TUI {pid} exited with {status}"),
         );

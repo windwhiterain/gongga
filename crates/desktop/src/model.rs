@@ -605,6 +605,7 @@ impl Model {
                 tui,
                 server_bin,
                 receipt,
+                phase,
                 server,
             } => {
                 return Effect::Evolve(UiEvolve {
@@ -612,6 +613,7 @@ impl Model {
                     tui,
                     server_bin,
                     receipt,
+                    phase,
                     server,
                 });
             }

@@ -4110,6 +4110,16 @@ pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
         }
         None => None,
     };
+    let phase = match args.word("phase").map(str::trim).filter(|s| !s.is_empty()) {
+        Some(word) => {
+            let path = std::path::PathBuf::from(word);
+            if !path.is_absolute() {
+                return Outcome::err("request_evolve needs an absolute --phase path");
+            }
+            Some(path)
+        }
+        None => None,
+    };
     let Some(stated) = args.word("parts") else {
         return Outcome::err("request_evolve needs --parts");
     };
@@ -4181,6 +4191,7 @@ pub(crate) async fn request_evolve(d: &Dispatch, args: &Args) -> Outcome {
         "client": client_path,
         "tui": tui_path,
         "receipt": receipt,
+        "phase": phase,
     });
     d.agent.log_event(None, "evolve", &payload);
     Outcome::ok(format!("requested {stated} evolution for UI pid {owner}"))

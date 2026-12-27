@@ -494,6 +494,7 @@ impl Frontend for PipeFrontend {
             tui: request.tui.clone(),
             server_bin: request.server_bin.clone(),
             receipt: request.receipt.clone(),
+            phase: request.phase.clone(),
             server: request.server,
         });
     }

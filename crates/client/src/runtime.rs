@@ -538,6 +538,7 @@ pub async fn run(
                                 tui: prepared.tui,
                                 server_bin,
                                 receipt: request.receipt.clone(),
+                                phase: request.phase.clone(),
                                 server: request.parts.server,
                             });
                             break 'events Ok(());
@@ -549,6 +550,7 @@ pub async fn run(
                                 &prepared.client,
                                 request.parts,
                                 request.receipt.as_deref(),
+                                request.phase.as_deref(),
                             )
                             .await
                             {
@@ -569,6 +571,13 @@ pub async fn run(
                                 let _ = protocol::evolve::write_receipt(
                                     path,
                                     false,
+                                    std::process::id(),
+                                    &format!("evolution refused: {error:#}"),
+                                );
+                            }
+                            if let Some(path) = request.phase.as_deref() {
+                                let _ = protocol::evolve::fail_phase(
+                                    path,
                                     std::process::id(),
                                     &format!("evolution refused: {error:#}"),
                                 );
@@ -630,7 +639,20 @@ pub async fn run(
                                 pid,
                                 &format!("client pid {pid} connected to the server"),
                             ) {
-                                Ok(()) => client_receipt = None,
+                                Ok(()) => {
+                                    if let Some(phase) = args.evolve_phase.as_deref() {
+                                        let _ = protocol::evolve::mark_phase(
+                                            phase,
+                                            protocol::evolve::HandoffPhase::Ready,
+                                            pid,
+                                            &format!(
+                                                "client ready at protocol {}",
+                                                protocol::PROTOCOL_VERSION
+                                            ),
+                                        );
+                                    }
+                                    client_receipt = None;
+                                }
                                 Err(error) => ui.sink().note(
                                     LineKind::Error,
                                     &format!("writing the handoff receipt failed: {error}"),

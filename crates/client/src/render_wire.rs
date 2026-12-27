@@ -270,6 +270,8 @@ pub enum RenderMessage {
         server_bin: Option<PathBuf>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         receipt: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<PathBuf>,
         #[serde(default)]
         server: bool,
     },

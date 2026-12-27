@@ -29,6 +29,8 @@ pub struct EvolveRequest {
     pub tui: PathBuf,
     #[serde(default)]
     pub receipt: Option<PathBuf>,
+    #[serde(default)]
+    pub phase: Option<PathBuf>,
 }
 
 impl EvolveRequest {
@@ -53,6 +55,7 @@ pub struct UiEvolve {
     /// The server binary to keep when server evolution was not selected.
     pub server_bin: Option<PathBuf>,
     pub receipt: Option<PathBuf>,
+    pub phase: Option<PathBuf>,
     /// Whether `evolve swap` owns cancelling and replacing the server.
     pub server: bool,
 }
@@ -107,8 +110,9 @@ pub async fn handoff_client(
     client: &Path,
     parts: Parts,
     receipt: Option<&Path>,
+    phase: Option<&Path>,
 ) -> anyhow::Result<()> {
-    match run_handoff(args, lock, client, parts, receipt).await {
+    match run_handoff(args, lock, client, parts, receipt, phase).await {
         Ok(()) => Ok(()),
         Err(error) => {
             let confirmed = receipt
@@ -121,6 +125,13 @@ pub async fn handoff_client(
                 let _ = protocol::evolve::write_receipt(
                     path,
                     false,
+                    std::process::id(),
+                    &format!("client handoff failed: {error:#}"),
+                );
+            }
+            if let Some(path) = phase {
+                let _ = protocol::evolve::fail_phase(
+                    path,
                     std::process::id(),
                     &format!("client handoff failed: {error:#}"),
                 );
@@ -139,6 +150,7 @@ async fn run_handoff(
     client: &Path,
     parts: Parts,
     receipt: Option<&Path>,
+    phase: Option<&Path>,
 ) -> anyhow::Result<()> {
     let predecessor = std::process::id();
     let owner = args.parent.unwrap_or(predecessor);
@@ -147,6 +159,13 @@ async fn run_handoff(
     if let Some(path) = receipt {
         arguments.push("--evolve-receipt".to_string());
         arguments.push(path.to_string_lossy().into_owned());
+    }
+    if let Some(path) = phase {
+        arguments.push("--evolve-phase".to_string());
+        arguments.push(path.to_string_lossy().into_owned());
+    }
+    if parts.server {
+        arguments.push("--evolve-wait-server".to_string());
     }
     let mut command = tokio::process::Command::new(client);
     if !parts.server
