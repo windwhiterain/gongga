@@ -61,3 +61,12 @@ line is one row, at 70 columns two, at 60 columns three (42 content columns).
 `mbx test -p gongga-tui --lib` (10), `mbx test -p gongga-client --lib` (5),
 `bash scripts/head_refill_selftest.sh`, `submodule_clean_check`, `git_check`,
 `skill_contract`, `migrate_chain_check` -- see `.dev/verify/<sha>-resize-center.json`.
+
+## Evolve
+
+Evolved live at 06:24 UTC, stamp `20261227-062404`, `parts [client, ui]`, from
+`.worktrees/resize-center` (branch `fix/resize-center`, merged as `01aa6915`); the
+window runs `.worktrees/resize-center/.dev/evolve-20261227-062404/gongga-{tui,client}.exe`
+(TUI 75164, client 83504; server `<home>/bin/gongga-server.exe`, parent 75164).
+That worktree stays until the next evolve; `.worktrees/open-bottom` is still alive
+only as the console supervisor (TUI 36256).
