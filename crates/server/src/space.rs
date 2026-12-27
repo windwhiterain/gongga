@@ -143,18 +143,21 @@ pub fn stated(path: &str) -> Result<Stated<'_>, String> {
         });
     }
     if !is_whole(tail) {
+        let hint = spelled_whole(path)
+            .map(|spelled| format!(" Did you mean `{spelled}`?"))
+            .unwrap_or_default();
         return Err(match named {
             Some(name) => format!(
                 "{tail:?} is relative, and a `remote://` path names a machine and a whole path: \
                  `remote://{name}/{tail}` would be looked for under a directory on this machine \
-                 and then sent to {name:?}. Spell it as {name:?} spells it ({}), \
+                 and then sent to {name:?}.{hint} Spell it as {name:?} spells it ({}), \
                  or state a bare relative path to mean this session's own directory.",
                 absolute_spelling()
             ),
             None => format!(
                 "{tail:?} is relative, and a `remote://` path names a machine and a whole path: \
-                 `{PREFIX}{}/{tail}` would be looked for under a directory on this machine. Spell \
-                 it as this machine spells it ({}), or state a bare relative path \
+                 `{PREFIX}{}/{tail}` would be looked for under a directory on this machine.{hint} \
+                 Spell it as this machine spells it ({}), or state a bare relative path \
                  to mean this session's own directory.",
                 protocol::local_machine(),
                 absolute_spelling()
@@ -186,6 +189,23 @@ pub(crate) fn is_whole(path: &str) -> bool {
 /// What a whole path looks like, for a refusal's own words.
 fn absolute_spelling() -> &'static str {
     "`/home/you/x`, `C:/Users/you/x`, or `//` for the root of a peer's filesystem"
+}
+
+/// The same `remote://` spelling with the separator doubled, so its relative tail is whole.
+///
+/// # Invariant
+///
+/// The machine name the caller wrote stays the machine named and only the separator is
+/// doubled: nothing of this machine's directory is joined to a peer's tail. A text with
+/// no machine and separator has no suggestion. See `docs/notes/server-space.md`.
+fn spelled_whole(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(PREFIX)?;
+    let (name, tail) = rest.split_once('/')?;
+    let name = match name.trim() {
+        "" => protocol::local_machine(),
+        name => name,
+    };
+    Some(format!("{PREFIX}{name}//{tail}"))
 }
 
 /// What one program printed, and what it exited with, on one path space.

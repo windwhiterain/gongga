@@ -3152,14 +3152,15 @@ async fn import_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcom
     }
     // The path's own machine; a bare one is read where the session stands, a relative
     // one off its cwd (SPEC `## Path`).
-    let (space, plain) = match crate::space::machine_of(raw) {
-        Some((name, plain)) => match d.sessions.space_on(name) {
-            Ok(space) => (space, plain.to_string()),
+    let (space, plain) = match crate::space::stated(raw) {
+        Ok(crate::space::Stated::Unstated(plain)) => (handle.space(), plain.to_string()),
+        Ok(stated) => match d.sessions.space_on(stated.peer()) {
+            Ok(space) => (space, stated.tail().to_string()),
             Err(e) => {
                 return Outcome::err(format!("import_skill cannot reach {raw}: {e:#}"));
             }
         },
-        None => (handle.space(), raw.to_string()),
+        Err(why) => return Outcome::err(why),
     };
     let dir = space.spell(&handle.cwd(), &plain);
     let dir = dir.trim_end_matches(['/', '\\']).to_string();

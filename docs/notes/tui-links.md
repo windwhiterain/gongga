@@ -31,7 +31,7 @@ Everything else is text with no links: exec output, prose paths, `a/b` in a sent
 
 A `Listed` row carries its session's `cwd` and `remote`; the place travels through `LinkPlace`. `resolve` applies SPEC path rules:
 
-- `remote://local/...` (also `none` or an empty machine name) names the server's own machine; another `remote://<name>/...` names that peer and its tail must be absolute.
+- `remote://local/...` (also `none` or an empty machine name) names the server's own machine; another `remote://<name>/...` names that peer and its tail must be absolute, and a refusal quotes the doubled-separator spelling (`remote://p//x`) when that is all it lacks.
 - A bare or relative path belongs to the session's `remote` machine (or the server's machine when `remote` is `None`), joined with the session's `cwd` in slash spelling without host `PathBuf` rules for a peer.
 - `remote://local` is local on the UI machine only when `server_local` is true (`local == true`); a bare path is local only when the session has `remote: None` and `server_local` is true.
 - Every other path is canonicalized as `remote://<machine>/<absolute>` and fetched. Non-local server or peer paths are never quietly opened on the UI host.

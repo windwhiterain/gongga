@@ -129,7 +129,15 @@ fn place_path(
             return Err(format!("remote path names no machine or file: {clean:?}"));
         };
         if !is_absolute_path(tail) {
-            return Err(format!("remote:// path must be absolute: {clean:?}"));
+            let machine = if name.is_empty() { "local" } else { name };
+            let hint = match tail.is_empty() {
+                true => String::new(),
+                false => format!(
+                    "; did you mean {:?}?",
+                    format!("remote://{machine}//{tail}")
+                ),
+            };
+            return Err(format!("remote:// path must be absolute: {clean:?}{hint}"));
         }
         let local_name = name.is_empty()
             || name.eq_ignore_ascii_case("local")

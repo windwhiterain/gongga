@@ -6,8 +6,9 @@ One path space: the machine a session's paths live on, and how a program runs th
 
 `remote://<name>/<path>` names a machine and a path on it, and it is the only thing that
 names a machine anywhere in a call: `exec`'s and `new_channel`'s `cwd`, a session's
-`workspace.cwd`, `read`/`write`/`edit`'s `path` and `list_paths`' `path` are all read by
-`machine_of` and `stated` here. There is no argument beside a path that names one.
+`workspace.cwd`, `read`/`write`/`edit`'s `path`, `list_paths`' `path` and `import_skill`'s
+`path` are all read by `machine_of` and `stated` here. There is no argument beside a path
+that names one.
 
 - **The name** is a peer this machine configures, or `local` / `none` / empty for this
   one. A name nothing configures is a refusal that lists the peers there are -- never a
@@ -15,7 +16,9 @@ names a machine anywhere in a call: `exec`'s and `new_channel`'s `cwd`, a sessio
 - **The path** has to be whole in that machine's spelling (`/home/x`, `C:/x`), because the
   only directory this process knows is on this machine: joining the two would reach the
   right machine with a path from the wrong one. A relative path is therefore spelled bare,
-  where the caller's own directory stands.
+  where the caller's own directory stands. The refusal quotes the same spelling with the
+  separator doubled (`remote://whiting_main/workspace` gives `remote://whiting_main//workspace`),
+  because the two slashes are what a hand-typed peer path drops.
 - **An empty path** (`remote://<name>/`) names the machine and no directory: the machine's
   own starting directory stands there, or the session's own when the machine is its own.
   That is what places a session on a peer without stating where it works yet.
@@ -137,8 +140,9 @@ directory only, so a `cwd` on a peer left a relative path on *this* machine --
 `remote://peer//home/x` joined onto the session's directory and handed to Windows as
 `C:\…\remote:\peer\home\x`, a refusal for a relative path and a silent write to
 `C:\home\x` for an absolute one. A `remote://` spelling is a machine and a whole path
-everywhere, so `remote://<name>/` and a relative tail are refused, and so is a `path` and
-`cwd` naming two different machines. The matching, BOM and all-or-nothing logic stays
+everywhere, so `remote://<name>/` and a relative tail are refused, naming the doubled
+separator spelling when one would make the tail whole, and so is a `path` and `cwd`
+naming two different machines. The matching, BOM and all-or-nothing logic stays
 local and is one implementation on either machine.
 
 The file skill's `read`, `write` and `edit` state no `cwd`: they call `space_for(path=path)`,
