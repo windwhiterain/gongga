@@ -32,6 +32,7 @@
 - Dangerouse shell code detection so agent won't delete your home by accident.
 - Auto review.
 - Detached LSP so that language server can be shared across harnesses and editors.
+- Conversation outline with key item marker.
 
 ### Quality of Life
 
