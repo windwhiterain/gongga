@@ -520,8 +520,8 @@ async fn resolved(
     for attachment in &attachments {
         parts.push(match face {
             Face::Responses => files.part(attachment).await,
-            Face::ChatCompletions => files.chat_part(attachment),
-            Face::Anthropic => files.base64_part(attachment),
+            Face::ChatCompletions => files.chat_part(attachment).await,
+            Face::Anthropic => files.base64_part(attachment).await,
         });
     }
     value[field] = Value::Array(parts);

@@ -390,10 +390,11 @@ impl LlmClient {
         self.cache_tier.as_deref()
     }
 
-    /// The Files API for this connection: what a request body uploads its images to.
+    /// The Files API for this connection: what a request body uploads media to.
     pub fn uploader(&self) -> std::sync::Arc<Uploader> {
         std::sync::Arc::new(Uploader {
             http: self.http.clone(),
+            dialect: UploadDialect::of(self.provider.as_deref(), &self.base_url),
             base_url: self.base_url.clone(),
             api_key: self.api_key.clone(),
         })
@@ -1214,6 +1215,64 @@ pub(crate) fn split_plan<'a>(plan: &'a str, bridge: &'a str, limit: usize) -> Ve
     turns
 }
 
+/// The vendor dialect an endpoint's video upload and reference spellings follow.
+///
+/// # Invariant
+///
+/// Decided from the route's id and endpoint host, never from `Face` alone:
+/// `anthropic-messages` and `openai-completions` are shared by providers that refuse
+/// vendor-specific video blocks and file purposes. Only endpoints positively known
+/// to speak a dialect get it; every other endpoint stays generic. See
+/// `docs/notes/server-multimodal.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UploadDialect {
+    Generic,
+    Kimi,
+    MiniMax,
+}
+
+impl UploadDialect {
+    fn of(provider: Option<&str>, base_url: &str) -> Self {
+        let host = reqwest::Url::parse(base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_string))
+            .unwrap_or_default();
+        if matches!(provider, Some("kimi-coding"))
+            || host_in(
+                &host,
+                &["kimi.com", "kimi.ai", "moonshot.cn", "moonshot.ai"],
+            )
+        {
+            return Self::Kimi;
+        }
+        if matches!(provider, Some("minimax-cn" | "minimax-cn-plan"))
+            || host_in(&host, &["minimax.cn", "minimaxi.com", "minimax.io"])
+        {
+            return Self::MiniMax;
+        }
+        Self::Generic
+    }
+}
+
+/// Whether `host` is `domain` itself or one of its dot-separated subdomains.
+fn host_in(host: &str, domains: &[&str]) -> bool {
+    domains.iter().any(|domain| {
+        host == *domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.ends_with('.'))
+    })
+}
+
+/// A file id as text without passing through f64, so integer ids above 2^53 stay exact.
+fn scalar_id(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| value.as_u64().map(|id| id.to_string()))
+        .or_else(|| value.as_i64().map(|id| id.to_string()))
+}
+
 /// The part of a connection that files are uploaded to, and deleted from.
 ///
 /// # Invariant
@@ -1224,44 +1283,145 @@ pub(crate) fn split_plan<'a>(plan: &'a str, bridge: &'a str, limit: usize) -> Ve
 #[derive(Debug, Clone)]
 pub struct Uploader {
     http: reqwest::Client,
+    dialect: UploadDialect,
     base_url: String,
     api_key: String,
 }
 
 impl Uploader {
-    /// Mints a provider-side id for one image, so the request carries that instead
-    /// of the bytes.
+    /// Mints a provider-side id for one image or video upload.
     ///
     /// # Invariant
     ///
-    /// `path` only names the file the provider will see: what is sent is `bytes`, so a
-    /// picture on a machine this server cannot read is uploaded exactly once. The
-    /// lifetime is stated, because a provider that is not told keeps the file for ever,
-    /// and permanent files are what exhaust an account. See `multimodal::uploads`.
+    /// `path` only names the file the provider sees; what is sent is `bytes`. Image
+    /// uploads state `purpose="user_data"` and `expires_after` so permanent files do
+    /// not exhaust an account. Video uploads use the dialect's video purpose and omit
+    /// `expires_after` (Kimi and MiniMax fix video retention). See `server-multimodal.md`.
     pub async fn upload(
         &self,
+        kind: crate::multimodal::UploadKind,
         path: &str,
         media_type: &str,
         bytes: &[u8],
     ) -> anyhow::Result<crate::multimodal::Uploaded> {
+        let fallback = match kind {
+            crate::multimodal::UploadKind::Image => "media",
+            crate::multimodal::UploadKind::Video => "video.mp4",
+        };
         let name = std::path::Path::new(path)
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("media")
+            .unwrap_or(fallback)
             .to_string();
         let part = reqwest::multipart::Part::bytes(bytes.to_vec())
             .file_name(name)
             .mime_str(media_type)?;
-        let form = reqwest::multipart::Form::new()
-            .text("purpose", "user_data")
-            .text("expires_after[anchor]", "created_at")
-            .text(
-                "expires_after[seconds]",
-                crate::multimodal::uploads::EXPIRES_AFTER_SECS.to_string(),
+        let mut form = reqwest::multipart::Form::new();
+        let url = match kind {
+            crate::multimodal::UploadKind::Image => {
+                form = form
+                    .text("purpose", "user_data")
+                    .text("expires_after[anchor]", "created_at")
+                    .text(
+                        "expires_after[seconds]",
+                        crate::multimodal::uploads::EXPIRES_AFTER_SECS.to_string(),
+                    );
+                format!("{}/files", self.base_url)
+            }
+            crate::multimodal::UploadKind::Video => match self.dialect {
+                UploadDialect::Kimi => {
+                    form = form.text("purpose", "video");
+                    format!("{}/files", self.base_url)
+                }
+                UploadDialect::MiniMax => {
+                    form = form.text("purpose", "video_understanding");
+                    self.video_upload_url()
+                }
+                UploadDialect::Generic => {
+                    anyhow::bail!("this endpoint's video is sent inline, not uploaded");
+                }
+            },
+        };
+        let form = form.part("file", part);
+        let value = self.post_file_form(&url, form).await?;
+        let minimax_video =
+            kind == crate::multimodal::UploadKind::Video && self.dialect == UploadDialect::MiniMax;
+        let record = if minimax_video {
+            if let Some(code) = value["base_resp"]["status_code"].as_i64()
+                && code != 0
+            {
+                let msg = value["base_resp"]["status_msg"].as_str().unwrap_or("");
+                anyhow::bail!(
+                    "{url} refused the upload ({code}): {}",
+                    msg.chars().take(200).collect::<String>()
+                );
+            }
+            &value["file"]
+        } else {
+            if value["extract_status"].as_str() == Some("error") {
+                anyhow::bail!("{url} reported an error processing the uploaded file");
+            }
+            &value
+        };
+        let id_field = if minimax_video {
+            &record["file_id"]
+        } else {
+            &record["id"]
+        };
+        let id = scalar_id(id_field).ok_or_else(|| {
+            anyhow::anyhow!(
+                "{url} returned no file id: {}",
+                value.to_string().chars().take(200).collect::<String>()
             )
-            .part("file", part);
-        let url = format!("{}/files", self.base_url);
-        let response = with_bearer(self.http.post(&url), &self.api_key)
+        })?;
+        // The provider's own statement, or an assumption counted from now.
+        let expires_at = record["expires_at"]
+            .as_i64()
+            .map(|secs| secs * 1000)
+            .unwrap_or_else(|| {
+                crate::multimodal::uploads::expiry_assumed(crate::store::now_millis())
+            });
+        Ok(crate::multimodal::Uploaded { id, expires_at })
+    }
+
+    /// The URL scheme a video part names an uploaded file by on this endpoint.
+    ///
+    /// # Invariant
+    ///
+    /// Only dialects that upload videos and reference them by id name a scheme;
+    /// `None` means the caller must use the face's inline video shape instead.
+    pub(crate) fn video_scheme(&self) -> Option<&'static str> {
+        match self.dialect {
+            UploadDialect::Generic => None,
+            UploadDialect::Kimi => Some("ms"),
+            UploadDialect::MiniMax => Some("mm_file"),
+        }
+    }
+
+    /// Whether this endpoint's Anthropic Messages face accepts `type="video"`.
+    ///
+    /// # Invariant
+    ///
+    /// Only MiniMax's Anthropic face is admitted here; stock Anthropic and every
+    /// other compatible endpoint stay on the text notice.
+    pub(crate) fn anthropic_video(&self) -> bool {
+        self.dialect == UploadDialect::MiniMax
+    }
+
+    /// MiniMax's video upload URL: `{origin}/v1/files/upload`, never under `/anthropic`.
+    fn video_upload_url(&self) -> String {
+        match self.base_url.strip_suffix("/anthropic") {
+            Some(root) => format!("{root}/v1/files/upload"),
+            None => format!("{}/files/upload", self.base_url),
+        }
+    }
+
+    async fn post_file_form(
+        &self,
+        url: &str,
+        form: reqwest::multipart::Form,
+    ) -> anyhow::Result<Value> {
+        let response = with_bearer(self.http.post(url), &self.api_key)
             .multipart(form)
             .send()
             .await?;
@@ -1270,21 +1430,7 @@ impl Uploader {
         if !status.is_success() {
             anyhow::bail!("HTTP {status} from {url}: {}", shorten_body(&body));
         }
-        let value: Value = serde_json::from_str(&body)?;
-        let id = value["id"].as_str().map(str::to_string).ok_or_else(|| {
-            anyhow::anyhow!(
-                "{url} returned no file id: {}",
-                body.chars().take(200).collect::<String>()
-            )
-        })?;
-        // The provider's own statement, or an assumption counted from now.
-        let expires_at = value["expires_at"]
-            .as_i64()
-            .map(|secs| secs * 1000)
-            .unwrap_or_else(|| {
-                crate::multimodal::uploads::expiry_assumed(crate::store::now_millis())
-            });
-        Ok(crate::multimodal::Uploaded { id, expires_at })
+        Ok(serde_json::from_str(&body)?)
     }
 
     /// Which provider namespace these files belong to: the endpoint, never the key.
