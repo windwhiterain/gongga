@@ -83,7 +83,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     // The loop owns the deadline. Fresh sleeps yield to other waits, letting frequent frames hold the row.
     let mut next_tick = tokio::time::Instant::now() + CLOCK;
     let mut handover = None;
-    let mut handoff_ok_written = args.evolve_receipt.is_none();
+    let mut handoff_ready_written = args.evolve_receipt.is_none();
     let result = 'events: loop {
         tokio::select! {
             biased;
@@ -129,29 +129,43 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                         Ok(frame) => frame,
                         Err(error) => break 'events Err(error),
                     };
-                    if !handoff_ok_written
-                        && matches!(&frame, RenderMessage::Server { label: Some(_), .. })
+                    if !handoff_ready_written
+                        && let RenderMessage::EvolveReady { protocol: peer } = &frame
                         && let Some(path) = &args.evolve_receipt
-                        && client::protocol::evolve::write_receipt(
+                    {
+                        let pid = std::process::id();
+                        match client::protocol::evolve::write_receipt(
                             path,
                             true,
+                            pid,
+                            &format!("successor TUI pid {pid} ready (client speaks {peer})"),
+                        ) {
+                            Ok(()) => {
+                                if let Some(phase) = args.evolve_phase.as_deref() {
+                                    let _ = client::protocol::evolve::mark_phase(
+                                        phase,
+                                        client::protocol::evolve::HandoffPhase::Ready,
+                                        pid,
+                                        &format!("successor TUI ready; client speaks {peer}"),
+                                    );
+                                }
+                                handoff_ready_written = true;
+                            }
+                            Err(error) => tui.note(
+                                client::LineKind::Error,
+                                format!("writing the handoff receipt failed: {error}"),
+                            ),
+                        }
+                    }
+                    if matches!(&frame, RenderMessage::Server { label: Some(_), .. })
+                        && let Some(phase) = args.evolve_phase.as_deref()
+                    {
+                        let _ = client::protocol::evolve::mark_phase(
+                            phase,
+                            client::protocol::evolve::HandoffPhase::Settled,
                             std::process::id(),
                             "successor client connected to the server",
-                        )
-                        .is_ok()
-                    {
-                        if let Some(phase) = args.evolve_phase.as_deref() {
-                            let _ = client::protocol::evolve::mark_phase(
-                                phase,
-                                client::protocol::evolve::HandoffPhase::Ready,
-                                std::process::id(),
-                                &format!(
-                                    "successor TUI ready at protocol {}",
-                                    client::protocol::PROTOCOL_VERSION
-                                ),
-                            );
-                        }
-                        handoff_ok_written = true;
+                        );
                     }
                     if let RenderMessage::Evolve {
                         client,

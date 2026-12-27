@@ -159,6 +159,8 @@ pub trait Frontend: WindowFacts + WindowView {
     fn set_server(&mut self, server: Option<Server>);
     /// Replace this front-end and its client from a validated staged build.
     fn evolve(&mut self, _request: &crate::evolve::UiEvolve) {}
+    /// Reports that a handoff successor client is ready at its staged protocol.
+    fn evolve_ready(&mut self, _protocol: u32) {}
     fn repoint(&mut self, client_home: &Path, endpoint: &str);
     fn restore_input(&mut self, text: &str);
     fn has_draft(&self) -> bool;
@@ -245,6 +247,42 @@ pub async fn run(
     client.repoint(&client_home, &endpoint);
     let mut window = command::Window::new(client.completer());
     let mut ui: Box<dyn Frontend> = make(window.shared(), &client_home, &endpoint)?;
+    // Invariant: a handoff successor's receipt means it is ready at its staged
+    // protocol -- live pid, client lock held, runtime up -- never that a server
+    // is connected. Same-protocol and cross-protocol handoffs share this meaning.
+    if args.evolve_receipt.is_some()
+        || args.evolve_phase.is_some()
+        || args.evolve_wait_server
+        || args.evolve_from.is_some()
+    {
+        let pid = std::process::id();
+        let speaking = protocol::PROTOCOL_VERSION;
+        if let Some(path) = args.evolve_receipt.as_deref()
+            && let Err(error) = protocol::evolve::write_receipt(
+                path,
+                true,
+                pid,
+                &format!("successor client pid {pid} ready at protocol {speaking}"),
+            )
+        {
+            ui.sink().note(
+                LineKind::Error,
+                &format!("writing the handoff receipt failed: {error}"),
+            );
+        }
+        if let Some(path) = args.evolve_phase.as_deref() {
+            let _ = protocol::evolve::mark_phase(
+                path,
+                protocol::evolve::HandoffPhase::Ready,
+                pid,
+                &format!("client ready at protocol {speaking}"),
+            );
+        }
+        if args.evolve_receipt.is_none() && (args.evolve_wait_server || args.evolve_from.is_some())
+        {
+            ui.evolve_ready(speaking);
+        }
+    }
     // What this window drew last: a greeting may never come.
     // See `docs/notes/tui-roster.md`.
     let known = ui.known_list();
@@ -261,7 +299,7 @@ pub async fn run(
     // Nothing owed a wait yet: the first dial is the first round's.
     let mut waiting: Option<Waiting> = None;
     let mut attempts: u32 = 0;
-    let mut client_receipt = args.evolve_receipt.clone();
+    let mut last_retry_note: Option<String> = None;
     let mut server_owned_by_swap = false;
     // A client starts its server once. A client-only successor skips this:
     // the unchanged UI still owns the server.
@@ -631,54 +669,45 @@ pub async fn run(
                         greeting.apply(&mut client, ui.sink().as_mut());
                         // The window's last read is already in the copy. The ledger is the row, so the greeting states only the server's side.
                         link = Some(open);
-                        if let Some(path) = client_receipt.clone() {
-                            let pid = std::process::id();
-                            match protocol::evolve::write_receipt(
-                                &path,
-                                true,
-                                pid,
-                                &format!("client pid {pid} connected to the server"),
-                            ) {
-                                Ok(()) => {
-                                    if let Some(phase) = args.evolve_phase.as_deref() {
-                                        let _ = protocol::evolve::mark_phase(
-                                            phase,
-                                            protocol::evolve::HandoffPhase::Ready,
-                                            pid,
-                                            &format!(
-                                                "client ready at protocol {}",
-                                                protocol::PROTOCOL_VERSION
-                                            ),
-                                        );
-                                    }
-                                    client_receipt = None;
-                                }
-                                Err(error) => ui.sink().note(
-                                    LineKind::Error,
-                                    &format!("writing the handoff receipt failed: {error}"),
-                                ),
-                            }
+                        last_retry_note = None;
+                        if let Some(path) = args.evolve_phase.as_deref() {
+                            let _ = protocol::evolve::mark_phase(
+                                path,
+                                protocol::evolve::HandoffPhase::Settled,
+                                std::process::id(),
+                                "successor client connected to the server",
+                            );
                         }
                         // The watch belongs to the connection: a new one owes it.
                         last_watch = None;
                     }
                     Err(failure) if failure.is_fatal() => break Err(failure.into_error()),
                     Err(failure) => {
-                        let unanswered = client.set_offline(attempts, ui.sink().as_mut());
+                        // A handoff successor waits silently for its successor
+                        // server: the mismatch and the no-listener gap are the
+                        // expected shape, shown as one stable waiting status.
+                        let awaiting = args.evolve_wait_server;
+                        let unanswered = client
+                            .set_offline(if awaiting { 0 } else { attempts }, ui.sink().as_mut());
                         give_back(&mut *ui, unanswered);
                         // A spawned server is coming up: a fresh home has no key
                         // until it writes one, so that is not news yet.
                         if spawned.is_none() {
-                            // Said every time: the refresh above wipes a note
-                            // said once, and a window that says only
-                            // "reconnecting" looks hung.
-                            ui.sink().note(
-                                LineKind::Error,
-                                &format!(
-                                    "{} (attempt {attempts}) — still trying; Ctrl+Q leaves",
-                                    failure.message()
-                                ),
-                            );
+                            let (kind, text) = if awaiting {
+                                (
+                                    LineKind::System,
+                                    "waiting for the successor server".to_string(),
+                                )
+                            } else {
+                                (
+                                    LineKind::Error,
+                                    format!("{} — still trying; Ctrl+Q leaves", failure.message()),
+                                )
+                            };
+                            if last_retry_note.as_deref() != Some(text.as_str()) {
+                                ui.sink().note(kind, &text);
+                                last_retry_note = Some(text);
+                            }
                         }
                         waiting = Some(Box::pin(protocol::retry::sleep(POLL_INTERVAL)));
                     }

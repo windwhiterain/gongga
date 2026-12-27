@@ -89,7 +89,7 @@ pub fn mark_phase(
     detail: &str,
 ) -> std::io::Result<HandoffPhases> {
     let mut phases = read_phase(path).unwrap_or_default();
-    if phases.steps.last().is_some_and(|last| last.phase == phase) {
+    if phases.reached(phase) {
         return Ok(phases);
     }
     phases.steps.push(HandoffStep {
@@ -110,14 +110,7 @@ pub fn mark_phase(
 /// reached.
 pub fn fail_phase(path: &Path, pid: u32, detail: &str) -> std::io::Result<HandoffPhases> {
     let mut phases = read_phase(path).unwrap_or_default();
-    if phases.reached(HandoffPhase::Settled) {
-        return Ok(phases);
-    }
-    if phases
-        .steps
-        .last()
-        .is_some_and(|last| last.phase == HandoffPhase::Failed)
-    {
+    if phases.reached(HandoffPhase::Settled) || phases.reached(HandoffPhase::Failed) {
         return Ok(phases);
     }
     phases.steps.push(HandoffStep {

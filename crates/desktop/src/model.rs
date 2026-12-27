@@ -600,6 +600,7 @@ impl Model {
                 self.clocks.clear();
             }
             RenderMessage::Vocabulary { .. } => return Effect::RefreshCompletion,
+            RenderMessage::EvolveReady { .. } => {}
             RenderMessage::Evolve {
                 client,
                 tui,

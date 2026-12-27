@@ -254,6 +254,15 @@ pub enum RenderMessage {
         label: Option<String>,
         ours: bool,
     },
+    /// A handoff successor client is ready at its staged protocol.
+    ///
+    /// # Invariant
+    ///
+    /// Local client-to-TUI only: readiness is the successor runtime being up,
+    /// lock held, never a server connection.
+    EvolveReady {
+        protocol: u32,
+    },
     /// `connect_server` moved the address: drop the old endpoint's rows.
     Repoint {
         endpoint: String,
