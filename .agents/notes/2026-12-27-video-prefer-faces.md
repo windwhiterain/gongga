@@ -38,3 +38,21 @@ harness limits):
   with images.
 - MiniMax `type="video"` uses `source: {"type":"url", "url":"mm_file://<id>", "detail":"default"}`;
   `anthropic::block` accepts `image` and `video` parts with object `source`.
+
+## Verification (2026-12-27, commit `9f65c109`)
+
+- Fake-server process E2E: Kimi 1 upload (`purpose="video"`, no `expires_after`), all
+  URLs `ms://kimi-file-1`, reused across turns; MiniMax `/anthropic` stripped before
+  `/v1/files/upload`, `purpose="video_understanding"`, exact 64-bit integer `file_id`
+  `123456789012345680` in `mm_file://`, `type="video"` passed `anthropic::block`.
+  Non-video model got no attachment/upload; stock Anthropic got text notice; generic
+  Chat kept inline data URL; `uploads` rows persisted.
+- Live Kimi `k3.1-pro` (`openai-completions`): 2 turns `Done`, both answered
+  `red, green, blue`, `file_id` reused across turns.
+- Live MiniMax M Plan `minimax-cn-plan` (`MiniMax-M3.1-Flash`, `anthropic-messages`):
+  2 turns `Done` (22.38s / 0.708s), both answered `red, green, blue`, `file_id`
+  `478435391488566` reused. PAYG `minimax-cn` key failed HTTP 402 insufficient balance
+  (account balance, not wire shape; upload + `file_id` reuse worked there too).
+- Gates passed: `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+  `submodule_clean_check.sh`, `git_check.sh`, `ship.sh --check --local`,
+  `upload_selftest.sh`.

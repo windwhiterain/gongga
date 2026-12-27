@@ -63,6 +63,9 @@ Anthropic Messages has no video block. `Files::base64_part` emits it only when
 `Uploader` classified the endpoint as MiniMax (host under `minimax.cn`, `minimaxi.com`,
 `minimax.io`, or route `minimax-cn` / `minimax-cn-plan`); every other Anthropic-compatible
 endpoint — including Kimi's and `api.anthropic.com` — still gets the explicit text notice.
+Verified live on 2026-12-27 (`minimax-cn-plan`, `MiniMax-M3.1-Flash` on
+`https://api.minimax.cn/anthropic`): two turns on a 3-second red/green/blue MP4 both
+answered `red, green, blue`, reusing one `file_id` (`purpose="video_understanding"`).
 
 `input_tokens` excludes the cached part on this face, so [`crate::anthropic::usage`]
 adds the three back into the one number the rest of the server reads; a measurement that
