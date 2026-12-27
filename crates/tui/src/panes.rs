@@ -7,7 +7,7 @@
 //! `top - offset`; an interval change preserves it through block placement and
 //! never writes `offset`. See `docs/notes/tui-panes.md`.
 
-use crate::log::{BlockId, Log, Split, Viewport};
+use crate::log::{Anchor, BlockId, Log, Split, Viewport};
 use crate::tree::{self, Row};
 
 use crate::{Layout, LineKind};
@@ -53,12 +53,13 @@ pub struct Pane {
     last_rows: usize,
     /// The width the last frame laid this pane's rows out at; zero until one did.
     last_width: usize,
-    /// The block and viewport-relative row held across a resize and its document refits.
-    resize_anchor: Option<(BlockId, i64)>,
+    /// The block at the viewport's middle and the screen row of its middle row,
+    /// held across a resize and its document refits.
+    resize_anchor: Option<Anchor>,
     /// The history viewport's screen origin when `resize_anchor` was captured.
     resize_origin: Option<i64>,
     /// The anchor shown by the last frame, before later refits can change the log.
-    drawn_anchor: Option<(BlockId, i64)>,
+    drawn_anchor: Option<Anchor>,
     /// The history viewport's screen origin in that last frame.
     drawn_origin: Option<i64>,
 }

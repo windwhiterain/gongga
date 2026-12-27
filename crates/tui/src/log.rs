@@ -996,6 +996,25 @@ struct Hit {
     boxed: bool,
 }
 
+/// The message at the viewport's middle: its row, and the screen row it was read at.
+///
+/// # Invariant
+///
+/// A width change re-wraps the block, so the same share of its rows is put back on
+/// the same screen row: the message the operator was reading stays where it was
+/// even when its body grew or shrank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Anchor {
+    /// The block covering the viewport's middle row.
+    pub block: BlockId,
+    /// The row inside `block`, counted from its first row.
+    pub inner: usize,
+    /// How many rows `block` held when `inner` was read.
+    pub rows: usize,
+    /// The viewport-relative screen row `inner` was drawn on.
+    pub row: i64,
+}
+
 /// The scrollback: blocks keyed by stable identity, plus one ordered ledger per
 /// window.
 ///
@@ -1201,33 +1220,34 @@ impl Log {
     ///
     /// The run is a trajectory's rows in ascending transcript order: every block
     /// in it carries its row number. A block with no row yet is not a row of the
-    /// trajectory and has no slot; a row the run already holds answers `None`.
-    /// See `docs/notes/tui-log.md`.
-    fn slot_of(&self, window: &str, index: i64) -> Option<usize> {
+    /// trajectory and has no slot, and an index naming no row answers `None`. A
+    /// row the run already holds answers its own slot with `true`, so a later block
+    /// is dropped rather than placed beside it. See `docs/notes/tui-log.md`.
+    fn slot_of(&self, window: &str, index: i64) -> Option<(usize, bool)> {
         if index <= 0 {
             return None;
         }
         let Some(ledger) = self.views.get(window) else {
-            return Some(0);
+            return Some((0, false));
         };
         let slot = ledger
             .blocks
             .partition_point(|block| self.entries[block].index < index);
-        match ledger
+        let held = ledger
             .blocks
             .get(slot)
-            .is_some_and(|block| self.entries[block].index == index)
-        {
-            true => None,
-            false => Some(slot),
-        }
+            .is_some_and(|block| self.entries[block].index == index);
+        Some((slot, held))
     }
 
     /// The block the run holds for one transcript index.
     fn block_for_index(&self, window: &str, index: i64) -> Option<BlockId> {
-        let slot = self.slot_of(window, index)?;
+        let (slot, held) = self.slot_of(window, index)?;
+        if !held {
+            return None;
+        }
         let block = *self.views.get(window)?.blocks.get(slot)?;
-        (self.entries[&block].index == index).then_some(block)
+        Some(block)
     }
 
     /// The block the open stream under `key` is writing, when that stream is open.
@@ -1315,48 +1335,55 @@ impl Log {
     ///
     /// # Invariant
     ///
-    /// The pane supplies the anchor captured from its last drawn viewport, so a
-    /// later document refit cannot change which block the operator was reading.
-    /// If that anchor is gone, the current visible middle is the fallback. After
-    /// reflow, the returned offset puts the same block back on that row. A following
-    /// pane ignores the returned offset and settles at the newest row as usual.
+    /// The pane supplies the anchor from its last drawn viewport, so a later
+    /// document refit cannot change which message was read; without it the block at
+    /// the middle is the fallback. Reflow keeps that block's share on the same
+    /// screen row. A following pane settles at the newest row.
     pub fn resize(
         &mut self,
         window: &str,
         width: usize,
         height: usize,
         offset: i64,
-        drawn_anchor: Option<(BlockId, i64)>,
-    ) -> Option<(i64, Option<(BlockId, i64)>)> {
+        drawn_anchor: Option<Anchor>,
+    ) -> Option<(i64, Option<Anchor>)> {
         let width = width.max(1);
         if self.width_of(window) == width {
             return None;
         }
         let anchor = drawn_anchor
-            .filter(|(block, _)| self.entries.contains_key(block))
+            .filter(|anchor| self.entries.contains_key(&anchor.block))
             .or_else(|| self.resize_anchor(window, height, offset));
         self.lay_out(window, width);
-        let offset = anchor.map_or(offset, |(block, row)| {
-            self.entries
-                .get(&block)
-                .map_or(offset, |entry| entry.position - row)
-        });
+        let offset = anchor
+            .and_then(|anchor| self.anchored_offset(anchor))
+            .unwrap_or(offset);
         Some((offset, anchor))
     }
 
-    /// The offset that keeps a captured resize anchor on its original screen row.
-    pub fn anchored_offset(&self, anchor: (BlockId, i64)) -> Option<i64> {
-        let (block, row) = anchor;
-        self.entries.get(&block).map(|entry| entry.position - row)
+    /// The offset that puts an anchor's row back on the screen row it was read at.
+    pub fn anchored_offset(&self, anchor: Anchor) -> Option<i64> {
+        let entry = self.entries.get(&anchor.block)?;
+        let rows = entry.rows();
+        let inner = match anchor.rows {
+            0 => 0,
+            held => (anchor.inner * rows + held / 2) / held,
+        }
+        .min(rows.saturating_sub(1));
+        Some(entry.position + inner as i64 - anchor.row)
     }
 
-    /// The visible user block nearest the viewport's middle and its screen row.
-    pub(crate) fn resize_anchor(
-        &self,
-        window: &str,
-        height: usize,
-        offset: i64,
-    ) -> Option<(BlockId, i64)> {
+    /// The block covering the viewport's middle row, the row inside it, and the
+    /// screen row it is drawn on.
+    ///
+    /// # Invariant
+    ///
+    /// The message at the window's middle is the block whose rows cover the
+    /// viewport's middle row, whatever kind it is; a block nearest that row is the
+    /// fallback when padding covers it instead. The anchor names the row inside the
+    /// block and the block's row count, so a width change that re-wraps the block
+    /// keeps the same share of it on the same screen row.
+    pub(crate) fn resize_anchor(&self, window: &str, height: usize, offset: i64) -> Option<Anchor> {
         if height == 0 {
             return None;
         }
@@ -1375,23 +1402,37 @@ impl Log {
         let offset = offset.clamp(first, max);
         let end = (offset + height).min(total);
         let middle = offset + height / 2;
-        ledger
+        let chosen = ledger
             .blocks
             .iter()
             .filter_map(|at| {
                 let entry = self.entries.get(at)?;
-                if entry.kind != LineKind::User {
-                    return None;
-                }
-                let bottom = entry.position + entry.rows() as i64;
+                let rows = entry.rows() as i64;
+                let bottom = entry.position + rows;
                 if bottom <= offset || entry.position >= end {
                     return None;
                 }
-                let center = entry.position + entry.rows() as i64 / 2;
-                Some(((*at), entry.position - offset, (center - middle).abs()))
+                let covers = entry.position <= middle && middle < bottom;
+                let centre = entry.position + rows / 2;
+                let rank = match covers {
+                    true => 0,
+                    false => (centre - middle).abs().saturating_add(1),
+                };
+                let inner = match covers {
+                    true => middle - entry.position,
+                    false => rows / 2,
+                };
+                Some((*at, inner, rows, rank))
             })
-            .min_by_key(|(_, _, distance)| *distance)
-            .map(|(block, row, _)| (block, row))
+            .min_by_key(|(_, _, _, rank)| *rank)?;
+        let (block, inner, rows, _) = chosen;
+        let position = self.entries.get(&block)?.position;
+        Some(Anchor {
+            block,
+            inner: inner as usize,
+            rows: rows as usize,
+            row: position + inner - offset,
+        })
     }
 
     /// The width this window's blocks are laid out at; 0 until a frame asks.
@@ -1568,11 +1609,15 @@ impl Log {
         self.share_window(at);
         let window = self.entries[&at].window.clone();
         let index = self.entries[&at].index;
-        let Some(slot) = self.slot_of(&window, index) else {
-            // One transcript index owns one object, so the row is already drawn.
+        let Some((slot, held)) = self.slot_of(&window, index) else {
             self.drop_blocks(vec![at]);
             return;
         };
+        if held {
+            // One transcript index owns one object, so the row is already drawn.
+            self.drop_blocks(vec![at]);
+            return;
+        }
         let blocks = self
             .views
             .get(&window)
