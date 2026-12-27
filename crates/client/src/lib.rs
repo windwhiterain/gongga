@@ -593,6 +593,21 @@ pub trait Sink {
     fn layout(&mut self, _layout: &Layout) {}
     /// Stamps the next live object in `window` with its transcript index.
     fn row(&mut self, _window: &str, _index: i64) {}
+    /// One window's history outline: its nodes, this client's key marks merged.
+    ///
+    /// # Invariant
+    ///
+    /// The whole list, never a delta: a node is one turn, so the list is small and
+    /// a change republishes it the way the roster does. A front-end that ignores
+    /// it draws no outline.
+    fn outline(&mut self, _window: &str, _nodes: &[protocol::OutlineNode]) {}
+    /// Place the window's events at a transcript row the run now holds.
+    ///
+    /// # Invariant
+    ///
+    /// Sent only after the row joined the interval, so a front-end places a block
+    /// it has; the scroll stays the operator's afterwards.
+    fn jump(&mut self, _window: &str, _index: i64) {}
     /// Replaces the whole text of a block: a call's structure, once known.
     fn rewrite(&mut self, _window: &str, _key: &str, _text: &str) {}
     /// Replaces a streamed block with its whole final body and seals it.
@@ -1025,6 +1040,10 @@ pub struct Client {
     /// One chunk is outstanding per front-end request, so draining this map on a
     /// lost link reports each failed fetch at most once.
     quiet_reads: HashMap<u64, (u64, u64)>,
+    /// Outline reads in flight, by server command id: the session each asked for.
+    quiet_outlines: HashMap<u64, String>,
+    /// This client's key marks, merged into every outline it publishes.
+    marks: crate::window_state::OutlineMarks,
     /// Whether a link is open right now; while false, all server knowledge is
     /// stale.
     connected: bool,
@@ -1265,6 +1284,25 @@ struct Window {
     ///
     /// Cleared by a greeting and nothing else: a refusal answers one range, not a moment.
     blocked: bool,
+    /// The outline nodes the server stated for this session, in turn order.
+    ///
+    /// # Invariant
+    ///
+    /// Runtime like the interval: a greeting clears them and the shown set asks
+    /// again, because the event log they are read from is the server's, not a
+    /// table this copy keeps. Key marks are merged on the way out, never stored
+    /// here: they are the client's own.
+    outline: Vec<protocol::OutlineNode>,
+    /// Whether this connection already asked for the outline.
+    outline_fetched: bool,
+    /// A transcript row a jump asked to place at the pane's top, not yet placed.
+    ///
+    /// # Invariant
+    ///
+    /// Consumed by the fill that brings the row into the interval: the placement
+    /// is sent only once the run holds the row, and a greeting keeps the ask so
+    /// the new stream fetches it again.
+    jump: Option<i64>,
 }
 
 /// What the operator typed, for the purpose of echoing it back into the log.
@@ -1640,6 +1678,8 @@ impl Client {
             quiet: HashMap::new(),
             quiet_skills: HashMap::new(),
             quiet_reads: HashMap::new(),
+            quiet_outlines: HashMap::new(),
+            marks: crate::window_state::OutlineMarks::default(),
             connected: false,
             attempts: 0,
             draining: false,
@@ -1665,6 +1705,7 @@ impl Client {
     /// none: nothing is guessed, and nothing is written anywhere else.
     pub fn repoint(&mut self, root: &Path, endpoint: &str) {
         self.state = Some((root.to_path_buf(), endpoint.to_string()));
+        self.marks = crate::window_state::OutlineMarks::load(root);
         self.open_copy(root, endpoint);
         // Another endpoint is another server: no window of that one is a window of this.
         self.windows.clear();
@@ -1812,6 +1853,9 @@ impl Client {
                     window.absent.clear();
                     // A new stream invalidates rows that were waiting above a gap.
                     window.waiting_rows.clear();
+                    // The outline is the server's event log: ask again on this stream.
+                    window.outline.clear();
+                    window.outline_fetched = false;
                     // An unfinished row needs a fresh run and a fresh answer.
                     if window.joining.take().is_some() || !window.pending.is_empty() {
                         window.held = Interval::default();
@@ -1856,6 +1900,156 @@ impl Client {
             })
             .collect();
         self.catalog.fill_skills(session, rows);
+    }
+
+    /// The outline reads this connection owes, and the nodes it already holds.
+    ///
+    /// # Invariant
+    ///
+    /// One quiet `ls_outline` per shown session that has not asked yet; the nodes
+    /// already held are republished so a front-end showing a window again draws
+    /// them without another round trip. A read's answer fills the outline and
+    /// draws no command line. A server that publishes no `ls_outline` is asked
+    /// nothing.
+    pub fn outline_requests(&mut self, sink: &mut dyn Sink) -> Vec<ClientMessage> {
+        let mut messages = Vec::new();
+        if !self.connected || self.catalog.command("ls_outline").is_none() {
+            return messages;
+        }
+        for name in self.shown.clone() {
+            let (fetched, nodes) = {
+                let window = self.windows.entry(name.clone()).or_default();
+                (window.outline_fetched, window.outline.clone())
+            };
+            if !nodes.is_empty() {
+                sink.outline(&name, &self.merged_outline(&name, &nodes));
+            }
+            if fetched || self.quiet_outlines.values().any(|asked| asked == &name) {
+                continue;
+            }
+            let id = self.next_id();
+            let mut args = protocol::Args::new();
+            args.insert("session".to_string(), name.clone());
+            self.quiet_outlines.insert(id, name.clone());
+            if let Some(window) = self.windows.get_mut(&name) {
+                window.outline_fetched = true;
+            }
+            messages.push(ClientMessage::Command {
+                id,
+                name: "ls_outline".to_string(),
+                args,
+                skill: None,
+            });
+        }
+        messages
+    }
+
+    /// One window's nodes with this client's key marks merged in.
+    fn merged_outline(
+        &self,
+        session: &str,
+        nodes: &[protocol::OutlineNode],
+    ) -> Vec<protocol::OutlineNode> {
+        nodes
+            .iter()
+            .map(|node| protocol::OutlineNode {
+                marked: self.marks.marked(session, node.index),
+                ..node.clone()
+            })
+            .collect()
+    }
+
+    /// Publishes one window's outline as it stands, marks merged.
+    fn emit_outline(&self, session: &str, sink: &mut dyn Sink) {
+        if let Some(window) = self.windows.get(session) {
+            sink.outline(session, &self.merged_outline(session, &window.outline));
+        }
+    }
+
+    /// Records an `ls_outline` answer: the session's whole node list.
+    fn fill_outline(&mut self, session: &str, data: &serde_json::Value, sink: &mut dyn Sink) {
+        let Some(rows) = data.get("nodes").and_then(|v| v.as_array()) else {
+            return;
+        };
+        let nodes: Vec<protocol::OutlineNode> = rows
+            .iter()
+            .filter_map(|row| {
+                Some(protocol::OutlineNode {
+                    turn: row.get("turn")?.as_i64()?,
+                    index: row.get("index")?.as_i64()?,
+                    label: row.get("label")?.as_str()?.to_string(),
+                    marked: false,
+                })
+            })
+            .collect();
+        if let Some(window) = self.windows.get_mut(session) {
+            window.outline = nodes;
+        }
+        self.emit_outline(session, sink);
+    }
+
+    /// Appends the node one `turn_end` record states, once.
+    ///
+    /// # Invariant
+    ///
+    /// A record that states no answer row is no node, and a row already held is
+    /// not added twice: a replay and the live stream may both carry the turn's end.
+    fn append_outline_node(
+        &mut self,
+        session: &str,
+        payload: &serde_json::Value,
+        sink: &mut dyn Sink,
+    ) {
+        let (Some(turn), Some(index)) = (
+            payload.get("turn").and_then(|v| v.as_i64()),
+            payload.get("answer_index").and_then(|v| v.as_i64()),
+        ) else {
+            return;
+        };
+        let label = payload
+            .get("answer")
+            .and_then(|v| v.as_str())
+            .and_then(|answer| answer.lines().map(str::trim).find(|line| !line.is_empty()))
+            .unwrap_or_default()
+            .to_string();
+        let window = self.windows.entry(session.to_string()).or_default();
+        if window.outline.iter().any(|node| node.index == index) {
+            return;
+        }
+        window.outline.push(protocol::OutlineNode {
+            turn,
+            index,
+            label,
+            marked: false,
+        });
+        self.emit_outline(session, sink);
+    }
+
+    /// States one node's key mark and republishes the outline it belongs to.
+    pub fn set_outline_mark(
+        &mut self,
+        session: &str,
+        index: i64,
+        marked: bool,
+        sink: &mut dyn Sink,
+    ) -> anyhow::Result<()> {
+        self.marks.set(session, index, marked)?;
+        self.emit_outline(session, sink);
+        Ok(())
+    }
+
+    /// Asks that one transcript row be placed at the top of a session's pane.
+    ///
+    /// # Invariant
+    ///
+    /// The ask is kept until a fill brings the row into the interval: the client
+    /// owns the interval, and the placement is sent only once the run holds the
+    /// row. See [`Window::jump`].
+    pub fn jump_to(&mut self, session: &str, index: i64) {
+        if index < 1 {
+            return;
+        }
+        self.windows.entry(session.to_string()).or_default().jump = Some(index);
     }
 
     /// Records a `list_paths` answer, so the popup offers it on the next ask.
@@ -2234,6 +2428,18 @@ impl Client {
                     sink.path_chunk(request, answer.0, answer.1, answer.2, answer.3);
                     return;
                 }
+                if let Some(session) = self.quiet_outlines.remove(&id) {
+                    match (ok, data.as_ref()) {
+                        (true, Some(answer)) => self.fill_outline(&session, answer, sink),
+                        // Asked again next time: a refusal is not an answer.
+                        _ => {
+                            if let Some(window) = self.windows.get_mut(&session) {
+                                window.outline_fetched = false;
+                            }
+                        }
+                    }
+                    return;
+                }
                 // Before the row: an accepted command's news reaches the front-end.
                 sink.settled(id, ok);
                 if let Some(session) = self.quiet_skills.remove(&id) {
@@ -2375,6 +2581,14 @@ impl Client {
                 }
             }
             // A log row is data. The window is told what was said and names the session; `events` asks for the rest.
+            Event::Record {
+                kind,
+                session: Some(session),
+                payload,
+                ..
+            } if kind == "turn_end" => {
+                self.append_outline_node(&session, &payload, sink);
+            }
             Event::Record { .. } => {}
             Event::Log {
                 level,
@@ -2899,6 +3113,13 @@ impl Client {
                     window.held = joined;
                     window.joining = None;
                     window.view = None;
+                    // A jump this fill satisfied places its row; one it did not is
+                    // spent, so an absent row cannot ask forever.
+                    if let Some(jump) = window.jump.take()
+                        && window.held.contains(jump)
+                    {
+                        sink.jump(&name, jump);
+                    }
                     // Running results have no row in the page. Reopen each call
                     // with its server start time, then its result placeholder.
                     for (call_id, call) in &restore {
@@ -2985,6 +3206,14 @@ impl Client {
     /// See `docs/notes/client-lib.md`.
     pub fn refresh(&self, sink: &mut dyn Sink) {
         sink.layout(&self.layout());
+        // The outline rides with the layout: an attaching front-end draws it.
+        for name in &self.shown {
+            if let Some(window) = self.windows.get(name)
+                && !window.outline.is_empty()
+            {
+                sink.outline(name, &self.merged_outline(name, &window.outline));
+            }
+        }
         let mut facts = if self.connected && self.draining {
             // Connected and stopping: the one thing the reader cannot work out
             // from silence, said outright.
@@ -3030,6 +3259,11 @@ impl Client {
         // Nothing that was in flight will be answered: the stream it was read
         // from is gone, and the next dial starts a new one.
         self.cursor = None;
+        for (_, session) in self.quiet_outlines.drain() {
+            if let Some(window) = self.windows.get_mut(&session) {
+                window.outline_fetched = false;
+            }
+        }
         for window in self.windows.values_mut() {
             window.fill = None;
             window.snapshots.clear();
@@ -3186,6 +3420,25 @@ impl Client {
             && window.blocked
         {
             return None;
+        }
+        // A jump asks a page starting at its row; the placement follows the fill.
+        if let Some(jump) = self.windows.get(name).and_then(|window| window.jump) {
+            let server = self.transcript_of(name).unwrap_or(jump);
+            let room = room.max(1) as i64;
+            let target = Interval::span(jump, (jump + room - 1).min(server.max(jump)));
+            let held = self
+                .windows
+                .get(name)
+                .map(|window| window.held)
+                .unwrap_or_default();
+            if held.contains_all(target) {
+                sink.jump(name, jump);
+                if let Some(window) = self.windows.get_mut(name) {
+                    window.jump = None;
+                }
+                return None;
+            }
+            return self.begin_fill(name, target, FillKind::Replace);
         }
         if let Some(owed) = self.windows.get(name).and_then(|window| window.owed) {
             if held.contains_all(owed) {
@@ -3657,7 +3910,10 @@ impl Client {
             }
             protocol::Operation::StickySession { .. }
             | protocol::Operation::RenderSession { .. }
-            | protocol::Operation::SelectSession { .. } => Submission::Local,
+            | protocol::Operation::SelectSession { .. }
+            | protocol::Operation::JumpToNode { .. }
+            | protocol::Operation::MarkNode { .. }
+            | protocol::Operation::ToggleOutline => Submission::Local,
         }
     }
 

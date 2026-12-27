@@ -200,6 +200,15 @@ impl Agent {
             TurnOutcome::Done => {
                 row["answer"] =
                     serde_json::json!(self.store.last_answer(session.id()).unwrap_or(None));
+                // The outline's node: this turn's answer row; the gate holds the
+                // turn number. A turn without an answer states no node.
+                let turn = session.turn_epoch();
+                row["turn"] = serde_json::json!(turn);
+                if let Ok(Some((index, _))) =
+                    self.store.answer_row_of_turn(session.id(), turn as i64)
+                {
+                    row["answer_index"] = serde_json::json!(index);
+                }
                 "turn_end"
             }
         };

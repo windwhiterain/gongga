@@ -70,7 +70,7 @@ struct PipeFrontend {
     /// The windows the last layout drew: a change on either side has to be asked for again.
     shown: Vec<String>,
     /// The cap and margin last put on the wire, so a repeat costs no frame.
-    render: Option<(usize, usize)>,
+    render: Option<(usize, usize, usize)>,
     draft: bool,
     layout: Option<Layout>,
     status: Option<String>,
@@ -409,12 +409,17 @@ impl WindowView for PipeFrontend {
             self.send(RenderMessage::StickySession { name });
         }
         // `keep_rows` is the copy's decision: send a range, not a number for the drawing to apply.
-        let render = (state.block_size().0, state.box_edge().0);
+        let render = (
+            state.block_size().0,
+            state.box_edge().0,
+            state.outline_width().0,
+        );
         if self.render != Some(render) {
             self.render = Some(render);
             self.send(RenderMessage::Render {
                 block_size: render.0,
                 box_edge: render.1,
+                outline_width: render.2,
             });
         }
     }
@@ -591,6 +596,12 @@ impl Sink for PipeSink<'_> {
         // A name's server row is the client's to write, from the session list it is
         // handed; this half only draws.
         self.wire.layout(layout);
+    }
+    fn outline(&mut self, window: &str, nodes: &[protocol::OutlineNode]) {
+        self.wire.outline(window, nodes);
+    }
+    fn jump(&mut self, window: &str, index: i64) {
+        self.wire.jump(window, index);
     }
     fn rewrite(&mut self, window: &str, key: &str, text: &str) {
         let text = terminal_text(text);

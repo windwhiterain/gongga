@@ -161,6 +161,127 @@ impl BoxEdge {
     }
 }
 
+/// The columns each shown window gives its history outline. Client-side only.
+///
+/// # Invariant
+///
+/// A width, never a mode: `0` folds the outline away and the events keep the whole
+/// width; every other number is that many columns on the right of the events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutlineWidth(pub usize);
+
+impl Default for OutlineWidth {
+    fn default() -> Self {
+        Self(protocol::DEFAULT_OUTLINE_WIDTH)
+    }
+}
+
+impl OutlineWidth {
+    /// A width, or the way to name one.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().parse::<usize>() {
+            Ok(columns) => Ok(Self(columns)),
+            Err(_) => Err(format!(
+                "no outline width {raw:?}: the columns a window gives its outline; \
+                 widths worth typing are {}",
+                protocol::OUTLINE_WIDTHS.join(", ")
+            )),
+        }
+    }
+
+    /// Loads `client_home/client.toml`; a missing file is the default width.
+    pub fn load(client_home: &Path) -> Self {
+        read_file(&client_home.join("client.toml"))
+            .outline_width
+            .as_deref()
+            .and_then(|raw| OutlineWidth::parse(raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(self, client_home: &Path) -> anyhow::Result<()> {
+        let path = client_home.join("client.toml");
+        let mut file = read_file(&path);
+        file.outline_width = Some(self.0.to_string());
+        write_file(&path, &file)
+    }
+}
+
+/// Which outline nodes are key nodes: `set_outline_mark`, this client's own.
+///
+/// # Invariant
+///
+/// A mark is a view, never server state: it is kept per session and transcript
+/// index, the index is append-only, so a mark names the same answer across
+/// restarts and checkpoints. Two clients mark independently; a session nobody
+/// marked has no key nodes. A name a deleted session left marks nothing.
+#[derive(Debug, Default)]
+pub struct OutlineMarks {
+    path: PathBuf,
+    marks: BTreeMap<String, BTreeSet<i64>>,
+}
+
+impl OutlineMarks {
+    /// Loads `client_home/client.toml`; a missing file marks nothing.
+    pub fn load(client_home: &Path) -> Self {
+        let path = client_home.join("client.toml");
+        let marks = read_file(&path)
+            .outline_mark
+            .into_iter()
+            .map(|entry| {
+                let indexes = entry
+                    .value
+                    .split(',')
+                    .filter_map(|raw| raw.trim().parse::<i64>().ok())
+                    .collect();
+                (entry.name, indexes)
+            })
+            .collect();
+        Self { path, marks }
+    }
+
+    /// Whether this client marks the node at `index` of `session` as key.
+    pub fn marked(&self, session: &str, index: i64) -> bool {
+        self.marks
+            .get(session)
+            .is_some_and(|indexes| indexes.contains(&index))
+    }
+
+    /// States one node's mark, in one write; an unmark leaves no empty entry.
+    pub fn set(&mut self, session: &str, index: i64, marked: bool) -> anyhow::Result<()> {
+        let indexes = self.marks.entry(session.to_string()).or_default();
+        match marked {
+            true => indexes.insert(index),
+            false => indexes.remove(&index),
+        };
+        if indexes.is_empty() {
+            self.marks.remove(session);
+        }
+        self.save()
+    }
+
+    /// Writes this section into the file the caller already has open.
+    fn apply(&self, file: &mut File) {
+        file.outline_mark = self
+            .marks
+            .iter()
+            .map(|(name, indexes)| Entry {
+                name: name.clone(),
+                value: indexes
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            })
+            .collect();
+    }
+
+    fn save(&self) -> anyhow::Result<()> {
+        let mut file = read_file(&self.path);
+        self.apply(&mut file);
+        write_file(&self.path, &file)
+    }
+}
+
 /// Which sessions are shown: `set_render_session --show`.
 ///
 /// # Invariant
@@ -388,6 +509,12 @@ struct File {
     /// `set_render --box_edge`: the columns a box leaves to its pane on each side.
     #[serde(default)]
     box_edge: Option<String>,
+    /// `set_render --outline_width`: the columns a window gives its history outline.
+    #[serde(default)]
+    outline_width: Option<String>,
+    /// `set_outline_mark`: the key nodes each named session's outline marks.
+    #[serde(default)]
+    outline_mark: Vec<Entry>,
     /// How many rows of history one window keeps as blocks.
     #[serde(default)]
     keep_rows: Option<String>,
@@ -689,6 +816,9 @@ pub struct State {
     block_size: BlockSize,
     box_edge: BoxEdge,
     keep_rows: KeepRows,
+    outline_width: OutlineWidth,
+    /// The width a fold took away, so an unfold restores it. Runtime only.
+    outline_restore: usize,
 }
 
 impl State {
@@ -708,6 +838,8 @@ impl State {
             block_size: BlockSize::load(client_home),
             box_edge: BoxEdge::load(client_home),
             keep_rows: KeepRows::load(client_home),
+            outline_width: OutlineWidth::load(client_home),
+            outline_restore: protocol::DEFAULT_OUTLINE_WIDTH,
         };
         state.seed_membership();
         state
@@ -777,6 +909,30 @@ impl State {
 
     pub fn box_edge(&self) -> BoxEdge {
         self.box_edge
+    }
+
+    pub fn outline_width(&self) -> OutlineWidth {
+        self.outline_width
+    }
+
+    pub fn set_outline_width(&mut self, width: OutlineWidth) -> anyhow::Result<()> {
+        width.save(&self.client_home)?;
+        self.outline_width = width;
+        Ok(())
+    }
+
+    /// Folds the outline away, or unfolds it to the width a fold took away.
+    /// Answers the width now in force.
+    pub fn toggle_outline(&mut self) -> anyhow::Result<usize> {
+        let next = match self.outline_width.0 {
+            0 => self.outline_restore.max(1),
+            open => {
+                self.outline_restore = open;
+                0
+            }
+        };
+        self.set_outline_width(OutlineWidth(next))?;
+        Ok(next)
     }
 
     /// The harness home, for what a window reads from it (the skills on offer).

@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 10;
+/// 11: the history outline. See `docs/notes/protocol-message.md`.
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -1322,6 +1323,44 @@ pub enum Operation {
     },
     /// Delete a session, its shells and its transcript.
     DeleteSession { session: String },
+    /// Place one session's events at a transcript row: the click on an outline node.
+    ///
+    /// # Invariant
+    ///
+    /// The client owns the interval: the row is fetched like any other page, and the
+    /// front-end is told to place it only once the run holds it. The server never
+    /// sees this gesture.
+    JumpToNode { session: String, index: i64 },
+    /// State one outline node's key mark, this client's own view state.
+    ///
+    /// # Invariant
+    ///
+    /// A mark is kept in `client.toml` per session and transcript index, never sent
+    /// to the server: two clients mark independently, and a mark outlives a
+    /// connection because the index it names is append-only.
+    MarkNode {
+        session: String,
+        index: i64,
+        marked: bool,
+    },
+    /// Fold or unfold the outline column of the shown windows.
+    ToggleOutline,
+}
+
+/// One outline node: a turn's final answer, as a window draws it.
+///
+/// # Invariant
+///
+/// `index` is the transcript row of the answer and the node's identity; `label` is
+/// the answer's first line. The server states `turn`, `index` and `label`; `marked`
+/// is the client's own key mark, merged in before a front-end draws the node, so a
+/// server row never carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlineNode {
+    pub turn: i64,
+    pub index: i64,
+    pub label: String,
+    pub marked: bool,
 }
 
 impl Operation {
@@ -1342,7 +1381,10 @@ impl Operation {
             }
             Operation::StickySession { .. }
             | Operation::RenderSession { .. }
-            | Operation::SelectSession { .. } => None,
+            | Operation::SelectSession { .. }
+            | Operation::JumpToNode { .. }
+            | Operation::MarkNode { .. }
+            | Operation::ToggleOutline => None,
         }
     }
 }
@@ -1371,6 +1413,12 @@ pub const DEFAULT_BOX_EDGE: usize = 2;
 /// The widths `set_render --box_edge` offers: how much of a window's width each
 /// side of a box gives back to the pane.
 pub const BOX_EDGES: &[&str] = &["2", "0", "1", "3"];
+
+/// SPEC's starting outline width: the columns each shown window gives the outline.
+pub const DEFAULT_OUTLINE_WIDTH: usize = 24;
+
+/// The widths `set_render --outline_width` offers: `0` folds the outline away.
+pub const OUTLINE_WIDTHS: &[&str] = &["24", "0", "16", "32"];
 
 /// The values `set_render_session --show` takes.
 pub const SHOW_VALUES: &[&str] = &["true", "false"];
@@ -1506,6 +1554,16 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     Some("columns"),
                     CompletionSource::Static(BOX_EDGES.iter().map(|m| m.to_string()).collect()),
                 ),
+                spec_arg(
+                    "outline_width",
+                    "Columns each shown window gives its history outline on the right: \
+                     the turn nodes and the key nodes above them. `0` folds the outline \
+                     away; the events keep the whole width.",
+                    false,
+                    None,
+                    Some("columns"),
+                    CompletionSource::Static(OUTLINE_WIDTHS.iter().map(|m| m.to_string()).collect()),
+                ),
             ],
         ),
         (
@@ -1554,6 +1612,61 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     Some("name"),
                     CompletionSource::Sessions,
                 ),
+            ],
+        ),
+        (
+            "set_outline_mark",
+            "Mark or unmark one history outline node as a key node. The mark is this client's own, kept in client.toml; key nodes are listed in the outline's own section.",
+            vec![
+                spec_arg(
+                    "session",
+                    "The session whose outline node this marks.",
+                    true,
+                    Some("session"),
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+                spec_arg(
+                    "index",
+                    "The transcript row of the node's final answer: the node's identity.",
+                    true,
+                    None,
+                    Some("row"),
+                    CompletionSource::None,
+                )
+                .typed_as("int"),
+                spec_arg(
+                    "marked",
+                    "`true` marks the node as key, `false` unmarks it. Omitted is `true`.",
+                    false,
+                    None,
+                    Some("true|false"),
+                    CompletionSource::Static(SHOW_VALUES.iter().map(|m| m.to_string()).collect()),
+                )
+                .typed_as("bool"),
+            ],
+        ),
+        (
+            "jump_to",
+            "Place one session's events at a transcript row, the answer at the top of the pane. The row is fetched like any other page; scrolling away and the go-to-bottom button work as usual.",
+            vec![
+                spec_arg(
+                    "session",
+                    "The session whose events this places.",
+                    true,
+                    Some("session"),
+                    Some("name"),
+                    CompletionSource::Sessions,
+                ),
+                spec_arg(
+                    "index",
+                    "The transcript row to place at the top of the pane.",
+                    true,
+                    None,
+                    Some("row"),
+                    CompletionSource::None,
+                )
+                .typed_as("int"),
             ],
         ),
         (

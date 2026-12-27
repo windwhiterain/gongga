@@ -65,6 +65,8 @@ pub fn run(
         "set_render" => render(client, state, args, sink),
         "set_client_session" => client_session(client, state, args, sink),
         "set_render_session" => render_session(client, state, args, sink),
+        "set_outline_mark" => outline_mark(client, args, sink),
+        "jump_to" => jump(client, args, sink),
         "set_sticky" => {
             let kind = args.word("type").unwrap_or_default().to_string();
             let Some(value) = args.word("value").map(str::to_string) else {
@@ -170,19 +172,21 @@ fn connect(
 fn render(client: &mut crate::Client, state: &mut State, args: &Args, sink: &mut dyn Sink) -> Done {
     let size = args.word("block_size");
     let edge = args.word("box_edge");
-    if size.is_none() && edge.is_none() {
+    let outline = args.word("outline_width");
+    if size.is_none() && edge.is_none() && outline.is_none() {
         client.answer(
             LineKind::Result,
             &format!(
-                "render block_size = {}, box_edge = {}",
+                "render block_size = {}, box_edge = {}, outline_width = {}",
                 state.block_size().0,
-                state.box_edge().0
+                state.box_edge().0,
+                state.outline_width().0
             ),
             sink,
         );
         return Done::Local;
     }
-    // Both parsed before either is saved: half of a setting that does not parse
+    // All parsed before any is saved: half of a setting that does not parse
     // is a value nobody asked for.
     let size = match size.map(|raw| BlockSize::parse(raw)).transpose() {
         Ok(size) => size,
@@ -193,6 +197,16 @@ fn render(client: &mut crate::Client, state: &mut State, args: &Args, sink: &mut
     };
     let edge = match edge.map(|raw| BoxEdge::parse(raw)).transpose() {
         Ok(edge) => edge,
+        Err(e) => {
+            client.answer(LineKind::Error, &e, sink);
+            return Done::Local;
+        }
+    };
+    let outline = match outline
+        .map(|raw| state::OutlineWidth::parse(raw))
+        .transpose()
+    {
+        Ok(outline) => outline,
         Err(e) => {
             client.answer(LineKind::Error, &e, sink);
             return Done::Local;
@@ -210,16 +224,97 @@ fn render(client: &mut crate::Client, state: &mut State, args: &Args, sink: &mut
         client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
         return Done::Local;
     }
+    if let Some(outline) = outline
+        && let Err(e) = state.set_outline_width(outline)
+    {
+        client.answer(LineKind::Error, &format!("could not save: {e}"), sink);
+        return Done::Local;
+    }
     client.answer(
         LineKind::Result,
         &format!(
-            "render block_size = {}, box_edge = {}",
+            "render block_size = {}, box_edge = {}, outline_width = {}",
             state.block_size().0,
-            state.box_edge().0
+            state.box_edge().0,
+            state.outline_width().0
         ),
         sink,
     );
     Done::Local
+}
+
+/// `set_outline_mark`: this client's key mark for one outline node.
+fn outline_mark(client: &mut crate::Client, args: &Args, sink: &mut dyn Sink) -> Done {
+    let Some(session) = named_session(client, args, sink) else {
+        return Done::Local;
+    };
+    let Some(index) = node_index(client, args, sink) else {
+        return Done::Local;
+    };
+    // The argument is a bool on the wire; a typed line may still spell its word.
+    let marked = match args.value("marked") {
+        None => true,
+        Some(value) => match value.as_bool() {
+            Some(marked) => marked,
+            None => match value.as_str().map(state::parse_show) {
+                Some(Ok(marked)) => marked,
+                _ => {
+                    client.answer(LineKind::Error, "marked wants true or false", sink);
+                    return Done::Local;
+                }
+            },
+        },
+    };
+    match client.set_outline_mark(&session, index, marked, sink) {
+        Ok(()) => client.answer(
+            LineKind::Result,
+            &format!("outline mark {session} row {index} = {marked}"),
+            sink,
+        ),
+        Err(e) => client.answer(LineKind::Error, &format!("could not save: {e}"), sink),
+    }
+    Done::Local
+}
+
+/// `jump_to`: place one session's events at a transcript row.
+fn jump(client: &mut crate::Client, args: &Args, sink: &mut dyn Sink) -> Done {
+    let Some(session) = named_session(client, args, sink) else {
+        return Done::Local;
+    };
+    let Some(index) = node_index(client, args, sink) else {
+        return Done::Local;
+    };
+    client.jump_to(&session, index);
+    client.answer(
+        LineKind::Result,
+        &format!("jump {session} to row {index}"),
+        sink,
+    );
+    Done::Local
+}
+
+/// The transcript row a line names, or a refusal said.
+fn node_index(client: &mut crate::Client, args: &Args, sink: &mut dyn Sink) -> Option<i64> {
+    let index = match args.value("index") {
+        Some(value) => match value.as_i64() {
+            Some(index) => Some(index),
+            None => value
+                .as_str()
+                .and_then(|raw| raw.trim().parse::<i64>().ok()),
+        },
+        None => None,
+    };
+    match index {
+        Some(index) if index >= 1 => Some(index),
+        _ => {
+            client.answer(
+                LineKind::Error,
+                "index wants a transcript row number, 1 or above",
+                sink,
+            );
+            None
+        }
+    }
 }
 
 /// The session a window command names, or a refusal said: an empty name is no session.
@@ -389,6 +484,33 @@ pub fn operate(
             visible,
         } => {
             write_selection(client, state, selection, &session, gesture, &visible, sink);
+            crate::Submission::Local
+        }
+        protocol::Operation::JumpToNode { session, index } => {
+            client.jump_to(&session, index);
+            crate::Submission::Local
+        }
+        protocol::Operation::MarkNode {
+            session,
+            index,
+            marked,
+        } => {
+            if let Err(error) = client.set_outline_mark(&session, index, marked, sink) {
+                client.answer(LineKind::Error, &format!("could not save: {error}"), sink);
+            }
+            crate::Submission::Local
+        }
+        protocol::Operation::ToggleOutline => {
+            match state.toggle_outline() {
+                Ok(width) => client.answer(
+                    LineKind::Result,
+                    &format!("render outline_width = {width}"),
+                    sink,
+                ),
+                Err(error) => {
+                    client.answer(LineKind::Error, &format!("could not save: {error}"), sink)
+                }
+            }
             crate::Submission::Local
         }
         operation => client.apply(operation, sink),

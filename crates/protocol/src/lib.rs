@@ -28,10 +28,11 @@ pub use channel::{
 pub use marks::{json_path_marks, typed_paths};
 pub use message::{
     Accepts, ArgSpec, Args, BLOCK_SIZES, BOX_EDGES, COMMAND_CALL_PREFIX, ClientInfo, ClientMessage,
-    Cmd, CmdArg, CommandSpec, CommandTarget, CompletionSource, DEFAULT_BOX_EDGE, Delta, Event,
-    Field, GOAL_RUNNING, Given, Head, HeadKind, LiveCompactState, LogLevel, ModelInfo, NONE_VALUE,
-    Operation, PROTOCOL_VERSION, PathMark, Quota, REPLAY_TURN, ResponseEvent, ResponsePart,
-    SERVER_STOP, SHOW_VALUES, SelectGesture, ServerInfo, ServerMessage, SessionInfo, SessionStatus,
+    Cmd, CmdArg, CommandSpec, CommandTarget, CompletionSource, DEFAULT_BOX_EDGE,
+    DEFAULT_OUTLINE_WIDTH, Delta, Event, Field, GOAL_RUNNING, Given, Head, HeadKind,
+    LiveCompactState, LogLevel, ModelInfo, NONE_VALUE, OUTLINE_WIDTHS, Operation, OutlineNode,
+    PROTOCOL_VERSION, PathMark, Quota, REPLAY_TURN, ResponseEvent, ResponsePart, SERVER_STOP,
+    SHOW_VALUES, SelectGesture, ServerInfo, ServerMessage, SessionInfo, SessionStatus,
     THINKING_DEFAULT, ToolAnswerEvent, ToolCallEvent, ToolStream, TurnOutcome, Usage, UsageEvent,
     Worktree, client_commands, decode_client, decode_server, encode_client, encode_server, spent,
 };

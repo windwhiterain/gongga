@@ -128,7 +128,10 @@ fn draw(tui: &mut Tui, frame: RenderMessage) {
         RenderMessage::Render {
             block_size,
             box_edge,
-        } => tui.set_render(block_size, box_edge),
+            outline_width,
+        } => tui.set_render(block_size, box_edge, outline_width),
+        RenderMessage::Outline { window, nodes } => tui.set_outline(&window, &nodes),
+        RenderMessage::Jump { window, index } => tui.jump_to(&window, index),
         RenderMessage::Rewrite { window, key, text } => tui.rewrite(&window, &key, &text),
         RenderMessage::ToolCall {
             window,

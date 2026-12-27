@@ -147,4 +147,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # `max_output` in its schema and no cap in the call layer, and a page answer is passed
 # through. Content 51 describes the cap cut and `next`, which this build never writes,
 # so it must keep content 51.
-protocol = 52
+#
+# 53: the gongga skill publishes `ls_outline`, and a `turn_end` record states its
+# answer's transcript row (`answer_index`) and turn. A protocol-52 build dispatches no
+# such command and states no such row, so it must keep content 52.
+protocol = 53

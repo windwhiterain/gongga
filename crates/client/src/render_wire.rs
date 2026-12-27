@@ -150,6 +150,18 @@ pub enum RenderMessage {
     Render {
         block_size: usize,
         box_edge: usize,
+        /// The columns each shown window gives its history outline; `0` folds it.
+        outline_width: usize,
+    },
+    /// One window's history outline: its nodes, the client's key marks merged.
+    Outline {
+        window: String,
+        nodes: Vec<protocol::OutlineNode>,
+    },
+    /// Place the window's events at a transcript row the run now holds.
+    Jump {
+        window: String,
+        index: i64,
     },
     /// The run is replaced whole, by the objects of one interval in table order.
     Replace {
@@ -310,7 +322,9 @@ impl RenderMessage {
             | Self::ToolCall { window, .. }
             | Self::Relabel { window, .. }
             | Self::Forget { window, .. }
-            | Self::Clear { window, .. } => Some(window),
+            | Self::Clear { window, .. }
+            | Self::Outline { window, .. }
+            | Self::Jump { window, .. } => Some(window),
             _ => None,
         }
     }
@@ -603,6 +617,20 @@ impl Sink for WireSink {
     fn layout(&mut self, layout: &Layout) {
         self.render.push(RenderMessage::Layout {
             layout: layout.clone(),
+        });
+    }
+
+    fn outline(&mut self, window: &str, nodes: &[protocol::OutlineNode]) {
+        self.render.push(RenderMessage::Outline {
+            window: window.to_string(),
+            nodes: nodes.to_vec(),
+        });
+    }
+
+    fn jump(&mut self, window: &str, index: i64) {
+        self.render.push(RenderMessage::Jump {
+            window: window.to_string(),
+            index,
         });
     }
 

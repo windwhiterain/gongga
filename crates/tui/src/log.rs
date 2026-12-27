@@ -1250,6 +1250,17 @@ impl Log {
         Some(block)
     }
 
+    /// The virtual row a transcript index's block starts at: a jump's offset.
+    ///
+    /// # Invariant
+    ///
+    /// Only a row the run holds answers: a jump places a block that is there,
+    /// never a position guessed for one that is not.
+    pub fn jump_offset(&self, window: &str, index: i64) -> Option<i64> {
+        let block = self.block_for_index(window, index)?;
+        Some(self.entries.get(&block)?.position)
+    }
+
     /// The block the open stream under `key` is writing, when that stream is open.
     ///
     /// # Invariant
