@@ -34,10 +34,10 @@ in the agent's shell:
 
 | file | what it owns |
 | --- | --- |
-| `evolve.rs` | `Run` paths (incl. `receipt_file` = `evolve-<stamp>-receipt.json`), `Manifest` (key=value, bash-era compatible), `Parts`, lease, `evolve-current`, root walk, stamp, `same_as_server`, `active_tui_owner`, verb dispatch |
+| `evolve.rs` | `Run` paths (incl. `receipt_file` = `evolve-<stamp>-receipt.json`, `phase_file` = `evolve-<stamp>-phase.json`), `Manifest` (key=value, bash-era compatible), `Parts`, lease, `evolve-current`, root walk, stamp, `same_as_server`, `active_tui_owner`, `notice_settled`, verb dispatch |
 | `evolve/stage.rs` | answer a receipt → lease → background: `mbx build` → `migrate_chain_check` → copy four binaries → own facts → resolve `owner` to active leaf TUI (`active_tui_owner`) → manifest + pointer → notice the outcome |
-| `evolve/swap.rs` | answer a receipt (current/lease/staged/session checks) → background: cross-protocol server guard (`--protocol-version`) → snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → `request_evolve` in-process with `receipt` → wait for `ok` receipt naming a live pid (no total deadline; owner exit or failure receipt refuses) → notice, then `cancel(keep_alive)` in-process (or notice only and release lease when no server part) |
-| `evolve/waiter.rs` | `gongga-server --evolve-wait <manifest>`: std-only loop, supersede exit, hung-shape escalation, takeover (cd `server.cwd`, spawn old argv with `--parent-protocol` rewritten to the successor's `PROTOCOL_VERSION`; unix exec) |
+| `evolve/swap.rs` | answer a receipt (current/lease/staged/session checks) → background: always query staged `--protocol-version` (refuse a non-server or server-only cross-protocol swap) → snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → phase `requested` → `request_evolve` in-process with `receipt` + `phase` → wait for the `ready` (`ok`) receipt naming a live pid while re-resolving the active leaf TUI (no total deadline; owner exit or failure receipt refuses) → phase `committed` → notice → `cancel(keep_alive)` in-process (or notice only and release lease when no server part) |
+| `evolve/waiter.rs` | `gongga-server --evolve-wait <manifest>`: std-only loop, supersede exit, hung-shape escalation, takeover gated on the owning window being alive and the phase reaching `committed` (withdrawing otherwise; a pre-phase handoff with an `ok` receipt and live pid bridges `ready`/`committed`), writes `served` and passes `GONGGA_EVOLVE_PHASE` to the successor (cd `server.cwd`, spawn old argv with `--parent-protocol` rewritten to the successor's `PROTOCOL_VERSION`; unix exec) |
 | `evolve/status.rs` | `status` and `clean` (pid-only kills, server/parent guard, lease release, `artifacts`) |
 | `evolve/os.rs` | alive / image / terminate / port probe / disk free, no shell per tick |
 | `evolve/snapshot.rs` | the disposable home copy for the dry run: one SQLite backup step, on a thread the runtime does not own |
@@ -112,11 +112,24 @@ Two defects from the 2026-12-25 incident:
   old server and the turn exactly as they were.
 - waiter alive + fresh heartbeat before cancel; the proof waits on the child's
   own exit instead of a budget.
-- a selected client/UI part is proved connected by its `ok` receipt naming a
-  live pid before any server cancel; `request_evolve` owner is resolved down
-  direct TUI-to-TUI successor children to the active leaf TUI.
-- a staged server speaking another wire protocol is refused for a
-  server-only swap; select `client` too so the window's client moves with it.
+- a selected client/UI part is proved **ready** by its `ok` receipt naming a
+  live pid at the staged protocol before any server cancel (the same meaning for
+  same-protocol and cross-protocol handoffs; connection happens after the
+  server swap); `request_evolve` owner is resolved down direct TUI-to-TUI
+  successor children to the active leaf TUI, and the swap wait re-resolves it
+  each round instead of pinning the first leaf.
+- the phase baton (`requested`, `ready`, `committed`, `served`, `settled`,
+  `failed`) is written atomically (temp + rename), steps are never erased, and
+  `committed` is written immediately before the server cancel. The waiter takes
+  the home only while the owning window is alive and the phase reached
+  `committed` (or, for a pre-phase swap, an `ok` receipt with a live pid proves
+  it); the successor server records `settled` and notices the session once it
+  binds.
+- a staged server speaking another wire protocol is refused for a server-only
+  swap; select `client` or `ui` so the window's client moves with it. A
+  client/UI-only swap whose staged protocol differs from the running server is
+  always refused: the server is not replaced, so the new client could never
+  speak to it.
 - only the newest stage takes the home; the lease admits one handover at a
   time; a failed stage releases it (and a failed non-server `swap` releases its
   own lease).

@@ -87,7 +87,10 @@ A client-only evolution moves the live claim to an already-spawned successor wit
 successor pid through the existing file, and leaves its own `Drop` to remove nothing.
 The successor uses `acquire_inherited`: it waits only for its named predecessor to
 write its pid or die, refuses any different live holder, and takes over a dead claim
-through the same atomic stale-lock path as a crash.
+through the same atomic stale-lock path as a crash. A UI handoff passes the old client's
+pid to the staged TUI and then to its child client (`--evolve-from`), so that successor
+also adopts the claim through `acquire_inherited` instead of exiting on a still-live
+predecessor.
 
 The predecessor stays alive until the successor exits. That keeps the UI's process
 wait and console lifetime intact without allowing two clients to write the home.

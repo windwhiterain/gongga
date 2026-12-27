@@ -24,10 +24,10 @@ description: 替换正在运行的 server、client 或 TUI。原生服务端命�
 ## swap 做什么（顺序就是安全）
 
 1. 校验 stamp 是 `evolve-current`、租约属于它；
-2. server 部分：先跑 staged `gongga-server --protocol-version` 核对 wire protocol——跨协议不能单独换 server（会留下读不懂新 server 的旧 client），必须带 `client` 或 `ui` 一起换；然后 SQLite backup 快照 home 到 `.dev/evolve-<stamp>-check-home`，staged server 在快照上跑 `--dry-run`；失败则旧 server 与当前回合原样保留；
+2. 总是先跑 staged `gongga-server --protocol-version` 核对 wire protocol：非 server 的 `client`/`ui` 交换跨协议一律拒绝（server 不换，新 client 永远说不上话）；只换 server 而跨协议也拒绝（会留下读不懂新 server 的旧 client）；`server` 带 `client`/`ui` 才允许跨协议。然后 SQLite backup 快照 home 到 `.dev/evolve-<stamp>-check-home`，staged server 在快照上跑 `--dry-run`；失败则旧 server 与当前回合原样保留；
 3. 以 detached、无 job 的方式拉起继任者：staged `gongga-server --evolve-wait <manifest>`，等它写出 pid 与心跳（要么 beating，要么子进程退出即拒绝，没有总时限）；
-4. client/UI 部分：走原生 `request_evolve`（event-log record，wire protocol 不变，owner 已解析为叶子 TUI，并带 `.dev/evolve-<stamp>-receipt.json` 回执路径），然后等回执（无总时限；owner TUI 退出或 `ok:false` 回执即失败，绝不 cancel server）；
-5. client-only（未选 server）：拿到 `ok:true` 且回执 pid 活着即释放租约并通知成功，旧 server 不动；选了 server：回执确认后再验继任者活着且心跳新鲜，然后 `cancel`（`keep_alive: true`）：本回合取消并保留，继任者 bind 后 resume。
+4. client/UI 部分：走原生 `request_evolve`（event-log record，wire protocol 不变，owner 已解析为叶子 TUI，并带 `.dev/evolve-<stamp>-receipt.json` 回执路径和 `.dev/evolve-<stamp>-phase.json` phase 路径）。**receipt 无条件表示“继任者就绪”**：活 pid、持有 `client.lock`、runtime 已起、说的是 staged 协议——同协议和跨协议一个含义，不要求已连接，连接发生在新 server 起来之后。swap 等这个 `ok` 回执（无总时限；每轮重解析 active leaf TUI，不钉死第一个 leaf；owner 退出或 `ok:false` 即失败，绝不 cancel server）；
+5. client-only（未选 server）：拿到 `ok:true` 且回执 pid 活着即释放租约并通知成功，旧 server 不动。选了 server：回执确认后再验继任者活着且心跳新鲜，向 phase 文件写 `committed`，notice 调用会话（`continue_turn: false`），然后 `cancel`（`keep_alive: true`）：本回合取消并保留，继任者 bind 后 resume；继任 server 启动时把 phase 写到 `settled` 并向会话发一条 settled 通知。
 
 ## 继任者（waiter）
 
@@ -39,6 +39,10 @@ staged server 二进制的一个模式：无 runtime、无 lock、无 bind、无
 接管时落在 `server.cwd` 记录的目录，抄旧 argv（含 `--parent` 指向外层 console supervisor TUI，
 并把 `--parent-protocol` 改成继任者自己的协议号），不继承
 `GONGGA_SUPERVISED/SUPERVISOR/LAST_EXIT`；Windows spawn 后退出，unix exec。
+参与 phase 的交接里，waiter 拿 home 前必须复查 owning window 的 `--parent` 仍活着且 phase 已到
+`committed`，否则撤回（不拿 home，记 `failed`）；没有 phase 文件的旧式交接以 `ok` 回执（活 pid）
+证明旧 swap 已提交，补写 `ready`/`committed` 再继续。拿到后写 `served`，并让继任者经
+`GONGGA_EVOLVE_PHASE` 读到 phase 路径。
 
 ## 规范
 
@@ -63,8 +67,8 @@ client/UI 替换看真实进程和锁：
 
 - client-only：TUI/server pid 不变，`client.lock` 指向新 pid；
 - UI-only：出现新 TUI 子进程，`client.lock` 再变，旧 client 停掉自有 server 后由继任 client 重启同一 server 二进制，server 的 `--parent` 指向新 TUI；
-- `server` + `client`/`ui`：先出 `ok:true` 回执再换 server，新 server 的 `--parent` 仍是外层 supervisor TUI（活着即跟随）；
-- 未选 server：新 server 的 `ExecutablePath` 仍是旧 server 二进制。
+- `server` + `client`/`ui`：先出“就绪”`ok:true` 回执（跨协议同含义，不含连接）→ phase `committed` → 旧 server cancel → waiter 写 `served` → 新 server 写 `settled`；新 server 的 `--parent` 仍是外层 supervisor TUI（活着即跟随）；
+- 未选 server：新 server 的 `ExecutablePath` 仍是旧 server 二进制；跨协议的非 server swap 会被拒绝。
 
 本仓的真进程验证是 `scripts/evolve_selftest.sh`（clean 的保命形状、waiter 的
 hung 升级、一次真实 stage+swap 交接）与 `scripts/client_ui_evolve_selftest.sh`
@@ -82,8 +86,8 @@ hung 升级、一次真实 stage+swap 交接）与 `scripts/client_ui_evolve_sel
 - `request_evolve` 拒绝死掉的 owner、非 `gongga-tui` 的 owner、有多个活 TUI 子进程的歧义 owner，
   以及已存在的 `--receipt` 路径；`evolve` 记录不带 session，
   `events` 的隐式调用者过滤仍会显示它们（显式 `--session` 仍排除）。
-- client-only 交接失败（继任者未连上 server 就退出、锁移交失败等）不再杀掉旧 client：写 `ok:false` 回执、回收 `client.lock`、保留旧 client 和原 link。
-- client 在 greeting 解码前先读 `Hello.protocol`：协议不匹配只报 `wire protocol mismatch` 并继续重试，窗口仍可 Ctrl+Q、草稿不丢。
+- client-only 交接失败（继任者启动失败、锁移交失败等）不再杀掉旧 client：写 `ok:false` 回执和 phase `failed`、回收 `client.lock`、保留旧 client 和原 link。
+- client 在 greeting 解码前先读 `Hello.protocol`：协议不匹配是 `ProtocolMismatch`。预期交接等待（`--evolve-wait-server`）只显示一条稳定 waiting 状态并静默重试；普通不匹配通知也按消息类合并，不再每 250ms 一条 Error。窗口仍可 Ctrl+Q、草稿不丢。
 
 ## 什么时候不需要它
 

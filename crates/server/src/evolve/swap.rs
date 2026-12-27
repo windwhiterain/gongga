@@ -4,9 +4,12 @@
 //!
 //! The order is the whole safety: snapshot the home and run the successor's
 //! `--dry-run` on the copy, start the waiter outside this server's job and
-//! prove it is beating, and only then cancel. A client part is also confirmed
-//! by its `ok` handoff receipt (naming a live pid) before any server cancel. A
-//! refusal before cancel leaves the old server running.
+//! prove it is beating, and only then cancel. A client/UI part is proved ready
+//! by its `ok` receipt (a live pid and the staged protocol, written before any
+//! server connection) before any server cancel; the handoff phase file records
+//! `requested`, `ready`, `committed`, `served` and `settled` in order, and
+//! `committed` is written immediately before the cancel. A refusal before
+//! cancel leaves the old server running.
 //!
 //! # Invariant
 //!

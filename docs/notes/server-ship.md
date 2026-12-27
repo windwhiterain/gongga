@@ -16,11 +16,12 @@ are `<checkout>/<declared skills>/<name>`, and `GONGGA_SKILL_LIB` names
 ## MANIFEST, link
 
 `ship.toml` is compiled in, and it names no commit: the newest one at the exact
-`protocol` is read, so content moves by a restart rather than by a rebuild. A protocol
-mismatch refuses start; the server never walks history to find older content. `protocol`
-is the one number that can force a rebuild, so it moves only when the *shape* of the
-content changes. A manifest that does not parse is a build bug, so `link()` panics instead
-of degrading into a server that reads nothing.
+`protocol` is read, so content moves by a restart rather than by a rebuild. The server
+never walks history to find older content: a forward protocol mismatch on the fetched tip
+is held (the working tree is not moved), and a build whose own working tree does not speak
+its protocol refuses start. `protocol` is the one number that can force a rebuild, so it
+moves only when the *shape* of the content changes. A manifest that does not parse is a
+build bug, so `link()` panics instead of degrading into a server that reads nothing.
 
 That number is two things, because one commit declares both. It is the shape of the content
 a home reads, and the shape of the state written beside it: `schema_tables.sql` and
@@ -59,13 +60,18 @@ publishes as commands of the home's own (see `server-content-commands.md`).
 
 ## update resolution, settle
 
-`update` reads the checkout's tip with Git and requires that exact commit to speak this
-build's protocol. A newer protocol is a refusal, not a reason to search history. Git belongs
-to this writing/recovery path, not validation.
+`update` fetches into `refs/remotes/origin/main` without moving any local branch, then reads
+`ship.toml` at that fetched tip (`Fork::blob`). Only a tip that speaks this build's protocol
+is adopted. A fetched tip of another protocol is **held**: when the working tree still
+speaks this build's protocol, `update` leaves the tree exactly where it is, returns the
+current paths with a held marker, and reports "held at \<commit\>" (not an error); when the
+working tree also speaks another protocol, the exact-mismatch refusal stands. The build
+takeover (starting a build of the new protocol) is the only event that moves a home's
+content protocol. Git belongs to this writing/recovery path, not validation.
 
-`settle` is what makes that commit the one on disk, because nothing is copied: the files a
-home reads are the checkout's own working tree, so the tree has to *be* the content this
-build reads. In the normal start it already is, and `settle` runs no git at all. When the
+`settle` is what makes the adopted commit the one on disk, because nothing is copied: the
+files a home reads are the checkout's own working tree, so the tree has to *be* the content
+this build reads. In the normal start it already is, and `settle` runs no git at all. When the
 resolved commit differs, git moves the tree there -- onto the branch that names that commit,
 or detached when no branch does -- and logs it. Work in the tree that would have to go is a
 refusal: it is the reader's, and discarding it is not the server's to do.
@@ -79,11 +85,13 @@ the wrong ref is `update`'s concern. Validation leaves the commit identity empty
 clones, fetches, checks out or tidies anything.
 
 `update` is the only writing path. It clones a missing checkout, points `origin` at the URL
-the config names, fetches, fast-forwards `main`, settles the exact-protocol
-commit, tidies old copies, and replaces the live answer. Every call fetches again: callers
-share an in-flight fetch, and a finished one is never a reason to skip the next update --
-`update_ship` on demand is how content arrives (SPEC `## Filesystem Refresh`). Normal
-startup spawns it on its own thread after the port binds and never joins it.
+the config names, fetches remote-tracking refs, inspects the fetched tip's protocol, adopts
+it when it matches (fast-forward `main`, rebase `local`, settle, tidy) or holds the tree
+when it does not, and replaces the live answer. Every call fetches again: callers share an
+in-flight fetch, and a finished one is never a reason to skip the next update -- `update_ship`
+on demand is how content arrives (SPEC `## Filesystem Refresh`), and answers "held" while a
+newer tip awaits its build. Normal startup spawns it on its own thread after the port binds
+and never joins it; a held tip makes that background update a no-op with a log line.
 
 Validation failure is the one exception: when update may recover the home, startup awaits
 that update and validates again. A missing checkout, a checkout on the wrong commit, or a
@@ -137,8 +145,9 @@ per copy it left because it was not the content's.
 ## Refresh while running
 
 A start reads the checkout it already has and publishes its greeting catalog from it; the
-one-shot start `update` then fetches the official tip and settles the checkout to it, so a
-skill installed by that fetch lands *after* the greeting catalog was built. After it settles,
+one-shot start `update` then fetches the official tip and settles the checkout to it when it
+speaks this build's protocol (a newer protocol is held for its build), so a skill installed
+by that fetch lands *after* the greeting catalog was built. After it settles,
 the harness calls `commands::refresh_catalog` itself -- the same door `update_skills` uses --
 so a running client sees the new skill's commands and declared config fields without
 reconnecting (the client applies a `Commands` event through `Catalog::set_commands`).

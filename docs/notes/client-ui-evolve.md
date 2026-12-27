@@ -16,12 +16,13 @@ request and writes it through `Agent::log_event` as a free-form event-log record
   "parts": { "server": false, "client": true, "ui": false },
   "client": ".../gongga-client.exe",
   "tui": ".../gongga-tui.exe",
-  "receipt": "C:/.../evolve-<stamp>-receipt.json"
+  "receipt": "C:/.../evolve-<stamp>-receipt.json",
+  "phase": "C:/.../evolve-<stamp>-phase.json"
 }
 ```
 
-This reuses `Event::Record`; the wire protocol does not change. `receipt` is
-`null` (or omitted) when the caller asks for no outcome file.
+This reuses `Event::Record`; the wire protocol does not change. `receipt` and
+`phase` are `null` (or omitted) when the caller asks for no outcome file.
 
 ### Owner resolution
 
@@ -40,16 +41,36 @@ matches the resolved leaf `owner` acts on it. Before executing anything, the
 client canonicalizes both paths, requires them to be beside one another, and
 checks their program names.
 
-### Outcome receipt (`protocol::evolve`)
+### Outcome receipt and phase baton (`protocol::evolve`)
 
 `receipt` names an absolute local file that does not exist yet (`request_evolve`
 refuses an existing file). `write_receipt` serializes `{ok, pid, message}` to a
 temporary file in the same directory and `hard_link`s it onto `path`: atomic
 create-only-if-absent, so the first writer wins and an `ok` receipt is never
-overwritten by a later failure or exit observation. `swap` removes its per-stamp
-receipt before publishing `request_evolve` and then polls it every 100 ms with no
-total deadline, ending on the receipt or on `!alive(owner)`. It accepts success
-only when `ok` is true and `pid` is still alive.
+overwritten by a later failure or exit observation.
+
+**Receipt invariant:** an `ok` receipt means the handoff successor is **ready**
+at its staged protocol: a live pid, the client lock held, its runtime started,
+and its own compiled `PROTOCOL_VERSION` is the staged build's protocol. It never
+means "connected to the old server"; same-protocol and cross-protocol swaps use
+the one meaning, and the new server starts after the old is cancelled.
+
+`phase` names an absolute local phase file (`evolve-<stamp>-phase.json`) whose
+JSON records the handoff's ordered steps and the session that asked for it:
+`requested` (swap, before publishing the request) → `ready` (successor) →
+`committed` (swap, immediately before the server cancel) → `served` (waiter
+took the home and spawned the successor server) → `settled` (successor server
+is serving and notifies the session) with `failed` recorded beside them when a
+step refuses. Each transition is a temp file renamed onto the target; steps are
+never erased, and `failed` never hides a `committed` step that was reached. The
+phase file exists iff a phase-aware swap began the handoff; a handoff begun by
+a build that predates phases carries no phase file.
+
+`swap` removes its per-stamp receipt and phase files before proving, then polls
+the receipt every 100 ms with no total deadline. Each poll re-resolves
+`active_tui_owner` down the TUI chain instead of pinning the first leaf, so a
+UI handoff's old supervisor and its successor leaf are both seen. It accepts
+success only when `ok` is true and `pid` is still alive.
 
 ## Client-only handoff
 
@@ -64,12 +85,15 @@ selected, the predecessor also passes its current server path through
 `GONGGA_SERVER_BIN`; a later UI handoff therefore cannot accidentally start the
 staged server binary.
 
-The successor client is started with `--evolve-receipt <path>` when `receipt` was
-given. On its first successful `dial` it writes `ok: true` with its own pid and
-the message; `write_receipt` being first-writer-wins makes that permanent.
-`swap` treats that receipt as proof the client handoff succeeded, releases the
-lease and notices the outcome **without** cancelling the server (unless
-`parts.server` is also set, in which case the server handover proceeds below).
+The successor client is started with `--evolve-receipt <path>` and
+`--evolve-phase <path>` when given. As soon as it holds `client.lock` and its
+runtime is up — before any dial — it writes `ok: true` with its own pid and
+advances the phase to `ready`; `write_receipt` being first-writer-wins makes
+that permanent. `swap` treats that receipt as proof the client handoff is ready,
+releases the lease and notices the outcome **without** cancelling the server
+(unless `parts.server` is also set, in which case the server handover proceeds
+below). The successor then dials on its own; on a successful connect it advances
+the phase to `settled`.
 
 If the handoff fails before that `ok` receipt (spawn failure, `client.lock`
 handoff failure, or successor exit without a prior `ok` receipt),
@@ -106,32 +130,49 @@ and resumes; a remote or unowned server is left running.
 When `server` **was** selected (`request.server == true`): the server is being
 handed over by `evolve swap`'s waiter, so the old client skips `open.cancel()` on
 its way out (`server_owned_by_swap`), and the successor TUI starts its child
-client with `--evolve-wait-server`. That client skips the runtime's initial
-server stop/spawn and dials the still-running old server (protocol-guarded below).
-Once that client reports a server link (`RenderMessage::Server { label: Some(_) }`),
-the successor TUI writes the `ok` receipt with its own TUI pid.
+client with `--evolve-wait-server` and `--evolve-from <old client pid>`. That
+client adopts `client.lock` through `HomeLock::acquire_inherited` (waiting for
+its predecessor's handoff or exit instead of failing on a live holder), skips
+the runtime's initial server stop/spawn, and dials the still-running old server.
+When its runtime is ready (lock held, before any dial), it reports the local
+`RenderMessage::EvolveReady { protocol }` frame; the successor TUI writes the
+`ok` receipt with its own TUI pid and advances the phase to `ready`.
 The supervisor TUI's exit from `child.wait()` writes `ok: false` only if no
 receipt was written yet — first-writer-wins makes it a no-op after success. With
-the receipt in hand, `swap` verifies waiter liveness and fresh heartbeat,
-notices the session with `continue_turn = false`, and calls `cancel(keep_alive =
-true)` on the old server. The waiter then takes the home and starts the staged
-server; the successor client redials it automatically. The successor server
-carries the old `--parent` (the still-living outer console supervisor TUI) and
-its own `PROTOCOL_VERSION` as `--parent-protocol` (rewritten by `waiter.rs`) so it
+the receipt in hand, `swap` verifies waiter liveness and fresh heartbeat, writes
+`committed` to the phase file, notices the session with `continue_turn = false`,
+and calls `cancel(keep_alive = true)` on the old server. The waiter then checks
+that the owning window is alive and the phase is `committed`, takes the home,
+records `served`, and starts the staged server; the successor client redials it
+automatically and records `settled` (the successor server records `settled` and
+notices the session once it is serving). The successor server carries the old
+`--parent` (the still-living outer console supervisor TUI) and its own
+`PROTOCOL_VERSION` as `--parent-protocol` (rewritten by `waiter.rs`) so it
 follows that window instead of unfollowing a mismatched protocol number.
 
 ## Cross-protocol protection
 
 - `dial` reads `Hello.protocol` from raw greeting JSON before `decode_server`, so
   a greeting whose `ServerInfo` shape changed still fails cleanly. A protocol
-  other than this client's `PROTOCOL_VERSION` is `DialFailure::Temporary` with an
-  explicit `wire protocol mismatch` message: the window keeps running, keeps its
-  draft and stays closable with Ctrl+Q instead of dying on a decode error.
-- `swap` runs staged `gongga-server --protocol-version` (a supervisor-free,
-  home-free query flag in `main.rs` and `supervise::answers_alone`) before the
-  dry run. A staged server whose protocol differs from the running server's
-  `PROTOCOL_VERSION` is refused unless `parts.client` is also selected, because
-  a server-only swap would strand an incompatible client on a new server.
+  other than this client's `PROTOCOL_VERSION` is
+  `DialFailure::ProtocolMismatch`: the window keeps running, keeps its draft and
+  stays closable with Ctrl+Q instead of dying on a decode error.
+- A handoff successor waits quietly for its successor server. While
+  `--evolve-wait-server` is set, an expected protocol mismatch or a no-listener
+  gap is silent retrying with one stable waiting status; the ordinary mismatch
+  note is coalesced per message class instead of repeated on every 250 ms
+  attempt. Once the old server is cancelled and the successor binds, the
+  successor client connects and the window resumes.
+- `swap` always queries the staged server's `gongga-server --protocol-version`
+  (a supervisor-free, home-free query flag in `main.rs` and
+  `supervise::answers_alone`). A client/UI-only swap whose staged protocol
+  differs from the running server's `PROTOCOL_VERSION` is refused: a non-server
+  handoff cannot replace the server the new client must speak to. A server-only
+  swap whose staged protocol differs is refused unless `parts.client` is also
+  selected, because it would strand the window's incompatible client. With
+  `server` selected, both same-protocol and cross-protocol handoffs use the
+  ready receipt above: the window moves first, its old server is cancelled after
+  `committed`, and the successor server starts before any connection is needed.
   `stage` builds all four binaries from one checkout, so staged server and
   staged client speak the same protocol.
 
@@ -142,12 +183,19 @@ follows that window instead of unfollowing a mismatched protocol number.
 - A failed client-only handoff kills any just-started lock-less successor, writes
   `ok: false` (never overwriting an `ok` receipt), reclaims `client.lock` for the
   predecessor and leaves the predecessor serving the window.
-- A failed server+client swap (failed `ok` receipt or owner exit before receipt)
-  never cancels the old server; when no server part holds the lease, a failed
-  non-server `swap` releases the lease so a later stage is not blocked.
+- A failed server+client swap before `ready` never cancels the old server; the
+  failure is recorded (`ok: false` receipt and phase `failed`) and the owner
+  remains the process the wait loop re-resolves. The swap records `committed`
+  only immediately before its cancel, and the waiter takes the home only while
+  the owning window is alive and either the phase reached `committed` or — for a
+  handoff begun before phase files existed — an `ok` receipt with a live pid
+  proves the old swap committed. Otherwise the waiter withdraws without taking
+  the home. When no server part holds the lease, a failed non-server `swap`
+  releases the lease so a later stage is not blocked.
 - A UI successor that cannot start leaves the terminal restored by the failed
   process or its supervisor; it never runs two renderers over the same raw-mode
-  console, and its supervisor writes `ok: false` if the successor never connected.
+  console, and its supervisor writes `ok: false` and a `failed` phase step if
+  the successor never became ready.
 - `evolve swap` still requires the server successor to be started detached, heartbeat-fresh,
   outside the cancelled job, and able to run `--dry-run` on a SQLite-consistent copy
   of the home before server cancel.
