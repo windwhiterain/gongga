@@ -63,6 +63,7 @@ mod tools;
 mod transcript;
 mod transport;
 mod uv;
+mod wire;
 mod worktree;
 
 use std::path::{Path, PathBuf};
@@ -307,6 +308,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         let config = crate::config::Current::load(Some(&cfg.config_path), args.home.as_deref())?;
         let cfg = config.anchor();
         let missing = prompts::install(&cfg.config_path);
+        crate::wire::install(&cfg.tools.tool_wire);
         if !missing.is_empty() {
             let content_id = match content.commit.is_empty() {
                 true => "the validated working tree".to_string(),
@@ -353,6 +355,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let cfg = config.anchor();
     // Before any request is built: templates from this config, over the validated content.
     let missing = prompts::install(&cfg.config_path);
+    crate::wire::install(&cfg.tools.tool_wire);
     if !missing.is_empty() {
         let content_id = if content.commit.is_empty() {
             "the validated working tree".to_string()
