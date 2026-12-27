@@ -60,17 +60,48 @@ pub fn is_local_name(name: &str) -> bool {
         || name.eq_ignore_ascii_case("none")
 }
 
-/// A path as the machine that holds it spells it.
+/// One path with forward slashes, the one separator a `remote://` spelling uses.
+///
+/// # Invariant
+///
+/// A path this platform built (`\`-joined, or `\\?\`-prefixed) and a peer's own are one
+/// text here: SPEC spells a whole path `C:/x`, so the same file has one spelling
+/// whoever wrote it.
+fn slashed(path: &str) -> String {
+    path.strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .replace('\\', "/")
+}
+
+/// A path as the machine that holds it spells it, the machine stated.
 ///
 /// # Invariant
 ///
 /// [`machine_of`] reads back exactly what this writes, and this machine is
-/// `remote://local/` -- never one of its names, or the same file would be two references.
+/// `remote://local/`, never one of its names, or one file would be two references.
 /// The separator belongs to every arm: the reader splits at the first `/`, so a name run
-/// into the path is read as a machine no table configures and leaves a relative tail.
+/// into the path reads as a machine no table configures with a relative tail.
+/// A stored row keeps it; [`shown`] is what a session reads.
 pub fn landed(machine: Option<&str>, path: &str) -> String {
     let name = machine.unwrap_or(protocol::local_machine());
-    format!("{PREFIX}{name}/{path}")
+    format!("{PREFIX}{name}/{}", slashed(path))
+}
+
+/// A path as the session reading it spells it.
+///
+/// # Invariant
+///
+/// One writer for a path this harness puts into session text: the reading session's
+/// space decides. A file this machine holds is bare for a session standing here and
+/// `remote://local/...` for one standing on a peer, where a bare path would be read
+/// there; a peer's path names the peer either way. The tail is [`slashed`], so one file
+/// has one spelling. See `docs/notes/server-space.md`.
+pub fn shown(reader: &Space, holder: Option<&str>, path: &str) -> String {
+    match (holder, reader.name()) {
+        (Some(name), _) => landed(Some(name), path),
+        (None, None) => slashed(path),
+        (None, Some(_)) => landed(None, path),
+    }
 }
 
 /// A path a caller stated, once the machine it names is checked.

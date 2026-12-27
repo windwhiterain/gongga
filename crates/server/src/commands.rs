@@ -3052,12 +3052,13 @@ async fn list_skills(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             std::env::current_dir().unwrap_or_default(),
         ),
     };
-    let imports = crate::tools::skill::imported(&d.sessions, &named).await;
-    let rows: Vec<serde_json::Value> = crate::tools::skill::installed_in(&space, &cwd, &imports)
-        .await
-        .iter()
-        .map(crate::tools::skill::found_row)
-        .collect();
+    let imports = crate::tools::skill::imported(&d.sessions, &named, &space).await;
+    let rows: Vec<serde_json::Value> =
+        crate::tools::skill::installed_in(&space, &space, &cwd, &imports)
+            .await
+            .iter()
+            .map(crate::tools::skill::found_row)
+            .collect();
     Outcome::ok_with(
         format!(
             "{}: {} skill(s)",
@@ -3092,9 +3093,10 @@ async fn ls_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
         Ok(handle) => handle,
         Err(e) => return Outcome::err(e.to_string()),
     };
-    let imports = crate::tools::skill::imported(&d.sessions, &session).await;
+    let space = handle.space();
+    let imports = crate::tools::skill::imported(&d.sessions, &session, &space).await;
     let installed =
-        crate::tools::skill::installed_in(&handle.space(), &handle.cwd(), &imports).await;
+        crate::tools::skill::installed_in(&space, &space, &handle.cwd(), &imports).await;
     let listed: Vec<serde_json::Value> = installed
         .iter()
         .filter(|skill| under(&skill.name, &path) || under(&skill.bucket, &path))
@@ -3152,7 +3154,8 @@ async fn import_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcom
         ));
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return Outcome::err(format!("{skill_file} is not text this server can read"));
+        let seen = crate::space::shown(&handle.space(), space.name(), &skill_file);
+        return Outcome::err(format!("{seen} is not text this server can read"));
     };
     let declared = ::skill::declared_of(&text, &dir);
     let name = match args.word("name").map(str::trim).filter(|n| !n.is_empty()) {
@@ -3164,7 +3167,9 @@ async fn import_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcom
             "{raw} declares no name and its directory spells none; state one with `name`"
         ));
     }
+    // Invariant: the row keeps `landed`; the answer is spelled as this session reads it.
     let stored = crate::tools::skill::spelled(space.name(), &dir);
+    let seen = crate::space::shown(&handle.space(), space.name(), &dir);
     let mut imports =
         crate::tools::skill::imports_of(d.sessions.skill_imports(&session).as_deref());
     match imports.iter_mut().find(|import| import.name == name) {
@@ -3182,8 +3187,8 @@ async fn import_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcom
     }
     publish_sessions(d);
     Outcome::ok_with(
-        format!("{session}: imported {name} from {stored}"),
-        json!({"name": name, "path": stored, "bucket": "session"}),
+        format!("{session}: imported {name} from {seen}"),
+        json!({"name": name, "path": seen, "bucket": "session"}),
     )
 }
 

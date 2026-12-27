@@ -23,6 +23,18 @@ that names one.
   own starting directory stands there, or the session's own when the machine is its own.
   That is what places a session on a peer without stating where it works yet.
 
+## The one path a session is shown
+
+Two writers, one rule. `landed(machine, path)` is the stored form: the machine is always
+stated (`remote://local/…` for this one), which is what an `import_skill` row keeps so a
+later read cannot land it on whichever machine reads it. `shown(reader, holder, path)` is
+the form a session reads: a file this machine holds is bare when `reader` stands here,
+where a bare path is this machine's, and `remote://local/…` when it stands on a peer,
+where a bare path would be read there; a peer's file names that peer either way. Both
+write the tail with forward slashes (SPEC's `C:/x`), so a path built on Windows and a
+peer's own are one text. `meta`'s `@skill(...)` pointer and the skill walk's rows are
+`shown`, and `spill`'s capped-output path follows the same rule in its own spelling.
+
 ## The seam
 
 A tool takes a path and runs a program. Which machine that path is on used to be the
