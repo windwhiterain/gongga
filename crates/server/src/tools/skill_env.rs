@@ -187,8 +187,8 @@ pub async fn session_skills(
     space: &Space,
     cwd: &Path,
 ) -> Vec<Found> {
-    let imports = crate::tools::skill::imported(sessions, session).await;
-    let mut all = crate::tools::skill::installed_in(space, cwd, &imports).await;
+    let imports = crate::tools::skill::imported(sessions, session, space).await;
+    let mut all = crate::tools::skill::installed_in(space, space, cwd, &imports).await;
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     all.retain(|skill| seen.insert(skill.name.clone()));
     all

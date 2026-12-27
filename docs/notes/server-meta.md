@@ -109,27 +109,27 @@ Two consequences, both accepted:
   `cd` are unaffected; a model that `cd`s and then names `src/x.rs` means `home/src/x.rs`,
   so it should write the full path.
 
-## A session on a peer is handed the `remote` skill
+## A session is handed no skill it did not name
 
-`roots` seeds one reference no message named — `@skill:remote`, when the session's
-directory is on a peer — after whatever the rules file names, since the rules themselves
-travel outside the plan.
-The second is there because the tool instructions deliberately say nothing about the two
-machines (a description states what its tool is, and how two machines relate is prose).
-A model that is never told reads `remote_bash` as a second `bash`, which is what it did
-before this: one turn spent on a tool that could only refuse, and then a search for the
-same thing under another name.
+`roots` seeds nothing: a session on a peer used to get `@skill(remote)` whether or not it
+named it, and that was removed on 2026-12-27. A plan holds only what the rules file or a
+message named; a session that needs the `remote` skill names it.
 
-The seeding is by machine, not by message: `Space::is_local` is false for a session
-placed on a peer, whether or not its link answers right now, and the skill's body is read
-from this machine's own home either way. A session on this machine gets nothing — its plan
-does not grow by a skill it has no use for.
+The content side of the same rule: a `SKILL.md` names another skill or file with a
+reference only when that document cannot be understood without it. A pointer ("see the
+`handoff` skill") is plain text in backticks, because an `@skill(...)` there enters the
+walk and drags that skill's whole body into every plan that carries the pointing one.
 
-Measured on a real server, three cases: a local session's request carries no
-`@skill:remote`; a session created with `--remote` carries it, body and all, in its first
-request; and a session created here and then moved carries it from the first request
-after the move (the request before it does not), together with the card that names the
-peer.
+## the path a skill mention gains is the reader's
+
+`@skill(<name>)` expands to `@skill(<name>) (<path>)`, and that path is spelled in the
+reading session's space (`space::shown`), not the machine that holds the file: bare for a
+skill this machine holds when the session stands here, `remote://local/...` when the
+session stands on a peer, and `remote://<peer>/...` for a peer's own. `ls_skill` rows
+carry the same spelling, and the tail is always forward-slashed (SPEC's `C:/x`), so one
+file has one spelling. A local session keeps the machine's own absolute path; a session
+on a peer must name this machine, because a bare path would be read on that peer. See
+`docs/notes/server-space.md`.
 
 ## `roots` is the walk
 

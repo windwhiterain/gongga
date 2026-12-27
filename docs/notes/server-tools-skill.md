@@ -176,11 +176,13 @@ session on a peer gets that checkout's own skills, exactly as a local session ge
 own. The other two layers are this server's, so they are read here whatever machine the
 session works on.
 
-Each row's `path` is spelled with the machine that holds it -- `remote://<peer>/…` for a
-project skill on a peer, `remote://local/…` for one read here -- and the space's own name
-is what spells it (`Space::name`). No caller passes a machine into the walk: the file it
-read is the evidence, and a path handed to a reader carries the machine that must read it
-back.
+Each row's `path` is spelled for the session reading it (`space::shown`), not for the
+machine that holds the file: a skill this machine holds is bare for a session standing
+here and `remote://local/…` for one standing on a peer (where a bare path would be read on
+that peer), and a project skill on a peer is `remote://<peer>/…` for every reader. The
+tail is forward-slashed, so one file has one spelling. A stored import keeps the
+machine-named form (`space::landed`) so a later read cannot land it on another machine,
+and is re-spelled for the reader by the walk.
 
 A name in two layers is two rows with one name, and a skill call runs the nearer one --
 the row `@skill(...)` already read. There is no second spelling for "the other one":
