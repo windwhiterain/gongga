@@ -657,6 +657,7 @@ const NATIVE: &[&str] = &[
     "del_channel",
     "rename_channel",
     "get_trajectory",
+    "ls_outline",
     "clone_session",
     "sync_session",
     "list_skills",
@@ -883,6 +884,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
             cancel(d, origin, keep_alive).await
         }
         "get_trajectory" => get_trajectory(d, args, origin.session()).await,
+        "ls_outline" => ls_outline(d, args, origin.session()).await,
         "new_channel" => new_channel(d, args, origin.session()).await,
         "new_channel_id" => new_channel_id(d, args, origin.session()).await,
         "input_channel" => input_channel(d, args, origin.session()).await,
@@ -1232,10 +1234,12 @@ pub(crate) fn guard_harness_control(
     };
     let named = args.word("session").map(path_of);
     let target = match name {
-        "send_message" | "get_trajectory" | "mute_keepalive" | "new_channel" | "new_channel_id"
-        | "input_channel" | "rename_channel" | "ls_channel" | "del_channel" | "subscribe"
-        | "del_subscription" | "ls_subscription" | "set_goal" | "del_goal" | "import_skill"
-        | "del_skill" | "ls_skill" | "set_session_alias" => session_of(args, Some(caller)),
+        "send_message" | "get_trajectory" | "ls_outline" | "mute_keepalive" | "new_channel"
+        | "new_channel_id" | "input_channel" | "rename_channel" | "ls_channel" | "del_channel"
+        | "subscribe" | "del_subscription" | "ls_subscription" | "set_goal" | "del_goal"
+        | "import_skill" | "del_skill" | "ls_skill" | "set_session_alias" => {
+            session_of(args, Some(caller))
+        }
         "set_session" | "new_session" | "interrupt_session" | "sync_session" => {
             args.word("id").map(path_of)
         }
@@ -4498,6 +4502,36 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
         }),
     )
     .with_events(events)
+}
+
+/// The session's history outline: one node per turn that ended with a final answer.
+///
+/// # Invariant
+///
+/// The nodes are the event log's own `turn_end` records, read by their kind seek;
+/// a record that states no answer row is no node. The label is body-derived, so
+/// this answer belongs to a connection that watches the session.
+async fn ls_outline(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
+    let name = match caller_session("ls_outline", args, caller) {
+        Ok(name) => name,
+        Err(refusal) => return refusal,
+    };
+    let session = match d.sessions.get(&name) {
+        Ok(s) => s,
+        Err(e) => return Outcome::err(e.to_string()),
+    };
+    let nodes = match d.store.outline_nodes(session.id()) {
+        Ok(nodes) => nodes,
+        Err(e) => return Outcome::err(e.to_string()),
+    };
+    let listed: Vec<serde_json::Value> = nodes
+        .iter()
+        .map(|(turn, index, label)| serde_json::json!({"turn": turn, "index": index, "label": label}))
+        .collect();
+    Outcome::ok_with(
+        format!("{name}: {} outline node(s)", listed.len()),
+        serde_json::json!({"nodes": listed}),
+    )
 }
 
 /// The reply `get_trajectory` makes: the window and where the transcript ends.

@@ -156,6 +156,8 @@ pub enum Part {
     Header,
     /// One session's events.
     Pane,
+    /// One session's history outline column.
+    Outline,
     /// The way back to the newest row, drawn over a pane's last row.
     Bottom,
     /// The way back to the newest row of a pane's streaming reservation.
@@ -291,6 +293,7 @@ impl Screen {
             body: chunks[3],
             header_overlay: None,
             stream_overlay: render::command_stream_overlay(&self.panes, chunks[1].y, chunks[3]),
+            outline: None,
             note: None,
         });
         (slots, list, command)
@@ -351,6 +354,18 @@ impl Screen {
             return Some(name.to_string());
         }
         render::pane_at(&slots, column, row).map(str::to_string)
+    }
+
+    /// What a click on an outline row asks: `(window, index, marked, mark column)`.
+    pub fn outline_click(
+        &mut self,
+        width: u16,
+        height: u16,
+        column: u16,
+        row: u16,
+    ) -> Option<(String, i64, bool, bool)> {
+        let (slots, _, _) = self.layout_slots(width, height);
+        render::outline_click(&slots, &self.panes, column, row)
     }
 
     /// The session a click on `row` names, from the list, a pane, or a group.
@@ -427,6 +442,12 @@ impl Screen {
             return Some(Hit {
                 name: name.to_string(),
                 part: Part::Header,
+            });
+        }
+        if let Some(name) = render::outline_at(&slots, column, row) {
+            return Some(Hit {
+                name: name.to_string(),
+                part: Part::Outline,
             });
         }
         render::pane_at(&slots, column, row).map(|name| Hit {
@@ -681,6 +702,18 @@ impl Screen {
         // it is filed under is the pane, not a session.
         match hit.part {
             Part::List | Part::Fold => self.panes.scroll_list_by(rows),
+            Part::Outline => {
+                let (slots, _, _) = self.layout_slots(width, height);
+                if let Some(rect) = slots
+                    .iter()
+                    .find(|slot| slot.name == hit.name)
+                    .and_then(|slot| slot.outline)
+                {
+                    let total = render::outline_rows(self.panes.outline_nodes(&hit.name)).len();
+                    self.panes
+                        .outline_scroll_by(&hit.name, rows, total, rect.height as usize);
+                }
+            }
             _ => self.scroll_pane(&hit.name, rows),
         }
         true
@@ -1359,12 +1392,28 @@ impl Tui {
         self.dirty = true;
     }
 
-    /// The cap and margin the command layer last set: `block_size` rows (0 caps
-    /// nothing), and `box_edge` columns back.
-    pub fn set_render(&mut self, block_size: usize, box_edge: usize) {
+    /// The cap, margin and outline width the command layer last set.
+    pub fn set_render(&mut self, block_size: usize, box_edge: usize, outline_width: usize) {
         self.screen.panes.set_block_size(block_size);
         self.screen.panes.set_box_edge(box_edge);
+        self.screen.panes.set_outline_width(outline_width);
         self.dirty = true;
+    }
+
+    /// One window's history outline: the whole node list, key marks merged.
+    pub fn set_outline(&mut self, window: &str, nodes: &[client::protocol::OutlineNode]) {
+        self.screen.panes.set_outline(window, nodes);
+        self.dirty = true;
+    }
+
+    /// Places one window's events at a transcript row the run holds.
+    pub fn jump_to(&mut self, window: &str, index: i64) {
+        if let Some(offset) = self.screen.panes.jump_offset(window, index)
+            && let Some(pane) = self.screen.panes.get_mut(window)
+        {
+            pane.jump_to(offset);
+            self.dirty = true;
+        }
     }
 
     /// Keeps only the client's closed transcript interval.
@@ -1822,6 +1871,11 @@ impl Tui {
         match key.code {
             // Case-insensitive: Shift+Ctrl+Q arrives as 'Q'.
             KeyCode::Char('q' | 'Q') if control => Some(UiEvent::Intent(UiIntent::Quit)),
+            // SPEC's outline fold: the width is the client's setting, so the
+            // gesture asks the client to toggle it.
+            KeyCode::Char('o' | 'O') if control => Some(UiEvent::Intent(UiIntent::Operate {
+                operation: client::protocol::Operation::ToggleOutline,
+            })),
             _ => None,
         }
     }
@@ -2130,6 +2184,27 @@ impl Tui {
             // A row that names no session is only a group, and the only thing that
             // can happen to it is folding.
             Part::Fold => self.screen.panes.toggle_row(&hit.name),
+            // The outline's own clicks: the mark column toggles the key mark, the
+            // label beside it jumps the events to the answer.
+            Part::Outline => {
+                if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+                    && let Some((window, index, marked, mark_column)) =
+                        self.screen
+                            .outline_click(size.width, size.height, mouse.column, mouse.row)
+                {
+                    self.clicked = Some(match mark_column {
+                        true => client::protocol::Operation::MarkNode {
+                            session: window,
+                            index,
+                            marked: !marked,
+                        },
+                        false => client::protocol::Operation::JumpToNode {
+                            session: window,
+                            index,
+                        },
+                    });
+                }
+            }
             Part::List => {
                 if !self.is_session_row(&hit.name) {
                     self.screen.panes.toggle_row(&hit.name);

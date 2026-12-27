@@ -500,10 +500,13 @@ impl Model {
             RenderMessage::Render {
                 block_size,
                 box_edge,
+                outline_width: _,
             } => {
                 self.block_size = block_size;
                 self.box_edge = box_edge;
             }
+            // The desktop draws no outline pane; the nodes are the TUI's view.
+            RenderMessage::Outline { .. } | RenderMessage::Jump { .. } => {}
             RenderMessage::Line {
                 window,
                 kind,

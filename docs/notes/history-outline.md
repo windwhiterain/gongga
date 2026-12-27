@@ -1,0 +1,75 @@
+# History outline
+
+SPEC's `### History Outline`: each shown session's window draws an outline beside its
+events; a node is a turn's final answer, a click jumps to it, and the reader's key
+marks are listed in a section of their own.
+
+## Nodes are the event log's, not a table
+
+A turn's end already writes one `turn_end` record (`agent.rs::run_turn`), and the
+record already carries the whole answer. The outline adds two keys to that payload:
+`turn` (the turn's number, read from `turn_epoch` while the gate is still held) and
+`answer_index` (the transcript row of the turn's last assistant text row,
+`store::answer_row_of_turn`). A turn that ended without an answer states no
+`answer_index` and is no node.
+
+`store::outline_nodes` reads the session's `turn_end` records by the event log's own
+kind seek (`events_by_session_kind_id`) and extracts `(turn, index, label)`; the label
+is the answer's first non-empty line. No new table, no migration: the log is the
+source, and a record written before protocol 11 states no row, so it is no node --
+nothing invents a row for it.
+
+## The client asks once per connection, appends on turn end
+
+The client's journal is partial (only ranges it fetched), so the outline cannot be
+computed from it. On a watch change the runtime sends one quiet `ls_outline` per shown
+session (`Client::outline_requests`); the answer fills `Window::outline` and publishes
+`Sink::outline`. A live `turn_end` record appends its node once (dedup by index). A
+greeting clears the nodes and the fetched flag: the next watch asks again. `refresh`
+republishes the nodes of shown windows, so a front-end attaching again draws them
+without another round trip.
+
+Nodes are runtime state, like the interval: the server's log is the source, and the
+client copy keeps no second copy of it.
+
+## Key marks are the client's own
+
+`window_state::OutlineMarks` keeps marks in `client.toml` (`[outline_mark]`, one entry
+per session, value the comma-separated transcript rows), per session and index. The
+index is append-only, so a mark names the same answer across restarts, checkpoints and
+reconnects. Marks never travel to the server; two clients mark independently. The
+client merges marks into every outline it publishes (`merged_outline`); a server row
+never carries `marked`.
+
+`set_outline_mark` (client command) and `Operation::MarkNode` (the mark column's
+click) write the file and republish the outline. `State::toggle_outline` folds the
+width to 0 and remembers what it took away, so an unfold restores the operator's width;
+the memory is runtime only.
+
+## A jump is a Replace fill plus a placement
+
+`Operation::JumpToNode` / `jump_to` set `Window::jump`. `Client::update` asks a page
+starting at the row (`[index, index + room - 1]`, clamped to the watermark) as a
+`FillKind::Replace`; when the fill lands and the interval holds the row, `Sink::jump`
+tells the front-end to place it. A fill that lands without the row spends the ask, so
+an absent row cannot ask forever. The TUI places the block's first virtual row at the
+pane's top (`Log::jump_offset`, `Pane::jump_to`) and stops following; the scroll is the
+operator's afterwards, and the go-to-bottom button works as usual.
+
+## The pane
+
+`render::slot_of` gives the outline the right `outline_width` columns of the body (the
+events keep the rest; a width that leaves the events nothing is a fold). The rows are
+`outline_rows`: a title, the key section (marked nodes, newest first), a rule, then
+every node in turn order. A node appears in both sections when it is key; both rows
+name the same index. The mark column (two columns) toggles; the label jumps. The wheel
+over the outline scrolls the outline (`Panes::outline_scroll_by`), never the events.
+Ctrl+O sends `Operation::ToggleOutline`.
+
+## Wire
+
+- `PROTOCOL_VERSION` 11 declares the contract (see `docs/notes/protocol-message.md`).
+- Ship protocol 53: the gongga skill publishes `ls_outline`; a protocol-52 build
+  dispatches no such command. `crates/server/ship.toml` moves with it.
+- `RenderMessage::{Outline, Jump}` carry the nodes and the placement to the front-end;
+  `Render` carries `outline_width`. The desktop ignores the outline frames.

@@ -34,6 +34,7 @@ you are about to touch.
 | change what crosses the language boundary | [`client-render-wire.md`](client-render-wire.md), [`client-pipe.md`](client-pipe.md), `DESIGN.md` §1 "形态 2" |
 | add or change a command a session drives itself with | [`server-commands.md`](server-commands.md), [`server-goal.md`](server-goal.md), [`server-schedule.md`](server-schedule.md), [`server-state.md`](server-state.md) |
 | change what the window remembers (`client.toml`) | [`tui-state.md`](tui-state.md), [`tui-command.md`](tui-command.md) |
+| change the history outline, its nodes, jumps or key marks | [`history-outline.md`](history-outline.md), [`protocol-message.md`](protocol-message.md) |
 
 ## Naming debt (2026-11-07)
 
@@ -205,6 +206,7 @@ library holds the loop it runs.
 | [`client-render-wire.md`](client-render-wire.md) | `crates/client/src/render_wire.rs` |
 | [`tui-state.md`](tui-state.md) | `crates/client/src/window_state.rs` |
 | [`tui-command.md`](tui-command.md) | `crates/client/src/window_command.rs` |
+| [`history-outline.md`](history-outline.md) | the history outline: nodes, jumps, key marks (client, server, TUI) |
 
 ### server
 

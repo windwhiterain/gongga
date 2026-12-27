@@ -226,6 +226,8 @@ pub struct Slot {
     pub header_overlay: Option<Rect>,
     /// The expanded streaming widget drawn over the bottom of `body`, when open.
     pub stream_overlay: Option<Rect>,
+    /// The history outline's column on the right of `body`, when it is open.
+    pub outline: Option<Rect>,
     /// What the header says beside the name.
     pub note: Option<String>,
 }
@@ -326,6 +328,27 @@ fn slot_of(panes: &Panes, name: &str, column: Rect, sticky: Option<&str>) -> Slo
     });
     let overlay_rows = panes.streaming_overlay_height(name, body.height as usize);
     let stream_overlay = bottom_overlay(body, overlay_rows, body.y);
+    // The outline takes the right columns of the body; the events keep the rest.
+    let (body, outline) = match panes.outline_width() {
+        0 => (body, None),
+        columns => {
+            let columns = (columns as u16).min(body.width.saturating_sub(1));
+            if columns == 0 || body.height == 0 {
+                (body, None)
+            } else {
+                let events = Rect {
+                    width: body.width - columns,
+                    ..body
+                };
+                let outline = Rect {
+                    x: body.x + events.width,
+                    width: columns,
+                    ..body
+                };
+                (events, Some(outline))
+            }
+        }
+    };
     Slot {
         name: name.to_string(),
         frame,
@@ -337,6 +360,7 @@ fn slot_of(panes: &Panes, name: &str, column: Rect, sticky: Option<&str>) -> Slo
         body,
         header_overlay,
         stream_overlay,
+        outline,
         note,
     }
 }
@@ -1121,6 +1145,9 @@ fn draw_panes(f: &mut Frame, s: &mut Screen, area: Rect) {
             draw_seam(f, rule);
         }
         draw_rows(f, s, &slot.name, slot.body);
+        if let Some(rect) = slot.outline {
+            draw_outline(f, s, &slot.name, rect);
+        }
         if let Some(rect) = slot.stream_overlay {
             draw_stream_overlay(f, s, &slot.name, rect);
         }
@@ -1157,6 +1184,126 @@ fn draw_panes(f: &mut Frame, s: &mut Screen, area: Rect) {
 fn draw_seam(f: &mut Frame, rule: Rect) {
     let line = "─".repeat(rule.width as usize);
     f.render_widget(Paragraph::new(Line::from(Span::styled(line, dim()))), rule);
+}
+
+/// One drawn row of a history outline: a node, or the chrome around the sections.
+///
+/// # Invariant
+///
+/// The key section comes first, newest first, and the whole list below it in turn
+/// order: a node appears twice when it is key, once in each section, and both rows
+/// name the same transcript index.
+pub enum OutlineRow {
+    /// The pane's own title.
+    Title,
+    /// A key node, in the section of its own.
+    Key { index: i64, label: String },
+    /// The rule between the key section and the whole list.
+    Rule,
+    /// One node of the whole list, in turn order.
+    Node {
+        index: i64,
+        marked: bool,
+        label: String,
+    },
+}
+
+/// The rows an outline draws from its nodes, before any scroll.
+pub fn outline_rows(nodes: &[client::protocol::OutlineNode]) -> Vec<OutlineRow> {
+    let mut rows = vec![OutlineRow::Title];
+    for node in nodes.iter().rev().filter(|node| node.marked) {
+        rows.push(OutlineRow::Key {
+            index: node.index,
+            label: node.label.clone(),
+        });
+    }
+    rows.push(OutlineRow::Rule);
+    for node in nodes {
+        rows.push(OutlineRow::Node {
+            index: node.index,
+            marked: node.marked,
+            label: node.label.clone(),
+        });
+    }
+    rows
+}
+
+/// The mark column's width: the glyph and its space, before the label.
+const OUTLINE_MARK: usize = 2;
+
+/// Draws one window's outline: the key section, the rule, and every node.
+fn draw_outline(f: &mut Frame, s: &Screen, name: &str, rect: Rect) {
+    let rows = outline_rows(s.panes.outline_nodes(name));
+    let height = rect.height as usize;
+    let scroll = s
+        .panes
+        .outline_scroll_of(name)
+        .min(rows.len().saturating_sub(height));
+    let width = rect.width as usize;
+    for (at, row) in rows.iter().skip(scroll).take(height).enumerate() {
+        let area = Rect {
+            y: rect.y + at as u16,
+            height: 1,
+            ..rect
+        };
+        let line = match row {
+            OutlineRow::Title => Line::from(Span::styled("outline", dim())),
+            OutlineRow::Rule => Line::from(Span::styled("─".repeat(width), dim())),
+            OutlineRow::Key { label, .. } => {
+                let text = format!("* {label}");
+                let (text, _) = split_at_width(&text, width);
+                Line::from(Span::styled(text, Style::default().fg(Color::Yellow)))
+            }
+            OutlineRow::Node { marked, label, .. } => {
+                let glyph = if *marked { "*" } else { "·" };
+                let text = format!("{glyph} {label}");
+                let (text, _) = split_at_width(&text, width);
+                let style = if *marked {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    dim()
+                };
+                Line::from(Span::styled(text, style))
+            }
+        };
+        f.render_widget(Paragraph::new(line), area);
+    }
+}
+
+/// The window whose outline column covers this cell, when one does.
+pub fn outline_at(slots: &[Slot], column: u16, row: u16) -> Option<&str> {
+    slots
+        .iter()
+        .find(|slot| slot.outline.is_some_and(|rect| covers(&rect, column, row)))
+        .map(|slot| slot.name.as_str())
+}
+
+/// What a click on an outline row asks: `(window, node index, marked, mark column)`.
+///
+/// # Invariant
+///
+/// The mark column toggles the key mark; the label beside it jumps. The title and
+/// the rule name no node and answer nothing.
+pub fn outline_click(
+    slots: &[Slot],
+    panes: &Panes,
+    column: u16,
+    row: u16,
+) -> Option<(String, i64, bool, bool)> {
+    let slot = slots
+        .iter()
+        .find(|slot| slot.outline.is_some_and(|rect| covers(&rect, column, row)))?;
+    let rect = slot.outline?;
+    let rows = outline_rows(panes.outline_nodes(&slot.name));
+    let at = (row - rect.y) as usize + panes.outline_scroll_of(&slot.name);
+    let mark_column = ((column - rect.x) as usize) < OUTLINE_MARK;
+    match rows.get(at)? {
+        OutlineRow::Key { index, .. } => Some((slot.name.clone(), *index, true, mark_column)),
+        OutlineRow::Node { index, marked, .. } => {
+            Some((slot.name.clone(), *index, *marked, mark_column))
+        }
+        OutlineRow::Title | OutlineRow::Rule => None,
+    }
 }
 
 /// Draws the expanded streaming widget over `rect` without touching base geometry.

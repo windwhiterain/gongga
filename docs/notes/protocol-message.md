@@ -20,6 +20,17 @@ numbers match, so a new event or field ships with the protocol bump that declare
 an older peer cannot decode a message without it, so the shape change moves the
 protocol number. `version` stays the package version.
 
+## History outline (protocol 11)
+
+Protocol 11 declares the history outline: a `turn_end` record states its turn and the
+transcript row of its final answer (`turn`, `answer_index`), the native command
+`ls_outline` reads a session's nodes from those records, and the window gestures
+`Operation::JumpToNode`, `Operation::MarkNode` and `Operation::ToggleOutline` exist.
+The gestures are the client's own (`as_command` answers `None`); the server never sees
+them. A protocol-10 pair has none of these, so the number moves with them. The record
+payload is free-form data -- the new keys are a contract the bump declares, not a new
+`Event` variant. See `docs/notes/history-outline.md`.
+
 ## ClientMessage::Watch
 
 `Watch { sessions }` states the whole set of sessions whose conversation this

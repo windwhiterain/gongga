@@ -165,6 +165,19 @@ impl Pane {
         self.follow = true;
     }
 
+    /// Places one held row at the top of the pane: an outline node's jump.
+    ///
+    /// # Invariant
+    ///
+    /// The offset is the block's own position; the view stops following, and the
+    /// scroll stays the operator's afterwards.
+    pub fn jump_to(&mut self, offset: i64) {
+        self.resize_anchor = None;
+        self.resize_origin = None;
+        self.offset = offset;
+        self.follow = false;
+    }
+
     /// Rows between this view's newest drawn row and the newest one there is.
     pub fn from_bottom(&self) -> usize {
         (self.max_scroll - self.offset).max(0) as usize
@@ -231,6 +244,18 @@ pub struct Panes {
     /// SPEC's `active_quota` rows, as the command layer spelled them: newest
     /// request first.
     quota: Vec<crate::QuotaRow>,
+    /// The history outline nodes each window holds, as the client stated them.
+    ///
+    /// # Invariant
+    ///
+    /// A view of the client's state, never transcript ownership: a hidden window
+    /// keeps its nodes the way it keeps its blocks, and a deleted session's leave
+    /// with [`Self::forget`].
+    outlines: std::collections::BTreeMap<String, Vec<client::protocol::OutlineNode>>,
+    /// How far each window's outline is scrolled into its own rows.
+    outline_scroll: std::collections::BTreeMap<String, usize>,
+    /// The columns each shown window gives its outline; `0` folds it away.
+    outline_width: usize,
 }
 
 impl Panes {
@@ -245,7 +270,51 @@ impl Panes {
             unseen: std::collections::BTreeSet::new(),
             hidden: std::collections::BTreeMap::new(),
             quota: Vec::new(),
+            outlines: std::collections::BTreeMap::new(),
+            outline_scroll: std::collections::BTreeMap::new(),
+            outline_width: client::protocol::DEFAULT_OUTLINE_WIDTH,
         }
+    }
+
+    /// The columns each shown window gives its history outline.
+    pub fn outline_width(&self) -> usize {
+        self.outline_width
+    }
+
+    pub fn set_outline_width(&mut self, columns: usize) {
+        self.outline_width = columns;
+    }
+
+    /// Records one window's outline: the whole list, marks already merged.
+    pub fn set_outline(&mut self, window: &str, nodes: &[client::protocol::OutlineNode]) {
+        self.outlines.insert(window.to_string(), nodes.to_vec());
+    }
+
+    /// The nodes one window's outline draws, in the order the client stated them.
+    pub fn outline_nodes(&self, window: &str) -> &[client::protocol::OutlineNode] {
+        self.outlines
+            .get(window)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// How far one window's outline is scrolled into its rows.
+    pub fn outline_scroll_of(&self, window: &str) -> usize {
+        self.outline_scroll.get(window).copied().unwrap_or(0)
+    }
+
+    /// Scrolls one window's outline `rows` rows, positive into its past, within
+    /// the bound the last frame's height states.
+    pub fn outline_scroll_by(&mut self, window: &str, rows: i64, total: usize, height: usize) {
+        let max = total.saturating_sub(height) as i64;
+        let at = self.outline_scroll_of(window) as i64;
+        let next = (at - rows).clamp(0, max) as usize;
+        self.outline_scroll.insert(window.to_string(), next);
+    }
+
+    /// The offset that puts one transcript row's block at the top of its pane.
+    pub fn jump_offset(&self, window: &str, index: i64) -> Option<i64> {
+        self.log.jump_offset(window, index)
     }
 
     /// The place one window's relative paths stand in.
@@ -441,6 +510,8 @@ impl Panes {
         self.hidden.remove(name);
         self.log.forget(name);
         self.panes.retain(|pane| pane.name != name);
+        self.outlines.remove(name);
+        self.outline_scroll.remove(name);
     }
 
     /// The panes of one kind, in order.

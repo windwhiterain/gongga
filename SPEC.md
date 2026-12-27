@@ -301,6 +301,11 @@ fn import_skill(path: path, name: optional[str] = none, session: Session = calle
 fn del_skill(name: str, session: Session = caller())
   # removes one import; installed layers are untouched, and a name the import
   # shadowed resolves to the installed skill again.
+fn ls_outline(session: Session = caller()) -> list[{turn: int, index: int, label: str}]
+  # one node per turn that ended with a final answer, in turn order: `index` is the
+  # transcript row of the turn's last assistant text row, `label` its first non-empty
+  # line. Read from the session's `turn_end` records; a turn that ended without an
+  # answer, or one recorded before the outline, states no node.
 ```
 ## Python Cmd
 provided by a shipped uv python package.
@@ -406,7 +411,7 @@ continuation can read back what the copy came from.
 - main (vertical)
   - horizontal
     - [session{name (click: toggle show, if show change to true, set sticky session, if false and sticky, del sticky session; a modifier click toggles that one alone, a shift/alt+click (Alt in the Windows Terminal and VS Code, which reserve Shift for text selection) selects the visible rows from the last plain click through this one, one shown set)}] (vertical scroll, tree: a prefix of a name is a group row, a click on its marker folds it away)
-    - [{session(show = true){name, context (in tokens), cached (in n%, latest), tps (latest), ttft (latest), cwd, worktree{merged, changed}, model, thinking_effort, context_limit}(click: set sticky session), events}] (horizontal split):(vertical)
+    - [{session(show = true){name, context (in tokens), cached (in n%, latest), tps (latest), ttft (latest), cwd, worktree{merged, changed}, model, thinking_effort, context_limit}(click: set sticky session), events, outline}] (horizontal split):(vertical)
   - [active_quota{[provider, [mouth n%] [week n%] [5h n%] [credit n] [money n¥]] [resets: [mouth MM-DD HH:MM] [week MM-DD HH:MM] [5h MM-DD HH:MM]]} (horizontal, wrapped)]: update each step end. A window's reset instant is shown as `MM-DD HH:MM` in the front-end machine's local zone beside it only when the provider reported a parseable instant with an explicit offset; unstated or unreadable stays unstated.
     - the `k` providers asked most recently, one row each, in that order; the rows are drawn side
       by side and wrap at the window's width. `k` is the client's own number.
@@ -463,6 +468,23 @@ events (vertical) :=
   - Ctrl+Click: toggle that one session's window.
   - Shift/Alt+Click: range-select the visible rows from the last plain click through this one.
   - Ctrl+Q: exit.
+  - Ctrl+O: fold/unfold the history outline (`set_render --outline_width`).
+
+### History Outline
+- each shown session's window splits its events area horizontally: the events on the
+  left, the session's outline in `outline_width` columns on the right; `0` folds it away.
+- a node is one turn's final answer: the transcript row of the turn's last assistant
+  text row. A turn that ended without one states no node.
+- the outline's top section lists the key nodes alone, newest first; a rule, then every
+  node in turn order. A click on a node's label jumps the events to that row, the answer
+  at the pane's top; a click on its mark column toggles the key mark. The wheel over the
+  outline scrolls the outline; the events keep their own scroll and go-to-bottom.
+- key marks are this client's own state (`client.toml`, per session and transcript row),
+  never sent to the server: two clients mark independently, and a mark outlives a
+  connection because the row it names is append-only.
+- nodes are server state: the `turn_end` record carries `turn` and `answer_index`, and
+  `ls_outline` reads the session's whole outline from those records. A client asks it for
+  the sessions it shows and appends nodes as `turn_end` records arrive.
 
 ## Sticky
 sticky is a client feature for convinence.
@@ -479,8 +501,13 @@ def del_sticky(type: type)
 RenderConfig := {
   block_size: int = 8, # max line count of non-output block, auto scroll.
   box_edge: int = 2, # columns at each side of an opened block where the wheel scrolls the
+  outline_width: int = 24, # columns each shown window gives its history outline; 0 folds it
 }
 def set_render(config: RenderConfig[..])
+def set_outline_mark(session: Session, index: int, marked: bool = true)
+  # this client's key mark for one outline node; kept in client.toml, never sent to the server.
+def jump_to(session: Session, index: int)
+  # place the session's events at a transcript row, the answer at the top of the pane.
 ClientSessionConfig := {
   client: bool = default(), # if create in client, defailt true, else false
   show: bool = default(), # if create in client, default true, else false.

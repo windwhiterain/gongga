@@ -692,6 +692,11 @@ pub async fn run(
                     .is_ok()
             {
                 last_watch = Some(shown);
+                // The outline belongs to the watch: ask for what this connection
+                // has not read, and republish what it already holds.
+                for message in client.outline_requests(ui.sink().as_mut()) {
+                    let _ = open.send(message).await;
+                }
             }
         }
     };

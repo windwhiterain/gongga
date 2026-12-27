@@ -1485,16 +1485,80 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![session_id], |r| r.get::<_, String>(0))?;
         for row in rows {
-            let display = row?;
-            let value: serde_json::Value =
-                serde_json::from_str(&display).unwrap_or(serde_json::Value::Null);
-            if value.get("role").and_then(|v| v.as_str()) == Some("assistant")
-                && let Some(text) = value.get("text").and_then(|v| v.as_str())
-            {
-                return Ok(Some(text.to_string()));
+            if let Some(text) = assistant_text(&row?) {
+                return Ok(Some(text));
             }
         }
         Ok(None)
+    }
+
+    /// One turn's final answer: its last assistant text row, or `None`.
+    ///
+    /// # Invariant
+    ///
+    /// The outline's node identity is this row's `[index]`, append-only like every
+    /// transcript row, so a mark or a jump names the same answer across restarts
+    /// and checkpoints. The assistant check is the one [`Self::last_answer`] makes:
+    /// a `text` row the model did not write is not an answer.
+    pub fn answer_row_of_turn(
+        &self,
+        session_id: i64,
+        turn: i64,
+    ) -> anyhow::Result<Option<(i64, String)>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT [index], display FROM messages WHERE session_id = ?1 AND turn = ?2 \
+             AND kind = 'text' ORDER BY [index] DESC LIMIT 8",
+        )?;
+        let rows = stmt.query_map(params![session_id, turn], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (index, display) = row?;
+            if let Some(text) = assistant_text(&display) {
+                return Ok(Some((index, text)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// One session's outline nodes in turn order, as `(turn, index, label)`.
+    ///
+    /// # Invariant
+    ///
+    /// Read from the event log's own kind seek, never a walk of the transcript:
+    /// the record was written once at the turn's end and carries the row. A record
+    /// from before the outline states no `answer_index` and is no node -- nothing
+    /// here invents a row for it. The label is the answer's first non-empty line:
+    /// body-derived, so only a watcher receives it.
+    pub fn outline_nodes(&self, session_id: i64) -> anyhow::Result<Vec<(i64, i64, String)>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
+            "SELECT payload FROM events WHERE session_id = ?1 AND kind = 'turn_end' \
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![session_id], |r| r.get::<_, String>(0))?;
+        let mut nodes = Vec::new();
+        for row in rows {
+            let payload: serde_json::Value =
+                serde_json::from_str(&row?).unwrap_or(serde_json::Value::Null);
+            let (Some(turn), Some(index)) = (
+                payload.get("turn").and_then(serde_json::Value::as_i64),
+                payload
+                    .get("answer_index")
+                    .and_then(serde_json::Value::as_i64),
+            ) else {
+                continue;
+            };
+            let label = payload
+                .get("answer")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|answer| answer.lines().map(str::trim).find(|line| !line.is_empty()))
+                .unwrap_or_default()
+                .to_string();
+            nodes.push((turn, index, label));
+        }
+        Ok(nodes)
     }
 
     /// The provider's last input measurement and the transcript generation it belongs to.
@@ -4747,6 +4811,24 @@ pub(crate) enum Kind {
     Info,
     BuiltinCall,
     LiveCompactRequest,
+}
+
+/// The text of a stored assistant text row, or `None` for any other row.
+///
+/// # Invariant
+///
+/// The one reader of a `text` row's display both answer queries share: a row the
+/// model did not write is not an answer, and a display that does not parse states
+/// no text rather than a guess.
+fn assistant_text(display: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(display).ok()?;
+    if value.get("role").and_then(|v| v.as_str()) != Some("assistant") {
+        return None;
+    }
+    value
+        .get("text")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
 }
 
 impl Kind {
