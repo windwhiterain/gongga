@@ -115,6 +115,10 @@ impl Run {
         self.dir.join(format!("evolve-{stamp}-receipt.json"))
     }
 
+    fn phase_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-phase.json"))
+    }
+
     fn read_current(&self) -> Option<String> {
         std::fs::read_to_string(self.current())
             .ok()

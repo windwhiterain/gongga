@@ -183,6 +183,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     }
     let restored = handover.is_none().then(|| tui.restore());
     let _ = writer.await;
+    let predecessor = process.id();
     let waited = process.wait().await.context("waiting for gongga-client");
     reader.abort();
     let read = reader.await;
@@ -200,7 +201,8 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
     let show_cover = tui.cover_visible();
     match handover {
         Some(request) => {
-            let outcome = crate::handoff::run(args, &request, draft, show_cover, &mut tui).await;
+            let outcome =
+                crate::handoff::run(args, &request, draft, show_cover, predecessor, &mut tui).await;
             if let (Some(path), Err(error)) = (&request.receipt, &outcome) {
                 let _ = client::protocol::evolve::write_receipt(
                     path,

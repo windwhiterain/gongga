@@ -105,8 +105,23 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
     let worker = d.clone();
     let work_origin = origin.clone();
     let asked = stamp.clone();
+    let receipt_path = run.receipt_file(&stamp);
+    let phase_path = run.phase_file(&stamp);
     tokio::spawn(async move {
-        match work(&worker, &run, &root, &asked, &exe, parts, &manifest).await {
+        match work(
+            &worker,
+            &run,
+            &root,
+            &asked,
+            &exe,
+            parts,
+            &manifest,
+            &session,
+            &receipt_path,
+            &phase_path,
+        )
+        .await
+        {
             Ok(Done::Cancel(text)) => {
                 // Written before the cancel: the successor's resume is what reads it.
                 super::notice(&worker, &session, text, false).await;
@@ -115,6 +130,13 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
             }
             Ok(Done::Requested(text)) => super::notice(&worker, &session, text, true).await,
             Err(why) => {
+                let _ = protocol::evolve::write_receipt(
+                    &receipt_path,
+                    false,
+                    std::process::id(),
+                    &format!("evolve swap {asked} failed: {why}"),
+                );
+                let _ = protocol::evolve::fail_phase(&phase_path, std::process::id(), &why);
                 if !parts.server && super::lease_holder(&run).as_deref() == Some(asked.as_str()) {
                     let _ = std::fs::remove_dir_all(run.lease());
                 }
@@ -146,6 +168,7 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
 
 /// The work behind the receipt: prove, publish, and come back with what is left
 /// to do.
+#[allow(clippy::too_many_arguments)]
 async fn work(
     d: &Dispatch,
     run: &Run,
@@ -154,11 +177,25 @@ async fn work(
     exe: &Path,
     parts: Parts,
     manifest: &Manifest,
+    session: &str,
+    receipt_path: &Path,
+    phase_path: &Path,
 ) -> Result<Done, String> {
+    let _ = std::fs::remove_file(receipt_path);
+    let _ = std::fs::remove_file(phase_path);
     let home = d.agent.home.clone();
     let mut waiter_pid = 0u32;
+    let staged_protocol = staged_protocol(exe).await?;
+    if !parts.server && staged_protocol != protocol::PROTOCOL_VERSION {
+        return Err(format!(
+            "evolve: staged server speaks wire protocol {staged_protocol} and this server \
+             speaks {}; a client/UI-only swap cannot cross wire protocols because the server \
+             is not replaced. Swap with parts [\"server\",...] so server and client move \
+             together",
+            protocol::PROTOCOL_VERSION
+        ));
+    }
     if parts.server {
-        let staged_protocol = staged_protocol(exe).await?;
         if staged_protocol != protocol::PROTOCOL_VERSION && !parts.client {
             return Err(format!(
                 "evolve: staged server speaks wire protocol {staged_protocol} and this server \
@@ -179,17 +216,26 @@ async fn work(
             Some(pid) => pid,
             None => return Err(format!("evolve: stage {stamp} has no TUI owner")),
         };
-        let owner = super::active_tui_owner(stated_owner).map_err(|why| {
+        let mut owner = super::active_tui_owner(stated_owner).map_err(|why| {
             format!("evolve: TUI owner for stage {stamp} cannot run the handoff: {why}")
         })?;
-        let receipt_path = run.receipt_file(stamp);
-        let _ = std::fs::remove_file(&receipt_path);
+        protocol::evolve::begin_phase(
+            phase_path,
+            Some(session),
+            std::process::id(),
+            &format!(
+                "parts={} staged_protocol={staged_protocol}",
+                manifest.get("parts").unwrap_or("")
+            ),
+        )
+        .map_err(|e| format!("evolve: writing the handoff phase: {e}"))?;
         let mut request = protocol::Args::new();
         request.insert("owner", owner.to_string());
         request.insert("parts", manifest.get("parts").unwrap_or("").to_string());
         request.insert("client", manifest.get("client").unwrap_or("").to_string());
         request.insert("tui", manifest.get("tui").unwrap_or("").to_string());
         request.insert("receipt", receipt_path.to_string_lossy().into_owned());
+        request.insert("phase", phase_path.to_string_lossy().into_owned());
         let answered = crate::commands::request_evolve(d, &request).await;
         if !answered.ok {
             return Err(format!(
@@ -200,8 +246,22 @@ async fn work(
         }
         // The wait has no total deadline: the receipt or the owner's exit ends it.
         let receipt = loop {
-            if let Some(receipt) = protocol::evolve::read_receipt(&receipt_path) {
+            if let Some(receipt) = protocol::evolve::read_receipt(receipt_path) {
                 break receipt;
+            }
+            // Re-resolve the active leaf each round: a UI handoff leaves the old
+            // TUI as console supervisor and its successor as the new leaf.
+            match super::active_tui_owner(stated_owner) {
+                Ok(leaf) => owner = leaf,
+                Err(why) => {
+                    if !os::alive(owner) {
+                        return Err(format!(
+                            "evolve: TUI owner pid {owner} exited before the {} handoff was \
+                             confirmed ({why}); not cancelling the server",
+                            manifest.get("parts").unwrap_or("")
+                        ));
+                    }
+                }
             }
             if !os::alive(owner) {
                 return Err(format!(
@@ -226,7 +286,7 @@ async fn work(
             ));
         }
         if !parts.server {
-            // The successor is proved connected; only a server part still holds the lease.
+            // The successor is proved ready; only a server part still holds the lease.
             if super::lease_holder(run).as_deref() == Some(stamp) {
                 let _ = std::fs::remove_dir_all(run.lease());
             }
@@ -236,6 +296,17 @@ async fn work(
                 receipt.message
             )));
         }
+    } else if protocol::evolve::read_phase(phase_path).is_none() {
+        protocol::evolve::begin_phase(
+            phase_path,
+            Some(session),
+            std::process::id(),
+            &format!(
+                "parts={} staged_protocol={staged_protocol}",
+                manifest.get("parts").unwrap_or("")
+            ),
+        )
+        .map_err(|e| format!("evolve: writing the handoff phase: {e}"))?;
     }
 
     // Last proof before cancel: alive and beating. Freshness is the question,
@@ -260,6 +331,13 @@ async fn work(
             home.display()
         ));
     };
+    protocol::evolve::mark_phase(
+        phase_path,
+        protocol::evolve::HandoffPhase::Committed,
+        std::process::id(),
+        &format!("old_pid {old_pid}; waiter {waiter_pid}; staged_protocol {staged_protocol}"),
+    )
+    .map_err(|e| format!("evolve: recording the committed phase: {e}"))?;
 
     let mut report = format!("evolve swap {stamp} finished: the successor is proved and waiting\n");
     report.push_str(&disk_line("disk before:", root));
