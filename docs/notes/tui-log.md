@@ -49,15 +49,18 @@ blocks after it. Link recognition at draw time styles those same rows again and
 never adds one, so a block that was measured cannot grow under its successors.
 
 On a later width change every history block is re-wrapped and the run is placed
-again from its existing first position. Each drawn frame records the visible user
-block nearest the middle of its history viewport and the block's viewport-relative
-row. The next width change uses that last drawn anchor, so an asynchronous document
-refit cannot silently change which block the operator was reading. The pane's new
-offset restores the same absolute screen row, including any change in the history
-viewport's own origin. A following pane keeps following the newest row instead. If
-preserving that row needs padding outside the run, the history viewport draws the
-padding on the exposed side; the next scroll gesture returns the pane to its normal
-bounds.
+again from its existing first position; a restated document (`Log::document` with
+the row the run already holds) replaces that block's rows and re-places the run
+again, so the blocks after it follow its new height. Each drawn frame records the
+block at the middle of its history viewport -- the block whose rows cover the
+middle row, whatever its kind -- and the screen row of that block's middle row.
+The next width change uses that last drawn anchor, so an asynchronous document
+refit cannot silently change which message the operator was reading. The pane's
+new offset restores that middle row to the same absolute screen row, including any
+change in the history viewport's own origin. A following pane keeps following the
+newest row instead. If preserving that row needs padding outside the run, the
+history viewport draws the padding on the exposed side; the next scroll gesture
+returns the pane to its normal bounds.
 
 Open streaming blocks stay outside history. Provider deltas for several tool
 calls may interleave, so each stream key owns one writer block and the fixed
