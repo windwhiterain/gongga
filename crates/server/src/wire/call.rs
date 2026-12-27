@@ -1,13 +1,11 @@
-//! The native JSON call codec: repairs a provider's arguments into parseable JSON.
+//! The JSON call codec: repairs and parses a provider's tool-call arguments.
 
 use serde_json::Value;
 
-use super::CallCodec;
-
-/// The native wire: the provider parses tool calls; arguments arrive as JSON text.
+/// The call wire: the provider parses tool calls; arguments arrive as JSON text.
 pub struct NativeJson;
 
-impl CallCodec for NativeJson {
+impl NativeJson {
     /// The arguments a provider sent, as JSON a later request can carry back.
     ///
     /// # Invariant
@@ -16,7 +14,7 @@ impl CallCodec for NativeJson {
     /// arguments that are not JSON -- bare values, a trailing comma, a tail cut off
     /// mid-key -- and one that cannot read its own output rejects the whole next
     /// request. Only the cheapest rule that parses wins.
-    fn repair(&self, raw: &str) -> String {
+    pub fn repair(&self, raw: &str) -> String {
         let raw = raw.trim();
         if raw.is_empty() {
             return "{}".to_string();
@@ -37,6 +35,11 @@ impl CallCodec for NativeJson {
             }
         }
         "{}".to_string()
+    }
+
+    /// The tool's parameters parsed from the JSON arguments; unreadable becomes `{}`.
+    pub fn parse(&self, raw: &str, _schema: Option<&Value>) -> Value {
+        serde_json::from_str(raw).unwrap_or_else(|_| serde_json::json!({}))
     }
 }
 

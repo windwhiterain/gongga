@@ -4961,7 +4961,7 @@ impl MessageRow {
 ///
 /// A channel notice is a late `exec` result. Its envelope is recognized by the fields
 /// every channel result carries, and the returned description uses the ordinary
-/// tool-result `/output` projection and verdict head.
+/// XML result projection and verdict head.
 pub(crate) fn injected_tool_result(text: &str, identity: &str) -> Option<ToolResultRender> {
     let (envelope, _) = text.split_once('\n').unwrap_or((text, ""));
     let value: serde_json::Value = serde_json::from_str(envelope).ok()?;
@@ -4971,12 +4971,7 @@ pub(crate) fn injected_tool_result(text: &str, identity: &str) -> Option<ToolRes
     {
         return None;
     }
-    let projected = if value.get("output").and_then(serde_json::Value::as_str) == Some("<unescape>")
-    {
-        text.to_string()
-    } else {
-        crate::tools::unescaped_result(&value, "/output")?
-    };
+    let projected = crate::tools::projected_result(&value)?;
     let id = value
         .get("id")
         .and_then(serde_json::Value::as_str)

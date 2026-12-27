@@ -16,7 +16,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::session::{Machine, Workspace};
 use crate::store::Store;
-use crate::wire::ResultCodec;
 
 pub mod alias;
 pub mod channel;
@@ -289,12 +288,10 @@ pub(crate) fn standing_dir(cwd: &std::path::Path) -> PathBuf {
 pub struct ToolOutcome {
     /// What the model is handed back: a JSON document, or the text.
     pub output: Value,
-    /// The provider-only projection when a command named one result path to unescape.
+    /// The provider-only projection of `output`: the XML wire text the model reads.
     pub wire_output: Option<String>,
     /// Whether the call layer replaced this answer with a cap notice and spilled it.
     pub capped: bool,
-    /// The JSON Pointer behind `wire_output`, so a capped answer projects its new text.
-    pub unescape: Option<String>,
     pub ok: bool,
     /// Whether this call ends the turn: no further request follows it.
     pub end_turn: bool,
@@ -319,7 +316,6 @@ impl ToolOutcome {
             output,
             wire_output: None,
             capped: false,
-            unescape: None,
             ok,
             end_turn: false,
             result_index: None,
@@ -338,17 +334,15 @@ impl ToolOutcome {
         self.wire_output = Some(output);
         self
     }
-
-    /// States the result path whose string the provider projection appends.
-    pub fn with_unescape(mut self, path: Option<String>) -> Self {
-        self.unescape = path;
-        self
-    }
 }
 
-/// The wire codec's text rendering; see [`crate::wire::ResultCodec::text`].
+/// The answer as text, not projected: a string as it is, a document as its JSON.
 pub fn answer_text(output: &Value) -> String {
-    crate::wire::codec().text(output)
+    match output {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
 }
 
 /// A printed answer as a document when it is one: an object or array stays structured.
@@ -359,17 +353,9 @@ pub fn document(text: String) -> Value {
     }
 }
 
-/// The provider projection for a skill answer that names no narrower result path.
-///
-/// # Invariant
-///
-/// `/message` projects only a top-level string. An object or array keeps its ordinary
-/// JSON projection, so the same default is safe for every skill result shape.
-pub(crate) const SKILL_UNESCAPE: &str = "/message";
-
-/// The wire codec's wire rendering; see [`crate::wire::ResultCodec::wire_text`].
-pub(crate) fn unescaped_result(result: &Value, path: &str) -> Option<String> {
-    crate::wire::codec().wire_text(result, path)
+/// The XML result projection; a blank answer projects nothing.
+pub(crate) fn projected_result(result: &Value) -> Option<String> {
+    crate::wire::wire_text(result)
 }
 
 /// A tool the model can call; a boxed future instead of `async_trait`, one macro less.
@@ -427,11 +413,6 @@ pub trait Tool: Send + Sync {
         None
     }
 
-    /// One result path to append below its JSON in context.
-    fn unescape(&self) -> Option<&str> {
-        None
-    }
-
     fn run<'a>(
         &'a self,
         args: Value,
@@ -466,11 +447,6 @@ pub trait Cmd: Send + Sync {
 
     /// The command this one hands its call to, when that is all it does.
     fn forwards_to(&self) -> Option<&str> {
-        None
-    }
-
-    /// One result path to append below its JSON in context.
-    fn unescape(&self) -> Option<&str> {
         None
     }
 }
@@ -634,7 +610,6 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     let routed = cmd.name.clone();
     let done = layer.run(session, cmd, Some(call_id)).await;
     let rows = answer_rows(&done.events);
-    let unescape = done.unescape.clone();
     // A JSON command answer stays an object, not a string a reader must unescape.
     let output = document(done.message);
     // A command answers with its own shape; SPEC's `Result` is a channel tool's answer.
@@ -646,13 +621,9 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     if !rows.is_empty() {
         answer["events"] = Value::Array(rows);
     }
-    let wire_output = unescape
-        .clone()
-        .and_then(|path| unescaped_result(&answer, &path));
+    let wire_output = projected_result(&answer);
     let marks = result_marks(&routed, &answer, &answer_text(&answer));
-    let mut outcome = ToolOutcome::of(answer, done.ok)
-        .with_unescape(unescape)
-        .with_links(marks);
+    let mut outcome = ToolOutcome::of(answer, done.ok).with_links(marks);
     if let Some(projected) = wire_output {
         outcome = outcome.with_wire_output(projected);
     }
@@ -854,10 +825,6 @@ impl Tool for Specd {
 
     fn forwards_to(&self) -> Option<&str> {
         self.work.forwards_to()
-    }
-
-    fn unescape(&self) -> Option<&str> {
-        self.work.unescape()
     }
 
     fn run<'a>(
@@ -1153,10 +1120,9 @@ impl ToolRegistry {
         let ctx = &named;
         let mut outcome = self.run(name, args, ctx).await;
         outcome = capped(ctx, name, &shared, cap, outcome);
-        // A projection below the JSON is rebuilt from the capped answer, never the old.
+        // The XML projection is rebuilt from the capped answer, never the old.
         if outcome.wire_output.is_none()
-            && let Some(path) = outcome.unescape.as_deref()
-            && let Some(projected) = unescaped_result(&outcome.output, path)
+            && let Some(projected) = projected_result(&outcome.output)
         {
             outcome = outcome.with_wire_output(projected);
         }
@@ -1220,11 +1186,7 @@ impl ToolRegistry {
             Ok(args) => args,
             Err(why) => return ToolOutcome::err(format!("`{name}` did not run: {why}")),
         };
-        let unescape = tool.unescape().map(str::to_string);
-        let mut outcome = invoke(name, tool, args, ctx).await;
-        if let Some(path) = unescape.as_ref() {
-            outcome = outcome.with_unescape(Some(path.clone()));
-        }
+        let outcome = invoke(name, tool, args, ctx).await;
         // The call ended; the look is a task of its own, so nothing waits on it.
         crate::explore::after_job(ctx, name);
         outcome
@@ -1665,10 +1627,7 @@ pub(crate) fn capped(
     let wire_output = if output == outcome.output {
         outcome.wire_output.clone()
     } else {
-        outcome
-            .unescape
-            .as_deref()
-            .and_then(|path| unescaped_result(&output, path))
+        projected_result(&output)
     };
     let capped = output != outcome.output;
     ToolOutcome {

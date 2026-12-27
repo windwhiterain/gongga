@@ -2139,8 +2139,9 @@ impl Agent {
             return CallEnd::Stopped;
         }
         self.publish_status(id, name, SessionStatus::Wait);
+        let schema = self.tools().get(&tool).map(|t| t.spec().schema());
         let arguments: serde_json::Value =
-            serde_json::from_str(&arguments_given).unwrap_or_else(|_| json!({}));
+            crate::wire::call_codec().parse(&arguments_given, schema.as_ref());
         // Read this model's argument aliases; the stored call keeps its own words.
         // See `docs/notes/model-aliases.md`.
         let mut arguments = arguments;

@@ -163,7 +163,6 @@ pub fn native_rows(names: &[&str]) -> Vec<CommandSpec> {
             match declared {
                 Some((package, schema)) => CommandSpec {
                     skill: None,
-                    unescape: None,
                     target: CommandTarget::Server,
                     name: (*name).to_string(),
                     description: description_of(schema, name, &package.skill),
@@ -177,7 +176,6 @@ pub fn native_rows(names: &[&str]) -> Vec<CommandSpec> {
                     );
                     CommandSpec {
                         skill: None,
-                        unescape: None,
                         target: CommandTarget::Server,
                         name: (*name).to_string(),
                         description: String::new(),
@@ -207,11 +205,6 @@ pub fn rows(known: &[CommandSpec]) -> Vec<CommandSpec> {
             }
             out.push(CommandSpec {
                 skill: Some(package.skill.clone()),
-                unescape: schema
-                    .get("unescape")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| Some(crate::tools::SKILL_UNESCAPE.to_string())),
                 target: CommandTarget::Server,
                 name: function.clone(),
                 description: description_of(schema, function, &package.skill),

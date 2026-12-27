@@ -60,8 +60,6 @@ struct Manifest {
     #[serde(default)]
     description: Option<String>,
     arguments: Vec<Signature>,
-    #[serde(default)]
-    unescape: Option<String>,
 }
 
 /// One argument of one declared function, as the contract answered it.
@@ -105,7 +103,7 @@ struct State {
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
 struct Fingerprint {
     commit: String,
-    declarations: Vec<(String, String, String, Option<String>)>,
+    declarations: Vec<(String, String, String)>,
     packages: Vec<PackageFile>,
 }
 
@@ -264,14 +262,7 @@ impl ContentCommands {
             commit: crate::ship::resolved_commit().unwrap_or_default(),
             declarations: declared
                 .iter()
-                .map(|c| {
-                    (
-                        c.name.clone(),
-                        c.skill.clone(),
-                        c.function.clone(),
-                        c.unescape.clone(),
-                    )
-                })
+                .map(|c| (c.name.clone(), c.skill.clone(), c.function.clone()))
                 .collect(),
             packages: declared
                 .iter()
@@ -357,7 +348,6 @@ impl ContentCommands {
             function: declaration.function.clone(),
             description: description_of(&reply, &declaration.function),
             arguments: signature_of(&reply, &declaration.function)?,
-            unescape: declaration.unescape.clone(),
         })
     }
 }
@@ -521,7 +511,6 @@ fn spec_of(manifest: &Manifest, row: Option<&ToolSpec>) -> CommandSpec {
         })
         .collect();
     CommandSpec {
-        unescape: manifest.unescape.clone(),
         target: CommandTarget::Server,
         skill: Some(manifest.skill.clone()),
         name: manifest.name.clone(),

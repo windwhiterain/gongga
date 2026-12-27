@@ -19,7 +19,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::multimodal::Modality;
 use crate::store::{activity_detail, activity_name};
-use crate::wire::CallCodec;
 
 /// A connect this slow is a broken route, not a slow provider.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -2835,9 +2834,9 @@ fn parse_sse_block(block: &str) -> Option<SseEvent> {
     Some(SseEvent { name, data: parsed })
 }
 
-/// The wire codec's argument repair; see [`crate::wire::CallCodec::repair`].
+/// The call codec's argument repair; see [`crate::wire::NativeJson::repair`].
 pub(crate) fn repair_arguments(raw: &str) -> String {
-    crate::wire::NativeJson.repair(raw)
+    crate::wire::call_codec().repair(raw)
 }
 
 /// `response.<type>.<phase>` for a provider tool's own progress beats.

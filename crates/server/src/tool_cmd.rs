@@ -159,7 +159,6 @@ pub fn catalog(tools: &crate::tools::ToolRegistry) -> Vec<protocol::CommandSpec>
             // tool call and are not on a command line.
             protocol::CommandSpec {
                 skill: None,
-                unescape: None,
                 name: tool.name().to_string(),
                 description: format!("Run the `{}` tool for one session.", tool.name()),
                 args,

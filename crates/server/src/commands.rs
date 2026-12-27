@@ -535,8 +535,6 @@ pub struct Outcome {
     pub ok: bool,
     pub message: String,
     pub data: Option<serde_json::Value>,
-    /// One JSON Pointer in the tool-facing `Result` to append below its JSON.
-    pub unescape: Option<String>,
     /// The events this answer is made of, each with the number it was stored at.
     ///
     /// # Invariant
@@ -555,7 +553,6 @@ impl Outcome {
             ok: true,
             message: message.into(),
             data: None,
-            unescape: None,
             events: Vec::new(),
         }
     }
@@ -565,7 +562,6 @@ impl Outcome {
             ok: true,
             message: message.into(),
             data: Some(data),
-            unescape: None,
             events: Vec::new(),
         }
     }
@@ -575,7 +571,6 @@ impl Outcome {
             ok: false,
             message: message.into(),
             data: None,
-            unescape: None,
             events: Vec::new(),
         }
     }
@@ -583,14 +578,6 @@ impl Outcome {
     /// Attaches the rows this command answers with, oldest first.
     pub fn with_events(mut self, events: Vec<(Option<u64>, Event)>) -> Self {
         self.events = events;
-        self
-    }
-
-    /// States the one result path this command wants projected below its JSON.
-    pub fn with_unescape(mut self, path: Option<String>) -> Self {
-        if path.is_some() {
-            self.unescape = path;
-        }
         self
     }
 }
@@ -864,11 +851,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
     // `offered` controls the tool list, not command access: a model that starts a
     // channel must be able to end it.
     if spec.target == CommandTarget::ServerScript {
-        return d
-            .scripts
-            .run(name, args)
-            .await
-            .with_unescape(spec.unescape.clone());
+        return d.scripts.run(name, args).await;
     }
     // Before the tool arm: a row forwarding to this name would hand it back for ever.
     if let Some(caller) = origin.session()
@@ -877,9 +860,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         return refusal;
     }
     if let Some(route) = d.declared.route(name).await {
-        return declared_command(d, &route, args, origin.session())
-            .await
-            .with_unescape(spec.unescape.clone());
+        return declared_command(d, &route, args, origin.session()).await;
     }
     let outcome = match name {
         "send_message" => send_message(d, args, origin).await,
@@ -956,7 +937,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
             "{other} is published as a server command but has no handler"
         )),
     };
-    outcome.with_unescape(spec.unescape.clone())
+    outcome
 }
 
 /// Finds the command a call names, or says why it cannot run here.
@@ -3319,12 +3300,6 @@ async fn skill_command(
         .and_then(|document| document.get("functions"))
         .and_then(serde_json::Value::as_object)
         .and_then(|functions| functions.get(function));
-    // A skill answers its top-level string at /output unless its schema names another path.
-    let unescape = function_schema
-        .and_then(|schema| schema.get("unescape"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
-        .or_else(|| Some(crate::tools::SKILL_UNESCAPE.to_string()));
     let required = function_schema
         .and_then(|schema| schema.get("harness_control"))
         .and_then(serde_json::Value::as_bool)
@@ -3396,7 +3371,6 @@ async fn skill_command(
         true => Outcome::ok(crate::tools::answer_text(&outcome.output)),
         false => Outcome::err(crate::tools::answer_text(&outcome.output)),
     }
-    .with_unescape(unescape)
 }
 
 /// Runs one command the content declares: the skill's function, as the caller's session.

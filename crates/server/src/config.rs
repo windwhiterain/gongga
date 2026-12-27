@@ -273,13 +273,6 @@ pub struct ToolsConfig {
     /// would be a second answer to the same question, and the smaller would win. A
     /// call's own `max_output` overrides this for that call; see `tools::laws`.
     pub max_output_chars: usize,
-    /// The result wire this home renders tool answers in: `json` or `xml`.
-    ///
-    /// # Invariant
-    ///
-    /// One wire for every tool answer, chosen here and installed process-wide; the
-    /// projection reads it so a tool never renders in a wire its home did not choose.
-    pub tool_wire: String,
     /// Every tool this home declares, in the order the names sort.
     ///
     /// # Invariant
@@ -560,8 +553,6 @@ struct FileModel {
 struct FileTools {
     /// The longest answer one tool call returns, in characters; `0` is no cap.
     max_output_chars: Option<usize>,
-    /// The result wire: `xml` renders XML, anything else (and absent) JSON.
-    tool_wire: Option<String>,
     python: Option<FilePython>,
 }
 
@@ -853,10 +844,6 @@ impl Config {
                 .max_output_chars
                 .or_else(|| env_or("GONGGA_MAX_OUTPUT_CHARS").and_then(|v| v.parse().ok()))
                 .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS),
-            tool_wire: tools_file
-                .tool_wire
-                .or_else(|| env_or("GONGGA_TOOL_WIRE"))
-                .unwrap_or_else(|| "json".to_string()),
             rows,
             channels,
         };

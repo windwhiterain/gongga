@@ -308,7 +308,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         let config = crate::config::Current::load(Some(&cfg.config_path), args.home.as_deref())?;
         let cfg = config.anchor();
         let missing = prompts::install(&cfg.config_path);
-        crate::wire::install(&cfg.tools.tool_wire);
         if !missing.is_empty() {
             let content_id = match content.commit.is_empty() {
                 true => "the validated working tree".to_string(),
@@ -355,7 +354,6 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     let cfg = config.anchor();
     // Before any request is built: templates from this config, over the validated content.
     let missing = prompts::install(&cfg.config_path);
-    crate::wire::install(&cfg.tools.tool_wire);
     if !missing.is_empty() {
         let content_id = if content.commit.is_empty() {
             "the validated working tree".to_string()
@@ -517,7 +515,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                     let notice = CHANNEL_NOTICE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let render_id =
                         format!("channel:{}:{}-{notice}", end.id, crate::store::now_millis());
-                    let render = crate::tools::unescaped_result(&result, "/output").map(|text| {
+                    let render = crate::tools::projected_result(&result).map(|text| {
                         crate::store::ToolResultRender {
                             call_id: render_id,
                             tool: "exec".to_string(),
