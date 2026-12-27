@@ -319,6 +319,13 @@ fn hard_wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// One row of prose: its block structure as a marker run, then its words.
+///
+/// # Invariant
+///
+/// `>` is a quote's mark and never its words: every row of a quote opens with one
+/// rule per level, so a bare `>` is the quote's blank row -- a bar and no words, never
+/// a `>` printed inside the block it interrupts -- and the optional space after each
+/// mark is not part of the words.
 fn block(head: &str, depth: usize) -> Vec<DocumentSpan> {
     // A no-break space: the wrapper collapses runs of spaces, and a collapsed indent
     // is a list that lost its shape.
@@ -341,11 +348,20 @@ fn block(head: &str, depth: usize) -> Vec<DocumentSpan> {
         spans.extend(inline(rest));
         return spans;
     }
-    if let Some(rest) = text.strip_prefix("> ") {
-        // A light vertical rule: the left-eighth block is missing from some faces, and a
-        // fallback glyph eats a column per row.
-        spans.push(DocumentSpan::of(format!("{}│ ", step), SpanClass::Marker));
-        spans.extend(inline(rest));
+    // A light vertical rule: the left-eighth block is missing from some faces, and a
+    // fallback glyph eats a column per row.
+    if text.starts_with('>') {
+        let mut quoted = text;
+        let mut levels = 0;
+        while let Some(rest) = quoted.strip_prefix('>') {
+            levels += 1;
+            quoted = rest.strip_prefix(' ').unwrap_or(rest);
+        }
+        spans.push(DocumentSpan::of(
+            format!("{step}{}", "│ ".repeat(levels)),
+            SpanClass::Marker,
+        ));
+        spans.extend(inline(quoted));
         return spans;
     }
     if let Some((digits, rest)) = ordered(text) {
