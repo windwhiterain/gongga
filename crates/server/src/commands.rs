@@ -4024,6 +4024,17 @@ async fn update_ship(d: &Dispatch) -> Outcome {
         Err(e) => return Outcome::err(format!("the content update did not finish: {e}")),
     };
     match settled {
+        Ok(paths) if paths.held.is_some() => {
+            let held = paths.held.as_ref().expect("checked held");
+            Outcome::ok(format!(
+                "content held at {}: fetched tip {} speaks protocol {} and this build reads \
+                 {}; the working tree was not moved",
+                paths.commit.get(..10).unwrap_or(&paths.commit),
+                held.tip.get(..10).unwrap_or(&held.tip),
+                held.tip_protocol,
+                held.build_protocol
+            ))
+        }
         Ok(paths) => match refresh_config(d).await {
             Ok(report) => Outcome::ok(format!(
                 "content settled at {}; config read {}; catalog {}",

@@ -820,6 +820,13 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         let handle = tokio::runtime::Handle::current();
         // A fetch waits on a network; the harness then refreshes what it wrote.
         std::thread::spawn(move || match ship::update(&home, ship_url.as_deref()) {
+            Ok(paths) if paths.held.is_some() => {
+                // A newer protocol on origin is not this build's content: the tree
+                // stayed where it was and the successor build will adopt the tip.
+                tracing::info!(
+                    "content: update was a no-op; the fetched tip speaks another protocol"
+                );
+            }
             Ok(_) => {
                 tracing::debug!("content: this home holds what the repository has");
                 handle.spawn(async move {
