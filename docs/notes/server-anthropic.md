@@ -41,9 +41,31 @@ face per request, chosen by the roster (below).
 | tool calls and results | one assistant message carrying every `tool_use` block of a step, followed by user messages carrying the corresponding `tool_result` blocks |
 | consecutive `user` messages | accepted, so a row needs no merging pass |
 | `output_config.effort` | accepted, and it is the spelling the roster records for this face |
-| images | `{type:"image", source:{type:"base64", media_type, data}}` |
+| images | `{type:"image", source:{type:"base64", media_type, data}}` (provider also accepts `source.type="url"`) |
+| video | provider supports `type="video"` with `source` (`DeepSeek-Flash`除外); harness emits it only on MiniMax endpoints (below) |
 | usage | `message_start` and `message_delta`: `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` |
 | stream | `message_start`, `content_block_start/delta/stop`, `message_delta`, `message_stop`, `ping`, `error` |
+
+MiniMax's official Messages reference
+(<https://platform.minimax.cn/docs/api-reference/text-anthropic-api>, checked 2026-12-27)
+states `type="video"` accepts URL, base64 or `mm_file://{file_id}` input. `source` carries
+`detail` (`low`/`default`/`high`, default `default`), optional `max_long_side_pixel`, and
+for video `fps` (0.2–5, default 2); URL references use `source: {"type":"url", "url": ...}`
+(our `mm_file://` blocks use that with `detail: "default"`), and base64 uses
+`source: {"type":"base64", "media_type": ..., "data": ...}`. Formats are MP4, AVI, MOV,
+MKV; inline URL/base64 video is ≤50 MB per video (request body ≤128 MB) and `mm_file://`
+video goes up to 512 MB via the Files API, up to 20 videos per request, duration ≤30
+minutes. `DeepSeek-Flash` does not take video — the roster's `modalities` for that model
+omits video, so `Capabilities` refuses the attachment before a copy is made.
+
+`type="video"` is **provider-specific, not a property of `Face::Anthropic`**: stock
+Anthropic Messages has no video block. `Files::base64_part` emits it only when
+`Uploader` classified the endpoint as MiniMax (host under `minimax.cn`, `minimaxi.com`,
+`minimax.io`, or route `minimax-cn` / `minimax-cn-plan`); every other Anthropic-compatible
+endpoint — including Kimi's and `api.anthropic.com` — still gets the explicit text notice.
+Verified live on 2026-12-27 (`minimax-cn-plan`, `MiniMax-M3.1-Flash` on
+`https://api.minimax.cn/anthropic`): two turns on a 3-second red/green/blue MP4 both
+answered `red, green, blue`, reusing one `file_id` (`purpose="video_understanding"`).
 
 `input_tokens` excludes the cached part on this face, so [`crate::anthropic::usage`]
 adds the three back into the one number the rest of the server reads; a measurement that
@@ -62,10 +84,11 @@ emits the result messages. A reasoning item or provider-side tool item this face
 send is rendered as prose and stays in the transcript.
 
 A tool result whose `output` the body resolved into parts sends those parts as
-`tool_result.content`'s blocks: the text, and each attachment as the inline `image` block
-above. A part this face has no block for, or an `output` that is neither text nor parts,
-**fails the request** — flattening it into prose would send a request that says less than
-the row did, and a picture would reach the model as the text of its own base64.
+`tool_result.content`'s blocks: the text, and each attachment as its `image` block above
+(or `type="video"` on MiniMax, which `anthropic::block` passes through when `source` is
+an object). A part this face has no block for, or an `output` that is neither text nor
+parts, **fails the request** — flattening it into prose would send a request that says
+less than the row did, and a picture would reach the model as the text of its own base64.
 
 That is the one place `body.rs`'s "a row is copied as stored" no longer holds, and it
 holds per face rather than per row: the Responses face still copies.
@@ -133,8 +156,10 @@ request with `web_search_20250305`; `server_tool_use` carries the query and
   reasoning row per provider item in the *Responses* shape; sending those on this face
   would be sending one protocol's item in another's. They are dropped on the way out, and
   the probe round trip (tool call, tool result, second request) is accepted without them.
-- **No file uploads.** A picture travels inline as base64 on this face: there is no
-  Files API behind it, and the bytes this home keeps are the same bytes the other face
-  would have uploaded. `Files::base64_part` is that path.
+- **No image file uploads.** A picture travels inline as base64 on this face;
+  `Files::base64_part` builds that `image` block itself. MiniMax *video* is the one
+  exception on this face: it is uploaded to the same origin's `/v1/files/upload` so the
+  request names `mm_file://{file_id}` instead of carrying base64, and only on endpoints
+  `Uploader` recognises as MiniMax.
 - **No `store`, no `include`.** This face has no server-side transcript: the history is
   what the request carries, which is what this server sends anyway.

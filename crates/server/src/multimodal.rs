@@ -51,6 +51,19 @@ pub struct Uploaded {
     pub expires_at: i64,
 }
 
+/// Whether an upload backs an image reference or a video reference.
+///
+/// # Invariant
+///
+/// The kind, not the face, selects the upload's `purpose` and expiry fields: image
+/// uploads use the face's default purpose and state `expires_after`, while video
+/// uploads use the dialect's video purpose and never send `expires_after`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadKind {
+    Image,
+    Video,
+}
+
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};

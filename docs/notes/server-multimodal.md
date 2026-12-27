@@ -53,19 +53,37 @@ call in that turn makes the same decision.
 
 | Face | Image | Audio | Video |
 | --- | --- | --- | --- |
-| Responses | `input_image`, file id or inline | `input_audio` for WAV or MP3 | text notice |
-| Chat Completions | `image_url` | `input_audio` for WAV or MP3 | `video_url` |
-| Anthropic Messages | `image` base64 | text notice | text notice |
+| Responses | `input_image`, file id or inline | `input_audio` for WAV or MP3 | text notice (no Responses face here takes video, including Kimi's) |
+| Chat Completions | `image_url` | `input_audio` for WAV or MP3 | `video_url` with `ms://<file-id>` on Kimi, `mm_file://<file_id>` on MiniMax, inline `data:` URL elsewhere; text notice on Kimi/MiniMax if no id can be had |
+| Anthropic Messages | `image` base64 | text notice | `type="video"` with `source.url = mm_file://<file_id>` on MiniMax; text notice on every other endpoint |
 
 A text notice is not a compatibility fallback. It is the explicit representation of a
-modality the selected API face has no content part for. Sending an invented field would
-turn a knowable limitation into an opaque provider refusal.
+modality the selected API face (or this endpoint's provider) has no content part for.
+Sending an invented field would turn a knowable limitation into an opaque provider refusal.
+
+Video's reference depends on the provider even when `Face` is the same. `Uploader`
+classifies the connection into an upload dialect from the endpoint host and the roster
+route id together, never from `Face` alone:
+
+- **Kimi**: host under `kimi.com`, `kimi.ai`, `moonshot.cn`, `moonshot.ai`, or route
+  `kimi-coding`.
+- **MiniMax**: host under `minimax.cn`, `minimaxi.com`, `minimax.io`, or route
+  `minimax-cn` / `minimax-cn-plan`.
+- **Generic**: everything else. Generic Chat Completions keeps its inline `video_url`
+  data URL (for faces that accept one); generic Anthropic Messages gets the text notice.
+
+Stock Anthropic Messages has no `video` block, and Kimi's Anthropic face is not given
+one either: `type="video"` is emitted only when `Uploader::anthropic_video` admits a
+MiniMax endpoint. Model-level admission is still the roster's `modalities` gate above,
+which refuses video before copying for models that list no video (such as `DeepSeek-Flash`).
 
 ## where the copy lives
 
 `<home>/pictures/<id>`, beside the database rather than in it. The file has no extension;
 the MIME type is in the row. `install` is called by `Store::open`. Without a home
-(`:memory:`), the row keeps its path and `files` reads that path as the last resort.
+(`:memory:`), the row keeps its path and inline projections read that path as the last
+resort; uploaded video references read only the saved copy file, so a missing copy
+becomes a text notice rather than bytes re-read from a path that may have changed.
 
 The copy is written whole to a temporary file and renamed into place. The row is written
 first and dropped if the file write fails. A crash can therefore leave a row with no
@@ -74,19 +92,71 @@ file, but never a half file that a request mistakes for complete media.
 ## uploads are request-local answers
 
 A row records the home's copy id, never the provider's file id. `uploads` holds
-`(scope, copy) -> (file_id, expires_at)` for image uploads on the Responses face. The
-scope is the endpoint, never the key, because provider accounts may share files across
-keys while two endpoints do not.
+`(scope, copy) -> (file_id, expires_at)` for image uploads on the Responses face and
+video uploads on Kimi and MiniMax (on Chat Completions, and for MiniMax also Anthropic
+Messages). The scope is the connection's `base_url`, never the key, because provider
+accounts may share files across keys while two endpoints do not. Note that MiniMax's
+Anthropic scope (`https://api.minimax.cn/anthropic`) and Chat scope
+(`https://api.minimax.cn/v1`) are therefore distinct rows even though the underlying
+MiniMax account holds both files.
 
-`Files` is per request and memoises image resolution, so one copy named ten times is
-uploaded once. A provider file is reused only while it has enough life left for the
-request; otherwise it is replaced. A quota refusal deletes this endpoint's
-oldest-expiring files and retries once. A second refusal falls back to inline bytes
-rather than looping over the user's files.
+`Files` is per request and memoises image and video resolution in separate shared maps,
+so one copy named ten times is uploaded once. Video `None` answers (copy missing or
+upload refused) are memoised too, so ten rows naming an unuploadable video make one
+attempt per request rather than ten. A provider file is reused only while it has enough
+life left for the request (one-hour margin); otherwise it is replaced. A quota refusal
+deletes this endpoint's oldest-expiring files and retries once, never in a loop.
 
-Audio and video use the inline parts their selected faces define. OpenAI's audio part
-takes base64 WAV or MP3, and Chat Completions' video part takes a URL, so neither is
-given a file id its wire shape does not accept.
+Upload parameters depend on `UploadKind` and dialect, not just `Face`:
+
+- **Images (Responses, existing path)**: `POST {base_url}/files` with
+  `purpose="user_data"` and `expires_after[anchor]=created_at`,
+  `expires_after[seconds]=604800`. On failure or second refusal an image falls back to
+  inline bytes on Responses, as before.
+- **Kimi video**: `POST {base_url}/files` with `purpose="video"` and **no** `expires_after`.
+  The multipart filename keeps the source path's extension. The answer's top-level `id`
+  is the file id; `extract_status == "error"` is treated as an upload failure. The Chat
+  part is `{"type":"video_url","video_url":{"url":"ms://<id>"}}` — `ms` is moonshot
+  storage. Kimi's vision guide states video references use `ms://<file-id>` via Files
+  upload, not public URLs, and very large videos must be uploaded because of request
+  body limits. Upload limit is 100 MiB per file; documented video MIME types are
+  `video/mp4`, `video/mpeg`, `video/mov`, `video/avi`, `video/x-flv`, `video/mpg`,
+  `video/webm`, `video/wmv`, `video/3gpp`, and combined video duration per request is at
+  most 500 s. Sources: <https://platform.kimi.ai/docs/guide/use-kimi-vision-model> and
+  <https://platform.kimi.ai/docs/api/files-upload> (checked 2026-12-27).
+- **MiniMax video**: `POST {origin}/v1/files/upload` with
+  `purpose="video_understanding"` and no `expires_after`. For an Anthropic connection
+  whose `base_url` ends in `/anthropic`, the upload URL strips that suffix and appends
+  `/v1/files/upload` — MiniMax serves its Files API on `{origin}/v1`, not under
+  `/anthropic`. Response is `{file: {file_id, created_at, ...}, base_resp: {status_code, status_msg}}`:
+  HTTP 200 with `base_resp.status_code != 0` is a refusal, and `file.file_id` may be a
+  JSON string or integer. Integer ids are converted to decimal text with `as_u64` /
+  `as_i64`, never `f64` (MiniMax ids exceed 2^53 and lose digits through floats).
+  `video_understanding` files are retained up to 7 days; when the response states no
+  `expires_at`, `uploads` records the local 7-day assumption (`expiry_assumed`), and the
+  one-hour reuse margin keeps it inside the stated window.
+
+  - On Anthropic Messages the part is
+    `{"type":"video","source":{"type":"url","url":"mm_file://<file_id>","detail":"default"}}`.
+    `detail` accepts `low`/`default`/`high` (default `default`); `fps` is omitted so the
+    provider default (2, allowed 0.2–5) applies.
+  - On Chat Completions it is `{"type":"video_url","video_url":{"url":"mm_file://<file_id>"}}`.
+  - Provider limits from MiniMax's docs: containers MP4, AVI, MOV, MKV; inline URL or
+    base64 video ≤50 MB (request body ≤128 MB), `mm_file://` video ≤512 MB; at most 20
+    videos per request; duration ≤30 minutes. Sources:
+    <https://platform.minimax.cn/docs/api-reference/text-anthropic-api>,
+    <https://platform.minimax.cn/docs/api-reference/text-openai-api>,
+    <https://platform.minimax.cn/docs/api-reference/file-management-upload> (checked 2026-12-27).
+
+When a Kimi or MiniMax video copy cannot be read or its upload is refused (including a
+second refusal after quota reclaim), the request carries a `text` notice naming the
+path and reason — never a data URL or public URL the provider did not promise. `Uploader::delete`
+still uses OpenAI's `DELETE {base_url}/files/{id}`; MiniMax documents deletion as
+`POST /v1/files/delete` with specific purposes, so a failed reclaim delete on MiniMax
+simply frees nothing and still retries the upload at most once.
+
+Audio uses the inline parts their selected faces define. OpenAI's audio part takes
+base64 WAV or MP3 and is not given a file id its wire shape does not accept.
 
 ## stored shape and migration
 

@@ -4,17 +4,17 @@
 //!
 //! # Invariant
 //!
-//! One answer per copy per request: `Files` memoises image uploads, so a transcript
-//! naming the same picture ten times uploads nothing twice and names one file ten times.
-//! Audio and video use the inline shape their provider face defines; an id is used only
-//! where that face accepts one.
+//! One answer per copy per request: `Files` memoises image and video uploads, so a
+//! transcript naming the same file ten times uploads nothing twice and names it ten
+//! times. Audio stays inline; video uses an uploaded file reference on Kimi and
+//! MiniMax and inline bytes only on Chat Completions endpoints that take a data URL.
 
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
 use crate::llm::Face;
-use crate::multimodal::{MediaRef, Modality, Uploaded, pictures, uploads};
+use crate::multimodal::{MediaRef, Modality, UploadKind, Uploaded, pictures, uploads};
 
 /// What one request knows about the files behind its attachments.
 #[derive(Clone)]
@@ -29,6 +29,14 @@ pub struct Files {
     /// Shared rather than copied, so the clone a pending future carries adds nothing
     /// to what the next row asks and everything to what it need not ask twice.
     resolved: std::sync::Arc<std::sync::Mutex<HashMap<i64, Option<String>>>>,
+    /// Video file ids resolved this request, kept apart from image answers.
+    ///
+    /// # Invariant
+    ///
+    /// A failed upload is memoised as `None` too, so naming an unuploadable video in
+    /// ten rows costs one attempt per request rather than ten uploads. Shared like
+    /// `resolved`, never held across an `await`.
+    video_resolved: std::sync::Arc<std::sync::Mutex<HashMap<i64, Option<String>>>>,
 }
 
 impl Files {
@@ -38,6 +46,7 @@ impl Files {
             store,
             uploader,
             resolved: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
+            video_resolved: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -62,11 +71,11 @@ impl Files {
     }
 
     /// The Chat Completions content part for one attachment.
-    pub fn chat_part(&self, media: &MediaRef) -> Value {
+    pub async fn chat_part(&mut self, media: &MediaRef) -> Value {
         match media.modality {
             Modality::Image => chat_image(media),
             Modality::Audio => chat_audio(media),
-            Modality::Video => chat_video(media),
+            Modality::Video => self.chat_video(media).await,
         }
     }
 
@@ -74,10 +83,10 @@ impl Files {
     ///
     /// # Invariant
     ///
-    /// Anthropic takes images inline. Audio and video have no part on this face, so
-    /// they remain visible as a sentence naming the file instead of becoming malformed
-    /// content or disappearing without explanation.
-    pub fn base64_part(&self, media: &MediaRef) -> Value {
+    /// Images travel inline. Video is a `type="video"` block only on endpoints whose
+    /// dialect accepts that block (MiniMax today); stock Anthropic and every other
+    /// compatible endpoint get a sentence naming the file, and so does all audio.
+    pub async fn base64_part(&mut self, media: &MediaRef) -> Value {
         match media.modality {
             Modality::Image => anthropic_image(media),
             Modality::Audio => note(
@@ -85,6 +94,7 @@ impl Files {
                 Face::Anthropic,
                 "the Anthropic Messages API has no audio input part",
             ),
+            Modality::Video if self.uploader.anthropic_video() => self.anthropic_video(media).await,
             Modality::Video => note(
                 media,
                 Face::Anthropic,
@@ -111,7 +121,7 @@ impl Files {
                 None => self.inline(media, copy),
             };
         }
-        match self.mint(copy).await {
+        match self.mint(media, UploadKind::Image).await {
             Some(id) => {
                 self.note(copy, Some(id.clone()));
                 json!({"type": "input_image", "file_id": id, "detail": "auto"})
@@ -123,6 +133,79 @@ impl Files {
         }
     }
 
+    /// The provider file id for a video copy, once per copy per request.
+    ///
+    /// # Invariant
+    ///
+    /// Only saved-copy ids enter the request cache: an attachment with no copy has no
+    /// key that another row could share and is answered without touching the map.
+    async fn video_file_id(&mut self, media: &MediaRef) -> Option<String> {
+        let copy = media.copy?;
+        let known = self
+            .video_resolved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&copy)
+            .cloned();
+        if let Some(known) = known {
+            return known;
+        }
+        let minted = self.mint(media, UploadKind::Video).await;
+        self.video_resolved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(copy, minted.clone());
+        minted
+    }
+
+    /// One video on the Chat Completions face: uploaded file reference or inline URL.
+    ///
+    /// # Invariant
+    ///
+    /// Endpoints without a video file dialect send the inline data URL their face
+    /// defines. Kimi and MiniMax reference the uploaded id and get a `text` notice when
+    /// no id can be had, never a data URL or a public URL their face would reject.
+    async fn chat_video(&mut self, media: &MediaRef) -> Value {
+        let Some(scheme) = self.uploader.video_scheme() else {
+            return chat_video_inline(media);
+        };
+        match self.video_file_id(media).await {
+            Some(id) => json!({
+                "type": "video_url",
+                "video_url": {"url": format!("{scheme}://{id}")},
+            }),
+            None => note(
+                media,
+                Face::ChatCompletions,
+                "the video has no readable saved copy or the provider refused its upload",
+            ),
+        }
+    }
+
+    /// One video as MiniMax's Anthropic `type="video"` block.
+    ///
+    /// # Invariant
+    ///
+    /// Reached only when `Uploader::anthropic_video` admitted the endpoint, so a
+    /// `type="video"` block never reaches stock Anthropic or an unverified face.
+    async fn anthropic_video(&mut self, media: &MediaRef) -> Value {
+        match self.video_file_id(media).await {
+            Some(id) => json!({
+                "type": "video",
+                "source": {
+                    "type": "url",
+                    "url": format!("mm_file://{id}"),
+                    "detail": "default",
+                },
+            }),
+            None => note(
+                media,
+                Face::Anthropic,
+                "the video has no readable saved copy or the provider refused its upload",
+            ),
+        }
+    }
+
     /// Records what this request decided about one image copy.
     fn note(&self, copy: i64, answer: Option<String>) {
         self.resolved
@@ -131,20 +214,28 @@ impl Files {
             .insert(copy, answer);
     }
 
-    /// The provider's file for `copy`, reused when it has life left and minted when it
-    /// does not.
-    async fn mint(&self, copy: i64) -> Option<String> {
+    /// The provider's file for `media`'s copy, reused while it has life left.
+    ///
+    /// # Invariant
+    ///
+    /// The bytes sent are read from the saved copy (`pictures::read(copy)`), never
+    /// re-read from the path. A minted id is remembered in `uploads` under this
+    /// endpoint's scope before it is returned, replacing any stale row.
+    async fn mint(&self, media: &MediaRef, kind: UploadKind) -> Option<String> {
+        let copy = media.copy?;
         let now = crate::store::now_millis();
         if let Ok(Some(upload)) = uploads::of(&self.store, &self.scope, copy)
             && upload.reusable_at(now)
         {
             return Some(upload.file_id);
         }
-        // Not reusable: it expired, or there was never one. The old row is
-        // replaced, so a stale id cannot come back.
         let bytes = pictures::read(copy)?;
         let media_type = self.media_type(copy)?;
-        let uploaded = match self.upload(copy, &media_type, &bytes).await {
+        let name = match kind {
+            UploadKind::Image => format!("copy-{copy}"),
+            UploadKind::Video => video_upload_name(media, copy),
+        };
+        let uploaded = match self.upload(&name, &media_type, &bytes, kind).await {
             Some(uploaded) => uploaded,
             None => return None,
         };
@@ -168,21 +259,29 @@ impl Files {
     /// more. Once, not in a loop: a second refusal is an account that is actually full,
     /// and deleting more of the user's files to find that out is not this function's
     /// business.
-    async fn upload(&self, copy: i64, media_type: &str, bytes: &[u8]) -> Option<Uploaded> {
-        let name = format!("copy-{copy}");
-        match self.uploader.upload(&name, media_type, bytes).await {
+    async fn upload(
+        &self,
+        name: &str,
+        media_type: &str,
+        bytes: &[u8],
+        kind: UploadKind,
+    ) -> Option<Uploaded> {
+        match self.uploader.upload(kind, name, media_type, bytes).await {
             Ok(uploaded) => Some(uploaded),
             Err(e) if is_quota(&e.to_string()) => {
                 let freed = self.reclaim(100).await;
                 tracing::warn!(
-                    copy,
+                    name,
                     freed,
                     "the account had no room for one more file; its oldest were deleted"
                 );
-                self.uploader.upload(&name, media_type, bytes).await.ok()
+                self.uploader
+                    .upload(kind, name, media_type, bytes)
+                    .await
+                    .ok()
             }
             Err(e) => {
-                tracing::warn!(copy, error = %e, "no file id was minted; the bytes go inline");
+                tracing::warn!(name, error = %e, "no file id was minted for the upload");
                 None
             }
         }
@@ -216,7 +315,7 @@ impl Files {
         }
     }
 
-    /// The media type an image copy was stored with.
+    /// The media type an attachment copy was stored with.
     fn media_type(&self, copy: i64) -> Option<String> {
         self.store.picture_media_type(copy)
     }
@@ -227,6 +326,21 @@ fn is_quota(detail: &str) -> bool {
     let quota =
         detail.contains("quota") || detail.contains("storage") || detail.contains("too many files");
     quota && (detail.contains("429") || detail.contains("400") || detail.contains("403"))
+}
+
+/// The filename a video upload presents to a provider's Files API.
+///
+/// # Invariant
+///
+/// Keeps the source path's file extension when one exists, so a provider checking the
+/// extension as well as the multipart MIME type sees the container it was given.
+fn video_upload_name(media: &MediaRef, copy: i64) -> String {
+    std::path::Path::new(&media.path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| name.contains('.'))
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("copy-{copy}"))
 }
 
 fn bytes(media: &MediaRef) -> Option<Vec<u8>> {
@@ -324,7 +438,7 @@ fn chat_audio(media: &MediaRef) -> Value {
     }
 }
 
-fn chat_video(media: &MediaRef) -> Value {
+fn chat_video_inline(media: &MediaRef) -> Value {
     match bytes(media) {
         Some(bytes) => json!({
             "type": "video_url",

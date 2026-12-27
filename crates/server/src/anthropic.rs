@@ -351,18 +351,19 @@ fn blocks(parts: &[Value]) -> Result<Vec<Value>, String> {
 ///
 /// # Invariant
 ///
-/// Text is a text block and an image keeps the `source` its attachment was resolved to;
-/// a part this face has no block for fails the request, because dropping it would send a
-/// request that says less than the row did. See `docs/notes/server-anthropic.md`.
+/// Text is a text block; an image or video keeps the `source` its attachment was
+/// resolved to (`Files::base64_part` emits video blocks only for endpoints that accept
+/// them). A part with no block here fails the request rather than being dropped.
+/// See `docs/notes/server-anthropic.md`.
 fn block(part: &Value) -> Result<Value, String> {
     match part.get("type").and_then(Value::as_str) {
         Some("input_text") | Some("output_text") | Some("text") => Ok(json!({
             "type": "text",
             "text": part.get("text").and_then(Value::as_str).unwrap_or_default(),
         })),
-        Some("image") => match part.get("source") {
+        Some("image" | "video") => match part.get("source") {
             Some(source) if source.is_object() => Ok(part.clone()),
-            _ => Err(format!("an image part with no source: {part}")),
+            _ => Err(format!("a media part with no source: {part}")),
         },
         Some(other) => Err(format!("a content part this face cannot send: {other}")),
         None => Err(format!("a content part with no type: {part}")),
