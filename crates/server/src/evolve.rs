@@ -566,6 +566,47 @@ async fn notice(d: &Dispatch, session: &str, text: String, continue_turn: bool) 
     }
 }
 
+/// Notices a handoff's settled phase from the successor server.
+///
+/// # Invariant
+///
+/// The successor reads the baton once after it binds, writes `settled` (never
+/// rewriting a failure already recorded as settled) and notifies the session
+/// the swap recorded; a session-less handoff (a pre-phase swap) still records
+/// the settled step without a notice. No wire message is added.
+pub(crate) async fn notice_settled(d: &Dispatch, phase_path: &std::path::Path) {
+    let Some(phases) = protocol::evolve::read_phase(phase_path) else {
+        return;
+    };
+    if phases.reached(protocol::evolve::HandoffPhase::Settled) {
+        return;
+    }
+    let pid = std::process::id();
+    let Some(session) = phases.session.clone() else {
+        let _ = protocol::evolve::mark_phase(
+            phase_path,
+            protocol::evolve::HandoffPhase::Settled,
+            pid,
+            "successor server serving (no session named)",
+        );
+        return;
+    };
+    let text = format!(
+        "evolve: handover settled; server pid {pid} is the successor and resumed this home"
+    );
+    let noticed =
+        crate::commands::deliver_injected_with_render(d, &session, text, false, None).await;
+    if let Err(why) = &noticed {
+        tracing::warn!(session, error = %why, "could not notice the settled handoff to the session");
+    }
+    let _ = protocol::evolve::mark_phase(
+        phase_path,
+        protocol::evolve::HandoffPhase::Settled,
+        pid,
+        &format!("successor server serving; noticed={}", noticed.is_ok()),
+    );
+}
+
 /// The `evolve` command: one verb, the handover's whole vocabulary.
 pub(crate) async fn command(d: &Dispatch, args: &protocol::Args, origin: &Origin) -> Outcome {
     let verb = args.word("verb").unwrap_or("").trim();

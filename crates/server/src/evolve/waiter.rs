@@ -278,6 +278,12 @@ fn take_home(
                     );
                     let _ = protocol::evolve::mark_phase(
                         &phase_path,
+                        protocol::evolve::HandoffPhase::Ready,
+                        receipt.pid,
+                        &format!("pre-phase successor ready: {}", receipt.message),
+                    );
+                    let _ = protocol::evolve::mark_phase(
+                        &phase_path,
                         protocol::evolve::HandoffPhase::Committed,
                         std::process::id(),
                         "pre-phase swap committed by observation",
