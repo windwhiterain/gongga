@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 11: the history outline. See `docs/notes/protocol-message.md`.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// 12: the status that continues. See `docs/notes/protocol-message.md`.
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -456,14 +456,17 @@ pub enum Event {
     ///
     /// # Invariant
     ///
-    /// `outcome` is only there when a turn ended, and it is a word rather than a
-    /// sentence: a reader deciding whether a stop is worth telling anyone about
-    /// must not parse `detail`. `detail` stays the sentence a person reads.
+    /// `outcome` is only there when a turn ended; `continues` is the server starting
+    /// the next turn at once -- a running goal's round, or a queued message's own
+    /// turn -- so a stop that carries it is a round of a run, never a session that
+    /// finished. `detail` is the sentence a person reads; a reader deciding whether a
+    /// stop is worth telling anyone about must not parse it.
     Status {
         session: String,
         status: SessionStatus,
         detail: Option<String>,
         outcome: Option<TurnOutcome>,
+        continues: bool,
     },
     /// A line about the server, or about one session when `session` names it.
     ///

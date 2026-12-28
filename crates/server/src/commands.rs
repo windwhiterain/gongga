@@ -17,7 +17,9 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::Agent;
 use crate::bus::EventBus;
 use crate::session::{SessionHandle, SessionManager};
-use crate::store::{Dream, Kind, MessageRow, PendingTask, Store, ToolResultRender, Transcript};
+use crate::store::{
+    Boundary, Dream, Kind, MessageRow, PendingTask, Store, ToolResultRender, Transcript,
+};
 
 /// How long `cancel` waits before pulling the plug, so the acknowledgement
 /// still reaches whoever asked for it.
@@ -259,6 +261,11 @@ fn spawn_turn(d: &Dispatch, work: TurnWork) {
         if goal_after_turn(&keepalive_d, &keepalive_session, outcome, interrupted).await {
             return;
         }
+        // A message that arrived as the turn finished is a turn of its own; it
+        // starts now rather than at the sweep's next tick.
+        if inbox_after_turn(&keepalive_d, &keepalive_session, outcome) {
+            return;
+        }
         // Each turn schedules the next notice, so the chain has no last one.
         arm_keepalive(keepalive_d, keepalive_session);
     });
@@ -487,7 +494,7 @@ fn claim_recovery(
                 return None;
             }
         };
-        if !owes_a_turn(&kept) {
+        if !crate::inbox::owes_a_turn(&kept) {
             return None;
         }
         tasks.extend(
@@ -4432,6 +4439,25 @@ async fn goal_after_turn(
     }
 }
 
+/// Starts the turn a message left in the inbox is owed, as this one ends.
+///
+/// # Invariant
+///
+/// Only a `Done` turn hands over this way: a failure is announced before another
+/// round runs, and its queued message is the sweep's to start. The claim reads
+/// the rows again under the gate, so a delivery that took them starts no second
+/// turn. The status the turn ended with already told clients it continues.
+fn inbox_after_turn(d: &Dispatch, session: &SessionHandle, outcome: TurnOutcome) -> bool {
+    if outcome != TurnOutcome::Done {
+        return false;
+    }
+    let Some(work) = claim_recovery(d, session.clone(), Recovery::Inbox) else {
+        return false;
+    };
+    spawn_turn(d, work);
+    true
+}
+
 /// The log, after a cursor: what a subscriber reads, and what a watcher polls.
 ///
 /// # Invariant
@@ -5037,7 +5063,7 @@ fn interrupt(d: &Dispatch, name: &str, why: Stop) -> (bool, usize) {
         _ => {
             // An idle interrupt has no turn to fold the inbox in; save it to context here.
             if why == Stop::Interrupt {
-                let _ = d.agent.deliver_inbox(session.id(), name);
+                let _ = d.agent.deliver_inbox(session.id(), name, Boundary::Step);
             }
             d.store
                 .clear_pending_tasks_except(name, "inject")
@@ -5227,51 +5253,6 @@ fn recovery_groups(
     groups
 }
 
-/// Whether the rows this session holds are news it owes a *turn* for.
-///
-/// # Invariant
-///
-/// A normal message or wait notice owes a turn, so an idle session wakes for it.
-/// `send_message(continue=false)` is context only: a running turn may read it, but
-/// when none remains the inbox sweep writes it without waking the session.
-fn owes_a_turn(tasks: &[PendingTask]) -> bool {
-    tasks.iter().any(|task| {
-        task.kind == "turn"
-            || (task.kind == "inject" && !reads_at_its_own_turn(task) && message_continues(task))
-    })
-}
-
-/// Whether an inbox message asks for another turn when no running turn reads it.
-fn message_continues(task: &PendingTask) -> bool {
-    task.payload
-        .get("continue")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true)
-}
-
-/// Whether an inbox holds context that must be written even though it owes no turn.
-fn has_context_only_inject(tasks: &[PendingTask]) -> bool {
-    tasks
-        .iter()
-        .any(|task| task.kind == "inject" && !message_continues(task))
-}
-
-/// A row the session reads at its next turn, and never a reason to start one.
-///
-/// # Invariant
-///
-/// Two rows are the server talking about news no turn is owed for: `explore` is advice
-/// about the turn already running, and SPEC's `cancel` queues what it leaves behind -- a
-/// channel that ended while nothing waited on it. An idle session woken by either would
-/// be the turn nobody asked for.
-fn reads_at_its_own_turn(task: &PendingTask) -> bool {
-    task.payload
-        .get("queued")
-        .and_then(|queued| queued.as_bool())
-        == Some(true)
-        || task.payload.get("notice").and_then(|kind| kind.as_str()) == Some("explore")
-}
-
 /// Wakes each session with stranded work at most once.
 pub fn nudge_inboxes(d: &Dispatch) -> usize {
     if d.shutting_down.load(Ordering::SeqCst) || d.shutdown.is_cancelled() {
@@ -5295,7 +5276,7 @@ pub fn nudge_inboxes(d: &Dispatch) -> usize {
             && *until > now
         {
             // A `wait` ends on what arrives; these rows are that, so the clock is done.
-            if !owes_a_turn(&tasks) {
+            if !crate::inbox::owes_a_turn(&tasks) {
                 continue;
             }
             if let Err(e) = d.store.record_stop(*id, false, None) {
@@ -5305,10 +5286,13 @@ pub fn nudge_inboxes(d: &Dispatch) -> usize {
         let Ok(session) = d.sessions.get(&name) else {
             continue;
         };
-        let owed = owes_a_turn(&tasks);
+        let owed = crate::inbox::owes_a_turn(&tasks);
         if !owed {
-            if has_context_only_inject(&tasks) && !session.busy() && !session.is_deleted() {
-                let _ = d.agent.deliver_inbox(session.id(), &name);
+            if crate::inbox::has_context_only_inject(&tasks)
+                && !session.busy()
+                && !session.is_deleted()
+            {
+                let _ = d.agent.deliver_inbox(session.id(), &name, Boundary::Step);
             }
             continue;
         }
@@ -5417,7 +5401,7 @@ pub async fn resume_pending(d: &Dispatch) -> usize {
         };
         // Every row still here is news this build wrote: none is dropped.
         let kept = tasks;
-        let owed = owes_a_turn(&kept);
+        let owed = crate::inbox::owes_a_turn(&kept);
         // Rows already here are the news the wait waited for; with none, the clock decides.
         if let Some((id, until)) = waiting.get(&name)
             && *until > now
@@ -5430,8 +5414,11 @@ pub async fn resume_pending(d: &Dispatch) -> usize {
             }
         }
         if !owed {
-            if has_context_only_inject(&kept) && !session.busy() && !session.is_deleted() {
-                let _ = d.agent.deliver_inbox(session.id(), &name);
+            if crate::inbox::has_context_only_inject(&kept)
+                && !session.busy()
+                && !session.is_deleted()
+            {
+                let _ = d.agent.deliver_inbox(session.id(), &name, Boundary::Step);
             }
             continue;
         }

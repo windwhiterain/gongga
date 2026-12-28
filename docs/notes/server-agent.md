@@ -123,9 +123,15 @@ tell the agent so and stop there. The server does not fold anything itself; the
 notice is queued as an inbox row, so it reaches the transcript at this same step
 boundary. See `Agent::maybe_notify_context`.
 
-The model says it is done, but something may have landed while it was finishing.
-Deliver it and go round again rather than end the turn with a message unread
-because it arrived one step too late.
+The model says it is done, and that is this turn's end. Something may have landed
+while it was finishing, and the delivery at this boundary is a turn end's rather
+than a step's: a terminal inject is written and ends the turn, and a message that
+asks for a turn of its own is left pending for that turn. So a message that
+continues the session never makes the finished turn go round again: the turn
+ends `Done` with its answer, its `turn_end` record and its outline node, and the
+message starts the next turn -- started by the epilogue, not by the sweep's tick.
+The status that ends the turn says so with `continues: true`. See
+`docs/notes/server-commands.md`.
 
 Wrapping rather than saturating: the counter is only a label in logs, and a turn
 long enough to reach the end of u32 has bigger things to worry about than the
@@ -247,10 +253,12 @@ legal trailing item and the next request carries it.
 The row is deleted in the same breath as the transcript write (see
 `take_pending_tasks`), so a message is delivered exactly once even if the
 process dies in between. A context-only first prompt is the one exception to
-deletion: it leaves a `context_written` marker until the turn's true end. The
-boolean returned here tells the loop to end at this boundary without another
-model request; if the process died after the write, the resumed turn consumes
-that marker and ends the same way.
+deletion: it leaves a `context_written` marker until the turn's true end.
+`end_turn` tells the loop to end at this boundary without another model request;
+if the process died after the write, the resumed turn consumes that marker and
+ends the same way. At the turn's own end a message that owes a turn is not
+delivered at all -- `owed` states that one was left -- and the loop ends, so that
+message reads it in its own turn.
 
 A row with no message cannot be delivered; leaving it would block the queue
 forever, and its kind is not one this loop knows how to replay.

@@ -19,7 +19,7 @@ use crate::bus::EventBus;
 use crate::llm::{LlmClient, LlmEvent};
 use crate::providers::{self};
 use crate::session::SessionHandle;
-use crate::store::{Kind, Store};
+use crate::store::{Boundary, Delivered, Kind, Store};
 use crate::tools::{ToolContext, ToolRegistry};
 
 /// A turn that failed because the provider refused the request or stopped answering.
@@ -234,14 +234,29 @@ impl Agent {
             if let Some(row) = published.iter_mut().find(|row| row.name == session.name()) {
                 row.status = status;
             }
+            // Whether the epilogue starts another turn at once; the status a
+            // client decides on carries that answer.
+            let continues = outcome == TurnOutcome::Done
+                && session.dream_of().is_none()
+                && (self.goal_running(session)
+                    || crate::inbox::inbox_owes_a_turn(&self.store, session.name()));
             self.bus.publish(Event::Status {
                 session: session.name().to_string(),
                 status,
                 detail,
                 outcome: Some(outcome),
+                continues,
             });
         }
         (outcome, interrupted)
+    }
+
+    /// Whether this session's stored goal still asks for the next turn.
+    fn goal_running(&self, session: &SessionHandle) -> bool {
+        matches!(
+            self.store.goal_of(session.id()),
+            Ok(Some(goal)) if goal.state == crate::goal::State::Running
+        )
     }
 
     /// Persists and publishes one nonterminal session status.
@@ -258,6 +273,7 @@ impl Agent {
             status,
             detail: None,
             outcome: None,
+            continues: false,
         });
     }
 
@@ -301,8 +317,8 @@ impl Agent {
                 break (TurnOutcome::Cancelled, step, None);
             }
             // Step boundary: a user line between a call and its result is rejected, so inject here.
-            let (_, end_turn) = self.deliver_inbox(id, &name);
-            if end_turn {
+            let delivered = self.deliver_inbox(id, &name, Boundary::Step);
+            if delivered.end_turn {
                 break (TurnOutcome::Done, step, None);
             }
             // Read here every step: a `set_session` landing mid-turn is meant for the
@@ -370,12 +386,13 @@ impl Agent {
                         break (TurnOutcome::Failed, step, Some("harness"));
                     }
                     self.count_accepted_request(session, &llm);
-                    // Something may have landed while it finished; deliver it and go round again.
-                    let (delivered, end_turn) = self.deliver_inbox(id, &name);
-                    if end_turn {
+                    // A message that asks for a turn of its own is left for that turn;
+                    // a terminal inject ends this one here.
+                    let delivered = self.deliver_inbox(id, &name, Boundary::TurnEnd);
+                    if delivered.end_turn || delivered.owed {
                         break (TurnOutcome::Done, step, None);
                     }
-                    if delivered > 0 {
+                    if delivered.count > 0 {
                         step = step.wrapping_add(1);
                         continue;
                     }
@@ -451,7 +468,7 @@ impl Agent {
 
         // Interrupt: fold the inbox into context while the gate is held, so nudge finds nothing to wake.
         if matches!(outcome.0, TurnOutcome::Cancelled) && session.interrupted() {
-            let _ = self.deliver_inbox(id, &name);
+            let _ = self.deliver_inbox(id, &name, Boundary::Step);
         }
         tracing::info!(session = %name, outcome = ?outcome.0, elapsed = ?started.elapsed(), "turn end");
         outcome
@@ -677,39 +694,41 @@ impl Agent {
     ///
     /// # Invariant
     ///
-    /// A true result ends the turn: a terminal inject was written, or its durable
-    /// marker was consumed after a restart. No model request may follow.
-    pub(crate) fn deliver_inbox(&self, id: i64, name: &str) -> (usize, bool) {
+    /// `end_turn` ends the turn: a terminal inject was written, or its durable
+    /// marker was consumed after a restart. No model request may follow. `owed`
+    /// ends it too, at the turn's own end: a message that asks for a turn of its
+    /// own is left pending for that turn, never made a step of the one ending.
+    pub(crate) fn deliver_inbox(&self, id: i64, name: &str, boundary: Boundary) -> Delivered {
         let agent = &self.config.now().agent;
         let live_compact = agent.live_compact_enabled;
         let compact_mode = agent.live_compact_mode;
         match self
             .store
-            .deliver_pending(id, name, live_compact, compact_mode)
+            .deliver_pending(id, name, live_compact, compact_mode, boundary)
         {
-            // `waited` is the "no answer yet" number: a message written mid-step lands
-            // only here.
-            Ok((delivered, waited_ms, written, end_turn)) => {
-                if delivered > 0 {
-                    self.announce_operator_rows(name, written);
+            // `waited_ms` is the "no answer yet" number: a message written mid-step
+            // lands only here.
+            Ok(delivered) => {
+                if delivered.count > 0 {
+                    self.announce_operator_rows(name, delivered.rows.clone());
                     tracing::info!(
                         session = %name,
-                        delivered,
-                        waited = ?std::time::Duration::from_millis(waited_ms.max(0) as u64),
+                        delivered = delivered.count,
+                        waited = ?std::time::Duration::from_millis(delivered.waited_ms.max(0) as u64),
                         "delivered queued messages at a step boundary"
                     );
                     self.bus.publish(Event::Log {
                         index: None,
                         level: LogLevel::Info,
-                        message: format!("{name}: delivered {delivered} queued message(s)"),
+                        message: format!("{name}: delivered {} queued message(s)", delivered.count),
                         session: None,
                     });
                 }
-                (delivered, end_turn)
+                delivered
             }
             Err(e) => {
                 tracing::warn!(session = %name, error = %e, "could not deliver queued messages");
-                (0, false)
+                Default::default()
             }
         }
     }

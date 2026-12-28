@@ -20,7 +20,7 @@ pub enum State {
 }
 
 impl State {
-    /// The word a stored row keeps and a client compares (`protocol::GOAL_RUNNING`).
+    /// The word a stored row keeps, which `SessionInfo.goal` publishes.
     pub const RUNNING: &'static str = protocol::GOAL_RUNNING;
     pub const PAUSED: &'static str = "paused";
 

@@ -131,7 +131,9 @@ A message that arrived while a turn was running is normally folded into that tur
 at its next step boundary. If the turn ends first, nobody is left to read it --
 so a session holding an undelivered message gets a turn started for it. Checked
 rather than pushed: the row is durable, so a miss here costs a couple of seconds,
-not the message.
+not the message. A turn that ended `Done` starts that turn itself, in its epilogue
+(`commands::inbox_after_turn`); the tick is what catches a failed or interrupted
+turn's message and a row written while nothing was running.
 
 ## run (roster republish)
 

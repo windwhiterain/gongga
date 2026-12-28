@@ -2513,6 +2513,7 @@ impl Client {
                 status,
                 detail,
                 outcome,
+                continues,
             } => {
                 if let Some(s) = self.sessions.iter_mut().find(|s| s.name == session) {
                     s.status = status;
@@ -2523,7 +2524,8 @@ impl Client {
                     SessionStatus::Wait => "wait",
                     SessionStatus::Error => "error",
                 };
-                // Why a session stopped is news. A cancel, another client, or a continued goal is not a stop.
+                // Why a session stopped is news. A cancel, another client, or a round the
+                // server continues is not a stop.
                 let failed = status == SessionStatus::Error;
                 if let Some(detail) = detail {
                     let kind = match failed {
@@ -2532,10 +2534,6 @@ impl Client {
                     };
                     sink.note(kind, &format!("{session}: {label} ({detail})"));
                 }
-                let continues = !failed
-                    && self.sessions.iter().any(|s| {
-                        s.name == session && s.goal.as_deref() == Some(protocol::GOAL_RUNNING)
-                    });
                 if matches!(status, SessionStatus::Idle | SessionStatus::Error)
                     && outcome != Some(TurnOutcome::Cancelled)
                     && self.client_sessions.contains(&session)

@@ -322,11 +322,14 @@ impl Bridge {
                 session,
                 status,
                 detail,
+                continues,
                 ..
             } => match status {
-                SessionStatus::Idle => self.on_idle(&session, sink).await,
+                // A continued round is not the stop a chat waits for: the last
+                // round reads back everything owed.
+                SessionStatus::Idle if !continues => self.on_idle(&session, sink).await,
                 SessionStatus::Error => self.on_error(&session, detail, out).await,
-                SessionStatus::Running | SessionStatus::Wait => Ok(()),
+                SessionStatus::Idle | SessionStatus::Running | SessionStatus::Wait => Ok(()),
             },
             // A live stream, tool output and the command echo are for a human
             // watching a terminal; a chat window is not one.

@@ -22,6 +22,12 @@ ignores the hook changes no sound, and one that honours it adds no second toast.
 
 ## Whose turn end it is
 
+A stop is told only when it is one: a `Cancelled` turn is one the operator asked to
+end, and a status whose `continues` is set is a round of a run the server is still
+in -- a running goal's next round, or a queued message's own turn. The two flags are
+the whole gate; the client never guesses from the goal it last saw
+(`docs/notes/protocol-message.md`).
+
 A notice is a client's, so only a session that belongs to this client raises one.
 A subagent, a dream or any other session the window only heard about from the
 server has no business interrupting the operator; its caller learns of the turn
