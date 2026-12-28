@@ -125,18 +125,12 @@ pub async fn set_state(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         .store
         .state_set(&namespace, &scope, &key, &value.to_string(), expected)
     {
-        Ok(Some(rev)) => Outcome::ok_with(
-            format!(
-                "{namespace}: {key} saved at rev {rev} for {}",
-                scope_label(&scope)
-            ),
-            json!({
-                "namespace": namespace,
-                "session": scope,
-                "key": key,
-                "rev": rev,
-            }),
-        ),
+        Ok(Some(rev)) => Outcome::ok(json!({
+            "namespace": namespace,
+            "session": scope,
+            "key": key,
+            "rev": rev,
+        })),
         Ok(None) => Outcome::err(format!(
             "{namespace}: {key} is not at rev {}: read it again before writing",
             expected.unwrap_or_default()
@@ -160,14 +154,7 @@ pub async fn get_state(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         Err(refusal) => return refusal,
     };
     match d.store.state_get(&namespace, &scope, &key) {
-        Ok(Some(row)) => Outcome::ok_with(
-            format!(
-                "{namespace}: {key} at rev {} for {}",
-                row.rev,
-                scope_label(&scope)
-            ),
-            row.to_json(),
-        ),
+        Ok(Some(row)) => Outcome::ok(row.to_json()),
         Ok(None) => Outcome::err(format!(
             "{namespace} has no {key} for {}",
             scope_label(&scope)

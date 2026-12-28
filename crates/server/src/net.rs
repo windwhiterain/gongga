@@ -55,38 +55,12 @@ struct Queued {
 /// # Invariant
 ///
 /// `pos` steps once per event forwarded here, never per event published: a watch
-/// filters without holing the stream. `seen` is the last global delta accounted
-/// for, initialized at subscribe because earlier deltas never reach this
-/// receiver; a snapshot's global `as_of` is translated against it. Shared with
-/// the command runner, which numbers snapshot answers on this stream.
+/// filters without holing the stream. Shared with the command runner, which
+/// numbers each answer on this stream.
 struct ConnStream {
     pos: u64,
-    seen: u64,
     watched: HashSet<String>,
     closed: bool,
-}
-
-/// The connection's own position for a snapshot read at global position `global`.
-///
-/// # Invariant
-///
-/// Waits until the forwarder has processed that global position, so the number
-/// returned counts every forwarded event the snapshot already accounts for. A
-/// closed connection answers its last position: the send that follows fails.
-async fn local_as_of(stream: &Mutex<ConnStream>, wake: &Notify, global: u64) -> u64 {
-    loop {
-        let mut notified = std::pin::pin!(wake.notified());
-        // Register before the check: a step landing between the two still wakes.
-        notified.as_mut().enable();
-        let (ready, pos) = {
-            let st = stream.lock().unwrap_or_else(|e| e.into_inner());
-            (st.seen >= global || st.closed, st.pos)
-        };
-        if ready {
-            return pos;
-        }
-        notified.await;
-    }
 }
 
 /// Binds the listen address, taking it from its holder only when told to.
@@ -353,12 +327,9 @@ async fn handle_connection(
     };
 
     let mut bus_rx = bus.subscribe();
-    // Deltas published before this subscribe never arrive; account for them up front.
-    let seen_base = bus.position();
     // This connection's own stream: zero here, one step per event forwarded here.
     let conn_stream = Arc::new(Mutex::new(ConnStream {
         pos: 0,
-        seen: seen_base,
         watched: HashSet::new(),
         closed: false,
     }));
@@ -366,13 +337,7 @@ async fn handle_connection(
     // Commands run elsewhere: one must not hold up the events owed here.
     // See `docs/notes/server-net.md`.
     let (commands, queued) = mpsc::unbounded_channel::<Queued>();
-    tokio::spawn(run_commands(
-        d.clone(),
-        queued,
-        sink.clone(),
-        conn_stream.clone(),
-        wake.clone(),
-    ));
+    tokio::spawn(run_commands(d.clone(), queued, sink.clone()));
     if let Err(e) = send_server(
         &sink,
         &ServerMessage::Hello {
@@ -446,10 +411,9 @@ async fn handle_connection(
                             let result = Event::CmdResult {
                                 id,
                                 ok: false,
-                                message: format!(
+                                result: serde_json::Value::String(format!(
                                     "{operation:?} is the client's own state, not the server's"
-                                ),
-                                data: None,
+                                )),
                             };
                             if send_event(&sink, None, result).await.is_err() {
                                 break;
@@ -501,7 +465,6 @@ async fn handle_connection(
                         // state reaches every connection.
                         let pos = {
                             let mut st = conn_stream.lock().unwrap_or_else(|e| e.into_inner());
-                            st.seen = st.seen.max(delta.index);
                             let pass = !delta.event.is_body()
                                 || delta
                                     .event
@@ -566,8 +529,6 @@ async fn run_commands(
     d: Arc<Dispatch>,
     mut queued: mpsc::UnboundedReceiver<Queued>,
     sink: protocol::ChannelSink,
-    conn_stream: Arc<Mutex<ConnStream>>,
-    wake: Arc<Notify>,
 ) {
     while let Some(command) = queued.recv().await {
         // Two numbers: wait behind earlier commands on this connection, then the run.
@@ -581,44 +542,10 @@ async fn run_commands(
             took = ?ran_at.elapsed(),
             "command ran"
         );
-        // A command's own events first: they are the answer, and the result that
-        // follows is the sentence about it.
-        let mut broken = false;
-        for (index, event) in outcome.events {
-            let sent = send_server(
-                &sink,
-                &ServerMessage::Row {
-                    id: command.id,
-                    index,
-                    event,
-                },
-            )
-            .await;
-            if sent.is_err() {
-                broken = true;
-                break;
-            }
-        }
-        if broken {
-            break;
-        }
-        // A snapshot's `as_of` is global; restate it on this connection's numbering.
-        let mut data = outcome.data;
-        if let Some(global) = data
-            .as_ref()
-            .and_then(|data| data.get("as_of"))
-            .and_then(|value| value.as_u64())
-        {
-            let local = local_as_of(&conn_stream, &wake, global).await;
-            if let Some(object) = data.as_mut().and_then(|value| value.as_object_mut()) {
-                object.insert("as_of".to_string(), serde_json::json!(local));
-            }
-        }
         let result = Event::CmdResult {
             id: command.id,
             ok: outcome.ok,
-            message: outcome.message,
-            data,
+            result: outcome.result,
         };
         if let Err(e) = send_event(&sink, None, result).await {
             tracing::debug!(id = command.id, error = %e, "command reply connection closed");
@@ -685,12 +612,13 @@ pub(crate) fn persist_command(
     } else {
         protocol::HeadKind::Failed
     };
-    let head = protocol::Head::new(kind, outcome.message.clone());
+    let said = crate::tools::answer_text(&outcome.result);
+    let head = protocol::Head::new(kind, said.clone());
     match d.store.append_message(
         row.id,
         Kind::CommandResult,
         &serde_json::json!({
-            "text": outcome.message,
+            "text": said,
             "head": head,
             "call_id": call_id,
             "ok": outcome.ok,
@@ -837,8 +765,7 @@ async fn queue_event(
                 event: Event::CmdResult {
                     id,
                     ok: false,
-                    message: why,
-                    data: None,
+                    result: serde_json::Value::String(why),
                 },
             };
             sink.send(encode_server(&small)?)

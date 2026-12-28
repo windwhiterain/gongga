@@ -182,7 +182,7 @@ pub async fn ls_alias(d: &Dispatch, args: &Args) -> Outcome {
         });
     }
     let listed: Vec<Value> = rows.iter().map(Alias::to_json).collect();
-    Outcome::ok_with(format!("{} alias(es)", listed.len()), Value::Array(listed))
+    Outcome::ok(Value::Array(listed))
 }
 
 /// Drops one registration; a key that held nothing is said, not an error.

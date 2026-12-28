@@ -228,7 +228,7 @@ try:
         "new_session", id="parent",
         config={"model_config": {"model": "fake/sub-flash"}, "workspace": {"cwd": work}},
     )
-    ok("a session to hear the news is created", created.ok, created.message)
+    ok("a session to hear the news is created", created.ok, str(created))
 
     # 1. The action reaches the caller: the match runs `send_message` in the
     #    session that armed the subscription, and its turn carries the words.
@@ -237,7 +237,7 @@ try:
         cmds=[{"name": "send_message", "args": {"message": "the boom arrived", "session": "parent"}}],
         session="parent", id="news", persistant=True,
     )
-    ok("a subscription is armed", armed.ok, armed.message)
+    ok("a subscription is armed", armed.ok, str(armed))
     client.call("trigger_event", event="boom")
     landed = wait_until(lambda: operator_said("the boom arrived"))
     ok("a match runs its command, and the command reaches the caller", landed)
@@ -254,7 +254,7 @@ try:
                "args": {"message": "carried name={event.name} kind={event.kind} session={event.session}", "session": "parent"}}],
         session="parent", id="probe", persistant=True,
     )
-    ok("a second subscription is armed", armed.ok, armed.message)
+    ok("a second subscription is armed", armed.ok, str(armed))
     client.call("trigger_event", event="probe")
     carried = wait_until(lambda: operator_said("carried name=probe kind=probe session=null"))
     ok("the match states its kind and its name, and no session for an unscoped event", carried)
@@ -268,7 +268,7 @@ try:
         cmds=[{"name": "send_message", "args": {"message": "notice: {event.name}", "continue": False, "session": "parent"}}],
         session="parent", id="late", persistant=True,
     )
-    ok("the late subscription is armed", armed.ok, armed.message)
+    ok("the late subscription is armed", armed.ok, str(armed))
     armed = client.call(
         "subscribe", pattern="^slow$",
         cmds=[{"name": "trigger_event", "args": {"event": "slow_started"}},
@@ -276,7 +276,7 @@ try:
               {"name": "send_message", "args": {"message": "slow action finished", "session": "parent"}}],
         session="parent", id="slow", persistant=True,
     )
-    ok("the slow subscription is armed", armed.ok, armed.message)
+    ok("the slow subscription is armed", armed.ok, str(armed))
     client.call("trigger_event", event="slow")
     started = wait_until(lambda: event_row("slow_started") is not None)
     ok("the slow action ran its first command and is inside its wait", started is not None)
@@ -284,8 +284,8 @@ try:
     began = time.time()
     cancelled = client.call("cancel")
     late = client.call("trigger_event", event="late")
-    ok("cancel answers ok", cancelled.ok, cancelled.message)
-    ok("an event triggered inside the notice window is accepted", late.ok, late.message)
+    ok("cancel answers ok", cancelled.ok, str(cancelled))
+    ok("an event triggered inside the notice window is accepted", late.ok, str(late))
     end = time.time() + 20
     while alive(server_pid) and time.time() < end:
         time.sleep(0.05)

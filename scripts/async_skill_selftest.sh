@@ -2,8 +2,8 @@
 # The async skill contract at L3: a command refuses an `async def` function and names
 # `exec`'s `gongga_cli` door, that door runs the function in the CLI process, a sync
 # function still travels to the server, and a real turn's exec channel holds the wait
-# and reads the answer back. A sync skill's top-level string answer is also checked
-# against the `<unescape>` projection the provider receives. One server lifecycle, one
+# and reads the answer back. A sync skill's string answer is also checked as the
+# XML envelope the provider receives. One server lifecycle, one
 # scratch content repository copied from the checkout under test, and a project skill of
 # this run's own.
 #
@@ -323,7 +323,7 @@ import gongga
 c = gongga.connect()
 r = c.call("slow", skill="asink", text="refused", seconds=0)
 print("ok=" + str(r.ok))
-print(r.message)
+print(r)
 c.close()' "$home/ship/python" 2>&1)
 say "$out"
 [[ "$out" == *"ok=False"* && "$out" == *"asink.slow is async"* && "$out" == *'bin="gongga_cli"'* ]]
@@ -348,15 +348,15 @@ quick_commands=$(grep -c 'command=quick' "$log" 2>/dev/null || true)
 ok "only the refused slow call reached the command layer; quick was forwarded" $?
 
 # A turn's tool call is the other half of the skill contract: the model reaches a
-# skill through `gongga_cli`, and sees a top-level string answer as the JSON
-# envelope with `<unescape>` and the raw text below it, not as one escaped string.
+# skill through `gongga_cli`, and sees the answer as the XML envelope of
+# `{ok, result}` -- the string verbatim, not as one escaped JSON string.
 fake_up "gongga_cli" '{"cmd":{"name":"quick","skill":"asink","args":{"text":"via-model"}}}'
 "${cli[@]}" '{"name":"send_message","args":{"session":"reader","message":"ask the skill"}}' >/dev/null 2>&1
 wait_turn reader || { say "the skill turn never ended"; fails=$((fails + 1)); }
 projected=$(last_projected_tool reader)
 say "$projected"
-[[ "$projected" == *'"message":"<unescape>"'* && "$projected" == *'SYNC_ANSWER:via-model'* ]]
-ok "a skill's top-level string answer is projected below its JSON" $?
+[[ "$projected" == *'<ok>true</ok>'* && "$projected" == *'<result><![CDATA[SYNC_ANSWER:via-model]]></result>'* ]]
+ok "a skill's string answer is the result element of the XML envelope" $?
 
 # A cap that replaces the answer projects the notice it wrote, never the discarded
 # long text: the notice is readable and the old string cannot leak past max_output.
@@ -366,8 +366,8 @@ fake_up "gongga_cli" "$capped_args"
 wait_turn reader || { say "the capped skill turn never ended"; fails=$((fails + 1)); }
 capped=$(last_projected_tool reader)
 say "$capped"
-[[ "$capped" == *'"message":"<unescape>"'* && "$capped" == *"over this call's cap of 80"* ]]
-ok "a capped skill answer projects the cap notice below its JSON" $?
+[[ "$capped" == *'<result><![CDATA['* && "$capped" == *"over this call's cap of 80"* && "$capped" != *"xxxxxxxxxx"* ]]
+ok "a capped skill answer projects the cap notice and never the discarded text" $?
 
 # The model's own door: exec starts the CLI as a channel and owns its wait. The
 # async function answers in that process, so one call observes both the output and

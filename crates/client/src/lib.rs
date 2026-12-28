@@ -1209,8 +1209,6 @@ struct Fill {
     kind: FillKind,
     /// The rows asked for, so the answer is read against exactly that.
     asked: Interval,
-    /// The answer's rows by number, as they arrived.
-    answer: std::collections::BTreeMap<u64, Event>,
     /// The parts still being written, for an answer that reached the transcript's end.
     open: Vec<Event>,
     buffered: Vec<(u64, Event)>,
@@ -1897,7 +1895,6 @@ impl Client {
                 sink.note(LineKind::Error, &format!("connection refused: {reason}"));
             }
             ServerMessage::Event { index, event } => self.handle_delta(index, event, sink),
-            ServerMessage::Row { id, index, event } => self.handle_row(id, index, event, sink),
         }
     }
 
@@ -2172,37 +2169,6 @@ impl Client {
         !self.holed
     }
 
-    /// A row the server sent as a command's answer, outside the stream.
-    fn handle_row(&mut self, id: u64, index: Option<u64>, event: Event, sink: &mut dyn Sink) {
-        let Some(session) = event.session().map(str::to_owned) else {
-            self.handle_event(event, sink);
-            return;
-        };
-        if let Some(fill) = self
-            .windows
-            .get_mut(&session)
-            .and_then(|window| window.fill.as_mut())
-            && fill.id == id
-        {
-            match index {
-                Some(index) => {
-                    fill.answer.insert(index, event);
-                }
-                None => fill.open.push(event),
-            }
-            return;
-        }
-        // Another command's answer carries rows the operator asked for by hand, like any other rows and at no stream position.
-        if !self.outstanding.contains(&id) {
-            return;
-        }
-        match index {
-            Some(row) => self.show_row(u64::MAX, row as i64, event, sink),
-            None if pending_row(&event) => {}
-            None => self.handle_event(event, sink),
-        }
-    }
-
     /// One row the stream published, at stream position `pos`.
     ///
     /// # Invariant
@@ -2402,35 +2368,27 @@ impl Client {
                 self.outstanding.insert(id);
                 self.show_command(sink, &name, &args);
             }
-            Event::CmdResult {
-                id,
-                message,
-                ok,
-                data,
-                ..
-            } => {
+            Event::CmdResult { id, ok, result } => {
                 self.unconfirmed.retain(|(other, _)| *other != id);
                 // A request's answer says which rows it carries, nothing else.
-                if self.settle_fill(id, ok, &message, data.as_ref(), sink) {
+                if self.settle_fill(id, ok, &result, sink) {
                     return;
                 }
                 if let Some((request, asked_offset)) = self.quiet_reads.remove(&id) {
                     let answer = if !ok {
-                        (String::new(), asked_offset, false, Some(message))
+                        (
+                            String::new(),
+                            asked_offset,
+                            false,
+                            Some(answer_text(&result)),
+                        )
                     } else {
-                        let base64 = data
-                            .as_ref()
-                            .and_then(|d| d.get("data"))
-                            .and_then(|v| v.as_str());
-                        let next = data
-                            .as_ref()
-                            .and_then(|d| d.get("offset"))
+                        let base64 = result.get("data").and_then(|v| v.as_str());
+                        let next = result
+                            .get("offset")
                             .and_then(|v| v.as_u64())
                             .unwrap_or(asked_offset);
-                        let eof = data
-                            .as_ref()
-                            .and_then(|d| d.get("eof"))
-                            .and_then(|v| v.as_bool());
+                        let eof = result.get("eof").and_then(|v| v.as_bool());
                         match (base64, eof) {
                             (Some(chunk), Some(done)) => (chunk.to_string(), next, done, None),
                             _ => (
@@ -2445,44 +2403,44 @@ impl Client {
                     return;
                 }
                 if let Some(session) = self.quiet_outlines.remove(&id) {
-                    match (ok, data.as_ref()) {
-                        (true, Some(answer)) => self.fill_outline(&session, answer, sink),
+                    if ok {
+                        self.fill_outline(&session, &result, sink);
+                    } else if let Some(window) = self.windows.get_mut(&session) {
                         // Asked again next time: a refusal is not an answer.
-                        _ => {
-                            if let Some(window) = self.windows.get_mut(&session) {
-                                window.outline_fetched = false;
-                            }
-                        }
+                        window.outline_fetched = false;
                     }
                     return;
                 }
                 // Before the row: an accepted command's news reaches the front-end.
                 sink.settled(id, ok);
                 if let Some(session) = self.quiet_skills.remove(&id) {
-                    match (ok, data.as_ref()) {
-                        (true, Some(answer)) => self.fill_skills(&session, answer),
+                    if ok {
+                        self.fill_skills(&session, &result);
+                    } else {
                         // Asked again next time: a refusal is not an answer.
-                        _ => self.catalog.fail_skills(&session),
+                        self.catalog.fail_skills(&session);
                     }
                     return;
                 }
                 if let Some(remote) = self.quiet.remove(&id) {
-                    match (ok, data.as_ref()) {
-                        (true, Some(named)) => self.fill_listing(&remote, named),
+                    if ok {
+                        self.fill_listing(&remote, &result);
+                    } else {
                         // Asked again next time: a refusal is not an answer.
-                        _ => self.catalog.fail_paths(&remote),
+                        self.catalog.fail_paths(&remote);
                     }
                     return;
                 }
                 self.outstanding.remove(&id);
-                // The rows a read answered with arrived as events before this; its sentence answers the command row already drawn.
-                if !message.is_empty() {
+                // The result answers the command row already drawn.
+                let said = answer_text(&result);
+                if !said.is_empty() {
                     let kind = if ok {
                         LineKind::Result
                     } else {
                         LineKind::Error
                     };
-                    self.answer(kind, &message, sink);
+                    self.answer(kind, &said, sink);
                 }
             }
             Event::Response(e) => self.handle_response(e, sink),
@@ -2999,8 +2957,7 @@ impl Client {
         &mut self,
         id: u64,
         ok: bool,
-        message: &str,
-        data: Option<&serde_json::Value>,
+        result: &serde_json::Value,
         sink: &mut dyn Sink,
     ) -> bool {
         let Some(name) = self
@@ -3019,23 +2976,16 @@ impl Client {
             return true;
         };
         self.outstanding.remove(&id);
-        let bounds = data
-            .and_then(|data| {
-                Some((
-                    data.get("first_index")?.as_i64()?,
-                    data.get("through_index")?.as_i64()?,
-                    data.get("last_index")?.as_i64()?,
-                    data.get("as_of")?.as_u64()?,
-                ))
-            })
-            .filter(|(first, through, last, _)| *first >= 1 && *through >= 0 && *through <= *last);
-        let Some((_first, through, last, as_of)) = bounds.filter(|_| ok) else {
+        let Some(rows) = rows_of(result).filter(|_| ok) else {
             if let Some(window) = self.windows.get_mut(&name) {
                 window.blocked = true;
             }
             sink.note(
                 LineKind::Error,
-                &format!("{name}: its transcript could not be read: {message}"),
+                &format!(
+                    "{name}: its transcript could not be read: {}",
+                    answer_text(result)
+                ),
             );
             self.judge(fill.buffered, sink);
             return true;
@@ -3043,16 +2993,26 @@ impl Client {
         let Fill {
             kind,
             asked,
-            answer,
             open,
             buffered,
             ..
         } = fill;
-        if let Some(row) = self.sessions.iter_mut().find(|s| s.name == name)
-            && self.cursor.is_none_or(|at| at <= as_of)
-        {
-            // The row is authoritative at its stream position. After it passes, a later watermark, including a cut, owns the end.
-            row.transcript = last;
+        let last = self
+            .sessions
+            .iter()
+            .find(|s| s.name == name)
+            .map_or(0, |row| row.transcript);
+        let through = asked.hi.min(last);
+        let as_of = self.cursor.unwrap_or(0);
+        let mut answer: std::collections::BTreeMap<u64, Event> = std::collections::BTreeMap::new();
+        let mut open = open;
+        for (index, event) in rows {
+            match index {
+                Some(index) => {
+                    answer.insert(index, event);
+                }
+                None => open.push(event),
+            }
         }
         let held = self
             .windows
@@ -3609,7 +3569,6 @@ impl Client {
             id,
             kind,
             asked: rows,
-            answer: std::collections::BTreeMap::new(),
             open: Vec::new(),
             buffered: Vec::new(),
         });
@@ -4596,7 +4555,7 @@ async fn run_once(client: &mut Client, link: &mut Link, command: &[String]) -> a
             anyhow::bail!("server disconnected");
         };
         let event = match decode_server(&bytes)? {
-            ServerMessage::Event { event, .. } | ServerMessage::Row { event, .. } => event,
+            ServerMessage::Event { event, .. } => event,
             // The greeting and the refusal are the handshake's, not this answer's.
             ServerMessage::Hello { .. } | ServerMessage::Denied { .. } => continue,
         };
@@ -4610,15 +4569,14 @@ async fn run_once(client: &mut Client, link: &mut Link, command: &[String]) -> a
         if let Event::CmdResult {
             id: rid,
             ok,
-            message,
-            ..
+            result,
         } = &event
         {
             if *rid == id {
                 return if *ok {
                     Ok(())
                 } else {
-                    anyhow::bail!("{message}")
+                    anyhow::bail!("{}", answer_text(result))
                 };
             }
         }
@@ -5154,4 +5112,32 @@ fn config_in(home: &Path, pick: impl Fn(&FileConfig) -> Option<String>) -> Optio
     let text = std::fs::read_to_string(home.join("config.toml")).ok()?;
     let cfg: FileConfig = toml::from_str(&text).ok()?;
     pick(&cfg)
+}
+
+/// An answer as text: a string as it is, a document as its JSON.
+fn answer_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// The rows a command's result carries, when its result is a row list.
+fn rows_of(result: &serde_json::Value) -> Option<Vec<(Option<u64>, Event)>> {
+    let items = result.as_array()?;
+    let mut rows = Vec::with_capacity(items.len());
+    for item in items {
+        let object = item.as_object()?;
+        if object.len() != 2 || !object.contains_key("index") || !object.contains_key("event") {
+            return None;
+        }
+        let index = match &object["index"] {
+            serde_json::Value::Null => None,
+            other => Some(other.as_u64()?),
+        };
+        let event = serde_json::from_value(object["event"].clone()).ok()?;
+        rows.push((index, event));
+    }
+    Some(rows)
 }

@@ -125,7 +125,7 @@ def call_server(text: str = "") -> str:
 
     with gongga.connect() as server:
         reply = server.call("ls_skill", path="peer-probe", session="peer")
-        return "callsrv:" + text + ":" + str(reply.ok) + ":" + str("peer-probe" in reply.message)
+        return "callsrv:" + text + ":" + str(reply.ok) + ":" + str("peer-probe" in str(reply))
 
 
 def cli_call(text: str = "") -> str:
@@ -212,7 +212,7 @@ for line in sys.stdin:
     except Exception: continue
     e=v.get("v",{}).get("event",{})
     if e.get("t")=="cmd_result":
-        print(e.get("message",""))
+        print(e.get("result",""))
         print("OK", e.get("ok"))
         break' | tr -d '\r'
 }

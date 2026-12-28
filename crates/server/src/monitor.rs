@@ -390,7 +390,7 @@ where
     };
     match crate::commands::deliver(d, kind.session, report, false, true, true, None).await {
         outcome if outcome.ok => Handed::Accepted,
-        outcome => Handed::Refused(outcome.message),
+        outcome => Handed::Refused(crate::tools::answer_text(&outcome.result)),
     }
 }
 

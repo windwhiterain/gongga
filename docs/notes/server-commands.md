@@ -419,12 +419,11 @@ Read-only and cheap: one planned range scan. It does not claim the session gate,
 because reading a transcript while a turn appends to it is exactly what the TUI's
 replay does, and neither has anything to write.
 
-## get_trajectory answers with events
+## get_trajectory answers with rows
 
-`Outcome` carries an `events` list beside the result, and `run_commands` writes it to
-that connection before the `cmd_result`. Only `get_trajectory` uses it today. It is not
-the bus: a broadcast would tell every client on the machine what one client read, and
-the read is a private question.
+A transcript read's rows are its result: `[{index, event}, …]`, oldest first, in the one
+`cmd_result` that call answers with. It is not the bus: a broadcast would tell every
+client on the machine what one client read, and the read is a private question.
 
 `row_event` picks which event each stored row is, and the rule is what the server
 published when that row arrived: `response` for the parts of an answer, `tool_answer`
@@ -433,11 +432,11 @@ the one the live stream sealed), `log` for a notice or the prompt in force -- th
 harness talking to the reader, which `error` already sends that way. A row with nothing
 to show sends nothing.
 
-A *connection's* result keeps `session`, `status` and `last_index` and drops the rows, so
-there is one way to get a row rather than two. A caller with no connection -- an agent's
-`gongga_cli` tool call -- has nowhere else to read them, so its own result carries them
-(`server-tools-mod.md`). `last_index` stays because a poller advances its cursor
-with it, and the snapshot rule -- rows, status and end from one read -- still holds.
+There is one way to get a row: the rows are the read's result. Every door answers the
+same value -- the connection's `cmd_result`, the agent's `gongga_cli` tool call, and the
+HTTP command door -- and where a transcript ends is the session's `Transcript`
+watermark, which every connection is sent as state rather than reading off an answer
+(`server-tools-mod.md`).
 
 ## get_trajectory --range
 

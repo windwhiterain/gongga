@@ -134,12 +134,12 @@ install_tool("CONFIG_PROBE_V1")
 open(path, "w", encoding="utf-8", newline="").write(prompt + tool_row("CONFIG_PROBE_V1"))
 log_offset = os.path.getsize(log)
 reply = client.call("update_config")
-messages = reply.events + client.pump(0.2)
+messages = client.pump(0.2)
 events = command_events(messages)
 check("B update_config refreshes tools and prompts", reply.ok and row() is not None
       and argument().get("description") == "CONFIG_PROBE_V1" and len(events) == 1,
       "ok=%s read=%s catalog_changed=%s commands=%d" %
-      (reply.ok, (reply.data or {}).get("read"), (reply.data or {}).get("catalog_changed"), len(events)))
+      (reply.ok, (reply.result or {}).get("read"), (reply.result or {}).get("catalog_changed"), len(events)))
 with open(log, encoding="utf-8", errors="replace") as handle:
     handle.seek(log_offset)
     refresh_log = handle.read()
@@ -149,24 +149,24 @@ check("B prompt snapshot was replaced", "prompt templates refreshed" in refresh_
 text = open(path, encoding="utf-8").read().replace("CONFIG_PROBE_V1", "CONFIG_PROBE_V2")
 open(path, "w", encoding="utf-8", newline="").write(text)
 reply = client.call("update_config")
-events = command_events(reply.events + client.pump(0.2))
+events = command_events(client.pump(0.2))
 check("C schema change republishes Commands once", reply.ok and argument().get("description") == "CONFIG_PROBE_V2"
-      and (reply.data or {}).get("catalog_changed") is True and len(events) == 1,
-      "catalog_changed=%s commands=%d" % ((reply.data or {}).get("catalog_changed"), len(events)))
+      and (reply.result or {}).get("catalog_changed") is True and len(events) == 1,
+      "catalog_changed=%s commands=%d" % ((reply.result or {}).get("catalog_changed"), len(events)))
 
 text, count = re.subn(r"(?m)^compress_above_tokens = .*$", "compress_above_tokens = 41000", open(path, encoding="utf-8").read(), count=1)
 assert count == 1
 open(path, "w", encoding="utf-8", newline="").write(text)
 reply = client.call("update_config")
-events = command_events(reply.events + client.pump(0.5))
-check("C non-catalog change publishes nothing", reply.ok and (reply.data or {}).get("catalog_changed") is False
-      and not events, "catalog_changed=%s commands=%d" % ((reply.data or {}).get("catalog_changed"), len(events)))
+events = command_events(client.pump(0.5))
+check("C non-catalog change publishes nothing", reply.ok and (reply.result or {}).get("catalog_changed") is False
+      and not events, "catalog_changed=%s commands=%d" % ((reply.result or {}).get("catalog_changed"), len(events)))
 
 open(path, "a", encoding="utf-8").write("\n[invalid\n")
 reply = client.call("update_config")
-events = command_events(reply.events + client.pump(0.2))
+events = command_events(client.pump(0.2))
 check("D invalid edit preserves the last good catalog", not reply.ok and argument().get("description") == "CONFIG_PROBE_V2"
-      and not events, "ok=%s commands=%d message=%s" % (reply.ok, len(events), reply.message))
+      and not events, "ok=%s commands=%d result=%s" % (reply.ok, len(events), str(reply)))
 client.close()
 if failures:
     raise SystemExit("failed: " + ", ".join(failures))

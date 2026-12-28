@@ -308,7 +308,7 @@ impl Scripts {
             return Outcome::err(message);
         }
         match reply.get("data") {
-            Some(data) if !data.is_null() => Outcome::ok_with(message, data.clone()),
+            Some(data) if !data.is_null() => Outcome::ok(data.clone()),
             _ => Outcome::ok(message),
         }
     }

@@ -91,15 +91,17 @@ number, and it is the answer to "which of these did a client miss" without anybo
 having to guess — an event numbered above the one after the last it applied is a
 hole, and nothing in this build invents the events inside it.
 
-`None` is a connection-local command echo or `cmd_result`, not a published event.
-Command content uses `ServerMessage::Row { id, index, event }`: `id` identifies the
-request, and `index` is a stored row number, or `None` for an unfinished snapshot
-part. Neither advances the global stream cursor.
+`None` is a connection-local command echo or `cmd_result`, not a published event:
+both belong to the connection that sent the command, and neither advances the
+stream cursor.
 
-A replay result states `first_index`, `through_index`, `last_index` and `as_of`. Only the
-returned interval becomes held; the transcript's total length does not claim
-that intermediate pages arrived. The client retains `as_of` per session so
-covered rendering events arriving after the result are not drawn twice.
+A command's answer is one `cmd_result { id, ok, result }` and nothing else: `ok` is
+the verdict and `result` is the command's own return value. A transcript read answers
+with its rows -- `[{index, event}, …]`, oldest first -- where `index` is the stored row
+number and `None` is a part the stream is still writing. There is no separate row
+message and no range bookkeeping in the answer: the requested range is the requester's,
+and where a transcript ends is the session's `Transcript` watermark, which the client
+keeps beside its own cursor.
 
 The number restarts with the process, so it is only comparable with events from the
 same `ServerInfo::pid` — which is why a greeting states the position its stream
@@ -586,9 +588,9 @@ A transcript row read back is an event, not a field of a result, and it is one o
 events the row was published as while it arrived: `response` for the parts an answer
 has, `tool_call` for a call the model asked for, `tool_answer` for a tool's output,
 `log` for what the harness told the reader.
-Two things follow, and both are the point: delivery is **addressed** -- it goes to the
-connection whose `get_trajectory` asked, the way `cmd` and `cmd_result` do, so a read
-stays a read -- and the shape is **ordinary**, so every front-end renders it through
+Two things follow, and both are the point: delivery is **addressed** -- the rows are
+that call's own `cmd_result`, which is connection-local, so a read stays a read -- and
+the shape is **ordinary**, so every front-end renders it through
 the path it already has for a streamed block. A replay that arrived as a special
 envelope would be a second way to show a line, and the second way is where the two drift.
 
@@ -598,8 +600,8 @@ opens its own block instead of appending to the answer a running turn is writing
 the same part. It is also the only sign a front-end has that this part answers its own
 read, which is what lets the bridge tell a read-back row from a live delta.
 
-The row's `index` stays off the wire: a reader advances by the `last_index` the result
-reports, and the range it asked for is what says which rows those were.
+The row's `index` is on the wire: each row is `{index, event}`, and the reader advances
+by the session's `Transcript` watermark rather than by anything the answer states.
 
 ## BLOCK_SIZES
 

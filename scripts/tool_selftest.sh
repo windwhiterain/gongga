@@ -194,9 +194,14 @@ for line in sys.stdin:
         row = json.loads(line)
     except json.JSONDecodeError:
         continue
-    event = row.get("event")
-    if isinstance(event, dict) and event.get("t") == "tool_answer":
-        answer = event
+    payload = row.get("v", row)
+    event = payload.get("event", payload)
+    if not isinstance(event, dict) or event.get("t") != "cmd_result":
+        continue
+    for item in event.get("result") or []:
+        inner = item.get("event") if isinstance(item, dict) else None
+        if isinstance(inner, dict) and inner.get("t") == "tool_answer":
+            answer = inner
 print(json.dumps(answer or {}))
 '
 }
@@ -235,11 +240,9 @@ replayed=$(last_replayed_tool main)
 "$root/scripts/uv-python.sh" -c '
 import json, sys
 event = json.loads(sys.argv[1])
-try:
-    value = json.loads(event.get("text", ""))
-except json.JSONDecodeError:
-    sys.exit(1)
-sys.exit(0 if isinstance(value, dict) and value.get("id") else 1)
+text = event.get("text", "")
+ok = text.startswith("<tool_result>") and "<id><![CDATA[bash/default]]></id>" in text
+sys.exit(0 if ok else 1)
 ' "$replayed"
 ok "a structured exec result replays its body" "$?"
 
@@ -276,7 +279,7 @@ say "exec answered: $(printf '%s' "$second" | head -c 200)"
 ok "the second exec spoke to the channel the first opened" "$(has "$second" 'second' && echo 0 || echo 1)"
 
 # 4. `read` returns a structured document. Its replay must carry the provider
-#    projection: the JSON envelope keeps `<unescape>` and the original text follows it.
+#    projection: the XML envelope of `{ok, result}`, with the page's text verbatim.
 fake_up read '{"path":"Cargo.toml","view":"text","limit":5}' || exit 1
 "${cli[@]}" '{"name":"send_message","args":{"message":"read the manifest","session":"main"}}' >/dev/null 2>&1
 wait_turn main
@@ -285,18 +288,12 @@ say "read replay: $replayed"
 "$root/scripts/uv-python.sh" -c '
 import json, sys
 event = json.loads(sys.argv[1])
-envelope, separator, body = event.get("text", "").partition("\n")
-try:
-    value = json.loads(envelope)
-except json.JSONDecodeError:
-    sys.exit(1)
-result = value.get("message", value.get("output", value)) if isinstance(value, dict) else value
+text = event.get("text", "")
 ok = (
-    isinstance(result, dict)
-    and result.get("view") == "text"
-    and result.get("text") == "<unescape>"
-    and bool(separator)
-    and bool(body.strip())
+    text.startswith("<tool_result>")
+    and "<result><![CDATA[" in text
+    and "[workspace]" in text
+    and "<unescape" not in text
 )
 sys.exit(0 if ok else 1)
 ' "$replayed"

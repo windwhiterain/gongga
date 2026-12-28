@@ -152,9 +152,14 @@ value = ""
 for line in text.splitlines():
     if "cmd_result" not in line:
         continue
-    message = json.loads(line)["v"]["event"].get("message", "")
+    answer = json.loads(line)["v"]["event"].get("result")
+    if isinstance(answer, str):
+        try:
+            answer = json.loads(answer)
+        except Exception:
+            answer = {}
     try:
-        value = json.loads(message).get(key, "")
+        value = answer.get(key, "")
     except Exception:
         value = ""
     break
@@ -317,7 +322,7 @@ cloned=$("${cli[@]}" '{"name":"clone_session","args":{"source":"main","dest":"co
 say "$cloned"
 ok "a command runs as itself" "$(has "$cloned" '"ok":true' && echo 0 || echo 1)"
 copied=$("${cli[@]}" '{"name":"get_trajectory","args":{"session":"copy"}}' 2>&1)
-ok "the cmd really ran" "$(has "$copied" 'last_index' && echo 0 || echo 1)"
+ok "the cmd really ran" "$(has "$copied" '"index"' && echo 0 || echo 1)"
 
 # 7. ls_channel lists what the session has, and del_channel ends one.
 listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)
@@ -336,7 +341,7 @@ sleep 1
 "${cli[@]}" '{"name":"trigger_event","args":{"event":"channel_selftest"}}' >/dev/null 2>&1
 sleep 2
 ran=$("${cli[@]}" '{"name":"events","args":{"kind":"subscription","session":"main"}}' 2>&1)
-twice=$(printf '%s' "$ran" | grep -c 'sub_ran')
+twice=$(printf '%s' "$ran" | grep -o 'sub_ran' | wc -l | tr -d ' ')
 ok "both matches ran the command it carries" \
   "$([[ "$twice" == 2 ]] && echo 0 || echo 1)"
 say "subscription rows: $(printf '%s' "$ran" | head -c 300)"

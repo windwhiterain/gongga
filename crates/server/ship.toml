@@ -159,4 +159,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # model id the roster places a spelling as, and every lookup reads that id, so two
 # routes selling one model share the aliases. A protocol-54 build keys a row by the
 # `provider/model` string verbatim, so it must keep content 54.
-protocol = 55
+# 56: this build answers a directly run command with `{ok, result}` -- `result` is
+# the command's own return value, a transcript read's rows being `{index, event}` --
+# and reads no `unescape` pointer: every string reaches the model as the XML envelope
+# of that answer. Content 55 names a pointer into `/message`, so this build requires 56.
+protocol = 56

@@ -255,7 +255,8 @@ opened=$(cli '{"name":"exec","args":{"session":"main","bin":"bash"}}')
 held=$("$root/scripts/uv-python.sh" -c 'import json,sys
 for line in sys.argv[1].splitlines():
     if "cmd_result" not in line: continue
-    print(json.loads(json.loads(line)["v"]["event"]["message"]).get("id","")); break' "$opened")
+    answer = json.loads(line)["v"]["event"].get("result")
+    print(answer.get("id","") if isinstance(answer, dict) else ""); break' "$opened")
 ok "a channel is open to write into" "$([[ -n "$held" ]] && echo 0 || echo 1)"
 answer=$(cli '{"name":"input_channel","args":{"session":"main","id":"'"$held"'","input":"rm -rf '"$guarded"'\n","wait":2000}}')
 say "$answer"

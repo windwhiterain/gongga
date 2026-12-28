@@ -163,8 +163,11 @@ for line in open(sys.argv[1], encoding="utf-8"):
     except Exception: continue
     ev=v.get("v",{}).get("event",{})
     if ev.get("t")=="cmd_result":
-        inner=json.loads(ev.get("message","{}"))
-        out=(inner.get("output") or "").strip()
+        inner=ev.get("result")
+        if isinstance(inner, str):
+            try: inner=json.loads(inner)
+            except Exception: inner={}
+        out=((inner or {}).get("output") or "").strip() if isinstance(inner, dict) else ""
         if out: print(out.splitlines()[0]); break' "$work/exec.json" | tr -d '\r'
 }
 scratch=$(read_scratch)

@@ -39,10 +39,10 @@ The client uses the server's HTTP door:
   the caller's sticky identity unless the client was constructed with another
   one; the label defaults to `<machine>/<pid>`.
 
-A command answer is one JSON object. `ok` and `message` say whether it ran and
-what the server said; `data` is its structured answer, and `rows` is exposed as
-`Reply.events`. A command answer has no stream position: it belongs to this HTTP
-request, not to the server's delta stream.
+A command answer is one JSON object: `ok` says whether it ran and `result` is the
+command's own return value, read into `Reply.ok` and `Reply.result`. A command answer
+has no stream position: it belongs to this HTTP request, not to the server's delta
+stream.
 
 ## Connection and caller
 

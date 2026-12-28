@@ -215,9 +215,9 @@ assert reply.ok, reply
 seen_models = any(
     event.get("t") == "models"
     and any(row.get("model") == "fake/after" for row in event.get("models", []))
-    for event in events_of(reply.events)
+    for event in events_of(client.pump(0.2))
 )
-seen_commands = any(event.get("t") == "commands" for event in events_of(reply.events))
+seen_commands = any(event.get("t") == "commands" for event in events_of(client.pump(0.2)))
 end = time.time() + 10
 while time.time() < end and not (seen_models and seen_commands):
     for event in events_of(client.pump(0.2)):
@@ -227,7 +227,7 @@ while time.time() < end and not (seen_models and seen_commands):
             seen_commands = True
 assert seen_models and seen_commands, (seen_models, seen_commands)
 assert "fake/after" in models(), models()
-print("B_MODELS=True COMMANDS=True GENERATION=%s" % reply.message)
+print("B_MODELS=True COMMANDS=True GENERATION=%s" % str(reply))
 
 with open(keys_path, "w", encoding="utf-8") as handle:
     handle.write('[keys]\nfake = "sk-new"\n')
@@ -240,7 +240,7 @@ print("C_REFRESH=True")
 
 reply = client.call("update_providers")
 assert reply.ok, reply
-assert "unchanged" in reply.message, reply.message
+assert "unchanged" in str(reply), str(reply)
 quiet = pump_for(2.0)
 assert not [event for event in quiet if event.get("t") in ("models", "commands")], quiet
 print("D_UNCHANGED=True EVENTS=0")
