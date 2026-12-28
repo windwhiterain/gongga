@@ -16,8 +16,22 @@ use crate::bus::EventBus;
 /// # Invariant
 ///
 /// A hang guard, not a budget: the script is bounded so a dead endpoint cannot
-/// keep a child process alive for the life of the server.
+/// keep a child process alive for the life of the server. The reader's own
+/// `--timeout` is shorter (`reader_budget`), so a slow endpoint reports its
+/// reason before this guard kills it.
 const READER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A reader's own `--timeout`: three quarters of `READER_TIMEOUT`.
+///
+/// # Invariant
+///
+/// Derived from `READER_TIMEOUT`, never set beside it, so the two cannot drift.
+/// The reader's budget has to expire inside the guard, or a slow endpoint is
+/// filed as this server's silence instead of the reader's reason; the share kept
+/// back covers the interpreter's launch and the reader printing that reason.
+fn reader_budget() -> Duration {
+    READER_TIMEOUT * 3 / 4
+}
 
 /// How long past a stated reset instant a request waits before it is sent again.
 ///
@@ -366,6 +380,8 @@ async fn ask(
     command
         .args(crate::config::uv_python_args())
         .arg(script)
+        .arg("--timeout")
+        .arg(reader_budget().as_secs_f64().to_string())
         .kill_on_drop(true);
     // The key goes in the environment, which is where the script looks: argv is
     // readable by every process on the machine.

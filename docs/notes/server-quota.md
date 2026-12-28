@@ -21,6 +21,18 @@ A hang guard, not a budget. One provider's endpoint that never answers must not
 keep a child process alive for the life of the server, and the row is worth less
 than the turn it hangs behind.
 
+The reader is told its own clock as well: `ask` passes `--timeout` with
+`reader_budget()`, three quarters of `READER_TIMEOUT`, and the share the guard
+keeps back covers the interpreter's launch and the reader printing its reason.
+Without it the guard killed the child first and every slow endpoint was filed as
+"the reader did not answer in time", dropping the cause the reader was about to
+print. The budget is derived from `READER_TIMEOUT`, never set beside it, so the
+two cannot drift apart: the reader's clock has to run out inside the guard.
+`contract.py` keeps a fixed headroom of its own inside whatever `--timeout` it is
+handed, and its per-attempt timeout bounds one blocking call rather than the
+whole wall clock, so the share kept back also covers the launch and an attempt
+that overran.
+
 ## Last
 
 A reading is filed by provider, because SPEC's block is several providers at once,
@@ -142,7 +154,9 @@ it (`script_env`). Argv is the one place it must not go: on this machine every
 process can read another's command line, and a balance is not worth a leaked key.
 
 `kill_on_drop` and the timeout are the same promise as the rest of the harness: a
-child process does not outlive the question that started it.
+child process does not outlive the question that started it. The `--timeout` the
+script is given comes from `reader_budget()` (see `READER_TIMEOUT`), so a reader
+that runs out of time says why before the guard kills it.
 
 ## Reading, Window, parse
 
