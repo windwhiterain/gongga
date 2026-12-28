@@ -173,6 +173,7 @@ fn draw(tui: &mut Tui, frame: RenderMessage) {
         | RenderMessage::Replace { .. }
         | RenderMessage::PathChunk { .. }
         | RenderMessage::StickySession { .. }
-        | RenderMessage::Evolve { .. } => {}
+        | RenderMessage::Evolve { .. }
+        | RenderMessage::EvolveReady { .. } => {}
     }
 }

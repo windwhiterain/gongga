@@ -151,7 +151,7 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                                 }
                                 handoff_ready_written = true;
                             }
-                            Err(error) => tui.note(
+                            Err(error) => tui.say(
                                 client::LineKind::Error,
                                 format!("writing the handoff receipt failed: {error}"),
                             ),
