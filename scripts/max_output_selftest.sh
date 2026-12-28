@@ -218,9 +218,9 @@ if row is not None:
             "order by [index] desc limit 1", (row[0],)):
         answer = json.loads(display)
         # A channel tool answers with SPEC's `Result` under `output`; a command answers
-        # with its own shape, the payload in `message`.
-        if isinstance(answer, dict) and "message" in answer and "ok" in answer:
-            raw = answer["message"]
+        # `{ok, result}`, whose `result` is the command's own return value.
+        if isinstance(answer, dict) and "ok" in answer and "result" in answer:
+            raw = answer["result"]
         elif isinstance(answer, dict):
             raw = answer.get("output", "")
         else:

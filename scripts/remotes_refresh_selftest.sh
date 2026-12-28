@@ -145,25 +145,25 @@ try:
         handle.write('[remotes.fresh]\nrunner = "cmd.exe /c exit 1"\n')
 
     before = client.call("list_paths", path="remote://fresh//tmp")
-    assert not before.ok and "no remote named" in before.message, before.message
+    assert not before.ok and "no remote named" in str(before), str(before)
     print("A=refused-before-update")
 
     refreshed = client.call("update_remotes")
-    assert refreshed.ok, refreshed.message
-    assert remote_events(refreshed.events + client.pump(0.3)) == [["fresh"]], refreshed.events
+    assert refreshed.ok, str(refreshed)
+    assert remote_events(client.pump(0.3)) == [["fresh"]], refreshed.result
     resolved = client.call("list_paths", path="remote://fresh//tmp")
-    assert not resolved.ok and "no remote named" not in resolved.message, resolved.message
+    assert not resolved.ok and "no remote named" not in str(resolved), str(resolved)
     print("B=resolved-and-published")
 
     unknown = client.call("list_paths", path="remote://missing//tmp")
-    assert not unknown.ok and "no remote named" in unknown.message, unknown.message
+    assert not unknown.ok and "no remote named" in str(unknown), str(unknown)
     local = client.call("list_paths", path="")
-    assert local.ok, local.message
+    assert local.ok, str(local)
     print("C=unknown-refused-local-ok")
 
     unchanged = client.call("update_remotes")
-    assert unchanged.ok, unchanged.message
-    assert remote_events(unchanged.events + client.pump(0.3)) == [], unchanged.events
+    assert unchanged.ok, str(unchanged)
+    assert remote_events(client.pump(0.3)) == [], unchanged.result
     print("D=unchanged-silent")
     print("SCENARIOS=PASS")
 finally:

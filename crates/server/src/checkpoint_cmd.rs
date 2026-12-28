@@ -124,16 +124,13 @@ pub async fn live_compact(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome
                     "continue": committed.continue_turn,
                 }),
             );
-            Outcome::ok_with(
-                embedded,
-                json!({
-                    "result_index": committed.result_index,
-                    "end_turn": !committed.continue_turn,
-                    "checkpoint": committed.checkpoint_id,
-                    "generation": committed.generation,
-                    "continue": committed.continue_turn,
-                }),
-            )
+            Outcome::ok(json!({
+                "result_index": committed.result_index,
+                "end_turn": !committed.continue_turn,
+                "checkpoint": committed.checkpoint_id,
+                "generation": committed.generation,
+                "continue": committed.continue_turn,
+            }))
         }
         Ok(crate::live_compact::Commit::Nothing(reason)) => Outcome::ok(reason),
         Err(e) => Outcome::err(format!("live_compact was not committed: {e:#}")),
@@ -237,15 +234,12 @@ pub async fn memorize(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
                     "view_generation": committed.view_generation,
                 }),
             );
-            Outcome::ok_with(
-                committed.output.clone(),
-                json!({
-                    "result_index": committed.result_index,
-                    "memory": committed.id,
-                    "checkpoint": committed.checkpoint_id,
-                    "view_generation": committed.view_generation,
-                }),
-            )
+            Outcome::ok(json!({
+                "result_index": committed.result_index,
+                "memory": committed.id,
+                "checkpoint": committed.checkpoint_id,
+                "view_generation": committed.view_generation,
+            }))
         }
         Ok(crate::memory::MemorizeCommit::Nothing(reason)) => Outcome::ok(reason),
         Err(e) => Outcome::err(format!("memorize was not committed: {e:#}")),
@@ -289,15 +283,12 @@ pub async fn recall(d: &Dispatch, _args: &Args, origin: &Origin) -> Outcome {
                     "view_generation": committed.view_generation,
                 }),
             );
-            Outcome::ok_with(
-                committed.output.clone(),
-                json!({
-                    "result_index": committed.result_index,
-                    "recalled": committed.recalled,
-                    "auto_masked": committed.auto_masked,
-                    "view_generation": committed.view_generation,
-                }),
-            )
+            Outcome::ok(json!({
+                "result_index": committed.result_index,
+                "recalled": committed.recalled,
+                "auto_masked": committed.auto_masked,
+                "view_generation": committed.view_generation,
+            }))
         }
         Err(e) => Outcome::err(format!("recall was not committed: {e:#}")),
     }

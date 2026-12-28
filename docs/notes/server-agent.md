@@ -554,7 +554,7 @@ those are how a front-end draws SPEC's `tool_result{ok, time (spent)}`.
 The stored output may be a structured value. `display` keeps that original
 answer; `content` keeps the provider item built from it. A live answer's final body
 and a replayed result both use the wire item's `output`, so the operator sees the
-same `<unescape>` projection as the agent. When output streamed, the client replaces
+same XML envelope as the agent. When output streamed, the client replaces
 those chunks with the final projected body rather than appending a second copy.
 `tools::answer_text` remains the conversion for an answer that has no separate
 projection: a string stays itself, any other non-null value keeps its JSON spelling,

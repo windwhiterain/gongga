@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 12: the status that continues. See `docs/notes/protocol-message.md`.
-pub const PROTOCOL_VERSION: u32 = 12;
+/// 13: `cmd_result` is `{id, ok, result}`; rows arrive in it. See `docs/notes/protocol-message.md`.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -313,12 +313,6 @@ pub enum ServerMessage {
     /// connection's answer -- a command's rows or its result -- and so has no place in
     /// the stream. See `docs/notes/protocol-message.md`.
     Event { index: Option<u64>, event: Event },
-    /// A command's stored transcript row; its number is never a stream cursor.
-    Row {
-        id: u64,
-        index: Option<u64>,
-        event: Event,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -391,8 +385,7 @@ pub enum Event {
     CmdResult {
         id: u64,
         ok: bool,
-        message: String,
-        data: Option<serde_json::Value>,
+        result: serde_json::Value,
     },
     /// Streamed model response belonging to a session.
     Response(ResponseEvent),

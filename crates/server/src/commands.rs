@@ -430,7 +430,7 @@ pub(crate) fn arm_keepalive(d: Arc<Dispatch>, session: SessionHandle) -> bool {
         );
         if !said.ok {
             tracing::warn!(
-                session = %session.name(), answer = %said.message,
+                session = %session.name(), answer = %crate::tools::answer_text(&said.result),
                 "the keepalive turn was not recorded"
             );
         }
@@ -451,7 +451,7 @@ async fn discard_dream(d: &Dispatch, session: &SessionHandle) {
     let (was_busy, dropped) = prepare_delete(d, &name);
     let said = finish_delete(d, &name, was_busy, dropped, None).await;
     if !said.ok {
-        tracing::warn!(session = %name, answer = %said.message, "the dream was not discarded");
+        tracing::warn!(session = %name, answer = %crate::tools::answer_text(&said.result), "the dream was not discarded");
     }
 }
 
@@ -534,59 +534,51 @@ fn claim_recovery(
 ///
 /// # Invariant
 ///
-/// `events` go to the requesting connection before the result, and nowhere else:
-/// they are the command's answer in the vocabulary every client already renders,
-/// not a broadcast about it.
+/// `ok` says whether the command ran, and `result` is the command's own return
+/// value: one value per command, never fields the harness fixed for all of them.
+/// A command that answers with rows returns them -- a list of `{index, event}` --
+/// as its value.
 #[derive(Debug)]
 pub struct Outcome {
     pub ok: bool,
-    pub message: String,
-    pub data: Option<serde_json::Value>,
-    /// The events this answer is made of, each with the number it was stored at.
-    ///
-    /// # Invariant
-    ///
-    /// A row that came off the store goes out with its own `index`, because a client
-    /// that keeps the server's state must key the row by that number: a row sent
-    /// without one can only be appended where it arrived, never placed. Only a row
-    /// that is not stored yet -- the stream still being written -- goes out with
-    /// `None`. See `SPEC.md`, "Client".
-    pub events: Vec<(Option<u64>, Event)>,
+    pub result: serde_json::Value,
 }
 
 impl Outcome {
-    pub fn ok(message: impl Into<String>) -> Self {
+    pub fn ok(result: impl Into<serde_json::Value>) -> Self {
         Self {
             ok: true,
-            message: message.into(),
-            data: None,
-            events: Vec::new(),
-        }
-    }
-
-    pub fn ok_with(message: impl Into<String>, data: serde_json::Value) -> Self {
-        Self {
-            ok: true,
-            message: message.into(),
-            data: Some(data),
-            events: Vec::new(),
+            result: result.into(),
         }
     }
 
     pub fn err(message: impl Into<String>) -> Self {
         Self {
             ok: false,
-            message: message.into(),
-            data: None,
-            events: Vec::new(),
+            result: serde_json::Value::String(message.into()),
         }
     }
+}
 
-    /// Attaches the rows this command answers with, oldest first.
-    pub fn with_events(mut self, events: Vec<(Option<u64>, Event)>) -> Self {
-        self.events = events;
-        self
-    }
+/// Rows as a command's return value: one `{index, event}` per row, oldest first.
+///
+/// # Invariant
+///
+/// A row that came off the store goes out with its own `index`, because a client that
+/// keeps the server's state must key the row by that number. Only a row that is not
+/// stored yet -- the stream still being written -- goes out with `None`.
+pub(crate) fn rows_value(events: Vec<(Option<u64>, Event)>) -> serde_json::Value {
+    serde_json::Value::Array(
+        events
+            .into_iter()
+            .map(|(index, event)| {
+                serde_json::json!({
+                    "index": index,
+                    "event": serde_json::to_value(event).unwrap_or(serde_json::Value::Null),
+                })
+            })
+            .collect(),
+    )
 }
 
 /// The commands the server runs itself.
@@ -1095,17 +1087,11 @@ async fn read_path(d: &Dispatch, args: &Args) -> Outcome {
         .and_then(|word| word.parse::<u64>().ok())
         .unwrap_or(0);
     match d.sessions.read_path(remote.as_deref(), &path, offset).await {
-        Ok((bytes, next, eof)) => {
-            let count = bytes.len();
-            Outcome::ok_with(
-                format!("read {count} bytes"),
-                json!({
-                    "data": crate::base64::encode(&bytes),
-                    "offset": next,
-                    "eof": eof,
-                }),
-            )
-        }
+        Ok((bytes, next, eof)) => Outcome::ok(json!({
+            "data": crate::base64::encode(&bytes),
+            "offset": next,
+            "eof": eof,
+        })),
         Err(error) => Outcome::err(error.to_string()),
     }
 }
@@ -1121,14 +1107,10 @@ async fn list_paths(d: &Dispatch, args: &Args) -> Outcome {
                 .into_iter()
                 .map(|(name, directory)| json!({"name": name, "dir": directory}))
                 .collect();
-            let count = rows.len();
             // The directory really read, and the machine that read it: an entry is one
             // name after this directory's own slash.
             let named = crate::space::landed(remote.as_deref(), &format!("{read}/"));
-            Outcome::ok_with(
-                format!("{count} entries in {named:?}"),
-                json!({"path": named, "entries": rows}),
-            )
+            Outcome::ok(json!({"path": named, "entries": rows}))
         }
         Err(e) => Outcome::err(e.to_string()),
     }
@@ -1303,13 +1285,7 @@ async fn set_raw_sse(d: &Dispatch, args: &Args) -> Outcome {
     };
     d.agent.raw_sse.store(enabled, Ordering::SeqCst);
     let dir = crate::llm::raw_sse_dir(&d.agent.home);
-    Outcome::ok_with(
-        format!(
-            "raw SSE recording {}",
-            if enabled { "enabled" } else { "disabled" }
-        ),
-        json!({"enabled": enabled, "dir": dir}),
-    )
+    Outcome::ok(json!({"enabled": enabled, "dir": dir}))
 }
 
 /// Mutes a session's heartbeat, or clears the mute when `mute=false`.
@@ -1483,7 +1459,7 @@ pub(crate) async fn deliver_injected_with_render(
     if outcome.ok {
         Ok(())
     } else {
-        Err(outcome.message)
+        Err(crate::tools::answer_text(&outcome.result))
     }
 }
 
@@ -1682,7 +1658,7 @@ async fn tuned_session(
     if outcome.ok {
         Ok(())
     } else {
-        Err(outcome.message)
+        Err(crate::tools::answer_text(&outcome.result))
     }
 }
 
@@ -2228,61 +2204,18 @@ async fn set_session(
     // No arm here: a heartbeat is owed only at a turn's end, and this is a config write.
 
     let cwd = session.cwd();
-    // Confirms the write and stops: what the session runs on is its pane's title.
-    let message = match &moved {
-        None => format!("session is now {name}"),
-        // Waiting for the turn answers the one caller that wants a move: the
-        // agent, in the turn it is moving out of.
-        Some(crate::session::MoveOutcome::Queued(request)) => format!(
-            "session {name} will move to {} {} when its turn ends",
-            request
-                .remote
-                .clone()
-                .unwrap_or_else(|| "this machine".to_string()),
-            match &request.cwd {
-                Some(path) => format!("at {path}"),
-                None => "where that endpoint starts".to_string(),
-            }
-        ),
-        Some(crate::session::MoveOutcome::Applied(report)) => {
-            // Silence is not stopped: a shell whose end could not be proved is said
-            // so here, because nothing later will mention it.
-            let unproved = match report.unconfirmed.len() {
-                0 => String::new(),
-                n => format!("; {n} shell(s) may still be running on the machine it left"),
-            };
-            // A moved remote shell has not connected yet: no directory to name,
-            // and "at" and nothing would read as a failure.
-            let where_now = if cwd.as_os_str().is_empty() {
-                "where its endpoint starts".to_string()
-            } else {
-                format!("at {}", cwd.display())
-            };
-            format!(
-                "session {name} moved to {} {where_now}, {} shell(s) ended{unproved}",
-                d.sessions
-                    .recorded_remote(&name)
-                    .unwrap_or_else(|| "this machine".to_string()),
-                report.ended
-            )
-        }
-    };
-    // A queued move has not happened, so the answer carries where the session is,
-    // not where it was asked to go.
+    // A queued move has not happened: the answer carries where the session is.
     let queued = matches!(moved, Some(crate::session::MoveOutcome::Queued(_)));
-    Outcome::ok_with(
-        message,
-        json!({
-            "session": name,
-            "move_pending": queued,
-            "cwd": cwd,
-            "remote": d.sessions.recorded_remote(&name),
-            "model": tuning.model,
-            "context_limit": tuning.context_limit,
-            "thinking_effort": tuning.thinking_effort,
-            "mode": session.mode().as_str(),
-        }),
-    )
+    Outcome::ok(json!({
+        "session": name,
+        "move_pending": queued,
+        "cwd": cwd,
+        "remote": d.sessions.recorded_remote(&name),
+        "model": tuning.model,
+        "context_limit": tuning.context_limit,
+        "thinking_effort": tuning.thinking_effort,
+        "mode": session.mode().as_str(),
+    }))
 }
 
 /// Whether two spellings name one directory, so a `--cwd` that agrees is not a move.
@@ -2522,7 +2455,7 @@ async fn ls_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome 
             if listed.is_empty() {
                 return Outcome::ok(format!("{session}: no channel matches {prefix:?}"));
             }
-            Outcome::ok(serde_json::Value::Array(listed).to_string())
+            Outcome::ok(serde_json::Value::Array(listed))
         }
         Err(why) => Outcome::err(why),
     }
@@ -2643,10 +2576,7 @@ async fn new_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
         )
         .await
     {
-        Ok(row) => Outcome::ok_with(
-            format!("channel {id:?} started: {name}, pid {}", row.pid),
-            json!({"id": id, "session": session, "program": name}),
-        ),
+        Ok(_) => Outcome::ok(json!({"id": id, "session": session, "program": name})),
         Err(why) => Outcome::err(why),
     }
 }
@@ -2685,10 +2615,7 @@ async fn new_channel_id(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outc
             "no free channel name under {namespace:?} in {session}"
         ));
     };
-    Outcome::ok_with(
-        format!("channel id {id} is free in {session}"),
-        json!({"id": id, "session": session}),
-    )
+    Outcome::ok(json!({"id": id, "session": session}))
 }
 
 async fn input_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
@@ -2725,7 +2652,7 @@ async fn input_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outco
             {
                 return Outcome::err(why);
             }
-            Outcome::ok_with(outcome.output.clone(), outcome.to_json())
+            Outcome::ok(outcome.to_json())
         }
         Err(why) => Outcome::err(why),
     }
@@ -2756,7 +2683,7 @@ async fn ls_session(d: &Dispatch, args: &Args) -> Outcome {
     if listed.is_empty() {
         return Outcome::ok(format!("no session matches {prefix:?}"));
     }
-    Outcome::ok(serde_json::Value::Array(listed).to_string())
+    Outcome::ok(serde_json::Value::Array(listed))
 }
 
 async fn ls_subscription(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
@@ -2784,7 +2711,7 @@ async fn ls_subscription(d: &Dispatch, args: &Args, caller: Option<&str>) -> Out
     if listed.is_empty() {
         return Outcome::ok(format!("{session}: no subscription matches {prefix:?}"));
     }
-    Outcome::ok(serde_json::Value::Array(listed).to_string())
+    Outcome::ok(serde_json::Value::Array(listed))
 }
 
 async fn get_trajectory(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
@@ -2833,10 +2760,8 @@ async fn get_trajectory(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outc
 ///
 /// # Invariant
 ///
-/// A snapshot with its own stream position: rows, streaming parts and number are read
-/// inside the bus's gate, so a client can tell which events it receives are already
-/// here (`index <= as_of`) and which are news. Without the number a refill repeats or
-/// loses the tail of an answer.
+/// Rows and streaming parts are one snapshot, read inside the bus's gate: a row
+/// written while the read ran is a later event, never a row this answer missed.
 ///
 /// # Invariant
 ///
@@ -2849,7 +2774,7 @@ fn replay_transcript(
     args: &Args,
 ) -> Outcome {
     // Read inside the gate, the end included: a later row's event is numbered above.
-    let (as_of, read) = d.bus.as_of(|| {
+    let (_, read) = d.bus.as_of(|| {
         let last = d.store.last_index(session.id())?;
         let window = match args.word("range") {
             None => IndexWindow {
@@ -2863,15 +2788,14 @@ fn replay_transcript(
         let rows = d
             .store
             .messages_between(session.id(), window.first, window.last)?;
-        let through = window.last.min(last);
-        let open = if through == last {
+        let open = if window.last.min(last) == last {
             session.open_parts()
         } else {
             Vec::new()
         };
-        Ok::<_, anyhow::Error>((rows, open, window.first, through))
+        Ok::<_, anyhow::Error>((rows, open))
     });
-    let (read, open, first, through) = match read {
+    let (read, open) = match read {
         Ok(t) => t,
         Err(e) => return Outcome::err(e.to_string()),
     };
@@ -2905,24 +2829,7 @@ fn replay_transcript(
             }),
         ));
     }
-    let count = events.len();
-    let message = format!(
-        "{count} event(s) at index {first}..{} in {name} (transcript ends at index {}, stream at {as_of})",
-        read.last_index, read.last_index
-    );
-    Outcome::ok_with(
-        message,
-        json!({
-            "session": name,
-            "status": read.status,
-            "last_index": read.last_index,
-            "first_index": first,
-            "through_index": through,
-            "as_of": as_of,
-            "replayed": true,
-        }),
-    )
-    .with_events(events)
+    Outcome::ok(rows_value(events))
 }
 
 /// Copies one session's transcript into a free name, and tells every client.
@@ -2975,18 +2882,12 @@ async fn clone_session(d: &Dispatch, args: &Args) -> Outcome {
         }),
     }
     tracing::info!(session = %name, source = %source, rows = report.rows, "session cloned");
-    Outcome::ok_with(
-        format!(
-            "cloned {} row(s) of {source} into {name} (transcript ends at index {})",
-            report.rows, report.last_index
-        ),
-        json!({
-            "session": source,
-            "name": name,
-            "rows": report.rows,
-            "last_index": report.last_index,
-        }),
-    )
+    Outcome::ok(json!({
+        "session": source,
+        "name": name,
+        "rows": report.rows,
+        "last_index": report.last_index,
+    }))
 }
 
 /// Re-sends a session's state as deltas after its rows were written directly.
@@ -3039,14 +2940,11 @@ async fn sync_session(d: &Dispatch, args: &Args) -> Outcome {
         first: None,
     });
     tracing::info!(session = %name, rows = sent, last_index, "session synced");
-    Outcome::ok_with(
-        format!("synced {name}: re-sent {sent} row(s), transcript ends at index {last_index}"),
-        json!({
-            "session": name,
-            "rows": sent,
-            "last_index": last_index,
-        }),
-    )
+    Outcome::ok(json!({
+        "session": name,
+        "rows": sent,
+        "last_index": last_index,
+    }))
 }
 
 /// Every skill a session's roots hold: the one walk that `ls_skill` reads too.
@@ -3070,18 +2968,7 @@ async fn list_skills(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome
             .iter()
             .map(crate::tools::skill::found_row)
             .collect();
-    Outcome::ok_with(
-        format!(
-            "{}: {} skill(s)",
-            if named.is_empty() {
-                "no session"
-            } else {
-                &named
-            },
-            rows.len()
-        ),
-        json!({"session": named, "skills": rows}),
-    )
+    Outcome::ok(json!({"session": named, "skills": rows}))
 }
 
 /// Every skill this session's roots hold, under `path`.
@@ -3116,7 +3003,7 @@ async fn ls_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
     if listed.is_empty() {
         return Outcome::ok(format!("{session}: no skill matches {path:?}"));
     }
-    Outcome::ok(serde_json::Value::Array(listed).to_string())
+    Outcome::ok(serde_json::Value::Array(listed))
 }
 
 /// SPEC's `import_skill`: a skill at any path, in this session's own namespace.
@@ -3197,10 +3084,7 @@ async fn import_skill(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcom
         return Outcome::err(format!("could not store the import: {e:#}"));
     }
     publish_sessions(d);
-    Outcome::ok_with(
-        format!("{session}: imported {name} from {seen}"),
-        json!({"name": name, "path": seen, "bucket": "session"}),
-    )
+    Outcome::ok(json!({"name": name, "path": seen, "bucket": "session"}))
 }
 
 /// SPEC's `del_skill`: take one import back, leaving every installed layer untouched.
@@ -3477,11 +3361,6 @@ async fn subscribe(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
         },
     };
     let names: Vec<&str> = action.cmds.iter().map(|cmd| cmd.name.as_str()).collect();
-    let what = names
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<_>>()
-        .join(" then ");
     match d
         .subscriptions
         .arm(&session, &name, pattern, persistent, Some(action.clone()))
@@ -3492,21 +3371,14 @@ async fn subscribe(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
                 session = %session, subscription = row.id, name = %name, pattern = %pattern,
                 cmds = ?names, persistent, "subscribed"
             );
-            Outcome::ok_with(
-                format!(
-                    "subscription `{name}` armed: a match of `{pattern}` runs {what} in \
-                 {session}{}",
-                    if persistent { ", every time" } else { " once" }
-                ),
-                json!({
-                    "id": row.id,
-                    "session": session,
-                    "subscription": name,
-                    "event": pattern,
-                    "cmds": names,
-                    "persistant": persistent,
-                }),
-            )
+            Outcome::ok(json!({
+                "id": row.id,
+                "session": session,
+                "subscription": name,
+                "event": pattern,
+                "cmds": names,
+                "persistant": persistent,
+            }))
         }
         Err(e) => Outcome::err(e),
     }
@@ -3757,31 +3629,7 @@ async fn set_schedule(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
             "restated": restated,
         }),
     );
-    let what = job
-        .names()
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<_>>()
-        .join(" then ");
-    let when = crate::clock::at(job.fire_at.max(0) as u64 / 1000);
-    let repeat = if days == 0 {
-        "once".to_string()
-    } else {
-        format!("every {days} day(s)")
-    };
-    let open = match job.window_ms {
-        Some(window) => format!("owed until {window} ms past it"),
-        None => "owed however late the machine wakes".to_string(),
-    };
-    Outcome::ok_with(
-        format!(
-            "schedule {:?} {}: a fire runs {what} in {}, first at {when}, {open}, {repeat}",
-            job.id,
-            if restated { "restated" } else { "set" },
-            job.session
-        ),
-        job.to_json(),
-    )
+    Outcome::ok(job.to_json())
 }
 
 /// `ls_schedule`: the jobs whose own id sits under a path -- a prefix listing.
@@ -3809,7 +3657,7 @@ async fn ls_schedule(d: &Dispatch, args: &Args) -> Outcome {
             format!("no schedule below {prefix:?}")
         });
     }
-    Outcome::ok(serde_json::Value::Array(listed).to_string())
+    Outcome::ok(serde_json::Value::Array(listed))
 }
 
 /// `del_schedule`: stops the one job **at** an id, and the fires it already ran stay.
@@ -3979,21 +3827,10 @@ pub(crate) fn catalog_value(commands: Vec<protocol::CommandSpec>) -> serde_json:
 /// SPEC's `update_config`: install one explicit config read.
 async fn update_config(d: &Dispatch) -> Outcome {
     match refresh_config(d).await {
-        Ok(report) => Outcome::ok_with(
-            format!(
-                "config re-read (read {}); command catalog {}",
-                report.read,
-                if report.catalog_changed {
-                    "republished"
-                } else {
-                    "unchanged"
-                }
-            ),
-            serde_json::json!({
-                "read": report.read,
-                "catalog_changed": report.catalog_changed,
-            }),
-        ),
+        Ok(report) => Outcome::ok(serde_json::json!({
+            "read": report.read,
+            "catalog_changed": report.catalog_changed,
+        })),
         Err(e) => Outcome::err(e),
     }
 }
@@ -4258,15 +4095,10 @@ async fn set_goal(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
         Err(e) => return Outcome::err(e.to_string()),
     };
     // A paused goal starts nothing; a running one starts the next turn if the session is free.
-    let started = state == crate::goal::State::Running && turn_for_goal(d, &session, &name).await;
-    let said = match (state, started) {
-        (crate::goal::State::Paused, _) => format!("goal of {name} is paused"),
-        (crate::goal::State::Running, true) => format!("goal of {name} is running"),
-        (crate::goal::State::Running, false) => {
-            format!("goal of {name} is running; its next turn starts when the one it owes ends")
-        }
-    };
-    Outcome::ok_with(said, json!({"session": name, "state": state.as_str()}))
+    if state == crate::goal::State::Running {
+        turn_for_goal(d, &session, &name).await;
+    }
+    Outcome::ok(json!({"session": name, "state": state.as_str()}))
 }
 
 /// `ls_goal`: the goals whose sessions sit under a path.
@@ -4288,7 +4120,7 @@ async fn ls_goal(d: &Dispatch, args: &Args) -> Outcome {
             format!("no goal below {prefix:?}")
         });
     }
-    Outcome::ok(serde_json::Value::Array(listed).to_string())
+    Outcome::ok(serde_json::Value::Array(listed))
 }
 
 /// `del_goal`: drops a session's goal, and the turns it already answered stay.
@@ -4369,7 +4201,7 @@ async fn turn_for_goal(d: &Dispatch, session: &SessionHandle, name: &str) -> boo
     );
     let said = turn_under_gate(d, session.clone(), name, &message, None, gate);
     if !said.ok {
-        tracing::warn!(session = %name, answer = %said.message, "the goal turn was not recorded");
+        tracing::warn!(session = %name, answer = %crate::tools::answer_text(&said.result), "the goal turn was not recorded");
     }
     said.ok
 }
@@ -4508,11 +4340,9 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
         Err(_) => std::collections::HashMap::new(),
     };
     let mut events = Vec::with_capacity(rows.len());
-    let mut last_id = after;
     for row in &rows {
         let payload = serde_json::from_str(&row.payload)
             .unwrap_or_else(|_| serde_json::Value::String(row.payload.clone()));
-        last_id = row.id;
         events.push((
             Some(row.index.max(0) as u64),
             Event::Record {
@@ -4525,20 +4355,7 @@ async fn events(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
             },
         ));
     }
-    let message = if rows.is_empty() {
-        format!("no rows after id {after}")
-    } else {
-        format!("{} row(s), id {after}..{last_id}", rows.len())
-    };
-    Outcome::ok_with(
-        message,
-        json!({
-            "count": rows.len(),
-            "last_id": last_id,
-            "since": after,
-        }),
-    )
-    .with_events(events)
+    Outcome::ok(rows_value(events))
 }
 
 /// The session's history outline: one node per turn that ended with a final answer.
@@ -4565,10 +4382,7 @@ async fn ls_outline(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome 
         .iter()
         .map(|(turn, index, label)| serde_json::json!({"turn": turn, "index": index, "label": label}))
         .collect();
-    Outcome::ok_with(
-        format!("{name}: {} outline node(s)", listed.len()),
-        serde_json::json!({"nodes": listed}),
-    )
+    Outcome::ok(serde_json::json!({"nodes": listed}))
 }
 
 /// The reply `get_trajectory` makes: the window and where the transcript ends.
@@ -4581,20 +4395,6 @@ async fn ls_outline(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome 
 /// Split out from the handler so the shape the law names can be asserted without
 /// standing up an agent and a bus -- the fields are the contract here, not the I/O.
 fn transcript_outcome(name: &str, t: Transcript, tools: &crate::tools::ToolRegistry) -> Outcome {
-    let message = if t.messages.is_empty() {
-        format!(
-            "no rows in that range in {name} (transcript ends at index {})",
-            t.last_index
-        )
-    } else {
-        let first = t.messages[0].index;
-        let last = t.messages[t.messages.len() - 1].index;
-        format!(
-            "{} row(s) at index {first}..{last} in {name} (transcript ends at index {})",
-            t.messages.len(),
-            t.last_index
-        )
-    };
     let events = t
         .messages
         .iter()
@@ -4602,17 +4402,9 @@ fn transcript_outcome(name: &str, t: Transcript, tools: &crate::tools::ToolRegis
             row_event(name, row, tools).map(|event| (Some(row.index.max(0) as u64), event))
         })
         .collect();
-    // The rows are the events; a long read is many small messages, not one that
+    // The rows are the answer; a long read is many small messages, not one that
     // cannot be carried.
-    Outcome::ok_with(
-        message,
-        json!({
-            "session": name,
-            "status": t.status,
-            "last_index": t.last_index,
-        }),
-    )
-    .with_events(events)
+    Outcome::ok(rows_value(events))
 }
 
 /// A stored row goes back out as the event it was published as when it arrived.
@@ -4984,7 +4776,10 @@ async fn del_session(d: &Dispatch, args: &Args) -> Outcome {
         let (was_busy, dropped) = prepare_delete(d, name);
         match finish_delete(d, name, was_busy, dropped, taken).await {
             outcome if outcome.ok => deleted.push(name),
-            outcome => refused.push(format!("{name}: {}", outcome.message)),
+            outcome => refused.push(format!(
+                "{name}: {}",
+                crate::tools::answer_text(&outcome.result)
+            )),
         }
     }
     let mut message = if deleted.is_empty() {
@@ -5140,7 +4935,7 @@ pub(crate) async fn stop(d: &Dispatch) {
         .unwrap_or("a signal reached the server")
         .to_string();
     let said = cancel(d, &Origin::Signal { reason }, false).await;
-    tracing::info!(answer = %said.message, "stopped as a signal asks");
+    tracing::info!(answer = %crate::tools::answer_text(&said.result), "stopped as a signal asks");
 }
 
 /// Interrupts every turn, records who asked, and leaves at once.
@@ -5345,7 +5140,7 @@ pub async fn sweep_orphan_dreams(d: &Dispatch) -> usize {
         let (was_busy, dropped) = prepare_delete(d, &name);
         let said = finish_delete(d, &name, was_busy, dropped, None).await;
         if !said.ok {
-            tracing::warn!(session = %name, answer = %said.message, "an orphan dream was not discarded");
+            tracing::warn!(session = %name, answer = %crate::tools::answer_text(&said.result), "an orphan dream was not discarded");
             continue;
         }
         swept += 1;

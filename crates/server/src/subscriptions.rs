@@ -310,8 +310,8 @@ impl Action {
                 skill: cmd.skill.clone(),
             };
             match layer.run(session, call, None).await {
-                outcome if outcome.ok => said = outcome.message,
-                outcome => return (false, outcome.message, ran),
+                outcome if outcome.ok => said = crate::tools::answer_text(&outcome.result),
+                outcome => return (false, crate::tools::answer_text(&outcome.result), ran),
             }
         }
         (true, said, self.cmds.len())

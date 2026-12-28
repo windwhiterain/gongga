@@ -184,10 +184,13 @@ def cli(cmd):
     return result
 
 def rows_of(result):
-    """ls_session answers with its rows as the message's JSON array."""
+    """ls_session answers with its rows as a JSON array."""
     if not result: return []
-    try: return json.loads(result.get("message", "[]"))
-    except ValueError: return []
+    rows = result.get("result")
+    if isinstance(rows, str):
+        try: return json.loads(rows)
+        except ValueError: return []
+    return rows if isinstance(rows, list) else []
 
 def status_of(name):
     for row in rows_of(cli({"name": "ls_session", "args": {"path": name}})):
@@ -200,7 +203,11 @@ def turn_done(name, want):
 def outline(name):
     result = cli({"name": "ls_outline", "args": {"session": name}})
     if not result or not result.get("ok"): return None
-    return (result.get("data") or {}).get("nodes")
+    answer = result.get("result")
+    if isinstance(answer, str):
+        try: answer = json.loads(answer)
+        except ValueError: return None
+    return (answer or {}).get("nodes") if isinstance(answer, dict) else (answer or [])
 
 def make_session(name, model):
     cli({"name": "set_session",

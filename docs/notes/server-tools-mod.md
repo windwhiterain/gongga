@@ -48,21 +48,17 @@ the ones the call stated (`words_of`), because SPEC's `args` is `dict[str, any]`
 value is never its text. Anything else is refused by name rather than guessed at: a
 route that ran a command the call did not mean would be read as a success.
 
-## the rows a connection would have been sent
+## a command's answer
 
-A server cmd's answer can be made of rows: `get_trajectory` and `events` return one event
-per stored row, and `net.rs` writes them to the asking connection before the result. An
-agent's tool call has no connection, so `run_command` puts the same rows in its own
-result instead, under `events`, as `{"index": n, "event": {...}}`: the event and its
-number, never a rendering of it, so a model that parses them and a window that draws
-them are reading one shape. The field is absent when the answer had no rows, which is
-most commands.
+A server cmd answers `{ok, result}`: `ok` is the verdict, and `result` is that command's
+own return value -- a sentence, an object, or the rows a transcript read returned, as
+`{"index": n, "event": {...}}`. The event and its number, never a rendering of it, so a
+model that parses them and a window that draws them are reading one shape; a row the
+stream is still writing carries no number.
 
-It is not a second way for a client: a client's `cmd_result` still carries only `data`,
-and its rows still arrive as `row` messages. It is the first way for the caller that had
-none -- without it `get_trajectory` answered a model with "N row(s) at index 1..40" and no
-row at all, so a parent driving a subagent could not read what the child had said, nor
-why its last turn died.
+One shape for every door: the agent's tool call, the command line and the HTTP door all
+answer that same object, and `net.rs` sends it as the one `cmd_result` the connection
+asked for.
 
 ## Descriptions point at `bash` instead of repeating it
 
@@ -90,29 +86,18 @@ The trade is a reference the model must resolve across the tool list. It can, be
 every tool is visible in the same request; what it cannot do is follow a pointer into
 a note, so no description defers to prose that is not itself a tool.
 
-## Command result unescape
+## The XML result projection
 
-A command declaration may name one optional JSON Pointer in its tool-facing answer.
-`tools::unescaped_result` keeps the answer's JSON, replaces that string
-with `<unescape>`, and writes the original string below it, introduced by one line
-naming the pointer: `<unescape /message/text: the text below, to the end, is that
-field's value>`. That line is the whole convention stated where the text is, so a
-reader that knows nothing of it still knows what the two halves are;
-`general_parameters` says the same once for every tool. A path that is absent, names a
-non-string, or holds nothing but whitespace leaves the ordinary JSON projection alone:
-a placeholder with no text below it reads as the tool having said those very words,
-which is what an empty channel answer and an empty file both produced. There is no
-recursive field walk: one command configures one path. A skill function addresses the
-command's own answer, so its default is `/message`; a channel tool addresses SPEC's
-`Result` and names `/output`.
+A tool's answer reaches the model as an XML envelope, never as escaped JSON.
+`wire::wire_text` renders an object as one element per key, a string verbatim in CDATA
+(a literal closing sequence split so it cannot end the section early), an array as
+`<item>` elements and a scalar bare; the same value renders the same bytes every time,
+so a replayed answer stays in the prefix cache. `tools::answer_text` is that answer as
+text: a string as it is, anything else its JSON.
 
-A skill function carries the same optional path in its own `schema.json` entry.
-When the entry names none, a `Cmd.skill` answer defaults to `/output`: a top-level
-string result is the payload, and the pointer is inert for an object or array.
-A package whose text sits inside a structured answer declares a narrower pointer
-through the module global `RESULT_UNESCAPE`; `schemas.py` writes that path and the
-`/output` default into every generated function entry. `skill_commands::rows`
-reads the same member into the catalog rows it publishes.
+A command's answer is `{ok, result}` and the envelope is of that whole object: `ok` is
+the verdict and `result` is the command's own return value. A channel tool's answer is
+SPEC's `Result`, whose `output` is the payload.
 
 The original answer stays in `display`; `wire_item` stores the projected text in
 `content`. A live answer's final body and trajectory replay both read that stored
@@ -123,9 +108,7 @@ write-time request shape rather than a request-time rewrite. A cap that replaces
 answer recomputes the projection from the capped answer, never from the discarded old
 text, so the notice is readable while old text cannot bypass `max_output`.
 
-Native tools declare the same optional path through `Cmd::unescape`. `exec` uses
-`/output` relative to its own result object, and the tool call layer applies that
-projection after the shared cap has run. A channel end notice keeps the ordinary `Result`
+A channel end notice keeps the ordinary `Result`
 envelope as its canonical injection text. Optional `ToolResultRender` metadata
 carries the projected text and verdict head. The provider wire item and the UI both
 use that projection, while `display.text` stays unchanged; older raw channel envelopes
@@ -290,13 +273,10 @@ names (`ToolRegistry::run`, the runner the command door `tool_cmd::run` reaches)
   the home default cannot cut first.
 - **The operator's line.** `tool_cmd::catalog` lists only the tool's own arguments: a
   command line has no universal argument, and its answer is not capped.
-- **The command door keeps a document a document.** `run_command` answers with the
-  command's own shape -- `ok`, `message`, `data` -- and never with SPEC's `Result`: that
-  envelope (`id`, `output`, `time`, `waited`, `matched`, `exit`) is a channel tool's
-  answer. When the command's answer is a JSON object or array it rides in `message` as
-  that value, never as text inside a string. A page answer is therefore
-  `{"ok": true, "message": {"bytes": … , "text": … }}`: one escaping level, and a reader
-  that wants `text` reads a field instead of unescaping a string twice.
+- **The command door keeps a document a document.** `run_command` answers `{ok, result}`,
+  where `result` is the command's own return value; SPEC's `Result` (`id`, `output`,
+  `time`, `waited`, `matched`, `exit`) is a channel tool's answer. A command that returns
+  an object or array has it as `result` itself, never as text inside a string.
 - **`ToolOutcome.output` is a JSON value for every tool.** `exec` hands up its `Result`
   object, a skill's printed JSON is parsed by `tools::document`, and a plain sentence
   stays a string. The result row stores that value; the provider is the one place a

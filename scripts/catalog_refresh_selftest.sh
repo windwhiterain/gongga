@@ -225,7 +225,7 @@ import os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "ship", "skills", "gongga"))
 import gongga
 reply = gongga.connect(sys.argv[2], key=sys.argv[3]).call("update_skills")
-print("OK=%s MESSAGE=%s" % (reply.ok, reply.message))
+print("OK=%s RESULT=%s" % (reply.ok, str(reply)))
 PY
 )
 after=$(grep -c "catalog republished" "$log" 2>/dev/null || true)

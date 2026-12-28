@@ -8,5 +8,5 @@ tmp="$root/target/handoff-selftest"
 mkdir -p "$tmp"
 
 TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp" \
-  "$python" "$root/ship/skills/handoff/test_handoff.py" \
+  "$python" "${GONGGA_SHIP_URL:-$root/ship}/skills/handoff/test_handoff.py" \
   --schema-source "$root/crates/server/src/schema_tables.sql"

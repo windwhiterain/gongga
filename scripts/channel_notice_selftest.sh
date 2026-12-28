@@ -152,42 +152,64 @@ value = ""
 for line in text.splitlines():
     if "cmd_result" not in line:
         continue
-    message = json.loads(line)["v"]["event"].get("message", "")
+    answer = json.loads(line)["v"]["event"].get("result")
+    if isinstance(answer, str):
+        try:
+            answer = json.loads(answer)
+        except Exception:
+            answer = {}
     try:
-        value = json.loads(message).get(key, "")
+        value = answer.get(key, "")
     except Exception:
         value = ""
     break
 sys.stdout.write(str(value))' "$1" "$2"
 }
-# One field of the command's structured answer, `data`, with no trailing newline.
-# The answer is read from stdin: a trajectory is far past what one argument holds.
-data_field() {
-  "$root/scripts/uv-python.sh" -c 'import json,sys
-key = sys.argv[1]
-text = sys.stdin.read()
-value = ""
-for line in text.splitlines():
+read_session() { "${cli[@]}" '{"name":"get_trajectory","args":{"session":"'"$1"'"}}' 2>&1; }
+# Where a session's transcript ends: the highest row index its trajectory carries.
+index_of() {
+  read_session "$1" | "$root/scripts/uv-python.sh" -c 'import json,sys
+value = 0
+for line in sys.stdin.read().splitlines():
     if "cmd_result" not in line:
         continue
-    try:
-        data = json.loads(line)["v"]["event"].get("data") or {}
-    except Exception:
-        break
-    if key in data:
-        value = data[key]
+    rows = json.loads(line)["v"]["event"].get("result")
+    if isinstance(rows, str):
+        try:
+            rows = json.loads(rows)
+        except Exception:
+            rows = []
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and isinstance(row.get("index"), int):
+            value = max(value, row["index"])
+    break
+sys.stdout.write(str(value))'
+}
+# One session's own row, as `ls_session` states it: the transcript carries no status.
+status_of() {
+  "${cli[@]}" '{"name":"ls_session","args":{"path":"'"$1"'"}}' 2>&1 | "$root/scripts/uv-python.sh" -c 'import json,sys
+name = sys.argv[1]
+value = ""
+for line in sys.stdin.read().splitlines():
+    if "cmd_result" not in line:
+        continue
+    rows = json.loads(line)["v"]["event"].get("result")
+    if isinstance(rows, str):
+        try:
+            rows = json.loads(rows)
+        except Exception:
+            rows = []
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("name") == name:
+            value = row.get("status", "")
     break
 sys.stdout.write(str(value))' "$1"
 }
-read_session() { "${cli[@]}" '{"name":"get_trajectory","args":{"session":"'"$1"'"}}' 2>&1; }
-# Where a session's transcript ends, and whether a turn is running.
-index_of() { read_session "$1" | data_field last_index; }
-status_of() { read_session "$1" | data_field status; }
 # A turn of its own, ended: what "the session finished" looks like to the store.
 settled() {
   local session=$1 deadline=$((SECONDS + 60)) last="" now=""
   while (( SECONDS < deadline )); do
-    if [[ "$(status_of "$session")" != running ]]; then
+    if [[ "$(status_of "$session")" != Running ]]; then
       now=$(index_of "$session")
       [[ -n "$now" && "$now" == "$last" ]] && return 0
       last="$now"

@@ -649,33 +649,22 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
     };
     let routed = cmd.name.clone();
     let done = layer.run(session, cmd, Some(call_id)).await;
-    let rows = answer_rows(&done.events);
-    // A JSON command answer stays an object, not a string a reader must unescape.
-    let output = document(done.message);
-    // A command answers with its own shape; SPEC's `Result` is a channel tool's answer.
-    let mut answer = json!({
-        "ok": done.ok,
-        "message": output,
-        "data": done.data,
-    });
-    if !rows.is_empty() {
-        answer["events"] = Value::Array(rows);
-    }
+    // `{ok, result}` is the command's own value, never SPEC's `Result`.
+    let answer = json!({ "ok": done.ok, "result": done.result });
     let wire_output = projected_result(&answer);
-    let marks = result_marks(&routed, &answer, &answer_text(&answer));
+    let marks = result_marks(&routed, &done.result, &answer_text(&answer));
     let mut outcome = ToolOutcome::of(answer, done.ok).with_links(marks);
     if let Some(projected) = wire_output {
         outcome = outcome.with_wire_output(projected);
     }
     // A command may state it ended the turn or stored its result row; the loop
     // honors both, naming no command.
-    if let Some(data) = &done.data {
-        outcome.end_turn = data
-            .get("end_turn")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        outcome.result_index = data.get("result_index").and_then(Value::as_i64);
-    }
+    outcome.end_turn = done
+        .result
+        .get("end_turn")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    outcome.result_index = done.result.get("result_index").and_then(Value::as_i64);
     outcome
 }
 
@@ -684,17 +673,15 @@ pub(crate) async fn run_command(session: &str, cmd: protocol::Cmd, call_id: &str
 /// # Invariant
 ///
 /// Read from the function's published `returns`: each property whose `x-type` is `path`
-/// marks the string `data` holds under that key, where the answer's own text draws it.
-/// A command that declares no shape, and a key of any other type, marks nothing.
-fn result_marks(command: &str, answer: &serde_json::Value, text: &str) -> Vec<protocol::PathMark> {
+/// marks the string the command's result holds under that key, where the answer's own
+/// text draws it. A command that declares no shape, and a key of any other type, marks
+/// nothing.
+fn result_marks(command: &str, result: &serde_json::Value, text: &str) -> Vec<protocol::PathMark> {
     let Some((shape, defs)) = crate::skill_commands::returns(command) else {
         return Vec::new();
     };
-    let Some(data) = answer.get("data") else {
-        return Vec::new();
-    };
     let mut paths: Vec<String> = Vec::new();
-    declared_paths(&shape, &defs, data, &mut paths);
+    declared_paths(&shape, &defs, result, &mut paths);
     protocol::json_path_marks(text, &paths)
 }
 
@@ -767,19 +754,6 @@ fn declared_paths(
             declared_paths(values, defs, one, out);
         }
     }
-}
-
-/// The rows an answer carries, in the spelling its connection would have sent them.
-///
-/// # Invariant
-///
-/// The event and its number, never a rendering of it: a caller that parses them and a
-/// window that draws them are reading one shape. See `docs/notes/server-tools-mod.md`.
-fn answer_rows(events: &[(Option<u64>, protocol::Event)]) -> Vec<Value> {
-    events
-        .iter()
-        .map(|(index, event)| json!({"index": index, "event": event}))
-        .collect()
 }
 
 /// A call's arguments as the arguments a command reads.

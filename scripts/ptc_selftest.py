@@ -146,19 +146,19 @@ def main():
             "exec", session="probe", bin="gongga-ptc.cmd", id="probe/direct",
             input=json.dumps({"code": "print('direct-channel')"}), wait=15000,
         )
-        print(f"direct channel: ok={direct.ok} message={direct.message}", flush=True)
-        assert direct.ok and "direct-channel" in direct.message
+        print(f"direct channel: ok={direct.ok} result={str(direct)}", flush=True)
+        assert direct.ok and "direct-channel" in str(direct)
 
         def cell(code, wait=60000, channel="probe/kernel"):
             if client is None:
                 raise RuntimeError("the PTC client is not connected")
             reply = client.call("run_code", session="probe", id=channel, code=code, wait=wait)
-            print(f"cell {code!r}: ok={reply.ok} message={reply.message}", flush=True)
+            print(f"cell {code!r}: ok={reply.ok} result={str(reply)}", flush=True)
             if not reply.ok:
-                raise AssertionError(reply.message)
-            lines = [line for line in reply.message.splitlines() if line.startswith("{")]
+                raise AssertionError(str(reply))
+            lines = [line for line in str(reply).splitlines() if line.startswith("{")]
             if not lines:
-                raise AssertionError(f"no JSON result in {reply.message!r}")
+                raise AssertionError(f"no JSON result in {str(reply)!r}")
             answer = json.loads(lines[-1])
             if "output" in answer and "result" not in answer:
                 nested = [line for line in answer["output"].splitlines() if line.startswith("{")]
@@ -193,11 +193,11 @@ def main():
         assert answer["result"] == "44"
         print(f"generations: live={first}; replacement={second}; old remains={Path(first).is_dir()}", flush=True)
         cut = client.call("run_code", session="probe", id="probe/kernel", code="import time\ntime.sleep(2)\n'finished'", wait=50)
-        print(f"wait-cut: ok={cut.ok} message={cut.message}", flush=True)
+        print(f"wait-cut: ok={cut.ok} result={str(cut)}", flush=True)
         assert cut.ok
         read = client.call("exec", session="probe", id="probe/kernel", wait=10000)
-        print(f"wait-cut read: ok={read.ok} message={read.message}", flush=True)
-        assert read.ok and "finished" in read.message
+        print(f"wait-cut read: ok={read.ok} result={str(read)}", flush=True)
+        assert read.ok and "finished" in str(read)
         client.close()
         client = None
         print("PASS", flush=True)

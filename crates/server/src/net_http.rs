@@ -163,7 +163,7 @@ async fn route(
             StatusCode::UNAUTHORIZED,
             &json!({
                 "ok": false,
-                "message": "wrong key",
+                "result": "wrong key",
             }),
         );
     }
@@ -175,7 +175,7 @@ async fn route(
             StatusCode::NOT_FOUND,
             &json!({
                 "ok": false,
-                "message": "no HTTP command route",
+                "result": "no HTTP command route",
             }),
         ),
     }
@@ -205,7 +205,7 @@ async fn command(
             StatusCode::INTERNAL_SERVER_ERROR,
             &json!({
                 "ok": false,
-                "message": "could not identify the HTTP peer",
+                "result": "could not identify the HTTP peer",
             }),
         );
     };
@@ -214,7 +214,7 @@ async fn command(
         Err(message) => {
             return json_response(
                 StatusCode::BAD_REQUEST,
-                &json!({"ok": false, "message": message}),
+                &json!({"ok": false, "result": message}),
             );
         }
     };
@@ -223,7 +223,7 @@ async fn command(
         Err(message) => {
             return json_response(
                 StatusCode::BAD_REQUEST,
-                &json!({"ok": false, "message": message}),
+                &json!({"ok": false, "result": message}),
             );
         }
     };
@@ -234,7 +234,7 @@ async fn command(
                 StatusCode::BAD_REQUEST,
                 &json!({
                     "ok": false,
-                    "message": format!("could not read command body: {e}"),
+                    "result": format!("could not read command body: {e}"),
                 }),
             );
         }
@@ -246,7 +246,7 @@ async fn command(
                 StatusCode::BAD_REQUEST,
                 &json!({
                     "ok": false,
-                    "message": format!("malformed command: {e}"),
+                    "result": format!("malformed command: {e}"),
                 }),
             );
         }
@@ -281,11 +281,6 @@ async fn command_answer(
     let outcome = run_command(&state.dispatch, &cmd, &origin).await;
     let command_id = state.next_command_id.fetch_add(1, Ordering::Relaxed);
     crate::net::persist_command(&state.dispatch, command_id, &cmd, &origin, &outcome);
-    let rows = outcome
-        .events
-        .into_iter()
-        .map(|(index, event)| json!({"index": index, "event": event}))
-        .collect::<Vec<_>>();
     tracing::info!(
         origin = %origin.describe(),
         command = %cmd.name,
@@ -295,9 +290,7 @@ async fn command_answer(
     );
     json!({
         "ok": outcome.ok,
-        "message": outcome.message,
-        "data": outcome.data,
-        "rows": rows,
+        "result": outcome.result,
     })
 }
 
@@ -334,7 +327,7 @@ async fn answer_peer(
                         StatusCode::BAD_REQUEST.as_u16(),
                         serde_json::to_string(&json!({
                             "ok": false,
-                            "message": format!("malformed command: {e}"),
+                            "result": format!("malformed command: {e}"),
                         }))
                         .unwrap_or_default(),
                     );
@@ -353,7 +346,7 @@ async fn answer_peer(
             StatusCode::NOT_FOUND.as_u16(),
             serde_json::to_string(&json!({
                 "ok": false,
-                "message": "no HTTP command route",
+                "result": "no HTTP command route",
             }))
             .unwrap_or_default(),
         ),

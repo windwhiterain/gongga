@@ -99,7 +99,6 @@ struct Bridge {
     /// Read-backs: command id -> the session being read.
     reads: HashMap<u64, String>,
     /// The rows of the read each session asked for, as they arrive.
-    rows: HashMap<String, Vec<Row>>,
     next_id: u64,
 }
 
@@ -118,7 +117,6 @@ impl Bridge {
             queue: VecDeque::new(),
             probes: HashMap::new(),
             reads: HashMap::new(),
-            rows: HashMap::new(),
             next_id: Self::seed_command_id(),
         }
     }
@@ -215,7 +213,6 @@ impl Bridge {
                     .await?;
                 self.queue.pop_front();
                 // A probe reads one row too: start its window clean.
-                self.rows.insert(session.clone(), Vec::new());
                 self.probes.insert(id, incoming);
                 continue;
             }
@@ -300,24 +297,11 @@ impl Bridge {
         out: &Arc<dyn Outbox>,
     ) -> anyhow::Result<()> {
         let event = match message {
-            ServerMessage::Event { event, .. } | ServerMessage::Row { event, .. } => event,
+            ServerMessage::Event { event, .. } => event,
             _ => return Ok(()),
         };
         match event {
-            Event::Response(event) if event.turn == protocol::REPLAY_TURN => {
-                // A read sends its rows to the connection that asked and no
-                // further: every part here answers one of our reads.
-                let session = event.session.clone();
-                let row = Row::of(event.part, &event.text);
-                self.rows.entry(session).or_default().push(row);
-                Ok(())
-            }
-            Event::CmdResult {
-                id,
-                ok,
-                message,
-                data,
-            } => self.on_result(id, ok, message, data, sink, out).await,
+            Event::CmdResult { id, ok, result } => self.on_result(id, ok, result, sink, out).await,
             Event::Status {
                 session,
                 status,
@@ -341,8 +325,7 @@ impl Bridge {
         &mut self,
         id: u64,
         ok: bool,
-        message: String,
-        data: Option<serde_json::Value>,
+        result: serde_json::Value,
         sink: &protocol::ChannelSink,
         out: &Arc<dyn Outbox>,
     ) -> anyhow::Result<()> {
@@ -350,12 +333,12 @@ impl Bridge {
         // can go in.
         if let Some(incoming) = self.probes.remove(&id) {
             let session = incoming.chat.session_name(self.kind);
-            match data.as_ref().and_then(|value| value["last_index"].as_i64()) {
+            match last_index_of(&result) {
                 Some(last) => {
                     self.chats.entry(session).or_default().last_index = Some(last);
                 }
                 None => {
-                    let text = format!("读不到会话 transcript，没有执行：{message}");
+                    let text = format!("读不到会话 transcript，没有执行：{}", answer_text(&result));
                     let _ = deliver(
                         out,
                         &incoming.chat,
@@ -381,18 +364,20 @@ impl Bridge {
                 return Ok(());
             };
             if !ok {
-                let text = clip(&format!("读回回答失败：{message}"), self.max_chars);
+                let text = clip(
+                    &format!("读回回答失败：{}", answer_text(&result)),
+                    self.max_chars,
+                );
                 deliver(out, &pending.chat, &pending.reply, 2, &text).await?;
                 if let Some(state) = self.chats.get_mut(&session) {
                     state.waiting.pop_front();
                 }
                 return Ok(());
             }
-            // The rows came in as events before this result; take what was read.
-            let rows = self.rows.remove(&session).unwrap_or_default();
+            let rows = rows_of(&result);
             // The read started at the cursor, so everything in these rows is owed.
             let text = clip(&final_reply(&rows, &pending.text), self.max_chars);
-            let last = data.as_ref().and_then(|value| value["last_index"].as_i64());
+            let last = last_index_of(&result);
             // Delivery commits the turn: on failure the pending reply and cursor
             // stay for recovery to settle.
             deliver(out, &pending.chat, &pending.reply, 2, &text).await?;
@@ -406,7 +391,7 @@ impl Bridge {
         }
 
         if !ok {
-            tracing::warn!(id, %message, "a command was refused by the server");
+            tracing::warn!(id, message = %answer_text(&result), "a command was refused by the server");
         }
         Ok(())
     }
@@ -431,7 +416,6 @@ impl Bridge {
             .await?;
         self.reads.insert(id, session.to_string());
         // Whatever arrives from now on belongs to this read.
-        self.rows.insert(session.to_string(), Vec::new());
         Ok(())
     }
 
@@ -767,4 +751,44 @@ fn resolve_key(args: &Args, home: &Path) -> Option<String> {
         .ok()
         .map(|key| key.trim().to_string())
         .filter(|key| !key.is_empty())
+}
+
+/// An answer as text: a string as it is, a document as its JSON.
+fn answer_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// The last row a read answered with; a result that is not a row list has none.
+fn last_index_of(result: &serde_json::Value) -> Option<i64> {
+    let items = result.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| item.get("index").and_then(serde_json::Value::as_i64))
+            .max()
+            .unwrap_or(0),
+    )
+}
+
+/// The transcript rows a read answered with, as the chat draws them.
+fn rows_of(result: &serde_json::Value) -> Vec<Row> {
+    let Some(items) = result.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let event: protocol::Event = serde_json::from_value(item.get("event")?.clone()).ok()?;
+            match event {
+                protocol::Event::Response(e) if e.turn == protocol::REPLAY_TURN => {
+                    Some(Row::of(e.part, &e.text))
+                }
+                _ => None,
+            }
+        })
+        .collect()
 }

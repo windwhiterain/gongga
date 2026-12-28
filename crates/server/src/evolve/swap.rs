@@ -127,7 +127,7 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
                 // Written before the cancel: the successor's resume is what reads it.
                 super::notice(&worker, &session, text, false).await;
                 let cancelled = crate::commands::cancel(&worker, &work_origin, true).await;
-                tracing::info!(answer = %cancelled.message, "evolve swap cancelled the old server");
+                tracing::info!(answer = %crate::tools::answer_text(&cancelled.result), "evolve swap cancelled the old server");
             }
             Ok(Done::Requested(text)) => super::notice(&worker, &session, text, true).await,
             Err(why) => {
@@ -244,7 +244,7 @@ async fn work(
             return Err(format!(
                 "evolve: the client/UI evolution request was refused; no server cancel was \
                  sent: {}",
-                answered.message
+                crate::tools::answer_text(&answered.result)
             ));
         }
         // The wait has no total deadline: the receipt or the owner's exit ends it.

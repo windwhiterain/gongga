@@ -244,9 +244,14 @@ value = ""
 for line in text.splitlines():
     if "cmd_result" not in line:
         continue
-    message = json.loads(line)["v"]["event"].get("message", "")
+    answer = json.loads(line)["v"]["event"].get("result")
+    if isinstance(answer, str):
+        try:
+            answer = json.loads(answer)
+        except Exception:
+            answer = {}
     try:
-        value = json.loads(message).get(key, "")
+        value = answer.get(key, "")
     except Exception:
         value = ""
     break
@@ -293,11 +298,12 @@ import json, sys
 for line in sys.argv[1].splitlines():
     if "cmd_result" not in line:
         continue
-    message = json.loads(line)["v"]["event"].get("message", "")
-    try:
-        rows = json.loads(message)
-    except Exception:
-        continue
+    rows = json.loads(line)["v"]["event"].get("result")
+    if isinstance(rows, str):
+        try:
+            rows = json.loads(rows)
+        except Exception:
+            continue
     for row in rows if isinstance(rows, list) else []:
         if row.get("id") == sys.argv[2]:
             print(json.dumps(row))

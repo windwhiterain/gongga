@@ -63,14 +63,15 @@ pub fn cap_output(
     }
 }
 
-/// Caps a tool's answer: a SPEC `Result` has its `output` capped, the rest kept.
+/// Caps a tool's answer: a SPEC `Result` has its `output` capped, a command's answer
+/// measured whole.
 ///
 /// # Invariant
 ///
-/// One reader of the `Result` shape, so the answer a call returns and the notice a
-/// channel owes its session are capped by the same rule. `output` is the payload -- a
-/// string, or a document, whose `text` is the payload; `id`, `time`, `waited`,
-/// `matched` and `exit` are facts about the channel and are not what the model reads.
+/// One reader of both envelopes. SPEC's `Result` is a channel tool's: `output` is the
+/// payload and the rest are facts about the channel. A command's answer is
+/// `{ok, result}`: `ok` is the verdict and `result` is the command's own return
+/// value, measured whole. Over the cap the answer is its `ok` and the notice alone.
 pub fn cap_answer(
     prompts: &crate::prompts::Prompts,
     answer: &Value,
@@ -81,28 +82,62 @@ pub fn cap_answer(
     if max == 0 {
         return answer.clone();
     }
-    let (envelope, output, field) = match result_split(answer) {
-        Some((envelope, output, field)) => (Some(envelope), output, field),
-        None => (None, answer.clone(), "output"),
+    let Value::Object(envelope) = answer else {
+        return capped_value(prompts, answer, max, place, label);
     };
-    let (payload, card) = payload_of(&output);
+    if envelope.contains_key("id") {
+        let Some(output) = envelope.get("output") else {
+            return answer.clone();
+        };
+        let (payload, card) = payload_of(output);
+        if payload.chars().count() <= max {
+            return answer.clone();
+        }
+        let notice = cap_output(prompts, &payload, max, Some(place), label);
+        let mut capped = envelope.clone();
+        capped.insert("output".to_string(), replaced(card, notice));
+        return Value::Object(capped);
+    }
+    if let Some(ok) = envelope.get("ok") {
+        let result = envelope.get("result").cloned().unwrap_or(Value::Null);
+        let payload = crate::tools::answer_text(&result);
+        if payload.chars().count() <= max {
+            return answer.clone();
+        }
+        let notice = cap_output(prompts, &payload, max, Some(place), label);
+        let mut capped = serde_json::Map::new();
+        capped.insert("ok".to_string(), ok.clone());
+        capped.insert("result".to_string(), Value::String(notice));
+        return Value::Object(capped);
+    }
+    capped_value(prompts, answer, max, place, label)
+}
+
+/// A tool answer with no envelope is its own payload: a string, or a document whose
+/// `text` is one.
+fn capped_value(
+    prompts: &crate::prompts::Prompts,
+    answer: &Value,
+    max: usize,
+    place: &Place,
+    label: &str,
+) -> Value {
+    let (payload, card) = payload_of(answer);
     if payload.chars().count() <= max {
         return answer.clone();
     }
     let notice = cap_output(prompts, &payload, max, Some(place), label);
-    let replaced = match card {
+    replaced(card, notice)
+}
+
+/// The notice in place of a payload, a page keeping its card.
+fn replaced(card: Option<serde_json::Map<String, Value>>, notice: String) -> Value {
+    match card {
         Some(mut card) => {
             card.insert("text".to_string(), Value::String(notice));
             Value::Object(card)
         }
         None => Value::String(notice),
-    };
-    match envelope {
-        Some(mut envelope) => {
-            envelope.insert(field.to_string(), replaced);
-            Value::Object(envelope)
-        }
-        None => replaced,
     }
 }
 
@@ -132,25 +167,6 @@ fn page_of(text: &str) -> Option<(String, serde_json::Map<String, Value>)> {
     let page = card.get("text")?.as_str()?.to_string();
     card.get("path")?;
     Some((page, card))
-}
-
-/// An answer split into the envelope the cap keeps and the field it replaces.
-///
-/// # Invariant
-///
-/// SPEC's `Result` is a channel tool's answer and carries `output`; a command's own
-/// answer carries `message`. A capped command keeps its `ok` and its `data`.
-fn result_split(answer: &Value) -> Option<(serde_json::Map<String, Value>, Value, &'static str)> {
-    let Value::Object(envelope) = answer else {
-        return None;
-    };
-    if envelope.get("id").is_some() {
-        let output = envelope.get("output")?.clone();
-        return Some((envelope.clone(), output, "output"));
-    }
-    envelope.get("ok")?;
-    let output = envelope.get("message")?.clone();
-    Some((envelope.clone(), output, "message"))
 }
 
 /// Writes the whole output under the place's directory, returning the path as a reader

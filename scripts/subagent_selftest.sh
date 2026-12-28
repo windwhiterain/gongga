@@ -34,7 +34,7 @@ work="$root/.dev/selftest"
 home="$work/subagent-home"
 project="$work/subagent-project"
 log="$work/subagent.log"
-skill="$root/ship/skills/subagent"
+skill="${GONGGA_SHIP_URL:-$root/ship}/skills/subagent"
 fails=0
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
 # A failed prerequisite stops the run: every check after it would read a state that
@@ -101,7 +101,7 @@ mkdir -p "$home" "$project" "$project/.agents/skills/late"
 # The content under test is this checkout's own, fetched from a path: startup never
 # touches the network. Handing the server a copy with a hand-made `.git` no longer
 # works -- a checkout is owned by its common git dir, and a copy is nobody's.
-export GONGGA_SHIP_URL="$root/ship"
+export GONGGA_SHIP_URL="${GONGGA_SHIP_URL:-$root/ship}"
 printf 'EARLY file named by the brief.\n' > "$project/early.md"
 printf 'LATE file named by a later message.\n' > "$project/late.md"
 cat > "$project/.agents/skills/late/SKILL.md" <<'EOF'
@@ -119,7 +119,7 @@ EOF
 mkdir -p "$home/ship/skills"
 rm -rf "$home/ship/skills/subagent"
 cp -r "$skill" "$home/ship/skills/subagent"
-cp -r "$root/ship/config/config.toml" "$home/config.toml" 2>/dev/null
+cp -r "${GONGGA_SHIP_URL:-$root/ship}/config/config.toml" "$home/config.toml" 2>/dev/null
 
 port=$(free_port); fake_port=$(free_port); wait_port=$(free_port)
 # What `spawn` runs must find *this* server and *this* key, not the machine's own:
@@ -206,6 +206,9 @@ env -u GONGGA_MODEL -u GONGGA_PROVIDER -u GONGGA_BASE_URL -u GONGGA_API_KEY -u G
 for _ in $(seq 1 150); do [[ -s "$home/server.lock" ]] && break; sleep 0.2; done
 wait_listening "$port" "$log" || hard "the server never listened"
 server_pid=$(tr -d '\r\n' < "$home/server.lock")
+for _ in $(seq 1 100); do [[ -s "$home/server.http" ]] && break; sleep 0.2; done
+export GONGGA_HTTP="$(tr -d '\r\n' < "$home/server.http")"
+export GONGGA_KEY="$(tr -d '\r\n' < "$home/server.key")"
 cli=("$home/bin/gongga-cli")
 
 # The name is matched whole: `probe` must not count `probe/impl`'s turns.
@@ -221,7 +224,8 @@ for line in sys.stdin:
     if "cmd_result" not in line:
         continue
     try:
-        text = json.loads(line)["v"]["event"].get("message") or ""
+        answer = json.loads(line)["v"]["event"].get("result")
+        text = answer if isinstance(answer, str) else json.dumps(answer or "")
     except Exception:
         text = ""
 first = text.splitlines()[0] if text.strip() else ""
