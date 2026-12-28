@@ -10,8 +10,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::session::Machine;
-
 /// The type an argument is written as when the row does not say: a word.
 fn string_type() -> String {
     "str".to_string()
@@ -83,21 +81,17 @@ impl Argument {
 }
 
 /// Which machine a tool's paths belong to, as the row spells it.
+///
+/// # Invariant
+///
+/// The twin's name, not where a call runs: a call's machine and directory are its own
+/// arguments' (`Printed`), because one row now drives both machines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     #[default]
     Local,
     Remote,
-}
-
-impl Side {
-    pub fn machine(self) -> Machine {
-        match self {
-            Side::Local => Machine::Local,
-            Side::Remote => Machine::Remote,
-        }
-    }
 }
 
 /// What a name is, as `[channel.<name>]` declares it.

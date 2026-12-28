@@ -2023,44 +2023,76 @@ impl Agent {
         Ok(StepResult::RanTools)
     }
 
-    /// Turns the `@multimodal(...)` references in a tool's output into attachments.
+    /// Turns `@multimodal(...)` references in a tool's output into attachments, and
+    /// says why one became none.
     ///
     /// # Invariant
     ///
-    /// A reference that names no supported media -- nothing readable there, or bytes
-    /// that are not one -- is left as text, so a command printing one cannot fail the
-    /// turn; a model that cannot take the modality is told rather than having the
-    /// attachment silently dropped.
+    /// A reference that names no readable media stays text -- a command printing one
+    /// never fails the turn -- and is said back to the model, because a path written
+    /// wrong is the one failure its author can fix. It is read where the call ran,
+    /// unless `remote://` names another machine, and a prefixed spelling is checked
+    /// by the same `space::stated` a tool's path is.
     async fn attach_references(
         &self,
         ctx: &ToolContext,
-        printed_on: crate::session::Machine,
+        printed: &crate::tools::Printed,
         output: &str,
-    ) -> Vec<crate::multimodal::MediaRef> {
+    ) -> (Vec<crate::multimodal::MediaRef>, Vec<String>) {
         let mut out = Vec::new();
+        let mut notes = Vec::new();
         // Read where printed, unless `remote://` names another. docs/notes/server-meta.md
-        let printed_space = ctx.space_on(printed_on);
-        let machines = crate::meta::Machines::of(&printed_space, &self.sessions, &ctx.session);
+        let printed_space = printed_space(ctx, printed);
         let named: Vec<(String, Option<String>)> = crate::meta::mentions(output)
             .into_iter()
             .filter(|m| m.kind == protocol::Reference::Multimodal)
             .map(|m| (m.value, m.remote))
             .collect();
         for (given, stated) in named {
-            // Read on the machine that printed it: a `bash` attachment here, a
-            // `remote_bash` one there.
-            let space = machines.in_space(stated.as_deref());
-            let dir = match stated.as_deref() {
-                None | Some("none") => ctx.dir(printed_on),
-                Some(_) => ctx.session_dir(),
+            if !crate::meta::names_a_path(&given) {
+                continue;
+            }
+            let spelled = crate::meta::spelled(stated.as_deref(), &given);
+            // The reference as the model wrote it, so the note answers the string it
+            // printed rather than a fragment of it.
+            let shown = format!("{}{spelled})", protocol::Reference::Multimodal.prefix());
+            let stated = match crate::space::stated(&spelled) {
+                Ok(stated) => stated,
+                Err(why) => {
+                    notes.push(format!("{shown} was not attached: {why}"));
+                    continue;
+                }
             };
-            let path = space.spell(&dir, &given);
+            let (space, dir) = match &stated {
+                crate::space::Stated::Unstated(_) => (printed_space.clone(), printed.dir.clone()),
+                crate::space::Stated::Here(_) => (crate::space::Space::local(), ctx.session_dir()),
+                crate::space::Stated::There(name, _) => match ctx.sessions.space_for(Some(name)) {
+                    Ok(space) => (space, ctx.session_dir()),
+                    Err(why) => {
+                        notes.push(format!("{shown} was not attached: {why}"));
+                        continue;
+                    }
+                },
+            };
+            let path = space.spell(&dir, stated.tail());
             let bytes = match space.read_bytes(&path).await {
                 Some(bytes) => bytes,
-                // Not media this harness can read: leave the text alone.
-                None => continue,
+                None => {
+                    let machine = match space.name() {
+                        Some(name) => format!("remote {name}"),
+                        None => "this machine".to_string(),
+                    };
+                    notes.push(format!(
+                        "{shown} was not attached: nothing readable at {path} on {machine}"
+                    ));
+                    continue;
+                }
             };
             let Some(media_type) = crate::multimodal::media_type(&bytes) else {
+                notes.push(format!(
+                    "{shown} was not attached: the bytes at {path} are not a supported \
+                     image, video or audio file"
+                ));
                 continue;
             };
             let Some(mut media) = crate::multimodal::MediaRef::new(path, media_type) else {
@@ -2071,11 +2103,15 @@ impl Agent {
                     index: None,
                     level: LogLevel::Warn,
                     message: format!(
-                        "{}: {given} was referenced but not attached -- {}",
+                        "{}: {shown} was referenced but not attached -- {}",
                         ctx.session, ctx.capabilities.refusal
                     ),
                     session: None,
                 });
+                notes.push(format!(
+                    "{shown} was not attached: {}",
+                    ctx.capabilities.refusal
+                ));
                 continue;
             }
             // Stored too: nothing is uploaded here, the provider's file is resolved per
@@ -2089,7 +2125,7 @@ impl Agent {
             .ok();
             out.push(media);
         }
-        out
+        (out, notes)
     }
 
     /// The thought that produced a call is glued to it, so both mask together.
@@ -2224,7 +2260,7 @@ impl Agent {
         };
         let run_started = std::time::Instant::now();
         tracing::info!(session = %name, tool = %tool, "tool start");
-        let printed_on = self.tools().machine_of(&tool, &arguments, &ctx);
+        let printed = self.tools().printed_of(&tool, &arguments, &ctx);
         // Held for the whole run: the table a call started in is the one it finishes in.
         let table = self.tools();
         let outcome = if let Some(why) = alias_refusal {
@@ -2240,12 +2276,23 @@ impl Agent {
         let run_ms = run_started.elapsed().as_millis() as u64;
         let attach_started = std::time::Instant::now();
         let said = crate::tools::answer_text(&outcome.output);
-        let scanned = self.attach_references(&ctx, printed_on, &said).await;
+        let (scanned, notes) = self.attach_references(&ctx, &printed, &said).await;
         let attach_ms = attach_started.elapsed().as_millis() as u64;
         // The call layer capped this answer: nothing is done to it again, since a second
         // cap is a second answer.
         let capped = outcome.output.clone();
-        let wire_output = outcome.wire_output.clone();
+        // A reference that became no attachment is said in the same answer: a path
+        // written wrong is not a silence.
+        let wire_output = match notes.is_empty() {
+            true => outcome.wire_output.clone(),
+            false => {
+                let base = outcome.wire_output.clone().unwrap_or_else(|| said.clone());
+                Some(format!(
+                    "{base}\n{}",
+                    crate::prompts::harness_wrap(notes.join("\n"))
+                ))
+            }
+        };
         // A final projected or capped answer replaces any streamed chunks.
         let mut tail =
             if sent.load(Ordering::Relaxed) == 0 || wire_output.is_some() || outcome.capped {
@@ -2272,8 +2319,8 @@ impl Agent {
         if !outcome.links.is_empty() {
             content["links"] = serde_json::to_value(&outcome.links).unwrap_or_default();
         }
-        if let Some(projected) = outcome.wire_output {
-            content[crate::store::WIRE_OUTPUT] = Value::String(projected);
+        if let Some(projected) = &wire_output {
+            content[crate::store::WIRE_OUTPUT] = Value::String(projected.clone());
         }
         // A command may end the turn or store its own result row; a stored row is
         // read back, never appended twice.
@@ -2977,6 +3024,25 @@ fn live_compact_notice() -> String {
     crate::prompts::harness_wrap(
         crate::prompts::shared().render(crate::prompts::LIVE_COMPACT_NOTICE, &[]),
     )
+}
+
+/// The path space the machine a call ran on spells paths in.
+///
+/// # Invariant
+///
+/// `None` is this machine and never a name; the session's own peer is its held space;
+/// another peer is reached through the session manager. One it cannot name falls back
+/// to the session's own, because a call that ran on a machine this server cannot reach
+/// printed nothing it could read there either.
+fn printed_space(ctx: &ToolContext, printed: &crate::tools::Printed) -> crate::space::Space {
+    match printed.remote.as_deref() {
+        None => crate::space::Space::local(),
+        Some(name) if Some(name) == ctx.remote.as_deref() => ctx.space(),
+        Some(name) => ctx
+            .sessions
+            .space_for(Some(name))
+            .unwrap_or_else(|_| ctx.space()),
+    }
 }
 
 /// The roster's defaults for the model a session runs on.
