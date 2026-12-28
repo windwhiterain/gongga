@@ -247,9 +247,8 @@ pub async fn run(
     client.repoint(&client_home, &endpoint);
     let mut window = command::Window::new(client.completer());
     let mut ui: Box<dyn Frontend> = make(window.shared(), &client_home, &endpoint)?;
-    // Invariant: a handoff successor's receipt means it is ready at its staged
-    // protocol -- live pid, client lock held, runtime up -- never that a server
-    // is connected. Same-protocol and cross-protocol handoffs share this meaning.
+    // Invariant: a successor's ok receipt means ready at its staged protocol
+    // (live pid, lock, runtime), never connected.
     if args.evolve_receipt.is_some()
         || args.evolve_phase.is_some()
         || args.evolve_wait_server
@@ -683,9 +682,8 @@ pub async fn run(
                     }
                     Err(failure) if failure.is_fatal() => break Err(failure.into_error()),
                     Err(failure) => {
-                        // A handoff successor waits silently for its successor
-                        // server: the mismatch and the no-listener gap are the
-                        // expected shape, shown as one stable waiting status.
+                        // Invariant: a handoff successor waits silently for its
+                        // successor server as one stable waiting status.
                         let awaiting = args.evolve_wait_server;
                         let unanswered = client
                             .set_offline(if awaiting { 0 } else { attempts }, ui.sink().as_mut());

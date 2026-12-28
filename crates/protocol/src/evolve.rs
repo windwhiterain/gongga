@@ -1,5 +1,5 @@
-//! Local handoff outcome receipt and phase baton shared by `evolve swap`,
-//! client and TUI. See `docs/notes/client-ui-evolve.md`.
+//! Local handoff receipt and phase baton shared by `evolve swap`, client and
+//! TUI. See `docs/notes/client-ui-evolve.md`.
 
 use std::path::{Path, PathBuf};
 

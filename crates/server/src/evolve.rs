@@ -10,13 +10,11 @@
 //!
 //! # Invariant
 //!
-//! One handover at a time. The lease is a directory made by an atomic `mkdir`,
-//! held from `stage` until the successor binds; only the newest stage (the
-//! `evolve-current` pointer) may take the home, and a superseded waiter leaves
-//! its loop instead of racing for the port. A handoff's durable baton is the
-//! stamp's phase file (`requested`, `ready`, `committed`, `served`, `settled`,
-//! `failed`); the waiter takes the home only while the owning window is alive
-//! and the swap recorded `committed`.
+//! One handover at a time: the lease is an atomic `mkdir` directory, held from
+//! `stage` until the successor binds; only the newest stage (`evolve-current`)
+//! may take the home, and a superseded waiter leaves instead of racing the
+//! port. The phase file is the baton; home is taken only while the owning
+//! window lives and the swap recorded `committed`.
 //!
 //! # Invariant
 //!

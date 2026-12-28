@@ -2,14 +2,12 @@
 //!
 //! # Invariant
 //!
-//! The order is the whole safety: snapshot the home and run the successor's
-//! `--dry-run` on the copy, start the waiter outside this server's job and
-//! prove it is beating, and only then cancel. A client/UI part is proved ready
-//! by its `ok` receipt (a live pid and the staged protocol, written before any
-//! server connection) before any server cancel; the handoff phase file records
-//! `requested`, `ready`, `committed`, `served` and `settled` in order, and
-//! `committed` is written immediately before the cancel. A refusal before
-//! cancel leaves the old server running.
+//! The order is the safety: snapshot and `--dry-run` the copy, start the waiter
+//! outside this job and prove it beating, then cancel. A client/UI part is
+//! proved ready by its `ok` receipt (live pid, staged protocol, before any
+//! connection); the phase file records requested, ready, committed, served,
+//! settled, `committed` right before cancel. Refusal before cancel keeps the
+//! old server.
 //!
 //! # Invariant
 //!
@@ -198,9 +196,8 @@ async fn work(
             protocol::PROTOCOL_VERSION
         ));
     }
-    // Invariant: the `requested` phase exists before any proof, waiter or request.
-    // Its presence is what tells a waiter this handoff is phase-aware; a pre-phase
-    // build writes none, so absence must never be produced by a new swap mid-flight.
+    // Invariant: `requested` exists before any proof, waiter or request; its
+    // presence marks a phase-aware swap.
     protocol::evolve::begin_phase(
         phase_path,
         Some(session),
@@ -255,8 +252,8 @@ async fn work(
             if let Some(receipt) = protocol::evolve::read_receipt(receipt_path) {
                 break receipt;
             }
-            // Re-resolve the active leaf each round: a UI handoff leaves the old
-            // TUI as console supervisor and its successor as the new leaf.
+            // Re-resolve the active leaf each round; a UI handoff leaves the old
+            // TUI supervisor behind.
             match super::active_tui_owner(stated_owner) {
                 Ok(leaf) => owner = leaf,
                 Err(why) => {

@@ -124,8 +124,7 @@ impl Fork {
         })
     }
 
-    /// The commit the fetched official branch names, read without moving any
-    /// local branch: the tip `ship::update` inspects before adopting it.
+    /// The fetched official tip, read without moving a local branch; `ship::update` inspects it first.
     pub fn remote_official(&self) -> Option<String> {
         let out = git(
             &self.dir,

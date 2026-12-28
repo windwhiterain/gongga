@@ -398,10 +398,8 @@ pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
     let tip_declared = declared_at(&fork, &tip)?;
     let build_protocol = link().protocol;
     if tip_declared.protocol != build_protocol {
-        // Invariant: update never changes the working tree's declared protocol.
-        // A fetched tip of another protocol is held for the build that reads it;
-        // only a valid tree of this build may start, and only this build's start
-        // (or update) may adopt the matching protocol.
+        // Invariant: update never changes the tree's declared protocol; a
+        // mismatched tip is held for its build.
         return match disk_declared(&fork) {
             Ok(current) if current.protocol == build_protocol => {
                 let content = Content {

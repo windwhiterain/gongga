@@ -256,12 +256,8 @@ fn take_home(
     clean: bool,
     parts: &str,
 ) -> anyhow::Result<()> {
-    // Invariant: the handoff is taken only while the owning window is alive and
-    // the swap committed. A phase-aware swap records `committed`; a pre-phase
-    // swap is bridged by its ok receipt when it had a client/UI part, and by the
-    // live parent alone when it was server-only (no receipt exists for those).
-    // Anything else withdraws, never starts a server under a dead window or an
-    // uncommitted request.
+    // Invariant: take home only if parent lives and swap committed (phase;
+    // pre-phase: client receipt, else parent).
     let parent = parent_pid(args);
     if parent != 0 && !os::alive(parent) {
         withdraw(
@@ -307,9 +303,8 @@ fn take_home(
                     _ => false,
                 }
             } else {
-                // A pre-phase server-only handoff wrote no receipt; the swap's own
-                // cancel is its commit, and the live parent checked above is its
-                // proof. A directly driven waiter (no parts) reads the same.
+                // Pre-phase server-only: no receipt; the swap's cancel commits it
+                // and the live parent is proof.
                 let _ = protocol::evolve::begin_phase(
                     &phase_path,
                     None,
