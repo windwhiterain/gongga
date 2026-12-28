@@ -306,22 +306,35 @@ def stage_and_wait(home, key, session, run_dir, parts, owner=None, timeout=240.0
     raise RuntimeError("stage never wrote its manifest/binaries: " + said + "\n" + trajectory[-4000:])
 
 try:
-    # Content repository: protocol 52 for the old build, tip 53 for the new one.
+    # Content protocols are derived, not hardcoded: the new build reads whatever
+    # this checkout's manifest declares; the old protocol-10 build (22e01266) reads
+    # content 52. The content repo's tip must speak the new build's protocol.
+    new_proto = int(re.search(
+        r"(?m)^protocol\s*=\s*(\d+)\s*$",
+        read_text(os.path.join(root, "crates", "server", "ship.toml")),
+    ).group(1))
+    old_proto = 52
+    next_proto = new_proto + 1
     content = os.path.join(work, "content")
     r = git_clone("clone", "-q", "--shared", ship_src, content)
     ok("a local content repository was cloned", r.returncode == 0, r.stderr)
     commits = subprocess.check_output(
         ["git", "-C", ship_src, "rev-list", "main"], text=True
     ).split()
-    c53 = commits[0]
-    c52 = ""
+    c_new = commits[0]
+    ok(
+        "the content tip speaks the new build's protocol %d" % new_proto,
+        re.search(r"(?m)^protocol\s*=\s*%d\s*$" % new_proto,
+                  git(ship_src, "show", "%s:ship.toml" % c_new).stdout) is not None,
+    )
+    c_old = ""
     for commit in commits:
         shown = git(ship_src, "show", "%s:ship.toml" % commit)
-        if shown.returncode == 0 and re.search(r"^protocol\s*=\s*52\s*$", shown.stdout, re.M):
-            c52 = commit
+        if shown.returncode == 0 and re.search(r"(?m)^protocol\s*=\s*%d\s*$" % old_proto, shown.stdout):
+            c_old = commit
             break
-    ok("history holds a protocol-52 content commit", bool(c52))
-    git(content, "checkout", "-q", "-B", "main", c52)
+    ok("history holds a protocol-%d content commit" % old_proto, bool(c_old))
+    git(content, "checkout", "-q", "-B", "main", c_old)
 
     # ---- Scenario 1: old protocol-10 server + TUI evolve to the staged new build
     home1 = os.path.join(work, "home1")
@@ -331,7 +344,7 @@ try:
     os.makedirs(client_home1, exist_ok=True)
     os.makedirs(run1, exist_ok=True)
     r = git_clone("clone", "-q", content, os.path.join(home1, "ship"))
-    ok("the old home's content tree cloned at protocol 52", r.returncode == 0, r.stderr)
+    ok("the old home's content tree cloned at protocol %d" % old_proto, r.returncode == 0, r.stderr)
     port1 = tui_live.free_port("udp")
     addr1 = "127.0.0.1:%d" % port1
     key1 = "evolve-cross-1"
@@ -393,11 +406,11 @@ try:
         and subprocess.run([old_server, "--protocol-version"], stdout=subprocess.PIPE, text=True).stdout.strip() == "10",
     )
 
-    # Publish content 53 before the swap, as a content-first publish.
-    git(content, "reset", "--hard", c53)
+    # Publish the new content protocol before the swap, as a content-first publish.
+    git(content, "reset", "--hard", c_new)
     ok(
-        "content tip now speaks protocol 53",
-        re.search(r"^protocol\s*=\s*53\s*$", git(content, "show", "main:ship.toml").stdout, re.M),
+        "content tip now speaks protocol %d" % new_proto,
+        re.search(r"(?m)^protocol\s*=\s*%d\s*$" % new_proto, git(content, "show", "main:ship.toml").stdout) is not None,
     )
 
     stamp1 = stage_and_wait(home1, key1, "evolve-cross", run1, ["server", "ui"])
@@ -459,7 +472,7 @@ try:
     os.makedirs(client_home2, exist_ok=True)
     os.makedirs(run2, exist_ok=True)
     r = git_clone("clone", "-q", content, os.path.join(home2, "ship"))
-    ok("the rollback home's content tree cloned at protocol 53", r.returncode == 0, r.stderr)
+    ok("the rollback home's content tree cloned at protocol %d" % new_proto, r.returncode == 0, r.stderr)
     port2 = tui_live.free_port("udp")
     key2 = "evolve-cross-2"
     roster2 = os.path.join(work, "roster2.toml")
@@ -567,18 +580,20 @@ try:
     ship_toml = os.path.join(content, "ship.toml")
     text = read_text(ship_toml)
     with open(ship_toml, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(re.sub(r"(?m)^protocol\s*=\s*53\s*$", "protocol = 54", text))
+        handle.write(re.sub(r"(?m)^protocol\s*=\s*%d\s*$" % new_proto, "protocol = %d" % next_proto, text))
     git(content, "-c", "user.email=selftest@example", "-c", "user.name=selftest",
-        "commit", "-q", "-am", "test: content protocol 54")
+        "commit", "-q", "-am", "test: content protocol %d" % next_proto)
     answer = cli(home1, key1, {"name": "update_ship", "args": {}})
-    ok("update_ship answers held for protocol 54", answer.returncode == 0 and "held at" in answer.stdout and "54" in answer.stdout and "53" in answer.stdout, answer.stdout)
+    ok("update_ship answers held for protocol %d" % next_proto,
+       answer.returncode == 0 and "held at" in answer.stdout
+       and str(next_proto) in answer.stdout and str(new_proto) in answer.stdout, answer.stdout)
     head_after = git(os.path.join(home1, "ship"), "rev-parse", "HEAD").stdout.strip()
     tree_protocol = ""
     for line in read_text(os.path.join(home1, "ship", "ship.toml")).splitlines():
         if line.strip().startswith("protocol"):
             tree_protocol = line.split("=", 1)[1].strip()
     ok("the working tree was not moved", head_after == head_before, "%s -> %s" % (head_before, head_after))
-    ok("the tree still reads protocol 53", tree_protocol == "53", tree_protocol)
+    ok("the tree still reads protocol %d" % new_proto, tree_protocol == str(new_proto), tree_protocol)
     ok("the server log records the held content", "content: held" in read_text(os.path.join(home1, "server.log")))
 
 finally:
