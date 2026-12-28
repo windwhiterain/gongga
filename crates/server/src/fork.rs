@@ -80,12 +80,29 @@ impl Fork {
     /// keeps what it has, and the caller decides what an unreadable root means for it.
     /// A mirror holding commits of its own is one, because every read below is from it.
     pub fn sync(&self) -> anyhow::Result<Sync> {
+        self.fetch()?;
+        self.advance()
+    }
+
+    /// Fetches the remote without moving the local branches or the working tree.
+    ///
+    /// # Invariant
+    ///
+    /// `sync` (the community clone) adopts the fetch at once; `ship::update`
+    /// inspects the fetched tip's protocol first and adopts only a tip this build
+    /// can read. Nothing here writes a local branch or the worktree.
+    pub fn fetch(&self) -> anyhow::Result<()> {
         if !self.exists() {
             anyhow::bail!("{} is not a clone", self.dir.display());
         }
-        let before = self.head();
         // Not `pull`: the personal branch has no upstream to pull from.
-        git_ok(&self.dir, &["fetch", "-q", "origin"])?;
+        git_ok(&self.dir, &["fetch", "-q", "origin"])
+    }
+
+    /// Moves the official branch to the fetched remote's, then rebases the
+    /// personal branch on top.
+    pub fn advance(&self) -> anyhow::Result<Sync> {
+        let before = self.head();
         let official = self.fast_forward_official()?;
         let rebased = self.rebase_personal(&official);
         if let Some(official) = official
@@ -105,6 +122,23 @@ impl Fork {
             _ if before == self.head() => Sync::Current,
             _ => Sync::Fetched,
         })
+    }
+
+    /// The fetched official tip, read without moving a local branch; `ship::update` inspects it first.
+    pub fn remote_official(&self) -> Option<String> {
+        let out = git(
+            &self.dir,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("refs/remotes/origin/{OFFICIAL}"),
+            ],
+        );
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .filter(|text| !text.is_empty())
     }
 
     /// The commit this checkout's content is: the personal branch when there is

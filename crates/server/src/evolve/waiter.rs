@@ -68,11 +68,14 @@ pub fn run(manifest_path: &Path) -> anyhow::Result<()> {
     // would hand it to a server that cannot live.
     if let Ok(parent_pid) = parent.parse::<u32>() {
         if parent_pid != 0 && !os::alive(parent_pid) {
-            println!(
-                "evolve: the window that owned the old server (pid {parent_pid}) is gone; \
-                 not taking the home"
+            withdraw(
+                &run,
+                &stamp,
+                &format!(
+                    "the window that owned the old server (pid {parent_pid}) is gone; \
+                     not taking the home"
+                ),
             );
-            println!("evolve: start a window to get a server again, then stage a handover for it");
             return Ok(());
         }
     }
@@ -119,7 +122,15 @@ pub fn run(manifest_path: &Path) -> anyhow::Result<()> {
         }
         if !alive && !bound {
             return take_home(
-                &run, &stamp, &exe, &old_home, &old_dir, old_bind, &args, clean,
+                &run,
+                &stamp,
+                &exe,
+                &old_home,
+                &old_dir,
+                old_bind,
+                &args,
+                clean,
+                manifest.get("parts").unwrap_or(""),
             );
         }
         beat(&run, &stamp);
@@ -142,6 +153,38 @@ pub fn run(manifest_path: &Path) -> anyhow::Result<()> {
 
 fn beat(run: &Run, stamp: &str) {
     let _ = std::fs::write(run.beat_file(stamp), format!("{}\n", now_secs()));
+}
+
+/// The `--parent` pid carried by the server's old argv, or zero when none.
+fn parent_pid(args: &[String]) -> u32 {
+    super::stage::flag_value(args, "--parent")
+        .trim()
+        .parse::<u32>()
+        .unwrap_or(0)
+}
+
+/// Leaves the queue without taking the home: the handoff never committed.
+///
+/// # Invariant
+///
+/// Only this waiter's own files and a lease naming this stamp are removed; the
+/// pointer is cleared only while it names this stamp, and the phase records
+/// the refusal beside whatever steps were reached.
+fn withdraw(run: &Run, stamp: &str, why: &str) {
+    println!("evolve: {why}; withdrawing without taking the home");
+    let _ = protocol::evolve::fail_phase(&run.phase_file(stamp), std::process::id(), why);
+    let lease = run.lease();
+    let holder = std::fs::read_to_string(lease.join("stamp"))
+        .ok()
+        .map(|text| text.trim().to_string());
+    if holder.as_deref() == Some(stamp) {
+        let _ = std::fs::remove_dir_all(&lease);
+    }
+    let _ = std::fs::remove_file(run.pid_file(stamp));
+    let _ = std::fs::remove_file(run.beat_file(stamp));
+    if run.read_current().as_deref() == Some(stamp) {
+        let _ = std::fs::remove_file(run.current());
+    }
 }
 
 /// Force-end a hung old server in the order its supervised tree needs.
@@ -211,7 +254,77 @@ fn take_home(
     old_bind: SocketAddr,
     args: &[String],
     clean: bool,
+    parts: &str,
 ) -> anyhow::Result<()> {
+    // Invariant: take home only if parent lives and swap committed (phase;
+    // pre-phase: client receipt, else parent).
+    let parent = parent_pid(args);
+    if parent != 0 && !os::alive(parent) {
+        withdraw(
+            run,
+            stamp,
+            &format!(
+                "the window that owned the old server (pid {parent}) is gone before take-home"
+            ),
+        );
+        return Ok(());
+    }
+    let phase_path = run.phase_file(stamp);
+    let committed = match protocol::evolve::read_phase(&phase_path) {
+        Some(phases) => phases.reached(protocol::evolve::HandoffPhase::Committed),
+        None => {
+            let client_part = parts
+                .split(',')
+                .any(|part| matches!(part.trim(), "client" | "ui"));
+            if client_part {
+                let receipt = protocol::evolve::read_receipt(&run.receipt_file(stamp));
+                match receipt {
+                    Some(receipt) if receipt.ok && os::alive(receipt.pid) => {
+                        let _ = protocol::evolve::begin_phase(
+                            &phase_path,
+                            None,
+                            std::process::id(),
+                            "handoff begun before phase files",
+                        );
+                        let _ = protocol::evolve::mark_phase(
+                            &phase_path,
+                            protocol::evolve::HandoffPhase::Ready,
+                            receipt.pid,
+                            &format!("pre-phase successor ready: {}", receipt.message),
+                        );
+                        let _ = protocol::evolve::mark_phase(
+                            &phase_path,
+                            protocol::evolve::HandoffPhase::Committed,
+                            std::process::id(),
+                            "pre-phase swap committed by observation",
+                        );
+                        true
+                    }
+                    _ => false,
+                }
+            } else {
+                // Pre-phase server-only: no receipt; the swap's cancel commits it
+                // and the live parent is proof.
+                let _ = protocol::evolve::begin_phase(
+                    &phase_path,
+                    None,
+                    std::process::id(),
+                    "pre-phase server-only handoff",
+                );
+                let _ = protocol::evolve::mark_phase(
+                    &phase_path,
+                    protocol::evolve::HandoffPhase::Committed,
+                    std::process::id(),
+                    "pre-phase server-only swap committed by observation",
+                );
+                true
+            }
+        }
+    };
+    if !committed {
+        withdraw(run, stamp, "the handoff was not committed");
+        return Ok(());
+    }
     let root = run.dir().parent().map(Path::to_path_buf);
     if clean {
         if let Some(root) = &root {
@@ -255,11 +368,18 @@ fn take_home(
     let _ = std::fs::remove_file(run.pid_file(stamp));
     let _ = std::fs::remove_file(run.beat_file(stamp));
     let _ = std::fs::write(run.served_file(stamp), format!("{}\n", now_secs()));
+    let _ = protocol::evolve::mark_phase(
+        &run.phase_file(stamp),
+        protocol::evolve::HandoffPhase::Served,
+        std::process::id(),
+        "home taken; successor spawned",
+    );
 
     let mut command = Command::new(exe);
     command
         .args(args)
         .current_dir(&land)
+        .env("GONGGA_EVOLVE_PHASE", run.phase_file(stamp))
         .stdin(Stdio::null())
         // The supervisor's words about this process are not the successor's:
         // it must start its own watchdog.

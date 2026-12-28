@@ -70,6 +70,7 @@ pub async fn run(
     request: &UiEvolve,
     draft: (String, usize),
     show_cover: bool,
+    predecessor: Option<u32>,
     tui: &mut Tui,
 ) -> anyhow::Result<()> {
     ensure!(
@@ -86,8 +87,16 @@ pub async fn run(
     if request.server {
         arguments.push("--evolve-wait-server".to_string());
     }
+    if let Some(predecessor) = predecessor {
+        arguments.push("--evolve-from".to_string());
+        arguments.push(predecessor.to_string());
+    }
     if let Some(path) = &request.receipt {
         arguments.push("--evolve-receipt".to_string());
+        arguments.push(path.to_string_lossy().into_owned());
+    }
+    if let Some(path) = &request.phase {
+        arguments.push("--evolve-phase".to_string());
         arguments.push(path.to_string_lossy().into_owned());
     }
     // A dismissed cover stays dismissed; only a cover still visible at handoff is
@@ -132,6 +141,15 @@ pub async fn run(
         let _ = client::protocol::evolve::write_receipt(
             path,
             false,
+            std::process::id(),
+            &format!("staged TUI {pid} exited with {status}"),
+        );
+    }
+    if let Some(path) = &request.phase
+        && !status.success()
+    {
+        let _ = client::protocol::evolve::fail_phase(
+            path,
             std::process::id(),
             &format!("staged TUI {pid} exited with {status}"),
         );

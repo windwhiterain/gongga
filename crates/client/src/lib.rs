@@ -134,9 +134,12 @@ pub struct Args {
     /// The client process that spawned this successor during a client-only handoff.
     #[arg(long, hide = true, global = true)]
     pub evolve_from: Option<u32>,
-    /// Local receipt file a handoff successor writes once connected.
+    /// Local receipt file a handoff successor writes once ready.
     #[arg(long, hide = true, global = true)]
     pub evolve_receipt: Option<PathBuf>,
+    /// Local phase baton a handoff successor advances.
+    #[arg(long, hide = true, global = true)]
+    pub evolve_phase: Option<PathBuf>,
     /// Skip this client's initial server stop/spawn: an `evolve swap` owns it.
     #[arg(long, hide = true, global = true)]
     pub evolve_wait_server: bool,
@@ -175,6 +178,7 @@ impl Args {
                 "--parent",
                 "--evolve-from",
                 "--evolve-receipt",
+                "--evolve-phase",
                 "--evolve-wait-server",
                 "--force",
             ];
@@ -4692,6 +4696,13 @@ pub enum DialFailure {
     NoListener(anyhow::Error),
     /// Worth retrying: the server is not listening right now.
     Temporary(anyhow::Error),
+    /// The server answered with another wire protocol than this client speaks.
+    ///
+    /// # Invariant
+    ///
+    /// A handoff successor expects this while the old server still answers;
+    /// `Hello.protocol` is read raw before any greeting decode.
+    ProtocolMismatch { server: u32, client: u32 },
 }
 
 impl DialFailure {
@@ -4700,6 +4711,10 @@ impl DialFailure {
             DialFailure::Fatal(e) | DialFailure::NoListener(e) | DialFailure::Temporary(e) => {
                 e.to_string()
             }
+            DialFailure::ProtocolMismatch { server, client } => format!(
+                "wire protocol mismatch: server speaks {server}, this client speaks {client}; \
+                 stage and swap with client/ui parts so this client is replaced too"
+            ),
         }
     }
 
@@ -4715,6 +4730,7 @@ impl DialFailure {
     pub fn into_error(self) -> anyhow::Error {
         match self {
             DialFailure::Fatal(e) | DialFailure::NoListener(e) | DialFailure::Temporary(e) => e,
+            DialFailure::ProtocolMismatch { .. } => anyhow!("{}", self.message()),
         }
     }
 }
@@ -4775,11 +4791,10 @@ pub async fn dial(endpoint: Endpoint) -> Result<(Link, Greeting), DialFailure> {
     if let Some(other) = greeting_protocol(&greeting)
         && other != protocol::PROTOCOL_VERSION
     {
-        return Err(DialFailure::Temporary(anyhow!(
-            "wire protocol mismatch: server speaks {other}, this client speaks {}; \
-             stage and swap with client/ui parts so this client is replaced too",
-            protocol::PROTOCOL_VERSION
-        )));
+        return Err(DialFailure::ProtocolMismatch {
+            server: other,
+            client: protocol::PROTOCOL_VERSION,
+        });
     }
     let msg = decode_server(&greeting)
         .map_err(|e| DialFailure::Temporary(anyhow!("decoding server greeting: {e}")))?;

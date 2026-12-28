@@ -122,6 +122,13 @@ pub struct Args {
     /// A dry run may write migrations and content updates to its home, so callers
     /// must supply a disposable copy. It never locks, binds, installs or resumes.
     pub dry_run: bool,
+    /// The handoff phase baton a waiter passes to its successor server.
+    ///
+    /// # Invariant
+    ///
+    /// Consumed from `GONGGA_EVOLVE_PHASE` before children are spawned; the
+    /// successor records `settled` and notices the session once it is serving.
+    pub evolve_phase: Option<PathBuf>,
 }
 
 /// The same as an empty command line: every value comes from the home's config.
@@ -140,6 +147,7 @@ impl Default for Args {
             force: false,
             check_config: false,
             dry_run: false,
+            evolve_phase: None,
         }
     }
 }
@@ -181,6 +189,13 @@ fn migrate_home(home: &Path, db: &Path) -> anyhow::Result<migrate::Report> {
 
 pub fn main(args: Args) -> anyhow::Result<()> {
     adopt_home(&args);
+    // The handoff baton is this process's alone: children must not inherit it.
+    if args.evolve_phase.is_some() {
+        // SAFETY: no thread exists yet.
+        unsafe {
+            std::env::remove_var("GONGGA_EVOLVE_PHASE");
+        }
+    }
     // Built here, not by `#[tokio::main]`, so the drop runs after `run` closed
     // every shell. See `docs/notes/server-lib.md`.
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -809,6 +824,12 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
     // Before the shutdown path: a server that never listened must not wait on
     // tasks it never started.
     let socket = std::sync::Arc::new(net::bind_address(cfg.bind, args.force).await?);
+    if let Some(phase) = args.evolve_phase.clone() {
+        let settled = dispatch.clone();
+        tokio::spawn(async move {
+            crate::evolve::notice_settled(&settled, &phase).await;
+        });
+    }
 
     // Behind the port: the community clone, the fetch's answer, provider scripts.
     // None of them is on a budget.
@@ -820,6 +841,13 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         let handle = tokio::runtime::Handle::current();
         // A fetch waits on a network; the harness then refreshes what it wrote.
         std::thread::spawn(move || match ship::update(&home, ship_url.as_deref()) {
+            Ok(paths) if paths.held.is_some() => {
+                // A newer origin protocol is not this build's content: tree stayed;
+                // its build adopts it.
+                tracing::info!(
+                    "content: update was a no-op; the fetched tip speaks another protocol"
+                );
+            }
             Ok(_) => {
                 tracing::debug!("content: this home holds what the repository has");
                 handle.spawn(async move {

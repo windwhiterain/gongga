@@ -10,10 +10,11 @@
 //!
 //! # Invariant
 //!
-//! One handover at a time. The lease is a directory made by an atomic `mkdir`,
-//! held from `stage` until the successor binds; only the newest stage (the
-//! `evolve-current` pointer) may take the home, and a superseded waiter leaves
-//! its loop instead of racing for the port.
+//! One handover at a time: the lease is an atomic `mkdir` directory, held from
+//! `stage` until the successor binds; only the newest stage (`evolve-current`)
+//! may take the home, and a superseded waiter leaves instead of racing the
+//! port. The phase file is the baton; home is taken only while the owning
+//! window lives and the swap recorded `committed`.
 //!
 //! # Invariant
 //!
@@ -113,6 +114,10 @@ impl Run {
 
     fn receipt_file(&self, stamp: &str) -> PathBuf {
         self.dir.join(format!("evolve-{stamp}-receipt.json"))
+    }
+
+    fn phase_file(&self, stamp: &str) -> PathBuf {
+        self.dir.join(format!("evolve-{stamp}-phase.json"))
     }
 
     fn read_current(&self) -> Option<String> {
@@ -560,6 +565,47 @@ async fn notice(d: &Dispatch, session: &str, text: String, continue_turn: bool) 
             "could not notice the evolve outcome to the session that asked"
         );
     }
+}
+
+/// Notices a handoff's settled phase from the successor server.
+///
+/// # Invariant
+///
+/// The successor reads the baton once after it binds, writes `settled` (never
+/// rewriting a failure already recorded as settled) and notifies the session
+/// the swap recorded; a session-less handoff (a pre-phase swap) still records
+/// the settled step without a notice. No wire message is added.
+pub(crate) async fn notice_settled(d: &Dispatch, phase_path: &std::path::Path) {
+    let Some(phases) = protocol::evolve::read_phase(phase_path) else {
+        return;
+    };
+    if phases.reached(protocol::evolve::HandoffPhase::Settled) {
+        return;
+    }
+    let pid = std::process::id();
+    let Some(session) = phases.session.clone() else {
+        let _ = protocol::evolve::mark_phase(
+            phase_path,
+            protocol::evolve::HandoffPhase::Settled,
+            pid,
+            "successor server serving (no session named)",
+        );
+        return;
+    };
+    let text = format!(
+        "evolve: handover settled; server pid {pid} is the successor and resumed this home"
+    );
+    let noticed =
+        crate::commands::deliver_injected_with_render(d, &session, text, false, None).await;
+    if let Err(why) = &noticed {
+        tracing::warn!(session, error = %why, "could not notice the settled handoff to the session");
+    }
+    let _ = protocol::evolve::mark_phase(
+        phase_path,
+        protocol::evolve::HandoffPhase::Settled,
+        pid,
+        &format!("successor server serving; noticed={}", noticed.is_ok()),
+    );
 }
 
 /// The `evolve` command: one verb, the handover's whole vocabulary.

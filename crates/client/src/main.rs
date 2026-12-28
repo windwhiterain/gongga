@@ -494,8 +494,12 @@ impl Frontend for PipeFrontend {
             tui: request.tui.clone(),
             server_bin: request.server_bin.clone(),
             receipt: request.receipt.clone(),
+            phase: request.phase.clone(),
             server: request.server,
         });
+    }
+    fn evolve_ready(&mut self, protocol: u32) {
+        self.send(RenderMessage::EvolveReady { protocol });
     }
     fn repoint(&mut self, client_home: &Path, endpoint: &str) {
         self.roster.repoint(client_home, endpoint);

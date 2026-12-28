@@ -600,11 +600,13 @@ impl Model {
                 self.clocks.clear();
             }
             RenderMessage::Vocabulary { .. } => return Effect::RefreshCompletion,
+            RenderMessage::EvolveReady { .. } => {}
             RenderMessage::Evolve {
                 client,
                 tui,
                 server_bin,
                 receipt,
+                phase,
                 server,
             } => {
                 return Effect::Evolve(UiEvolve {
@@ -612,6 +614,7 @@ impl Model {
                     tui,
                     server_bin,
                     receipt,
+                    phase,
                     server,
                 });
             }

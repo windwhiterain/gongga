@@ -79,6 +79,7 @@ impl From<Command> for Args {
             force: c.force,
             check_config: c.check_config,
             dry_run: c.dry_run,
+            evolve_phase: None,
         }
     }
 }
@@ -125,8 +126,10 @@ fn main() -> anyhow::Result<()> {
         println!("{}", protocol::PROTOCOL_VERSION);
         return Ok(());
     }
+    let mut args: Args = command.into();
+    args.evolve_phase = std::env::var_os("GONGGA_EVOLVE_PHASE").map(std::path::PathBuf::from);
     // A failure here is an explanation, not a crash: exit 2, which is not retried.
-    match gongga_server::main(command.into()) {
+    match gongga_server::main(args) {
         Ok(()) => Ok(()),
         Err(e) => {
             eprintln!("Error: {e:#}");

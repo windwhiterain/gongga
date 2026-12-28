@@ -192,6 +192,19 @@ pub struct Paths {
     pub python: PathBuf,
     /// The content commit the checkout is on.
     pub commit: String,
+    /// Set when the fetched tip speaks another protocol and the tree was held.
+    pub held: Option<HeldContent>,
+}
+
+/// A fetched content tip this build cannot read, held for the build that can.
+#[derive(Debug, Clone)]
+pub struct HeldContent {
+    /// The fetched official tip that was not adopted.
+    pub tip: String,
+    /// The protocol the fetched tip declares.
+    pub tip_protocol: u32,
+    /// The protocol this build reads.
+    pub build_protocol: u32,
 }
 
 /// Where the machine's own skills are: the community clone's bucket.
@@ -237,8 +250,8 @@ static FETCH: OnceLock<Mutex<Fetch>> = OnceLock::new();
 /// One process's fetch state: nothing yet, one in flight, or the last answer.
 enum Fetch {
     Idle,
-    Running(mpsc::Receiver<Result<Sync, String>>),
-    Done(Result<Sync, String>),
+    Running(mpsc::Receiver<Result<(), String>>),
+    Done(Result<(), String>),
 }
 /// The content this process reads, re-resolved when the checkout moves.
 ///
@@ -375,7 +388,48 @@ pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
         }
     }
     start_fetch(home, fork.clone(), &url);
-    let state = fetched().map_err(|why| anyhow::anyhow!("the content fetch failed: {why}"))?;
+    fetched().map_err(|why| anyhow::anyhow!("the content fetch failed: {why}"))?;
+    let tip = fork.remote_official().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{} holds no fetched official commit to read",
+            fork.dir().display()
+        )
+    })?;
+    let tip_declared = declared_at(&fork, &tip)?;
+    let build_protocol = link().protocol;
+    if tip_declared.protocol != build_protocol {
+        // Invariant: update never changes the tree's declared protocol; a
+        // mismatched tip is held for its build.
+        return match disk_declared(&fork) {
+            Ok(current) if current.protocol == build_protocol => {
+                let content = Content {
+                    commit: fork.head().unwrap_or_default(),
+                    declared: current,
+                };
+                let mut paths = paths_of(&fork, &content)?;
+                tracing::info!(
+                    current = %paths.commit.get(..10).unwrap_or(paths.commit.as_str()),
+                    tip = %tip.get(..10).unwrap_or(tip.as_str()),
+                    tip_protocol = tip_declared.protocol,
+                    build_protocol,
+                    "content: held; the fetched tip speaks another protocol and awaits its build"
+                );
+                paths.held = Some(HeldContent {
+                    tip: tip.clone(),
+                    tip_protocol: tip_declared.protocol,
+                    build_protocol,
+                });
+                Ok(paths)
+            }
+            _ => anyhow::bail!(
+                "{} speaks protocol {}, and this build reads {build_protocol}; content protocol \
+                 must match exactly",
+                fork.dir().display(),
+                tip_declared.protocol
+            ),
+        };
+    }
+    let state = fork.advance()?;
     if state == Sync::Conflicted {
         tracing::error!(
             fork = %fork.dir().display(),
@@ -412,7 +466,7 @@ fn start_fetch(home: &Path, fork: Fork, url: &str) {
     }
     if point(home, &fork, url).is_err() || !fork.exists() {
         // Nothing to fetch: the answer is given, so nobody waits for one.
-        *held = Fetch::Done(Ok(Sync::Current));
+        *held = Fetch::Done(Ok(()));
         return;
     }
     let (tx, rx) = mpsc::sync_channel(1);
@@ -420,7 +474,7 @@ fn start_fetch(home: &Path, fork: Fork, url: &str) {
     let started = std::thread::Builder::new()
         .name("ship-fetch".to_string())
         .spawn(move || {
-            let _ = tx.send(fork.sync().map_err(|e| format!("{e:#}")));
+            let _ = tx.send(fork.fetch().map_err(|e| format!("{e:#}")));
         });
     if let Err(e) = started {
         *held = Fetch::Done(Err(format!("the content fetch could not start: {e}")));
@@ -433,7 +487,7 @@ fn start_fetch(home: &Path, fork: Fork, url: &str) {
 ///
 /// The lock is held across the wait, so a second caller blocks here and then reads
 /// the same answer instead of starting a second round trip for one update.
-fn fetched() -> Result<Sync, String> {
+fn fetched() -> Result<(), String> {
     let slot = FETCH.get_or_init(|| Mutex::new(Fetch::Idle));
     let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
     match std::mem::replace(&mut *held, Fetch::Idle) {
@@ -540,6 +594,7 @@ fn paths_of(fork: &Fork, content: &Content) -> anyhow::Result<Paths> {
         skills,
         python,
         commit: content.commit.clone(),
+        held: None,
     })
 }
 

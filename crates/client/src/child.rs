@@ -87,6 +87,10 @@ pub(crate) fn arguments(args: &Args) -> Vec<String> {
     if args.evolve_wait_server {
         out.push("--evolve-wait-server".to_string());
     }
+    if let Some(predecessor) = args.evolve_from {
+        out.push("--evolve-from".to_string());
+        out.push(predecessor.to_string());
+    }
     out
 }
 
