@@ -273,17 +273,41 @@ git -C "$checkout" merge-base --is-ancestor "$commit_d" HEAD; rc=$?
 ok "with the personal commit rebased onto the new upstream" $rc
 stop_server "$pid" "$home"
 
-say "== content that moves to a newer protocol refuses instead of walking back"
+say "== a checkout on a newer protocol is reset to the newest commit this build reads"
 commit_c=$(content_commit "$content" "$drift" "C" "protocol $drift: C")
 git -C "$content" push -q origin main
+# A home a newer build left on the newer protocol's commit: tree and branch both
+# speak $drift, so validation refuses and the update has to reset it.
+high=$work/home-high; mkdir -p "$high"
+git clone -q "$remote" "$high/ship" 2>/dev/null
+tree_proto=$(sed -n 's/^protocol = //p' "$high/ship/ship.toml" | head -1)
+[[ "$tree_proto" == "$drift" ]]; rc=$?
+ok "the home starts on a checkout that speaks the newer protocol ($tree_proto)" $rc
+log=$work/home-high.log
+pid=$(start_server "$high" "$remote" "$log")
+wait_log "$log" "the fetched tip speaks another protocol"; rc=$?
+ok "the server starts and resets the checkout to its own protocol" $rc
+wait_marker "$high" D; rc=$?
+ok "the checkout stands on the newest commit of this build's protocol (marker $(marker "$high"))" $rc
+got=$(installed_commit "$high"); [[ "$got" == "$commit_d" ]]; rc=$?
+ok "with the official branch reset to it (${got:0:7})" $rc
+[[ "$(git -C "$high/ship" rev-parse --abbrev-ref HEAD)" == main ]]; rc=$?
+ok "and the checkout is on main again" $rc
+[[ "$(git -C "$high/ship" rev-parse refs/remotes/origin/main)" == "$commit_c" ]]; rc=$?
+ok "while the fetched tip stays the remote's" $rc
+stop_server "$pid" "$high"
+
+say "== a personal branch that speaks this protocol is kept when the tip moves on"
 log=$work/home-4.log
 pid=$(start_server "$home" "$remote" "$log")
-wait_log "$log" "content protocol must match exactly"; rc=$?
-ok "the server refuses the newer protocol" $rc
-wait_log "$log" "speaks protocol $drift"; rc=$?
-ok "and names what the content does speak" $rc
-git -C "$home/ship" show HEAD:ship.toml | grep -q "^protocol = $drift$"; rc=$?
-ok "the checkout stays on the refused protocol, not an older fallback" $rc
+wait_log "$log" "the fetched tip speaks another protocol"; rc=$?
+ok "the server starts on the personal branch it reads" $rc
+wait_marker "$home" D; rc=$?
+ok "the personal content is still what the home reads (marker $(marker "$home"))" $rc
+[[ "$(git -C "$checkout" rev-parse --abbrev-ref HEAD)" == local ]]; rc=$?
+ok "and the checkout stays on the personal branch" $rc
+[[ -f "$home/ship/skills/local-note/SKILL.md" ]]; rc=$?
+ok "with its own skill still there" $rc
 stop_server "$pid" "$home"
 
 say "== a content with no commit this build can read refuses, and says which protocol it speaks"

@@ -70,6 +70,15 @@ The same refusal is made before any read, from `origin/main..main` alone
 nothing reads its answer. A mirror merely behind the remote stays silent there: only a
 commit the remote does not have is a refusal.
 
+## align_official
+
+`ship::update` resets the official branch to the newest commit at its own protocol when
+the fetched tip speaks another one. That commit is an ancestor of the fetched tip, so the
+branch is still a mirror -- it has taken nothing of its own, it is merely behind. Moving a
+checked-out branch under its worktree is what git refuses, so the tree is detached at the
+commit first (which is also what refuses when work in the tree would have to go) and the
+branch is checked out again once the ref has moved.
+
 ## Fork::content, Fork::blob
 
 `content` is the commit a root's content *is*: the official branch, and HEAD as the last

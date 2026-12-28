@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cross-protocol evolution, interruption rollback, non-server refusal, and the
-# content hold-back gate, on real processes and a temporary home.
+# fetched-content protocol gate, on real processes and a temporary home.
 #
 # One temporary home, one real TUI, one old build (protocol 10, supplied through
 # GONGGA_OLD_BIN) and one new build (the checkout built in target/debug):
@@ -12,8 +12,8 @@
 #      waiter does not take the home.
 #   3. a client/UI-only swap to a staged build of another wire protocol is
 #      refused and leaves the server alone.
-#   4. update_ship fetches content of a newer protocol and holds the working
-#      tree, answering "held" and leaving the tree unchanged.
+#   4. update_ship fetches content of a newer protocol and settles the working
+#      tree on the newest commit of this build's protocol.
 #
 # Readings come from server.lock, the greeting/CLI door, the phase/receipt
 # files and the real process table; never `$!`. One verdict line at the end.
@@ -574,7 +574,7 @@ try:
     ok("its refusal names the non-server protocol rule", "client/UI-only swap cannot cross wire protocols" in detail3, detail3)
     ok("the server was not cancelled", alive(server1) and read_pid(os.path.join(home1, "server.lock")) == server1 and wait_cli(home1, key1, 5))
 
-    # ---- Scenario 4: hold-back on a fetched content tip of another protocol
+    # ---- Scenario 4: a fetched content tip of another protocol settles on this build's
     head_before = git(os.path.join(home1, "ship"), "rev-parse", "HEAD").stdout.strip()
     git(content, "checkout", "-q", "main")
     ship_toml = os.path.join(content, "ship.toml")
@@ -584,17 +584,19 @@ try:
     git(content, "-c", "user.email=selftest@example", "-c", "user.name=selftest",
         "commit", "-q", "-am", "test: content protocol %d" % next_proto)
     answer = cli(home1, key1, {"name": "update_ship", "args": {}})
-    ok("update_ship answers held for protocol %d" % next_proto,
-       answer.returncode == 0 and "held at" in answer.stdout
-       and str(next_proto) in answer.stdout and str(new_proto) in answer.stdout, answer.stdout)
+    ok("update_ship settles on the newest commit of protocol %d" % new_proto,
+       answer.returncode == 0 and "content settled at %s" % c_new[:10] in answer.stdout,
+       answer.stdout)
     head_after = git(os.path.join(home1, "ship"), "rev-parse", "HEAD").stdout.strip()
     tree_protocol = ""
     for line in read_text(os.path.join(home1, "ship", "ship.toml")).splitlines():
         if line.strip().startswith("protocol"):
             tree_protocol = line.split("=", 1)[1].strip()
-    ok("the working tree was not moved", head_after == head_before, "%s -> %s" % (head_before, head_after))
+    ok("the working tree is the commit of this build's protocol", head_after == head_before,
+       "%s -> %s" % (head_before, head_after))
     ok("the tree still reads protocol %d" % new_proto, tree_protocol == str(new_proto), tree_protocol)
-    ok("the server log records the held content", "content: held" in read_text(os.path.join(home1, "server.log")))
+    ok("the server log records the tip of another protocol",
+       "the fetched tip speaks another protocol" in read_text(os.path.join(home1, "server.log")))
 
 finally:
     with open(os.path.join(work, "tui.out"), "wb") as handle:

@@ -217,8 +217,9 @@ survived a rewrite of its text for exactly that reason).
 
 It is also a **protocol step**, not only an ordering rule. The protocol is the promise
 that content speaking that number is content this build can start on, and a name the
-build requires and the content may lack breaks that promise. A mismatch refuses startup;
-the server never walks back to older content. Protocol 34 makes `keepalive_notice`,
+build requires and the content may lack breaks that promise. A content history with no
+commit at this protocol refuses startup; a newer tip is walked back to the newest commit
+that speaks it. Protocol 34 makes `keepalive_notice`,
 `reference_revision`, `general_parameters`, `resume_mark`, and `skill_arguments` required
 for this reason.
 

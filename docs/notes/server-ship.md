@@ -16,11 +16,12 @@ are `<checkout>/<declared skills>/<name>`, and `GONGGA_SKILL_LIB` names
 ## MANIFEST, link
 
 `ship.toml` is compiled in, and it names no commit: the newest one at the exact
-`protocol` is read, so content moves by a restart rather than by a rebuild. The server
-never walks history to find older content: a forward protocol mismatch on the fetched tip
-is held (the working tree is not moved), and a build whose own working tree does not speak
-its protocol refuses start. `protocol` is the one number that can force a rebuild, so it
-moves only when the *shape* of the content changes. A manifest that does not parse is a
+`protocol` is read, so content moves by a restart rather than by a rebuild. A fetched tip
+that speaks another protocol is walked back along the official history to the newest commit
+that speaks this build's, and the checkout is reset onto it (SPEC `## Git Managed Config`):
+a home a newer build left on a later protocol starts here again. A history with no commit
+at this protocol refuses start. `protocol` is the one number that can force a rebuild, so
+it moves only when the *shape* of the content changes. A manifest that does not parse is a
 build bug, so `link()` panics instead of degrading into a server that reads nothing.
 
 That number is two things, because one commit declares both. It is the shape of the content
@@ -61,13 +62,16 @@ publishes as commands of the home's own (see `server-content-commands.md`).
 ## update resolution, settle
 
 `update` fetches into `refs/remotes/origin/main` without moving any local branch, then reads
-`ship.toml` at that fetched tip (`Fork::blob`). Only a tip that speaks this build's protocol
-is adopted. A fetched tip of another protocol is **held**: when the working tree still
-speaks this build's protocol, `update` leaves the tree exactly where it is, returns the
-current paths with a held marker, and reports "held at \<commit\>" (not an error); when the
-working tree also speaks another protocol, the exact-mismatch refusal stands. The build
-takeover (starting a build of the new protocol) is the only event that moves a home's
-content protocol. Git belongs to this writing/recovery path, not validation.
+`ship.toml` at that fetched tip (`Fork::blob`). A tip that speaks this build's protocol is
+adopted as before. A tip of another protocol is walked back: `newest_at` reads
+`ship.toml` along the tip's first-parent history and takes the newest commit that speaks
+this build's protocol. A personal branch that speaks it wins, because a personal change is
+the home's content; otherwise `Fork::align_official` resets the official branch to that
+commit and the tree settles there -- so a home whose checkout a newer build left on its
+protocol is reset to the newest content this build can read. No commit at this protocol
+anywhere in that history is the exact-mismatch refusal. The build takeover (starting a
+build of the new protocol) is the only event that moves a home's content protocol forward.
+Git belongs to this writing/recovery path, not validation.
 
 `settle` is what makes the adopted commit the one on disk, because nothing is copied: the
 files a home reads are the checkout's own working tree, so the tree has to *be* the content
@@ -86,17 +90,18 @@ clones, fetches, checks out or tidies anything.
 
 `update` is the only writing path. It clones a missing checkout, points `origin` at the URL
 the config names, fetches remote-tracking refs, inspects the fetched tip's protocol, adopts
-it when it matches (fast-forward `main`, rebase `local`, settle, tidy) or holds the tree
-when it does not, and replaces the live answer. Every call fetches again: callers share an
-in-flight fetch, and a finished one is never a reason to skip the next update -- `update_ship`
-on demand is how content arrives (SPEC `## Filesystem Refresh`), and answers "held" while a
-newer tip awaits its build. Normal startup spawns it on its own thread after the port binds
-and never joins it; a held tip makes that background update a no-op with a log line.
+it when it matches (fast-forward `main`, rebase `local`, settle, tidy), or resets the
+checkout to the newest commit at this build's protocol when the tip speaks another, and
+replaces the live answer. Every call fetches again: callers share an in-flight fetch, and a
+finished one is never a reason to skip the next update -- `update_ship` on demand is how
+content arrives (SPEC `## Filesystem Refresh`). Normal startup spawns it on its own thread
+after the port binds and never joins it; a tip that speaks another protocol is logged and
+the newest commit of this one is what the update settles.
 
 Validation failure is the one exception: when update may recover the home, startup awaits
-that update and validates again. A missing checkout, a checkout on the wrong commit, or a
-checkout with no readable protocol takes this path. If the second validation still fails,
-the start refuses. A valid checkout never waits for the network.
+that update and validates again. A missing checkout, a checkout on another protocol's
+commit, or a checkout with no readable protocol takes this path. If the second validation
+still fails, the start refuses. A valid checkout never waits for the network.
 
 `inspect` is the same read-only validation used by `--check-config` before a handover.
 
@@ -145,9 +150,9 @@ per copy it left because it was not the content's.
 ## Refresh while running
 
 A start reads the checkout it already has and publishes its greeting catalog from it; the
-one-shot start `update` then fetches the official tip and settles the checkout to it when it
-speaks this build's protocol (a newer protocol is held for its build), so a skill installed
-by that fetch lands *after* the greeting catalog was built. After it settles,
+one-shot start `update` then fetches the official tip and settles the checkout to the newest
+commit at this build's protocol (a tip of another protocol is walked back, never adopted),
+so a skill installed by that fetch lands *after* the greeting catalog was built. After it settles,
 the harness calls `commands::refresh_catalog` itself -- the same door `update_skills` uses --
 so a running client sees the new skill's commands and declared config fields without
 reconnecting (the client applies a `Commands` event through `Catalog::set_commands`).
