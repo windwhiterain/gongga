@@ -55,6 +55,22 @@ by itself. A following pane still follows the newest row.
   changed. The desktop crate was left alone: it does not compile at main (missing
   `evolve_phase` in `crates/desktop/src/pipe.rs`) and another worktree owns it.
 
+## Live evolve
+
+The live window was moved to this build with `evolve stage` + `evolve swap`
+(`parts: ["client","ui"]`, stamp `20261228-044351`). Status: `current` is that
+stamp, and the live `gongga-tui.exe` (pid 85980) and `gongga-client.exe` (pid
+53132) run from `.worktrees/no-auto-bottom/.dev/evolve-20261228-044351/`.
+
+The swap's outcome notice never reached this session. A client/UI-only swap has
+no server part, so `swap` waits for the UI handoff receipt and then notices
+`evolve: client,ui handoff confirmed ...` to the calling session. The UI handoff
+restarts the client that had spawned the old server; that client's exit cancelled
+it (`server stopped`, pid 78120), killing the swap worker before its notice was
+delivered. The new server (pid 84364) resumed the cancelled turns. The dead
+worker also left its lease behind; `evolve clean` released the abandoned lease
+(current stamp kept, live binaries kept).
+
 ## References
 
 - `crates/tui/src/panes.rs` (`replace`, `line`, `pin`, `pin_newest` removed)
