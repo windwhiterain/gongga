@@ -33,7 +33,6 @@
 - Dangerouse shell code detection so agent won't delete your home by accident.
 - Auto review.
 - Detached LSP so that language server can be shared across harnesses and editors.
-- Conversation outline with key item marker.
 
 ### Quality of Life
 
@@ -45,6 +44,7 @@
 - Stable message UI so streaming won't interrupt your inspection of history.
 - Seperate streaming widget so you can inspect history and streaming at the same time.
 - Distinguish the session status between "running" and "waiting" in dispaly so you can find out which session got stuck in toolcall easily.
+- Conversation outline with key item marker.
 
 ## Environment requirement
 
