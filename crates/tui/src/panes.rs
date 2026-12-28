@@ -88,6 +88,24 @@ impl Kind {
     }
 }
 
+/// One step of a vertical scroll: the new offset and whether the view still
+/// follows its newest row.
+///
+/// # Invariant
+///
+/// Every vertical view -- a pane, the session list, a history outline -- moves by
+/// the same rule: `rows` is positive into the past, the result clamps to the
+/// view's bound, and pushing into the past leaves the tail. A view at top and
+/// bottom is not following; reading the clamp would pull it down.
+fn step_scroll(offset: i64, rows: i64, first: i64, max_scroll: i64) -> (i64, bool) {
+    let next = (offset - rows).clamp(first.min(max_scroll), first.max(max_scroll));
+    let follow = match rows > 0 {
+        true => false,
+        false => next >= max_scroll,
+    };
+    (next, follow)
+}
+
 impl Pane {
     fn of(name: &str, kind: Kind) -> Self {
         Self {
@@ -144,17 +162,10 @@ impl Pane {
     pub fn scroll_by(&mut self, rows: i64) {
         self.resize_anchor = None;
         self.resize_origin = None;
-        // The top is `first`, not zero. Clamping to zero scrolled above the oldest held row, where nothing remained.
-        let next = (self.offset - rows).clamp(
-            self.first.min(self.max_scroll),
-            self.first.max(self.max_scroll),
-        );
+        // The top is `first`, not zero: clamping to zero scrolled above the oldest held row, where nothing remained.
+        let (next, follow) = step_scroll(self.offset, rows, self.first, self.max_scroll);
         self.offset = next;
-        // Pushing into the past leaves the tail. A view at top and bottom is not following; reading the clamp would pull it down.
-        self.follow = match rows > 0 {
-            true => false,
-            false => next >= self.max_scroll,
-        };
+        self.follow = follow;
     }
 
     /// Shows the newest row and keeps following it.
@@ -198,6 +209,62 @@ impl Pane {
         if self.follow {
             self.offset = max;
         }
+    }
+}
+
+/// One window's outline scroll, under the same rules as a view of the log.
+///
+/// # Invariant
+///
+/// `offset` is the first node row the scroll area draws; `follow` means the view
+/// sits at its newest node and stays there when nodes arrive; `max_scroll` is the
+/// bound the last frame wrote from the height it drew. A bound change never moves
+/// a scrolled view, only a wheel gesture or the bottom action writes `offset`.
+struct OutlineScroll {
+    offset: usize,
+    follow: bool,
+    max_scroll: usize,
+}
+
+impl Default for OutlineScroll {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            follow: true,
+            max_scroll: 0,
+        }
+    }
+}
+
+impl OutlineScroll {
+    /// Writes the bound the frame just computed and places a following view at it.
+    ///
+    /// # Invariant
+    ///
+    /// A view scrolled into the past keeps its offset while the bound grows; a
+    /// shorter bound clamps it once so a later frame never draws past the rows.
+    fn settle(&mut self, rows: usize, height: usize) {
+        let max = rows.saturating_sub(height);
+        self.max_scroll = max;
+        self.offset = match self.follow {
+            true => max,
+            false => self.offset.min(max),
+        };
+    }
+
+    fn from_bottom(&self) -> usize {
+        self.max_scroll.saturating_sub(self.offset)
+    }
+
+    fn scroll_by(&mut self, rows: i64) {
+        let (next, follow) = step_scroll(self.offset as i64, rows, 0, self.max_scroll as i64);
+        self.offset = next as usize;
+        self.follow = follow;
+    }
+
+    fn to_bottom(&mut self) {
+        self.offset = self.max_scroll;
+        self.follow = true;
     }
 }
 
@@ -252,8 +319,8 @@ pub struct Panes {
     /// keeps its nodes the way it keeps its blocks, and a deleted session's leave
     /// with [`Self::forget`].
     outlines: std::collections::BTreeMap<String, Vec<client::protocol::OutlineNode>>,
-    /// How far each window's outline is scrolled into its own rows.
-    outline_scroll: std::collections::BTreeMap<String, usize>,
+    /// Each window's outline scroll: the shared scroll rules, in node rows.
+    outline_scroll: std::collections::BTreeMap<String, OutlineScroll>,
     /// The columns each shown window gives its outline; `0` folds it away.
     outline_width: usize,
 }
@@ -300,16 +367,47 @@ impl Panes {
 
     /// How far one window's outline is scrolled into its rows.
     pub fn outline_scroll_of(&self, window: &str) -> usize {
-        self.outline_scroll.get(window).copied().unwrap_or(0)
+        self.outline_scroll
+            .get(window)
+            .map(|scroll| scroll.offset)
+            .unwrap_or(0)
     }
 
-    /// Scrolls one window's outline `rows` rows, positive into its past, within
-    /// the bound the last frame's height states.
-    pub fn outline_scroll_by(&mut self, window: &str, rows: i64, total: usize, height: usize) {
-        let max = total.saturating_sub(height) as i64;
-        let at = self.outline_scroll_of(window) as i64;
-        let next = (at - rows).clamp(0, max) as usize;
-        self.outline_scroll.insert(window.to_string(), next);
+    /// Writes the bound the outline frame just computed, as a pane's draw does.
+    ///
+    /// # Invariant
+    ///
+    /// Only the frame knows how many rows the scroll area has, so it states both
+    /// the row count and the height; the scroll rules are [`OutlineScroll`]'s.
+    pub fn outline_settle(&mut self, window: &str, rows: usize, height: usize) {
+        self.outline_scroll
+            .entry(window.to_string())
+            .or_default()
+            .settle(rows, height);
+    }
+
+    /// Rows between one window's outline bottom and its newest node.
+    pub fn outline_from_bottom(&self, window: &str) -> usize {
+        self.outline_scroll
+            .get(window)
+            .map(OutlineScroll::from_bottom)
+            .unwrap_or(0)
+    }
+
+    /// Scrolls one window's outline `rows` rows, positive into its past.
+    pub fn outline_scroll_by(&mut self, window: &str, rows: i64) {
+        self.outline_scroll
+            .entry(window.to_string())
+            .or_default()
+            .scroll_by(rows);
+    }
+
+    /// Pins one window's outline to its newest node: what its bottom hint means.
+    pub fn outline_to_bottom(&mut self, window: &str) {
+        self.outline_scroll
+            .entry(window.to_string())
+            .or_default()
+            .to_bottom();
     }
 
     /// The offset that puts one transcript row's block at the top of its pane.

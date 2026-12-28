@@ -59,12 +59,20 @@ operator's afterwards, and the go-to-bottom button works as usual.
 ## The pane
 
 `render::slot_of` gives the outline the right `outline_width` columns of the body (the
-events keep the rest; a width that leaves the events nothing is a fold). The rows are
-`outline_rows`: a title, the key section (marked nodes, newest first), a rule, then
-every node in turn order. A node appears in both sections when it is key; both rows
-name the same index. The mark column (two columns) toggles; the label jumps. The wheel
-over the outline scrolls the outline (`Panes::outline_scroll_by`), never the events.
-Ctrl+O sends `Operation::ToggleOutline`.
+events keep the rest; a width that leaves the events nothing is a fold). The column has
+no title. `render::outline_areas` splits it into two regions: a scrolling node list in
+turn order, and below it a fixed key section (a rule, then the marked nodes newest
+first) that appears only when a node is marked. A node appears in both sections when it
+is key; both rows name the same index. The mark column (two columns) toggles; the label
+jumps.
+
+The node list obeys the scroll rules every view obeys (`OutlineScroll`): it follows the
+newest node, its bound is the height the last frame drew, the wheel over the outline
+scrolls the outline and never the events, and while it is scrolled away from the newest
+node it draws the same go-to-bottom hint as the other views (`draw_bottom`,
+`BottomTarget::Outline`). Clicking the hint pins the list to its newest node. The key
+section is below the scroll area, so a mark stays in place and stays clickable whatever
+the scroll is. Ctrl+O sends `Operation::ToggleOutline`.
 
 ## Wire
 
