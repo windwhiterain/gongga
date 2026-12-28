@@ -123,9 +123,17 @@ the handoff as well: a cover the operator dismissed stays dismissed, while a cov
 still visible at the handoff is shown again.
 
 When `server` was not selected (`request.server == false`): if the old server
-belonged to the TUI, normal client shutdown cancels it and keeps the pending turn.
-The successor TUI starts the same server binary (pinned via `GONGGA_SERVER_BIN`)
-and resumes; a remote or unowned server is left running.
+belonged to the TUI, normal client shutdown cancels it and keeps the pending
+turn. The successor TUI starts its child client with `--evolve-from <old client
+pid>`, `--evolve-spawn-server` and `--evolve-phase <path>`; that client adopts
+`client.lock`, starts the same server binary (pinned via `GONGGA_SERVER_BIN`)
+with the new TUI as `--parent`, and passes the handoff baton to it as
+`GONGGA_EVOLVE_PHASE`. The old server died with the handoff, so no swap worker
+is left to report the outcome: the successor server settles the baton when it
+binds — it records `settled`, releases the lease the handoff still holds and
+notices the session `swap` recorded. A remote or unowned server is left
+running: the successor client adopts it without starting one, and the old
+server's swap worker notices the outcome as in a client-only handoff.
 
 When `server` **was** selected (`request.server == true`): the server is being
 handed over by `evolve swap`'s waiter, so the old client skips `open.cancel()` on
@@ -144,11 +152,23 @@ the receipt in hand, `swap` verifies waiter liveness and fresh heartbeat, writes
 and calls `cancel(keep_alive = true)` on the old server. The waiter then checks
 that the owning window is alive and the phase is `committed`, takes the home,
 records `served`, and starts the staged server; the successor client redials it
-automatically and records `settled` (the successor server records `settled` and
-notices the session once it is serving). The successor server carries the old
+automatically, and the successor server records `settled` and notices the
+session once it is serving. The successor server carries the old
 `--parent` (the still-living outer console supervisor TUI) and its own
 `PROTOCOL_VERSION` as `--parent-protocol` (rewritten by `waiter.rs`) so it
 follows that window instead of unfollowing a mismatched protocol number.
+
+## Settled belongs to the successor server
+
+`settled` is the step that carries the outcome notice, so exactly one process
+may write it per handoff: the successor server (the waiter's, or the one a
+`--evolve-spawn-server` client starts). It records `settled` once it binds and
+notices the session the phase names. The successor client and the successor TUI
+advance `settled` on connect only when no successor server will do it — a
+client-only handoff, or a UI handoff over a server that stays up — which keeps
+an early connection from silencing the notice. The successor server also
+releases an `evolve-lease` that still names its stamp, so a client/UI handoff
+whose swap worker died with the old server leaves no abandoned lease behind.
 
 ## Cross-protocol protection
 

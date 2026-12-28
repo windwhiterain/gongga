@@ -87,6 +87,10 @@ pub async fn run(
     if request.server {
         arguments.push("--evolve-wait-server".to_string());
     }
+    // The window's own server is stopped by this handoff; start its replacement.
+    if !request.server && request.server_bin.is_some() {
+        arguments.push("--evolve-spawn-server".to_string());
+    }
     if let Some(predecessor) = predecessor {
         arguments.push("--evolve-from".to_string());
         arguments.push(predecessor.to_string());

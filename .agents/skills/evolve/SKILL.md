@@ -27,7 +27,7 @@ description: 替换正在运行的 server、client 或 TUI。原生服务端命�
 2. 总是先跑 staged `gongga-server --protocol-version` 核对 wire protocol：非 server 的 `client`/`ui` 交换跨协议一律拒绝（server 不换，新 client 永远说不上话）；只换 server 而跨协议也拒绝（会留下读不懂新 server 的旧 client）；`server` 带 `client`/`ui` 才允许跨协议。然后 SQLite backup 快照 home 到 `.dev/evolve-<stamp>-check-home`，staged server 在快照上跑 `--dry-run`；失败则旧 server 与当前回合原样保留；
 3. 以 detached、无 job 的方式拉起继任者：staged `gongga-server --evolve-wait <manifest>`，等它写出 pid 与心跳（要么 beating，要么子进程退出即拒绝，没有总时限）；
 4. client/UI 部分：走原生 `request_evolve`（event-log record，wire protocol 不变，owner 已解析为叶子 TUI，并带 `.dev/evolve-<stamp>-receipt.json` 回执路径和 `.dev/evolve-<stamp>-phase.json` phase 路径）。**receipt 无条件表示“继任者就绪”**：活 pid、持有 `client.lock`、runtime 已起、说的是 staged 协议——同协议和跨协议一个含义，不要求已连接，连接发生在新 server 起来之后。swap 等这个 `ok` 回执（无总时限；每轮重解析 active leaf TUI，不钉死第一个 leaf；owner 退出或 `ok:false` 即失败，绝不 cancel server）；
-5. client-only（未选 server）：拿到 `ok:true` 且回执 pid 活着即释放租约并通知成功，旧 server 不动。选了 server：回执确认后再验继任者活着且心跳新鲜，向 phase 文件写 `committed`，notice 调用会话（`continue_turn: false`），然后 `cancel`（`keep_alive: true`）：本回合取消并保留，继任者 bind 后 resume；继任 server 启动时把 phase 写到 `settled` 并向会话发一条 settled 通知。
+5. client-only（未选 server）：拿到 `ok:true` 且回执 pid 活着即释放租约并通知成功，旧 server 不动。UI-only 且旧 server 属于窗口：旧 client 退出时停掉它，swap worker 随之而死，所以这条通知改由继任 server 在 bind 时发——它把 phase 写 `settled`、放掉仍写着本 stamp 的租约、通知 swap 记下的会话。选了 server：回执确认后再验继任者活着且心跳新鲜，向 phase 文件写 `committed`，notice 调用会话（`continue_turn: false`），然后 `cancel`（`keep_alive: true`）：本回合取消并保留，继任者 bind 后 resume；继任 server 启动时把 phase 写到 `settled` 并向会话发一条 settled 通知。
 
 ## 继任者（waiter）
 
@@ -66,7 +66,7 @@ resume 是静默的，不会另给被恢复的会话发消息；换手后新进�
 client/UI 替换看真实进程和锁：
 
 - client-only：TUI/server pid 不变，`client.lock` 指向新 pid；
-- UI-only：出现新 TUI 子进程，`client.lock` 再变，旧 client 停掉自有 server 后由继任 client 重启同一 server 二进制，server 的 `--parent` 指向新 TUI；
+- UI-only：出现新 TUI 子进程，`client.lock` 再变，旧 client 停掉自有 server 后由继任 client 重启同一 server 二进制，server 的 `--parent` 指向新 TUI；开关是继任 TUI 传给继任 client 的 `--evolve-spawn-server`，phase 以 `GONGGA_EVOLVE_PHASE` 交给新 server，`settled`、租约释放和通知都由它写；
 - `server` + `client`/`ui`：先出“就绪”`ok:true` 回执（跨协议同含义，不含连接）→ phase `committed` → 旧 server cancel → waiter 写 `served` → 新 server 写 `settled`；新 server 的 `--parent` 仍是外层 supervisor TUI（活着即跟随）；
 - 未选 server：新 server 的 `ExecutablePath` 仍是旧 server 二进制；跨协议的非 server swap 会被拒绝。
 

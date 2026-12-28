@@ -143,6 +143,17 @@ pub struct Args {
     /// Skip this client's initial server stop/spawn: an `evolve swap` owns it.
     #[arg(long, hide = true, global = true)]
     pub evolve_wait_server: bool,
+    /// Start the successor server of a UI handoff whose old server the window
+    /// stopped.
+    ///
+    /// # Invariant
+    ///
+    /// A UI handoff of a window that owned its server stops that server before
+    /// the successor window exists, so this client starts its replacement with
+    /// the new TUI as `--parent`; the successor server settles the handoff
+    /// (`docs/notes/client-ui-evolve.md`).
+    #[arg(long, hide = true, global = true)]
+    pub evolve_spawn_server: bool,
     #[command(subcommand)]
     pub command: Option<Sub>,
 }
@@ -180,6 +191,7 @@ impl Args {
                 "--evolve-receipt",
                 "--evolve-phase",
                 "--evolve-wait-server",
+                "--evolve-spawn-server",
                 "--force",
             ];
             if let Some(flag) = ordered

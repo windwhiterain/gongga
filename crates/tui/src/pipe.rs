@@ -157,7 +157,11 @@ pub async fn run(args: &client::Args) -> anyhow::Result<()> {
                             ),
                         }
                     }
+                    // A successor server owns `settled`; the window settles a
+                    // kept server only.
                     if matches!(&frame, RenderMessage::Server { label: Some(_), .. })
+                        && !args.evolve_wait_server
+                        && !args.evolve_spawn_server
                         && let Some(phase) = args.evolve_phase.as_deref()
                     {
                         let _ = client::protocol::evolve::mark_phase(
