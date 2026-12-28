@@ -2428,8 +2428,11 @@ async fn read_stream_inner(
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             probe.outcome("send_failed");
-            tracing::warn!(error = %e, elapsed = ?started.elapsed(), "model request: send failed");
-            let _ = tx.send(LlmEvent::failed(format!("{e}"), true)).await;
+            // The session's sentence stays the outer error; the log carries the whole source chain.
+            let sentence = format!("{e}");
+            let chain = format!("{:#}", anyhow::Error::new(e));
+            tracing::warn!(error = %chain, elapsed = ?started.elapsed(), "model request: send failed");
+            let _ = tx.send(LlmEvent::failed(sentence, true)).await;
             return;
         }
         Err(_) => {
