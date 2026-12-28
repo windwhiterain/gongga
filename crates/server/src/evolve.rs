@@ -575,10 +575,17 @@ async fn notice(d: &Dispatch, session: &str, text: String, continue_turn: bool) 
 /// rewriting a failure already recorded as settled) and notifies the session
 /// the swap recorded; a session-less handoff (a pre-phase swap) still records
 /// the settled step without a notice. No wire message is added.
+///
+/// # Invariant
+///
+/// A client/UI handoff whose server the window stopped has no swap worker left
+/// to report the outcome or release the lease, so this successor server does
+/// both: it is the terminal owner of the handoff the baton names.
 pub(crate) async fn notice_settled(d: &Dispatch, phase_path: &std::path::Path) {
     let Some(phases) = protocol::evolve::read_phase(phase_path) else {
         return;
     };
+    release_lease(phase_path);
     if phases.reached(protocol::evolve::HandoffPhase::Settled) {
         return;
     }
@@ -606,6 +613,30 @@ pub(crate) async fn notice_settled(d: &Dispatch, phase_path: &std::path::Path) {
         pid,
         &format!("successor server serving; noticed={}", noticed.is_ok()),
     );
+}
+
+/// Gives back the evolution lease this handoff still holds once its successor
+/// server serves.
+///
+/// # Invariant
+///
+/// Only a lease naming this handoff's stamp is removed: a lease another stage
+/// took since is that stage's, never this one's.
+fn release_lease(phase_path: &std::path::Path) {
+    let (Some(dir), Some(stamp)) = (phase_path.parent(), phase_stamp(phase_path)) else {
+        return;
+    };
+    let run = Run::at(dir.to_path_buf());
+    if lease_holder(&run).as_deref() == Some(stamp.as_str()) {
+        let _ = std::fs::remove_dir_all(run.lease());
+    }
+}
+
+/// The stamp a phase file names: `evolve-<stamp>-phase.json`.
+fn phase_stamp(phase_path: &std::path::Path) -> Option<String> {
+    let name = phase_path.file_name()?.to_string_lossy().into_owned();
+    let stamp = name.strip_prefix("evolve-")?.strip_suffix("-phase.json")?;
+    (!stamp.is_empty()).then(|| stamp.to_string())
 }
 
 /// The `evolve` command: one verb, the handover's whole vocabulary.

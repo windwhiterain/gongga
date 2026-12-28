@@ -300,11 +300,11 @@ pub async fn run(
     let mut attempts: u32 = 0;
     let mut last_retry_note: Option<String> = None;
     let mut server_owned_by_swap = false;
-    // A client starts its server once. A client-only successor skips this:
-    // the unchanged UI still owns the server.
+    // A successor starts a server only for a handoff whose window stopped its own.
+    let starts_successor_server = args.evolve_spawn_server && !args.evolve_wait_server;
     let spawned: Option<u32> = match starts_a_server(args.client_only)
-        && args.evolve_from.is_none()
         && !args.evolve_wait_server
+        && (args.evolve_from.is_none() || starts_successor_server)
     {
         true => match crate::server_of(&conn) {
             Ok(addr) => match crate::stop(&conn, &home, addr).await {
@@ -320,9 +320,15 @@ pub async fn run(
                     let key = conn.key.clone();
                     // `--parent` names the UI: a crashed client must not take the
                     // server from a window that is still there.
-                    crate::spawn(&home, addr, Some(owner_pid), key.as_deref())
-                        .ok()
-                        .flatten()
+                    crate::spawn(
+                        &home,
+                        addr,
+                        Some(owner_pid),
+                        key.as_deref(),
+                        args.evolve_phase.as_deref(),
+                    )
+                    .ok()
+                    .flatten()
                 }
                 // A server that would not leave still holds the lock, so ours
                 // would refuse: say so instead of starting one.
@@ -669,7 +675,12 @@ pub async fn run(
                         // The window's last read is already in the copy. The ledger is the row, so the greeting states only the server's side.
                         link = Some(open);
                         last_retry_note = None;
-                        if let Some(path) = args.evolve_phase.as_deref() {
+                        // A successor server owns `settled`; this client
+                        // settles a kept server only.
+                        if let Some(path) = args.evolve_phase.as_deref()
+                            && !args.evolve_wait_server
+                            && !args.evolve_spawn_server
+                        {
                             let _ = protocol::evolve::mark_phase(
                                 path,
                                 protocol::evolve::HandoffPhase::Settled,

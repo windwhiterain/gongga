@@ -68,7 +68,7 @@ pub async fn ensure(home: &Path, addr: SocketAddr) -> anyhow::Result<bool> {
     if answers(home, addr).await {
         return Ok(false);
     }
-    let pid = start(home, addr, None, None)?;
+    let pid = start(home, addr, None, None, None)?;
     // Only here: `ensure` is the one-shot path, whose stderr is being read.
     if let Some(pid) = pid {
         eprintln!(
@@ -91,16 +91,24 @@ pub async fn ensure(home: &Path, addr: SocketAddr) -> anyhow::Result<bool> {
 ///
 /// `key` is what this process dials with, so a server may not mint its own; `None` lets
 /// the home decide. See `docs/notes/cli-server.md`.
+///
+/// # Invariant
+///
+/// `evolve_phase` names the handoff baton this server is the successor of: it
+/// reaches the successor as `GONGGA_EVOLVE_PHASE`, the same door the waiter
+/// uses, so the successor settles the handoff and notices the session once it
+/// binds. `None` is an ordinary start.
 pub fn spawn(
     home: &Path,
     addr: SocketAddr,
     owner: Option<u32>,
     key: Option<&str>,
+    evolve_phase: Option<&Path>,
 ) -> anyhow::Result<Option<u32>> {
     if !starts_here(&addr) {
         return Ok(None);
     }
-    start(home, addr, owner, key)
+    start(home, addr, owner, key, evolve_phase)
 }
 
 /// How long a server is given to honour `cancel` before this call gives up.
@@ -227,6 +235,7 @@ fn start(
     addr: SocketAddr,
     owner: Option<u32>,
     key: Option<&str>,
+    evolve_phase: Option<&Path>,
 ) -> anyhow::Result<Option<u32>> {
     let server = server_program(home)?;
     std::fs::create_dir_all(home).with_context(|| format!("creating {}", home.display()))?;
@@ -244,6 +253,11 @@ fn start(
         // The variable the server reads; a flag each way would be one spelling
         // more than the pair needs.
         cmd.env(crate::KEY_ENV, key);
+    }
+    if let Some(phase) = evolve_phase {
+        // Invariant: a successor server settles the handoff it was started for:
+        // the baton travels the way the waiter sends it.
+        cmd.env("GONGGA_EVOLVE_PHASE", phase);
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::from(out))

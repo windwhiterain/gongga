@@ -85,6 +85,11 @@ outcome is noticed to the calling session on the ordinary message branch
 - The noticed outcome of a handover that cancels is written **before** the
   cancel with `continue_turn = false`: the old server is still the writer, the
   successor's resume reads the row, and no turn is started only to be cut.
+- A UI-only handoff of a window that owned its server stops that server before
+  the successor is ready, so the swap worker (a task inside the old server)
+  dies with it. That handoff's outcome notice comes from the successor server
+  instead, which settles the phase baton once it binds
+  (`docs/notes/client-ui-evolve.md` §Settled belongs to the successor server).
 - `status` and `clean` answer directly; neither builds nor waits.
 
 ## The snapshot is one step, on a thread the runtime does not own
@@ -123,8 +128,10 @@ Two defects from the 2026-12-25 incident:
   `committed` is written immediately before the server cancel. The waiter takes
   the home only while the owning window is alive and the phase reached
   `committed` (or, for a pre-phase swap, an `ok` receipt with a live pid proves
-  it); the successor server records `settled` and notices the session once it
-  binds.
+  it); the successor server records `settled`, releases a lease that still names
+  its stamp and notices the session once it binds. That is the outcome notice
+  of a client/UI handoff whose server the window stopped: the swap worker died
+  with the old server, so the successor server is what reports the handoff.
 - a staged server speaking another wire protocol is refused for a server-only
   swap; select `client` or `ui` so the window's client moves with it. A
   client/UI-only swap whose staged protocol differs from the running server is

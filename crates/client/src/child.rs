@@ -87,9 +87,17 @@ pub(crate) fn arguments(args: &Args) -> Vec<String> {
     if args.evolve_wait_server {
         out.push("--evolve-wait-server".to_string());
     }
+    if args.evolve_spawn_server {
+        out.push("--evolve-spawn-server".to_string());
+    }
     if let Some(predecessor) = args.evolve_from {
         out.push("--evolve-from".to_string());
         out.push(predecessor.to_string());
+    }
+    // The successor server settles the handoff; it needs the baton to do it.
+    if let Some(path) = &args.evolve_phase {
+        out.push("--evolve-phase".to_string());
+        out.push(path.to_string_lossy().into_owned());
     }
     out
 }

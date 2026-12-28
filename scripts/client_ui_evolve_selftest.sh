@@ -33,6 +33,7 @@ import json
 import os
 import queue
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -307,7 +308,7 @@ try:
     staged_client = os.path.join(stage, os.path.basename(client_bin))
     staged_tui = os.path.join(stage, os.path.basename(tui_bin))
 
-    def request(parts, owner=None, client=None, tui=None, receipt=None):
+    def request(parts, owner=None, client=None, tui=None, receipt=None, phase=None):
         args = {
             "owner": str(int(tui_pid if owner is None else owner)),
             "parts": parts,
@@ -316,6 +317,8 @@ try:
         }
         if receipt is not None:
             args["receipt"] = receipt.replace("\\", "/")
+        if phase is not None:
+            args["phase"] = phase.replace("\\", "/")
         answer = cli({"name": "request_evolve", "args": args})
         ok("request_evolve accepted %s" % parts, answer.returncode == 0, answer.stdout)
         if answer.returncode != 0:
@@ -458,6 +461,92 @@ try:
     if recovered_client:
         recorded.append(recovered_client)
         client_pid = recovered_client
+
+    # Scenario: a UI-only handoff that carries the phase baton and the lease an
+    # `evolve swap` for parts client,ui publishes. The old server dies with that
+    # handoff, so the successor server settles the baton, releases the lease and
+    # notices the session the swap named.
+    notice_session = "evolve-notice"
+    created = cli(
+        {
+            "name": "new_session",
+            "args": {
+                "id": notice_session,
+                "config": {"model_config": {"model": "fake/flash-fake"}},
+            },
+        }
+    )
+    ok("the notice session was created", created.returncode == 0, created.stdout)
+    notice_stamp = "20260101-000000"
+    notice_run = os.path.join(work, "notice-run")
+    os.makedirs(os.path.join(notice_run, "evolve-lease"), exist_ok=True)
+    with open(os.path.join(notice_run, "evolve-lease", "stamp"), "w", encoding="utf-8") as handle:
+        handle.write(notice_stamp + "\n")
+    notice_phase = os.path.join(notice_run, "evolve-%s-phase.json" % notice_stamp)
+    with open(notice_phase, "w", encoding="utf-8") as handle:
+        json.dump(
+            {
+                "session": notice_session,
+                "steps": [{"phase": "requested", "pid": 1, "detail": "selftest"}],
+            },
+            handle,
+        )
+    notice_receipt = os.path.join(work, "notice-receipt.json")
+    prior_tui, prior_client, prior_server = tui_pid, client_pid, server_pid
+    request("ui", receipt=notice_receipt, phase=notice_phase)
+    next_tui = wait_child(prior_tui, "gongga-tui.exe", different=prior_tui)
+    next_client = wait_pid(os.path.join(client_home, "client.lock"), different=prior_client)
+    next_server = wait_pid(os.path.join(home, "server.lock"), different=prior_server)
+    ok(
+        "the notice handoff replaced the window, its client and its server",
+        bool(next_tui and next_client and next_server),
+        "%s %s %s" % (next_tui, next_client, next_server),
+    )
+    if next_tui:
+        recorded.append(next_tui)
+        tui_pid = next_tui
+    if next_client:
+        recorded.append(next_client)
+        client_pid = next_client
+    if next_server:
+        recorded.append(next_server)
+        server_pid = next_server
+
+    def phase_reached(name):
+        try:
+            with open(notice_phase, "r", encoding="utf-8") as handle:
+                return any(step.get("phase") == name for step in json.load(handle).get("steps", []))
+        except (OSError, ValueError):
+            return False
+
+    def noticed():
+        try:
+            con = sqlite3.connect(
+                "file:%s?mode=ro" % os.path.join(home, "gongga.db").replace("\\", "/"), uri=True
+            )
+        except sqlite3.Error:
+            return False
+        try:
+            row = con.execute(
+                "select count(*) from messages m join sessions s on s.id = m.session_id"
+                " where s.name = ? and m.content like '%handover settled%'",
+                (notice_session,),
+            ).fetchone()
+        except sqlite3.Error:
+            return False
+        finally:
+            con.close()
+        return bool(row and row[0])
+
+    end = time.monotonic() + 20.0
+    while time.monotonic() < end and not (phase_reached("settled") and noticed()):
+        time.sleep(0.1)
+    ok("the successor server settled the handoff baton", phase_reached("settled"))
+    ok(
+        "the successor server released the handoff lease",
+        not os.path.isdir(os.path.join(notice_run, "evolve-lease")),
+    )
+    ok("the successor server noticed the session the handoff named", noticed())
 
     if tui_pid:
         conpty.write(b"\x11")
