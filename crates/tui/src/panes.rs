@@ -626,20 +626,50 @@ impl Panes {
     ///
     /// # Invariant
     ///
-    /// `BlockId` is not stable across replacement, but the viewport's object
-    /// ordinal is. The old object's screen row is restored against the new run;
-    /// a following pane still follows the newest row.
+    /// `BlockId` is not stable across replacement, but the transcript index is. A
+    /// following pane keeps following the newest row; a scrolled pane stays on the
+    /// row it was reading when the new run holds that index, and otherwise lands on
+    /// the nearest held row, never on the newest row by itself. The restored offset
+    /// is clamped into the new run so the viewport never opens on padding.
     pub fn replace(&mut self, window: &str, rows: &[client::render_wire::PastRow]) -> usize {
+        let anchor = self.get(window).and_then(|pane| {
+            if pane.follow || pane.last_height == 0 {
+                return None;
+            }
+            let ordinal = self
+                .log
+                .visible_history_anchor(window, pane.last_height, pane.offset)?;
+            let index = self.log.index_of(window, ordinal)?;
+            let top = self.log.top_of(window, ordinal)?;
+            Some((index, top - pane.offset))
+        });
         let added = self.log.replace(window, rows);
-        // `Replace` means the client held no run: the new run is read from its newest row.
+        let restored = anchor.and_then(|(index, screen_row)| {
+            let (top, exact) = self.log.index_position(window, index)?;
+            Some(match exact {
+                true => top - screen_row,
+                false => top,
+            })
+        });
         if let Some(pane) = self.get_mut(window) {
-            pane.follow = true;
             pane.resize_anchor = None;
             pane.resize_origin = None;
             pane.drawn_anchor = None;
             pane.drawn_origin = None;
+            if let Some(offset) = restored {
+                pane.offset = offset;
+            }
         }
         self.refresh_bounds(window);
+        if let Some(pane) = self.get_mut(window)
+            && !pane.follow
+            && pane.last_width > 0
+        {
+            pane.offset = pane.offset.clamp(
+                pane.first.min(pane.max_scroll),
+                pane.first.max(pane.max_scroll),
+            );
+        }
         added
     }
 
@@ -781,9 +811,6 @@ impl Panes {
     }
 
     pub fn line(&mut self, name: &str, kind: LineKind, text: impl Into<String>, index: i64) {
-        if kind == LineKind::User {
-            self.pin(name);
-        }
         self.log.push(name, kind, text, index);
         self.refresh_bounds(name);
     }
@@ -885,22 +912,6 @@ impl Panes {
             pane.to_bottom();
         }
         self.log.pin_streaming(name);
-    }
-
-    /// Pins every view of the log to its newest line.
-    ///
-    /// # Invariant
-    ///
-    /// The list is not one of them: a submitted line appends to the sessions, never
-    /// to the names, so pinning it would be the auto scroll SPEC forbids. See
-    /// `docs/notes/tui-panes.md`.
-    pub fn pin_newest(&mut self) {
-        for pane in &mut self.panes {
-            if pane.kind.is_events() {
-                pane.to_bottom();
-                self.log.pin_streaming(&pane.name);
-            }
-        }
     }
 
     /// The rows each shown pane could draw: what one page of the past is sized by.

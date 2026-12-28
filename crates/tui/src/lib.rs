@@ -1445,10 +1445,6 @@ impl Tui {
         if self.screen.sticky_session == name {
             return;
         }
-        // The target moved, so the view starts at its own newest line.
-        if let Some(name) = &name {
-            self.screen.panes.pin(name);
-        }
         self.screen.sticky_session = name;
         self.dirty = true;
     }
@@ -2096,7 +2092,6 @@ impl Tui {
                 }
                 self.screen.input.clear();
                 self.close_completion();
-                self.screen.panes.pin_newest();
                 if self.history.last().map(String::as_str) != Some(raw.as_str()) {
                     self.history.push(raw.clone());
                 }
@@ -2176,7 +2171,6 @@ impl Tui {
         match hit.part {
             Part::Header => {
                 self.screen.panes.toggle_header(&hit.name);
-                self.screen.panes.pin(&hit.name);
                 self.clicked = Some(client::protocol::Operation::StickySession {
                     session: hit.name.clone(),
                 })
@@ -2231,9 +2225,6 @@ impl Tui {
                     .filter(|row| row.session)
                     .map(|row| row.name.clone())
                     .collect();
-                if gesture == client::protocol::SelectGesture::Plain {
-                    self.screen.panes.pin(&hit.name);
-                }
                 self.clicked = Some(client::protocol::Operation::SelectSession {
                     session: hit.name.clone(),
                     gesture,

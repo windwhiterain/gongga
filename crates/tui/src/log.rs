@@ -3113,6 +3113,47 @@ impl Log {
         Some(self.entries.get(&block)?.position)
     }
 
+    /// The transcript index of the object at one ordinal of the run.
+    ///
+    /// # Invariant
+    ///
+    /// Ordinals are the same ones `visible` returns. A whole-run replacement drops
+    /// every `BlockId`, so the reading row crosses it by its transcript index.
+    pub fn index_of(&self, window: &str, ordinal: usize) -> Option<i64> {
+        let block = *self.views.get(window)?.blocks.get(ordinal)?;
+        self.entries.get(&block).map(|entry| entry.index)
+    }
+
+    /// Where a whole-run replacement puts a reading row, and whether the new run
+    /// holds that transcript index.
+    ///
+    /// # Invariant
+    ///
+    /// The new run's block with that index answers `true`; without it the first
+    /// block after the index answers `false`, and below the run's last index the
+    /// last block does. `None` only when the run holds no block.
+    pub fn index_position(&self, window: &str, index: i64) -> Option<(i64, bool)> {
+        let ledger = self.views.get(window)?;
+        let slot = ledger.blocks.partition_point(|block| {
+            self.entries
+                .get(block)
+                .is_some_and(|entry| entry.index < index)
+        });
+        let exact = ledger
+            .blocks
+            .get(slot)
+            .and_then(|block| self.entries.get(block))
+            .filter(|entry| entry.index == index);
+        let entry = match exact {
+            Some(entry) => entry,
+            None => {
+                let block = ledger.blocks.get(slot).or_else(|| ledger.blocks.last())?;
+                self.entries.get(block)?
+            }
+        };
+        Some((entry.position, exact.is_some()))
+    }
+
     /// The block at one ordinal of the run and the position it holds.
     ///
     /// # Invariant

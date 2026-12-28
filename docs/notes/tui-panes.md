@@ -21,10 +21,13 @@ frame. That restores a coordinate after block identities or widths change; it is
 not an ordinary history mutation. Every frame records the anchor from the viewport
 it actually drew, and resize uses that last drawn anchor rather than coordinates
 already mutated by an asynchronous document refit. A whole-run `Replace` is the
-other case: the client sends it only for a run it no longer holds, so the old
-offset measured blocks that are gone and the new run is read from its newest row --
-which is where a window opens, and where a re-shown one lands again. The offset also
-restores a width-dependent change in the history viewport's
+other case: every `BlockId` is gone, but a scrolled pane's reading row is kept by
+its transcript index -- the block with that index keeps its screen row, otherwise
+the first block after it holds the top of the pane, and when the run holds none
+after it the last block does. The restored offset is clamped into the new run, so
+the viewport never opens on padding and never lands on the newest row by itself; a
+following pane still follows the newest row. The offset also restores a
+width-dependent change in the history viewport's
 screen origin. That restored offset may lie outside the run's normal scroll
 bounds; the viewport pads the exposed side so the anchor does not move. The next
 scroll gesture clamps back into the run and clears the anchor.
@@ -57,8 +60,12 @@ and sends one canonical interval operation.
 The list is drawn from the announced roster as a tree. Folding and expanded headers
 are view state only, and header or streaming expansion is drawn in overlay rects
 that never change `slot.body` or the base history/streaming split. Hiding a session removes its pane from the split but keeps its
-blocks and its runtime pane in `Panes::hidden`. Showing it restores that pane, and the
-client's whole-run `Replace` then puts it at its newest row: the refill is a new run,
-so the old offset names nothing in it.
+blocks and its runtime pane in `Panes::hidden`. Showing it restores that pane with
+its scroll state, and the client's whole-run `Replace` then keeps a scrolled pane on
+its reading row as above; a following pane follows the newest row.
+
+Nothing but the operator's own gestures moves a pane to its newest row: `Ctrl+Down`
+and the go-to-bottom button call `Panes::pin`, and no submitted line, selected
+session, header click or replaced run writes it.
 
 See `tui-log.md` and `client-lib.md`.

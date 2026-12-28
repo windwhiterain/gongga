@@ -43,7 +43,9 @@ unseen marks are view state and never delete blocks.
 
 Ctrl+Down pins the sticky pane to its newest object. The next viewport report tells
 the client to extend the interval to the server's end, so "bottom" means the newest
-message rather than merely the newest object already held.
+message rather than merely the newest object already held. Nothing else pins a
+pane: submitting a line, selecting a session, clicking a header and re-showing a
+window all leave every pane where its reader left it (see `tui-panes.md`).
 
 ## Completion and path candidates
 
