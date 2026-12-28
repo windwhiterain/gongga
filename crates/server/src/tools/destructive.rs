@@ -1,11 +1,12 @@
-//! The one command shape the harness refuses: a recursive delete of the home.
+//! Command shapes the harness refuses before a program runs.
 //!
 //! # Invariant
 //!
-//! A program whose words name a guarded directory and a recursive delete is refused,
-//! and nothing else is: a shape the table does not carry gets through, and a sentence
-//! that only mentions one is refused. The refusal says it is a match, and the operator
-//! is the one who can do the deletion. See `docs/notes/server-destructive.md`.
+//! A recursive delete of a guarded directory, or a `taskkill` `/IM` naming a guarded
+//! image, is refused, and nothing else is: a shape the tables do not carry gets
+//! through, and a sentence that only mentions one is refused. Each refusal says it is
+//! a match and names what the operator can do instead. See
+//! `docs/notes/server-destructive.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +28,19 @@ const RECURSIVE: &[(&str, Flag, Where)] = &[
     ("remove-item", Flag::Powershell("recurse"), Where::After),
     ("ri", Flag::Powershell("recurse"), Where::After),
     ("find", Flag::Literal("-delete"), Where::BeforeSwitches),
+];
+
+/// The image stems a `taskkill` `/IM` may not name: this harness's own processes.
+///
+/// # Invariant
+///
+/// One stem is every running copy of that program on the machine, across windows and
+/// servers this session does not own. A kill by pid never enters this list.
+const GUARDED_IMAGES: &[&str] = &[
+    "gongga-tui",
+    "gongga-client",
+    "gongga-server",
+    "gongga-relay",
 ];
 
 /// Where a program's own paths stand in its words.
@@ -94,16 +108,116 @@ pub fn refusal(prompts: &Prompts, command: &str) -> String {
     )
 }
 
-/// What a call is refused with, when the words it is about to give a program are a
-/// recursive delete of the home.
+/// What a call is refused with, when a program's words match a guarded shape.
 ///
 /// # Invariant
 ///
-/// The one door both call sites use: `exec` starting a program and `input_channel`
-/// writing to one are the same question, asked with the same table and the same two
-/// guarded directories.
+/// The one door all call sites use: `exec` starting a program and `input_channel`
+/// writing to one are the same question, asked with the same tables.
 pub fn refuses(prompts: &Prompts, home: &Path, cwd: Option<&Path>, words: &str) -> Option<String> {
-    matched(words, cwd, &guarded(home)).map(|command| refusal(prompts, &command))
+    if let Some(command) = matched(words, cwd, &guarded(home)) {
+        return Some(refusal(prompts, &command));
+    }
+    image_kill(words).map(|command| {
+        crate::prompts::harness_wrap(prompts.render(
+            crate::prompts::IMAGE_KILL_REFUSAL,
+            &[("command", command.as_str())],
+        ))
+    })
+}
+
+/// The `taskkill` segment that names a guarded image through `/IM`, when there is one.
+///
+/// # Invariant
+///
+/// `/im` is matched after leading `/` or `-` are stripped, so cmd's `/IM` and Git
+/// Bash's `//IM` are one flag. The token right after it is the image; `/F` or its
+/// absence changes nothing, because closing a window stops its server too.
+fn image_kill(words: &str) -> Option<String> {
+    let tokens = tokenize(words);
+    let mut index = 0;
+    while index < tokens.len() {
+        if !names(&tokens[index], "taskkill") {
+            index += 1;
+            continue;
+        }
+        let end = segment_end(&tokens, index + 1);
+        let said = &tokens[index + 1..end];
+        let kills_guarded = (0..said.len()).any(|at| {
+            is_image_flag(&said[at])
+                && said
+                    .get(at + 1)
+                    .is_some_and(|image| image_names_guarded(image))
+        });
+        if kills_guarded {
+            return Some(segment_text("taskkill", said));
+        }
+        index = end;
+    }
+    None
+}
+
+/// Whether this token is `taskkill`'s `/IM` switch.
+fn is_image_flag(token: &str) -> bool {
+    token
+        .trim_start_matches(['/', '-'])
+        .eq_ignore_ascii_case("im")
+}
+
+/// Whether an `/IM` operand names or globs onto one of `GUARDED_IMAGES`.
+///
+/// # Invariant
+///
+/// Case and `.exe` are dropped from the operand's last path component before `*` is
+/// read. The four stems are fixed, so the match is constant work per operand.
+fn image_names_guarded(image: &str) -> bool {
+    let base = image.rsplit(['/', '\\']).next().unwrap_or(image);
+    let lower = base.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    GUARDED_IMAGES
+        .iter()
+        .any(|guarded| wildcard_holds(stem, guarded))
+}
+
+/// Whether `pattern` (where only `*` is special) covers `text`.
+///
+/// # Invariant
+///
+/// Only `*` is a wildcard; other bytes compare exactly. The last `*` seen retries one
+/// byte further, and the loop condition bounds every read on both slices.
+fn wildcard_holds(pattern: &str, text: &str) -> bool {
+    let (bytes, text) = (pattern.as_bytes(), text.as_bytes());
+    let (mut at, mut offset, mut star, mut retry) = (0, 0, None, 0);
+    while offset < text.len() {
+        if at < bytes.len() && bytes[at] != b'*' && bytes[at] == text[offset] {
+            at += 1;
+            offset += 1;
+        } else if at < bytes.len() && bytes[at] == b'*' {
+            star = Some(at);
+            at += 1;
+            retry = offset;
+        } else if let Some(star_at) = star {
+            at = star_at + 1;
+            retry += 1;
+            offset = retry;
+        } else {
+            return false;
+        }
+    }
+    while at < bytes.len() && bytes[at] == b'*' {
+        at += 1;
+    }
+    at == bytes.len()
+}
+
+/// A segment's words rejoined for the refusal's `{{command}}`.
+fn segment_text(program: &str, said: &[String]) -> String {
+    let mut command = program.to_string();
+    for token in said {
+        command.push(' ');
+        command.push_str(token);
+    }
+    command
 }
 
 /// The guarded directories: the profile this server's user lives in, and the home
@@ -162,12 +276,7 @@ pub fn matched(words: &str, cwd: Option<&Path>, guarded: &[PathBuf]) -> Option<S
             }
         };
         if flag.holds_on(said) && operands.iter().any(|token| reaches(token, cwd, guarded)) {
-            let mut command = (*program).to_string();
-            for token in said {
-                command.push(' ');
-                command.push_str(token);
-            }
-            return Some(command);
+            return Some(segment_text(program, said));
         }
         index = end;
     }

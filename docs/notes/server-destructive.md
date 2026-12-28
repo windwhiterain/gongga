@@ -19,6 +19,16 @@ caller reads and into the content's prose: a program that hides its delete insid
 script file gets through, and a sentence that merely mentions `rm -rf ~` is refused.
 The operator is the one who can do the deletion.
 
+On 2026-12-28 (00:49 local) the same question arrived for processes: a test probe in
+session `history_outline/evolve-defects` copied `sleep` to `gongga-tui.exe`, then ran
+`taskkill //IM gongga-tui.exe //F` to clean it up. `/IM` targets an image name, not a
+path, so it force-killed the real window (`pid 52908`) beside the probe and the fake
+TUI from another selftest. The server followed that window (`--parent 52908`) and
+stopped cleanly three seconds later, taking nine hours of work with it until a human
+restarted it. The operator's verdict (2026-12-28) was to put that image-name kill in
+the same match: a session kills the process it owns by verified pid, and an image-wide
+kill of a harness image is the operator's to run.
+
 ## What is guarded
 
 Two directories, both compared lexically:
@@ -32,6 +42,10 @@ A token that names either, **or a directory above either**, is a match: `rm -rf 
 `rm -rf /c/Users` are the same answer, because losing the profile's parent is worse.
 A delete that is not recursive is not matched — a file is a file, and `rm notes.txt` is
 how work gets done.
+
+And one image-name list, `GUARDED_IMAGES`: `gongga-tui`, `gongga-client`,
+`gongga-server`, `gongga-relay`. Each is one stem shared by every running copy of that
+program on the machine, and for a window its death stops the server that follows it.
 
 ## The shapes it reads
 
@@ -48,6 +62,14 @@ One table, `RECURSIVE`:
 A program's *last path component* is its name, with `.exe` dropped, so
 `C:/Program Files/Git/usr/bin/rm.exe` is `rm`. Every token after it is read both as a
 flag and as a path, so `rm -rf ~` and `rm ~ -rf` are one command.
+
+For image kills, the program is `taskkill` (same name rule) and the switch is `/IM`:
+leading `/` and `-` are stripped and case is ignored, so `/IM`, `//IM` and `-im` are
+one flag. The token immediately after the switch is the image operand: its last path
+component, lowercased, with `.exe` dropped, is matched against `GUARDED_IMAGES` with
+`*` as the only wildcard. `/F` or its absence changes nothing, because `taskkill /IM`
+without `/F` still closes a window. The match stops at a segment boundary, so
+`taskkill /PID 1234; echo /IM gongga-tui` does not lend its operand to another segment.
 
 ## Names that empty a directory instead of deleting it
 
@@ -91,7 +113,7 @@ the comparison is about.
 
 ## Where it is read
 
-Two doors, both before anything is spawned or written:
+Three doors, each before anything is spawned or written, and all three ask `refuses`:
 
 | door | words |
 | --- | --- |
@@ -113,10 +135,14 @@ standing in `~` is not caught — an honest hole in a mechanism that is a guess.
 | `rm -rf ..` or `rm -rf *` standing in the home | refused, when the call states a `cwd` the home contains |
 | `rm -rf ~/*`, `~/.{*}`-style globs, `C:/*` (an empty variable) | refused |
 | `rd /s /q`, `del /s`, `Remove-Item -Recurse`, `find … -delete` | refused on a guarded path |
+| `taskkill /IM gongga-tui.exe /F`, `//IM`, `-im`, no `/F`, `gongga*` | refused |
+| `taskkill /PID <pid> /F`, `taskkill /IM notepad.exe` | runs |
 | a subdirectory, a file, an unrelated tree | runs |
 | `~/link` where `link` is a junction, `C:/Users/1712~1` (8.3), `~/x/back/sub` through a link | **not caught**: the match never asks the filesystem |
 | `git clean -xdf`, `mv ~ …`, a delete inside a script file | **not caught**: no such shape in the table, or no delete word at all |
+| `Stop-Process -Name gongga-tui`, `pkill gongga`, `taskkill /FI …`, a variable holding the image (`taskkill /IM $IMG`) | **not caught**: no such shape or expansion in the image table |
 
-The words themselves come from the content (`home_delete_refusal`, in `[prompt]`), and
-the template is in `prompts::REQUIRED`: a home that cannot say why it refused would
-leave the caller with a bare no.
+The words themselves come from the content (`home_delete_refusal` and
+`image_kill_refusal`, in `[prompts]`), and both templates are in `prompts::REQUIRED`:
+a home that cannot say why it refused would leave the caller with a bare no. The
+acceptance scenes are `scripts/destructive_selftest.sh`.

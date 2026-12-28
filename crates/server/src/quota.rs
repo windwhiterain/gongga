@@ -254,9 +254,9 @@ fn interpreter() -> Option<PathBuf> {
 /// # Invariant
 ///
 /// File order is the preference order: the first reading that answers is the
-/// one shown, and a query that fails is reported only when every one did. A
-/// provider whose queries name no script at all is `None` -- it has no allowance
-/// to show, and a row saying so at every step is noise. A query that answered
+/// one shown; every query that failed is reported, in roster order, only when
+/// every one failed. A provider whose queries name no script is `None`: no
+/// allowance to show, and saying so at every step is noise. A query answered
 /// within `interval` is not asked again; its kept answer is what this run uses.
 pub async fn run(
     access: &crate::providers::QuotaAccess,
@@ -278,7 +278,7 @@ pub async fn run(
             ..Quota::default()
         });
     };
-    let mut failure: Option<String> = None;
+    let mut failures: Vec<String> = Vec::new();
     for query in readable {
         let script = query.script.as_ref()?;
         let endpoint = format!("{}/{}", access.provider, query.id);
@@ -299,12 +299,12 @@ pub async fn run(
         };
         match answer {
             Answer::Reading(reading) => return Some(reading),
-            Answer::Failed(e) => failure = Some(format!("{}: {e}", query.id)),
+            Answer::Failed(e) => failures.push(format!("{}: {e}", query.id)),
         }
     }
     Some(Quota {
         provider: access.provider.clone(),
-        note: failure,
+        note: Some(failures.join("; ")),
         ..Quota::default()
     })
 }

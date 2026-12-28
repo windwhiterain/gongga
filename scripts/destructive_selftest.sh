@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# A command that deletes the home is refused before anything is started.
+# A command that deletes the home or image-kills a gongga process is refused before it runs.
 #
 # `crates/server/src/tools/destructive.rs` matches the words a call gives a
 # program: a recursive delete of the profile or of the home this server serves,
-# or of a directory above either, is refused at the two doors a program is told
-# what to do (`exec` starting it, and a line written into it). A file is still a
-# file -- the match refuses one shape, not deleting.
+# or of a directory above either, and a `taskkill /IM` on a harness image are refused
+# at the doors a program is told what to do (`exec` starting it, and a line written
+# into it). A file is still a file, and a pid kill is still a pid kill -- the match
+# refuses those shapes, not deleting or killing.
 #
 # One server in a temporary home, with a model that answers because the session
 # needs one. The profile is a scratch directory of its own, handed to the server
@@ -128,8 +129,11 @@ wait_listening "$port" || { echo "the server never listened on 127.0.0.1:$port; 
 for _ in $(seq 1 600); do [[ -f "$home/ship/skills/gongga/gongga_cli.py" ]] && break; sleep 0.2; done
 client="$home/ship/skills/gongga/gongga_cli.py"
 [[ -f "$client" ]] || { echo "the home has no client at $client; its log is in $log" >&2; exit 1; }
+for _ in $(seq 1 300); do [[ -s "$home/server.http" ]] && break; sleep 0.1; done
+http=$(tr -d '\r\n' < "$home/server.http" 2>/dev/null)
+[[ -n "$http" ]] || { echo "the server wrote no HTTP endpoint in $home/server.http" >&2; exit 1; }
 key=$(tr -d '\r\n' < "$home/server.key")
-cli() { "$root/scripts/uv-python.sh" "$client" --home "$(native "$home")" --server "127.0.0.1:$port" --key "$key" "$1" 2>&1; }
+cli() { "$root/scripts/uv-python.sh" "$client" --home "$(native "$home")" --server "$http" --key "$key" "$1" 2>&1; }
 
 setup=$(cli '{"name":"set_session","args":{"id":"main","config":{"model_config":{"model":"fake/flash-fake"},"workspace":{"cwd":"'"$(native "$root")"'"}}}}')
 say "$setup"
@@ -150,6 +154,14 @@ scene_at() { # $1 = channel id, $2 = the line, $3 = the cwd
 }
 refused() { # $1 = label
   if [[ "$answer" == *'recursive delete of the home'* ]]; then
+    printf '  ok   %s\n' "$1"
+  else
+    printf '  FAIL %s (not refused)\n' "$1"
+    fails=$((fails + 1))
+  fi
+}
+refused_kill() { # $1 = label
+  if [[ "$answer" == *'kills processes by image name'* ]]; then
     printf '  ok   %s\n' "$1"
   else
     printf '  FAIL %s (not refused)\n' "$1"
@@ -217,6 +229,27 @@ printf 'probe\n' > "$work/probe"
 scene file "rm -f $(native "$work/probe")"
 ok "a file is still a file" "$([[ ! -e "$work/probe" ]] && echo 0 || echo 1)"
 
+# `taskkill /IM` on a harness image is refused with or without `/F`; the server
+# judging these calls is itself one of the guarded images, so it must survive.
+scene kill-tui 'taskkill //IM gongga-tui.exe //F'
+refused_kill "taskkill //IM gongga-tui.exe //F (the incident shape) is refused"
+scene kill-server 'taskkill /IM gongga-server.exe /F'
+refused_kill "taskkill /IM gongga-server.exe /F is refused"
+scene kill-client 'taskkill /im GONGGA-CLIENT'
+refused_kill "a lowercase /im without .exe or /F is refused"
+scene kill-glob 'taskkill /IM gongga-relay* /F'
+refused_kill "a wildcard covering a guarded image is refused"
+scene kill-wrapped "bash -lc 'taskkill /IM gongga-tui.exe /F'"
+refused_kill "the same kill inside a wrapped shell is refused"
+ok "and the judging server survived every refused kill" "$(alive "$server_pid" && echo 0 || echo 1)"
+
+scene kill-pid 'taskkill //PID 4294967 //F; echo pid-door-reached'
+ok "a kill by pid is not refused" \
+  "$([[ "$answer" == *'pid-door-reached'* && "$answer" != *'kills processes by image name'* ]] && echo 0 || echo 1)"
+scene kill-other-image 'taskkill //IM no-such-image-9f31.exe //F; echo other-image-reached'
+ok "an image name outside the guard table is not refused" \
+  "$([[ "$answer" == *'other-image-reached'* && "$answer" != *'kills processes by image name'* ]] && echo 0 || echo 1)"
+
 # The door a running program is spoken to through: the line is a command too.
 opened=$(cli '{"name":"exec","args":{"session":"main","bin":"bash"}}')
 held=$("$root/scripts/uv-python.sh" -c 'import json,sys
@@ -228,6 +261,10 @@ answer=$(cli '{"name":"input_channel","args":{"session":"main","id":"'"$held"'",
 say "$answer"
 refused "a line written into it is refused too"
 ok "and the home survived that as well" "$([[ -f "$home/gongga.db" ]] && echo 0 || echo 1)"
+answer=$(cli '{"name":"input_channel","args":{"session":"main","id":"'"$held"'","input":"taskkill /IM gongga-tui.exe /F\n","wait":2000}}')
+say "$answer"
+refused_kill "a kill written into a running channel is refused too"
+ok "and the server survived that as well" "$(alive "$server_pid" && echo 0 || echo 1)"
 cli '{"name":"del_channel","args":{"session":"main","path":"'"$held"'"}}' >/dev/null 2>&1
 
 # A clean stop, so the watchdog does not leave a server behind this run.
