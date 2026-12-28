@@ -475,10 +475,17 @@ events (vertical) :=
   left, the session's outline in `outline_width` columns on the right; `0` folds it away.
 - a node is one turn's final answer: the transcript row of the turn's last assistant
   text row. A turn that ended without one states no node.
-- the outline's top section lists the key nodes alone, newest first; a rule, then every
-  node in turn order. A click on a node's label jumps the events to that row, the answer
-  at the pane's top; a click on its mark column toggles the key mark. The wheel over the
-  outline scrolls the outline; the events keep their own scroll and go-to-bottom.
+- the outline has no title. Its column splits vertically: the scrolling node list in
+  turn order above, and -- only while a node is marked -- a fixed key section below (a
+  rule, then the key nodes newest first). The key section never scrolls, so a mark stays
+  clickable wherever the list is scrolled.
+- the node list follows its newest node and obeys the same scroll rules as every other
+  scroll view: the wheel over the outline scrolls the outline and never the events, and
+  while it is scrolled off its newest node it shows the same go-to-bottom hint; clicking
+  the hint pins it to the newest node. The events keep their own scroll and go-to-bottom.
+- a click on a node's label jumps the events to that row, the answer at the pane's top;
+  a click on its mark column toggles the key mark. Both the node list and the key section
+  answer clicks.
 - key marks are this client's own state (`client.toml`, per session and transcript row),
   never sent to the server: two clients mark independently, and a mark outlives a
   connection because the row it names is append-only.
