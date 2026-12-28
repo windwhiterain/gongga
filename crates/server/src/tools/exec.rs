@@ -203,8 +203,7 @@ impl Cmd for ExecTool {
                 } else {
                     ctx.env.clone()
                 };
-                // The home this program runs in is not one it may delete by a shape
-                // this build can read. See `tools::destructive`.
+                // A refused shape never reaches a program. See `tools::destructive`.
                 let mut said = String::with_capacity(words.iter().map(String::len).sum());
                 said.push_str(&bin);
                 for word in &words {

@@ -151,4 +151,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 53: the gongga skill publishes `ls_outline`, and a `turn_end` record states its
 # answer's transcript row (`answer_index`) and turn. A protocol-52 build dispatches no
 # such command and states no such row, so it must keep content 52.
-protocol = 53
+# 54: `image_kill_refusal` is a template this build requires. A protocol-53 build
+# has no image-name kill refusal to render, so it must keep the last content that
+# speaks 53.
+protocol = 54

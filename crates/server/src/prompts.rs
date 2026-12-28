@@ -83,6 +83,9 @@ pub const CHAT_REFUSAL: &str = "chat_refusal";
 /// Why a call was refused for the command it was about to run. `{{command}}`.
 pub const HOME_DELETE_REFUSAL: &str = "home_delete_refusal";
 
+/// Why a `taskkill` by image name was refused. `{{command}}`.
+pub const IMAGE_KILL_REFUSAL: &str = "image_kill_refusal";
+
 /// How a finished job is announced. Placeholders: `{{job}}`, `{{tool}}`, `{{spent}}`.
 pub const JOB_REPORT_FINISHED: &str = "job_report_finished";
 
@@ -197,6 +200,7 @@ pub const REQUIRED: &[&str] = &[
     EXPLORE_REFUSAL,
     CHAT_REFUSAL,
     HOME_DELETE_REFUSAL,
+    IMAGE_KILL_REFUSAL,
     JOB_REPORT_FINISHED,
     JOB_REPORT_FAILED,
     JOB_LOST,
