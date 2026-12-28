@@ -166,6 +166,17 @@ pub fn spelling(mention: &Mention) -> String {
     )
 }
 
+/// Whether a reference's value can name a file at all.
+///
+/// # Invariant
+///
+/// Prose about the spelling is not a path: a group whose value holds `<` or `>`, or one
+/// with no letter or digit in it (`@multimodal(...)`), is a skill's example in a
+/// document, and saying it could not be read would answer a question nobody asked.
+pub fn names_a_path(value: &str) -> bool {
+    !value.contains('<') && !value.contains('>') && value.chars().any(char::is_alphanumeric)
+}
+
 /// A value as a group writes it: the machine prefix when one is named.
 ///
 /// # Invariant

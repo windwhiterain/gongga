@@ -29,6 +29,36 @@ pub struct ExecTool {
 }
 
 impl Cmd for ExecTool {
+    fn printed(&self, args: &Value, ctx: &ToolContext) -> Option<crate::tools::Printed> {
+        // The command route runs beside this server's home, never on a peer.
+        if text(args, "bin") == Some("gongga_cli") {
+            return Some(crate::tools::Printed {
+                remote: None,
+                dir: ctx.home.clone(),
+            });
+        }
+        // A channel keeps the machine and directory it was started in.
+        if let Some(id) = channel_named(self.stateless, args, ctx)
+            && let Ok(Some(row)) = ctx.channels.find(&ctx.session, &id)
+        {
+            return Some(crate::tools::Printed {
+                remote: row.remote,
+                dir: std::path::PathBuf::from(row.dir),
+            });
+        }
+        // A start runs where the session stands, unless `cwd` names another machine
+        // or directory, as the start itself reads it.
+        let stated = match protocol::argtype::given(args, "cwd") {
+            protocol::Given::Value(value) => value.as_str().map(str::trim),
+            _ => None,
+        }
+        .filter(|cwd| !cwd.is_empty());
+        match crate::tools::channel_directory(stated, ctx.remote.as_deref(), &ctx.cwd) {
+            Ok((remote, dir, _)) => Some(crate::tools::Printed { remote, dir }),
+            Err(_) => None,
+        }
+    }
+
     fn run<'a>(
         &'a self,
         args: Value,
@@ -50,29 +80,11 @@ impl Cmd for ExecTool {
                 .unwrap_or(false);
             // SPEC: `gongga_cli` selects the command route; `exec` owns its wait.
             let command_route = bin == Some("gongga_cli");
-            // A stateless row names its channel after the call, so no earlier program is
-            // met and nothing outlives the answer.
-            let asked: Option<String> = match self.stateless {
-                true => Some(format!(
-                    "{}/{}",
-                    crate::tools::channel::stem(bin.unwrap_or("run")),
-                    ctx.call_id
-                )),
-                false => text(&args, "id").map(str::to_string),
-            };
-            // A path in a namespace, however it is spelled: Git Bash rewrites a leading
-            // `/` into one of this machine's.
-            let asked = asked.map(|id| id.trim_start_matches('/').to_string());
-            // SPEC's default: `/{name}/default`, named by the program itself.
-            let id = match (&bin, &asked) {
-                (_, Some(id)) => id.clone(),
-                (Some(bin), None) => format!("{}/default", crate::tools::channel::stem(bin)),
-                (None, None) => {
-                    return ToolOutcome::err(
-                        "`exec` needs `bin` to start a program, or the `id` of a channel \
-                         already running",
-                    );
-                }
+            let Some(id) = channel_named(self.stateless, &args, ctx) else {
+                return ToolOutcome::err(
+                    "`exec` needs `bin` to start a program, or the `id` of a channel \
+                     already running",
+                );
             };
             let mut running = match ctx.channels.find(&ctx.session, &id) {
                 Ok(running) => running,
@@ -315,6 +327,35 @@ fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|word| !word.is_empty())
+}
+
+/// The channel one `exec` call names: its id, its program's default, or the one a
+/// stateless row makes.
+///
+/// # Invariant
+///
+/// One reading of "which channel is this call about", for the call that runs it and
+/// the one that says where its output was written: the two cannot name different
+/// channels. A leading `/` is dropped, because Git Bash rewrites one into a path of
+/// this machine's.
+fn channel_named(stateless: bool, args: &Value, ctx: &ToolContext) -> Option<String> {
+    let bin = text(args, "bin");
+    // A stateless row names its channel after the call, so no earlier program is met
+    // and nothing outlives the answer.
+    let asked: Option<String> = match stateless {
+        true => Some(format!(
+            "{}/{}",
+            crate::tools::channel::stem(bin.unwrap_or("run")),
+            ctx.call_id
+        )),
+        false => text(args, "id").map(str::to_string),
+    };
+    let asked = asked.map(|id| id.trim_start_matches('/').to_string());
+    match (bin, asked) {
+        (_, Some(id)) => Some(id),
+        (Some(bin), None) => Some(format!("{}/default", crate::tools::channel::stem(bin))),
+        (None, None) => None,
+    }
 }
 
 /// Reads one program until it ends, then stops it and answers with everything it said.

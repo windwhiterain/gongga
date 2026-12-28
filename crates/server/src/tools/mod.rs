@@ -358,6 +358,31 @@ pub(crate) fn projected_result(result: &Value) -> Option<String> {
     crate::wire::wire_text(result)
 }
 
+/// Where one call ran: the machine that ran it and the directory it started in.
+///
+/// # Invariant
+///
+/// A bare `@multimodal(...)` reference in that call's output is read here -- on this
+/// machine or that peer, in that directory -- never where the session stands and never
+/// inferred from the reference's own spelling. `remote` is the name the operator gave
+/// the machine, and `None` is this machine. See `docs/notes/server-space.md`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Printed {
+    pub remote: Option<String>,
+    pub dir: PathBuf,
+}
+
+impl Printed {
+    /// Where the session stands: the answer for a call whose own arguments place it
+    /// nowhere else.
+    pub fn of(ctx: &ToolContext) -> Self {
+        Self {
+            remote: ctx.remote.clone(),
+            dir: ctx.cwd.clone(),
+        }
+    }
+}
+
 /// A tool the model can call; a boxed future instead of `async_trait`, one macro less.
 pub trait Tool: Send + Sync {
     fn name(&self) -> &str;
@@ -371,14 +396,14 @@ pub trait Tool: Send + Sync {
     /// read, so a row renders the same arguments the catalog published. See `Specd::spec`.
     fn spec(&self) -> spec::ToolSpec;
 
-    /// Which machine this call's paths belong to.
+    /// Where this call runs: the machine and directory its output is read in.
     ///
     /// # Invariant
     ///
-    /// A shell tool answers for the machine it drives; every other tool answers for
-    /// where the session stands, unless its own arguments name a machine. That is
-    /// the whole of "whose file is this".
-    fn machine(&self, _args: &Value, ctx: &ToolContext) -> Machine;
+    /// A shell tool answers for the channel it drives; every other tool answers for
+    /// where the session stands, unless its own arguments name a machine or a directory.
+    /// That is the whole of "whose file is this".
+    fn printed(&self, _args: &Value, ctx: &ToolContext) -> Printed;
 
     /// Whether the model is offered this tool at all: a row may say it is not.
     fn offered(&self) -> bool;
@@ -434,14 +459,16 @@ pub trait Cmd: Send + Sync {
         ctx: &'a ToolContext,
     ) -> Pin<Box<dyn Future<Output = ToolOutcome> + Send + 'a>>;
 
-    /// The machine a call's own arguments name, when they name one.
+    /// Where a call's own arguments run it, when that is somewhere other than where the
+    /// session stands.
     ///
     /// # Invariant
     ///
-    /// `None` is the row's: a command that runs where the session stands says nothing
-    /// here. A file command answers, because `--remote` is an argument of the call and
-    /// not a fact about the tool -- which no config row could state.
-    fn machine(&self, _args: &Value, _ctx: &ToolContext) -> Option<Machine> {
+    /// `None` is the session's own machine and directory: a command that runs where the
+    /// session stands says nothing here. A command whose call picks a machine or a
+    /// directory answers, because that is a decision of the call and not a fact about
+    /// the tool -- which no config row could state.
+    fn printed(&self, _args: &Value, _ctx: &ToolContext) -> Option<Printed> {
         None
     }
 
@@ -466,6 +493,19 @@ pub struct Forward {
 impl Cmd for Forward {
     fn forwards_to(&self) -> Option<&str> {
         Some(&self.name)
+    }
+
+    fn printed(&self, args: &Value, ctx: &ToolContext) -> Option<Printed> {
+        // A command whose call states a `cwd` runs there: `ptc`'s `run_code` is one.
+        let stated = match protocol::argtype::given(args, "cwd") {
+            protocol::Given::Value(value) => value.as_str().map(str::trim),
+            _ => None,
+        }
+        .filter(|cwd| !cwd.is_empty())?;
+        match channel_directory(Some(stated), ctx.remote.as_deref(), &ctx.cwd) {
+            Ok((remote, dir, _)) => Some(Printed { remote, dir }),
+            Err(_) => None,
+        }
     }
 
     fn run<'a>(
@@ -805,10 +845,10 @@ impl Tool for Specd {
         }
     }
 
-    fn machine(&self, args: &Value, ctx: &ToolContext) -> Machine {
+    fn printed(&self, args: &Value, ctx: &ToolContext) -> Printed {
         self.work
-            .machine(args, ctx)
-            .unwrap_or_else(|| self.row.machine.machine())
+            .printed(args, ctx)
+            .unwrap_or_else(|| Printed::of(ctx))
     }
 
     fn offered(&self) -> bool {
@@ -1041,11 +1081,12 @@ impl ToolRegistry {
         self.tools.iter().find(|t| t.name() == name).map(Arc::clone)
     }
 
-    /// Which machine a named tool's paths belong to.
-    pub fn machine_of(&self, name: &str, args: &Value, ctx: &ToolContext) -> Machine {
+    /// Where a named tool's call runs: the machine and directory its output is read
+    /// in.
+    pub fn printed_of(&self, name: &str, args: &Value, ctx: &ToolContext) -> Printed {
         match self.get(name) {
-            Some(tool) => tool.machine(args, ctx),
-            None => ctx.machine,
+            Some(tool) => tool.printed(args, ctx),
+            None => Printed::of(ctx),
         }
     }
 
