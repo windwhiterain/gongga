@@ -13,27 +13,27 @@ Worktree: `C:/resource/gongga/.worktrees/read-default-limit`
 ## Change (content, protocol 55)
 
 - `ship/skills/file/__init__.py`:
-  - `READ_PAGE_LINES = 2000`;
-  - `read(..., limit: int | None = None, ...)`: omitted `limit` is 2000 lines
-    (`page_limit = READ_PAGE_LINES if limit is None else int(limit)`); explicit
-    `limit=0` still means to the end of the file;
+  - `READ_PAGE_LINES = _PageLines(2000)`, an int subclass, so the signature is
+    `limit: int = 2000` and the API interface states the default;
+  - an omitted `limit` is the default object -> 2000 lines; explicit `limit=0`
+    is to the end of the file; explicit `limit=2000` is a real page request;
   - structured views (`view="auto"` on Rust/Python/TOML/Markdown with offset 0)
-    keep asking for declarations when `limit` is `None` or `0` -- an omitted
-    limit is not a paging request;
-  - directory listings use the same default page.
-  - docstring (`read` description) and `schema.json` state: "omitted is 2000
-    lines; 0 is to the end of the file."
+    still apply when `limit` is omitted or `0`;
+  - directory listings use the same default page;
+  - docstring (`read` description) and `schema.json` say "`limit` defaults to
+    2000 lines" and "default 2000; 0 is to the end of the file".
 - `ship/skills/file/SKILL.md`: same sentence.
-- Content published `0281561` (`scripts/ship.sh -m "file read: limit omitted
-  returns 2000 lines"`, protocol 55 = build 55); main checkout's `ship`
-  fast-forwarded to it.
+- Content published `0281561`, then `1ed7603` (signature default); main
+  checkout's `ship` is at `1ed7603`, protocol 55 = build 55.
 
 ## Verified
 
-- Direct calls with the skill's own Python environment on a 5000-line file:
-  omitted limit -> `returned:2000, whole:false`; `limit=0` -> `returned:5000,
-  whole:true`; `offset:10, limit:5` -> `first:10, returned:5, whole:false`;
-  `read` of a `.rs` file with no args still answers `view="symbols"`.
+- Direct calls with the skill's own Python environment: signature prints
+  `(path: str, offset: int = 0, limit: int = 2000, view: str = 'auto')`; on a
+  5000-line file, omitted limit -> `returned:2000, whole:false`; `limit=0` ->
+  `returned:5000, whole:true`; `offset:10, limit:5` -> `first:10, returned:5,
+  whole:false`; `read` of a `.rs` file with no args -> `view="symbols"`;
+  `read` of the same `.rs` with `limit=2000` -> a text page.
 - Gates exit 0: `mbx build`, `mbx fmt --check`, `comments-check`,
   `test-layout-check`, `submodule_clean_check`, `git_check`, `skill_contract`,
   `migrate_chain_check`, `python_check` (`PASS · 4 project(s) · 14f9cf9f`),
