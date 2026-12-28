@@ -122,7 +122,15 @@ pub fn run(manifest_path: &Path) -> anyhow::Result<()> {
         }
         if !alive && !bound {
             return take_home(
-                &run, &stamp, &exe, &old_home, &old_dir, old_bind, &args, clean,
+                &run,
+                &stamp,
+                &exe,
+                &old_home,
+                &old_dir,
+                old_bind,
+                &args,
+                clean,
+                manifest.get("parts").unwrap_or(""),
             );
         }
         beat(&run, &stamp);
@@ -246,11 +254,13 @@ fn take_home(
     old_bind: SocketAddr,
     args: &[String],
     clean: bool,
+    parts: &str,
 ) -> anyhow::Result<()> {
     // Invariant: the handoff is taken only while the owning window is alive and
-    // the swap recorded `committed` (or, for a handoff begun before phase files
-    // existed, its ok receipt proves the swap decided the cancel). Anything
-    // else withdraws, never starts a server under a dead window or an
+    // the swap committed. A phase-aware swap records `committed`; a pre-phase
+    // swap is bridged by its ok receipt when it had a client/UI part, and by the
+    // live parent alone when it was server-only (no receipt exists for those).
+    // Anything else withdraws, never starts a server under a dead window or an
     // uncommitted request.
     let parent = parent_pid(args);
     if parent != 0 && !os::alive(parent) {
@@ -267,30 +277,52 @@ fn take_home(
     let committed = match protocol::evolve::read_phase(&phase_path) {
         Some(phases) => phases.reached(protocol::evolve::HandoffPhase::Committed),
         None => {
-            let receipt = protocol::evolve::read_receipt(&run.receipt_file(stamp));
-            match receipt {
-                Some(receipt) if receipt.ok && os::alive(receipt.pid) => {
-                    let _ = protocol::evolve::begin_phase(
-                        &phase_path,
-                        None,
-                        std::process::id(),
-                        "handoff begun before phase files",
-                    );
-                    let _ = protocol::evolve::mark_phase(
-                        &phase_path,
-                        protocol::evolve::HandoffPhase::Ready,
-                        receipt.pid,
-                        &format!("pre-phase successor ready: {}", receipt.message),
-                    );
-                    let _ = protocol::evolve::mark_phase(
-                        &phase_path,
-                        protocol::evolve::HandoffPhase::Committed,
-                        std::process::id(),
-                        "pre-phase swap committed by observation",
-                    );
-                    true
+            let client_part = parts
+                .split(',')
+                .any(|part| matches!(part.trim(), "client" | "ui"));
+            if client_part {
+                let receipt = protocol::evolve::read_receipt(&run.receipt_file(stamp));
+                match receipt {
+                    Some(receipt) if receipt.ok && os::alive(receipt.pid) => {
+                        let _ = protocol::evolve::begin_phase(
+                            &phase_path,
+                            None,
+                            std::process::id(),
+                            "handoff begun before phase files",
+                        );
+                        let _ = protocol::evolve::mark_phase(
+                            &phase_path,
+                            protocol::evolve::HandoffPhase::Ready,
+                            receipt.pid,
+                            &format!("pre-phase successor ready: {}", receipt.message),
+                        );
+                        let _ = protocol::evolve::mark_phase(
+                            &phase_path,
+                            protocol::evolve::HandoffPhase::Committed,
+                            std::process::id(),
+                            "pre-phase swap committed by observation",
+                        );
+                        true
+                    }
+                    _ => false,
                 }
-                _ => false,
+            } else {
+                // A pre-phase server-only handoff wrote no receipt; the swap's own
+                // cancel is its commit, and the live parent checked above is its
+                // proof. A directly driven waiter (no parts) reads the same.
+                let _ = protocol::evolve::begin_phase(
+                    &phase_path,
+                    None,
+                    std::process::id(),
+                    "pre-phase server-only handoff",
+                );
+                let _ = protocol::evolve::mark_phase(
+                    &phase_path,
+                    protocol::evolve::HandoffPhase::Committed,
+                    std::process::id(),
+                    "pre-phase server-only swap committed by observation",
+                );
+                true
             }
         }
     };

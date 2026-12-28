@@ -198,6 +198,19 @@ async fn work(
             protocol::PROTOCOL_VERSION
         ));
     }
+    // Invariant: the `requested` phase exists before any proof, waiter or request.
+    // Its presence is what tells a waiter this handoff is phase-aware; a pre-phase
+    // build writes none, so absence must never be produced by a new swap mid-flight.
+    protocol::evolve::begin_phase(
+        phase_path,
+        Some(session),
+        std::process::id(),
+        &format!(
+            "parts={} staged_protocol={staged_protocol}",
+            manifest.get("parts").unwrap_or("")
+        ),
+    )
+    .map_err(|e| format!("evolve: writing the handoff phase: {e}"))?;
     if parts.server {
         if staged_protocol != protocol::PROTOCOL_VERSION && !parts.client {
             return Err(format!(
@@ -222,16 +235,6 @@ async fn work(
         let mut owner = super::active_tui_owner(stated_owner).map_err(|why| {
             format!("evolve: TUI owner for stage {stamp} cannot run the handoff: {why}")
         })?;
-        protocol::evolve::begin_phase(
-            phase_path,
-            Some(session),
-            std::process::id(),
-            &format!(
-                "parts={} staged_protocol={staged_protocol}",
-                manifest.get("parts").unwrap_or("")
-            ),
-        )
-        .map_err(|e| format!("evolve: writing the handoff phase: {e}"))?;
         let mut request = protocol::Args::new();
         request.insert("owner", owner.to_string());
         request.insert("parts", manifest.get("parts").unwrap_or("").to_string());
@@ -299,17 +302,6 @@ async fn work(
                 receipt.message
             )));
         }
-    } else if protocol::evolve::read_phase(phase_path).is_none() {
-        protocol::evolve::begin_phase(
-            phase_path,
-            Some(session),
-            std::process::id(),
-            &format!(
-                "parts={} staged_protocol={staged_protocol}",
-                manifest.get("parts").unwrap_or("")
-            ),
-        )
-        .map_err(|e| format!("evolve: writing the handoff phase: {e}"))?;
     }
 
     // Last proof before cancel: alive and beating. Freshness is the question,
