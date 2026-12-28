@@ -111,6 +111,11 @@ A query that fails is remembered rather than reported immediately: a provider wh
 first reader needs a credential this machine does not have should still get the
 second reader read.
 
+When every query fails, the note carries each reader's failure in roster order --
+reader id and its own error, joined -- because the reader that timed out and the
+one with nothing to read are both reasons the row has no reading, and a later
+failure must not hide an earlier one.
+
 ## kept, remember
 
 What one endpoint said, stamped with when it said it, so a step end inside the
