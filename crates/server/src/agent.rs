@@ -1009,7 +1009,7 @@ impl Agent {
             return Ok(kept);
         }
         // This model's aliases annotate the head being stamped; a head in force is never re-rendered.
-        let aliases = self.store.model_aliases(model)?;
+        let aliases = self.store.model_aliases(&self.providers.model_id(model))?;
         let tool_set = crate::store::ToolSet {
             tools: llm.wire_tools(&self.tools().stamp(&aliases)),
             parameters: self.shared_arguments(),
@@ -2156,7 +2156,10 @@ impl Agent {
         let mut arguments = arguments;
         let mut alias_refusal = None;
         if self.tools().get(&tool).is_some() {
-            match self.store.model_aliases(llm.model()) {
+            match self
+                .store
+                .model_aliases(&self.providers.model_id(llm.model()))
+            {
                 Ok(aliases) => {
                     if let Err(why) = crate::tools::alias::apply(&aliases, &tool, &mut arguments) {
                         alias_refusal = Some(why);

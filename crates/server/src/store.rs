@@ -307,7 +307,7 @@ impl Store {
             params![
                 name,
                 model,
-                bare_model(model),
+                crate::providers::bare_model(model),
                 cwd,
                 now,
                 remote,
@@ -5528,11 +5528,6 @@ fn parse_status(s: &str) -> SessionStatus {
         "error" => SessionStatus::Error,
         _ => SessionStatus::Idle,
     }
-}
-
-/// The model's own name: what follows the provider in `provider/model_name`.
-fn bare_model(model: &str) -> &str {
-    model.split_once('/').map(|(_, name)| name).unwrap_or(model)
 }
 
 /// What a failed insert means.

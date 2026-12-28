@@ -25,7 +25,10 @@ So the file states three tables and this module reads them as one:
   in, cache lifetime, quota queries. It is what `[[provider]]` was.
 - `[[serving]]` -- one route selling one model: `route`, `model`, optionally
   `wire_id` (the name that route's API takes, defaulting to the model's id) and any
-  field this route states differently, price mostly.
+  field this route states differently, price mostly. The shared model's id stays on
+  the expanded row as `model_id` (`Entry::model_id`), whatever `wire_id` renames the
+  route's own `id` to; `Catalog::model_id` resolves any spelling of a model to it,
+  and that is the space an argument alias is kept in (`docs/notes/model-aliases.md`).
 
 `expand` turns the three into `[[provider]]` rows before anything else reads the file,
 so there is one parse path and no second way to assemble a catalog. It runs before

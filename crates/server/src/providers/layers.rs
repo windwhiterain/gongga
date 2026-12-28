@@ -108,8 +108,10 @@ fn facts(value: &mut Value) -> Result<HashMap<String, Table>, String> {
 /// differ by route, the rest does not -- except `route` and `model`, which say
 /// where the row applies rather than what it says. `wire_id` is the name the
 /// route's API takes in its `model` field; without one the shared id is sent.
+/// The shared id stays in `model_id` either way.
 fn served(facts: &Table, serving: &Table) -> Result<Table, String> {
     let mut row = facts.clone();
+    let shared = named(facts);
     for (key, value) in serving {
         match key.as_str() {
             "route" | "model" => {}
@@ -124,6 +126,7 @@ fn served(facts: &Table, serving: &Table) -> Result<Table, String> {
     if named(&row).is_empty() {
         return Err("a [[model]] states no id".to_string());
     }
+    row.insert("model_id".to_string(), Value::String(shared));
     // One spelling, never both: `max_output` is aliased onto `max_output_tokens`.
     if let Some(longest) = row.remove("max_output") {
         row.entry("max_output_tokens".to_string())

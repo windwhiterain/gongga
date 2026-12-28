@@ -16,12 +16,25 @@ call is wasted turns. An alias makes the habitual name a durable fact.
   fact.
 - One alias per key; registering again overwrites the model's old one.
 
+## The user's verdict (2026-12-28)
+
+- The space an alias lives in is the **model**, not the provider:
+  `opencode-go/deepseek-v4.1-flash` and `deepseek-official/deepseek-flash` are
+  one model, so they share one row of aliases.
+- The model's own id is the roster's `[[model]] id`. A route's `wire_id` is
+  only the name that route's API takes; `[[serving]]` keeps the shared id in
+  `model_id` (`providers/layers.rs`), beside the route's own `id`.
+- `providers::model_id` turns any spelling — the model's own id, a bare name, a
+  `provider/model` — into that id; a spelling the roster cannot place is taken
+  as a bare model name.
+
 ## Commands
 
-- `set_alias {model, tool, parameter, alias}` — `model` is `provider/model`
-  as the session row spells it. Registration is judged against the schema a
-  model is offered: the tool's own arguments plus the shared arguments every
-  tool call carries (`description`, `max_output`). The parameter must be
+- `set_alias {model, tool, parameter, alias}` — `model` is the model, stored
+  under its own id (`providers::model_id`), never under a provider. Registration
+  is judged against the schema a model is offered: the tool's own arguments plus
+  the shared arguments every tool call carries (`description`, `max_output`).
+  The parameter must be
   declared, the alias must not be (a shadowed parameter could never be named
   again), the alias must differ from the parameter, and one alias name has one
   parameter per (model, tool).
@@ -31,7 +44,8 @@ call is wasted turns. An alias makes the habitual name a durable fact.
   `set_alias`'s.
 - `ls_alias {model?}` — one model's aliases, or every alias the home holds.
 - `del_alias {model, tool, parameter}` — a key that held nothing is said,
-  not an error.
+  not an error. The model goes through `providers::model_id` as `set_alias`'s
+  did, so the spelling dropped is the spelling registered.
 
 ## Where it takes effect
 
@@ -41,9 +55,12 @@ call is wasted turns. An alias makes the habitual name a durable fact.
    arguments, so "store and send as-is" and the prefix cache are untouched.
    A command door never translates: an alias is a fact about one model's
    spelling, not about a command. A db read failure refuses the call rather
-   than silently skipping the table.
+   than silently skipping the table. The lookup is
+   `model_aliases(providers::model_id(llm.model()))`, so a session reached
+   through a route shares the aliases the model holds.
 2. **A new session's stamped schema** (`ToolRegistry::stamp(&aliases)`):
-   the parameter's description gains `(alias: <name>)`. An existing session's
+   the parameter's description gains `(alias: <name>)`. The head is stamped
+   with the same `providers::model_id` lookup. An existing session's
    head is never re-rendered (`write_head_once`), so a mid-turn registration
    reaches that session through the call layer at once and its schema on the
    next session. A stale alias (parameter a later build dropped) annotates
@@ -61,6 +78,10 @@ refusal is what helps the model self-correct there.
 
 ## Schema
 
-`model_aliases` in `schema_tables.sql`; existing homes reach it through
-`ship/migrate/24-to-25.py` (VERSION 25). The table's `UNIQUE (model, tool,
-alias)` is the second belt behind the command's owner check.
+`model_aliases` in `schema_tables.sql`; the table arrived at VERSION 25
+(`ship/migrate/24-to-25.py`), and VERSION 27 (`ship/migrate/26-to-27.py`) rekeys
+rows registered as `provider/model` to the bare model name — all a migrator can
+know without the roster; a route whose wire name differs from the model's own
+id keeps a key no route matches until it is registered again. The table's
+`UNIQUE (model, tool, alias)` is the second belt behind the command's owner
+check.

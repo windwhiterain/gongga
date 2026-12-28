@@ -455,7 +455,8 @@ CREATE TABLE IF NOT EXISTS state (
 -- alias is unique per (model, tool) so one name never points at two parameters,
 -- and the command that writes a row refuses an alias that is already a parameter
 -- the tool declares -- a shadowed parameter could never be named again.
--- See `docs/notes/model-aliases.md`.
+-- `model` is the model's own id, not a provider or a route's wire name: every
+-- route selling one model shares its aliases. See `docs/notes/model-aliases.md`.
 CREATE TABLE IF NOT EXISTS model_aliases (
     model     TEXT NOT NULL,
     tool      TEXT NOT NULL,
