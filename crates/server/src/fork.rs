@@ -89,8 +89,8 @@ impl Fork {
     /// # Invariant
     ///
     /// `sync` (the community clone) adopts the fetch at once; `ship::update`
-    /// inspects the fetched tip's protocol first and adopts only a tip this build
-    /// can read. Nothing here writes a local branch or the worktree.
+    /// inspects the fetched tip's protocol first and adopts the newest commit that
+    /// speaks this build's protocol. Nothing here writes a local branch or the worktree.
     pub fn fetch(&self) -> anyhow::Result<()> {
         if !self.exists() {
             anyhow::bail!("{} is not a clone", self.dir.display());
@@ -280,6 +280,48 @@ impl Fork {
             }
         }
         Ok(self.official())
+    }
+
+    /// Moves the official branch to a commit the fetched history holds, with the tree.
+    ///
+    /// # Invariant
+    ///
+    /// The target is a commit of the fetched official history -- an ancestor of the
+    /// remote tip -- so the branch stays a mirror and takes none of its own. A
+    /// checked-out branch cannot be moved under its worktree: the tree is detached at
+    /// the commit first, which refuses when work in it would have to go, and the
+    /// branch is checked out again after the ref moved.
+    pub fn align_official(&self, commit: &str) -> anyhow::Result<()> {
+        if self.branch_commit(OFFICIAL).as_deref() == Some(commit) {
+            return Ok(());
+        }
+        let checked_out = self.branch().as_deref() == Some(OFFICIAL);
+        if checked_out {
+            let out = git(&self.dir, &["checkout", "-q", "--detach", commit]);
+            if !out.status.success() {
+                anyhow::bail!(
+                    "the checkout {} cannot be moved to {commit}: {}",
+                    self.dir.display(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+        }
+        git_ok(
+            &self.dir,
+            &["update-ref", &format!("refs/heads/{OFFICIAL}"), commit],
+        )?;
+        if checked_out {
+            let out = git(&self.dir, &["checkout", "-q", OFFICIAL]);
+            if !out.status.success() {
+                anyhow::bail!(
+                    "the checkout {} was reset to {commit}, and checking out {OFFICIAL} again \
+                     failed: {}",
+                    self.dir.display(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+        }
+        Ok(())
     }
 
     /// The error a mirror that took commits of its own is refused with.

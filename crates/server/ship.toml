@@ -9,8 +9,9 @@
 # `protocol` is the one thing a content change can require here, and only when the
 # *shape* of the content moves in a way this build cannot read. The content
 # declares the same number in its own `ship.toml`, beside the mapping (where the
-# config and the skills live) that a reader of that protocol needs. A mismatch is
-# a refusal; the server never walks history to find older content.
+# config and the skills live) that a reader of that protocol needs. A build reads the
+# newest commit at its exact protocol: a fetched tip that speaks a later one is walked
+# back to the newest commit this build can read, and a history with none is refused.
 #
 # 18: a tool row may pin its own arguments (`preset`), so `bash` is `exec` with the
 # shell already assembled. A row naming a key a server does not know is refused, not

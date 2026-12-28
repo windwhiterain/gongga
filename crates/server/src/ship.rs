@@ -192,19 +192,6 @@ pub struct Paths {
     pub python: PathBuf,
     /// The content commit the checkout is on.
     pub commit: String,
-    /// Set when the fetched tip speaks another protocol and the tree was held.
-    pub held: Option<HeldContent>,
-}
-
-/// A fetched content tip this build cannot read, held for the build that can.
-#[derive(Debug, Clone)]
-pub struct HeldContent {
-    /// The fetched official tip that was not adopted.
-    pub tip: String,
-    /// The protocol the fetched tip declares.
-    pub tip_protocol: u32,
-    /// The protocol this build reads.
-    pub build_protocol: u32,
 }
 
 /// Where the machine's own skills are: the community clone's bucket.
@@ -371,6 +358,14 @@ pub fn inspect(home: &Path) -> anyhow::Result<Paths> {
 /// This is the only writing path: clone, point, fetch, settle and tidy all live here.
 /// The server calls it in the background after validation, or synchronously only when
 /// validation failed and this update may make the home readable.
+///
+/// # Invariant
+///
+/// A build reads the newest commit at its exact protocol. A fetched tip that speaks
+/// another protocol is never adopted and never a refusal by itself: the checkout is
+/// reset onto the newest commit of this build's protocol along the fetched official
+/// history, so a home a newer build left on its protocol still starts here. A history
+/// with no commit at this protocol is the refusal.
 pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
     let _ = ROOTS.set(Roots::of(home));
     let fork = Fork::at(&checkout(home));
@@ -397,46 +392,28 @@ pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
     })?;
     let tip_declared = declared_at(&fork, &tip)?;
     let build_protocol = link().protocol;
-    if tip_declared.protocol != build_protocol {
-        // Invariant: update never changes the tree's declared protocol; a
-        // mismatched tip is held for its build.
-        return match disk_declared(&fork) {
-            Ok(current) if current.protocol == build_protocol => {
-                let content = Content {
-                    commit: fork.head().unwrap_or_default(),
-                    declared: current,
-                };
-                let mut paths = paths_of(&fork, &content)?;
-                tracing::info!(
-                    current = %paths.commit.get(..10).unwrap_or(paths.commit.as_str()),
-                    tip = %tip.get(..10).unwrap_or(tip.as_str()),
-                    tip_protocol = tip_declared.protocol,
-                    build_protocol,
-                    "content: held; the fetched tip speaks another protocol and awaits its build"
-                );
-                paths.held = Some(HeldContent {
-                    tip: tip.clone(),
-                    tip_protocol: tip_declared.protocol,
-                    build_protocol,
-                });
-                Ok(paths)
-            }
-            _ => anyhow::bail!(
-                "{} speaks protocol {}, and this build reads {build_protocol}; content protocol \
-                 must match exactly",
-                fork.dir().display(),
-                tip_declared.protocol
-            ),
-        };
-    }
-    let state = fork.advance()?;
-    if state == Sync::Conflicted {
-        tracing::error!(
-            fork = %fork.dir().display(),
-            "the personal branch was not rebased; the checkout keeps the content it had"
+    fork.refuse_ahead()?;
+    let content = if tip_declared.protocol == build_protocol {
+        let state = fork.advance()?;
+        if state == Sync::Conflicted {
+            tracing::error!(
+                fork = %fork.dir().display(),
+                "the personal branch was not rebased; the checkout keeps the content it had"
+            );
+        }
+        resolve_current(&fork)?
+    } else {
+        let content = content_for(&fork, &tip, tip_declared.protocol, build_protocol)?;
+        tracing::info!(
+            content = %content.commit.get(..10).unwrap_or(content.commit.as_str()),
+            tip = %tip.get(..10).unwrap_or(tip.as_str()),
+            tip_protocol = tip_declared.protocol,
+            build_protocol,
+            "content: the fetched tip speaks another protocol; the checkout stands on the \
+             newest commit of this build's protocol"
         );
-    }
-    let content = resolve_current(&fork)?;
+        content
+    };
     settle(&fork, &content.commit)?;
     let paths = paths_of(&fork, &content)?;
     tidy(home, &paths, &content);
@@ -449,6 +426,82 @@ pub fn update(home: &Path, named: Option<&str>) -> anyhow::Result<Paths> {
         "content: this home reads the checkout in place"
     );
     Ok(paths)
+}
+
+/// The content a start reads when the fetched tip speaks another protocol.
+///
+/// # Invariant
+///
+/// A personal branch that speaks this protocol is the home's content and is read as it
+/// stands; the official branch is a mirror and never moves to a personal commit.
+/// Otherwise the official branch is reset to the newest commit of this protocol in the
+/// fetched history. None at this protocol is a refusal: a mismatch never starts here.
+fn content_for(
+    fork: &Fork,
+    tip: &str,
+    tip_protocol: u32,
+    build_protocol: u32,
+) -> anyhow::Result<Content> {
+    if let Some(personal) = fork.branch_commit(crate::fork::PERSONAL)
+        && protocol_at(fork, &personal) == Some(build_protocol)
+    {
+        let declared = declared_at(fork, &personal)?;
+        return Ok(Content {
+            commit: personal,
+            declared,
+        });
+    }
+    let Some(target) = newest_at(fork, tip, build_protocol) else {
+        anyhow::bail!(
+            "{}: the fetched tip {tip} speaks protocol {tip_protocol}, and no commit in its \
+             history speaks protocol {build_protocol}, which this build reads; content protocol \
+             must match exactly",
+            fork.dir().display()
+        );
+    };
+    fork.align_official(&target)?;
+    let declared = declared_at(fork, &target)?;
+    Ok(Content {
+        commit: target,
+        declared,
+    })
+}
+
+/// The newest commit on the official history at `tip` that speaks `protocol`.
+///
+/// # Invariant
+///
+/// The tip is read first: a tip this build reads costs one blob read and no walk. Else
+/// the first-parent line -- the branch the content publishes on -- is walked back to the
+/// first commit whose `ship.toml` declares `protocol`; `None` when no commit on it does.
+fn newest_at(fork: &Fork, tip: &str, protocol: u32) -> Option<String> {
+    if protocol_at(fork, tip) == Some(protocol) {
+        return Some(tip.to_string());
+    }
+    let out = crate::fork::git(fork.dir(), &["rev-list", "--first-parent", tip]);
+    if !out.status.success() {
+        tracing::warn!(
+            fork = %fork.dir().display(),
+            error = %String::from_utf8_lossy(&out.stderr).trim(),
+            "content: the history of the fetched tip cannot be read"
+        );
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .find(|commit| protocol_at(fork, commit) == Some(protocol))
+        .map(str::to_string)
+}
+
+/// The protocol a commit's `ship.toml` declares; `None` when it carries none or it does
+/// not parse.
+fn protocol_at(fork: &Fork, commit: &str) -> Option<u32> {
+    let bytes = fork.blob(commit, DECLARATION)?;
+    toml::from_str::<Declared>(&String::from_utf8_lossy(&bytes))
+        .ok()
+        .map(|declared| declared.protocol)
 }
 
 /// Starts a fetch unless one is in flight; a finished one is replaced.
@@ -535,7 +588,6 @@ fn disk_declared(fork: &Fork) -> anyhow::Result<Declared> {
 
 /// Git-based resolution used only by `update`, after its fetch has answered.
 fn resolve_current(fork: &Fork) -> anyhow::Result<Content> {
-    fork.refuse_ahead()?;
     let link = link();
     let tip = fork.content().ok_or_else(|| {
         anyhow::anyhow!(
@@ -594,7 +646,6 @@ fn paths_of(fork: &Fork, content: &Content) -> anyhow::Result<Paths> {
         skills,
         python,
         commit: content.commit.clone(),
-        held: None,
     })
 }
 
