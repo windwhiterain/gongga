@@ -72,6 +72,10 @@ too, and rows left from a question nobody is asking are not history.
 Idle also fires for turns this bridge did not start (a resumed turn, or someone
 typing in the TUI). Only read back what is owed.
 
+A round the server continues (`continues` on the status) is not the stop a waiting
+chat asked for: the read waits for the `idle` that ends the chain, which carries
+everything the earlier rounds wrote.
+
 ## deliver
 
 A platform that refuses a reply must not take the bridge down: the answer is

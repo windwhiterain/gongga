@@ -23,6 +23,7 @@ mod explore;
 mod extensions;
 mod fork;
 mod goal;
+mod inbox;
 mod instance;
 mod json_schema;
 mod live_compact;

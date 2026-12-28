@@ -3171,22 +3171,23 @@ impl Store {
         }
     }
 
-    /// Delivers the inbox in one transaction: how many, the longest wait, the rows.
+    /// Delivers the inbox in one transaction: what it wrote, and what it leaves.
     ///
     /// # Invariant
     ///
-    /// Answers the operator's lines the same way `begin_turn` does, so the caller
-    /// publishes them instead of announcing a position over rows nobody drew. A
-    /// terminal inject -- a context-only first prompt or a context notice with
-    /// `continue=false` -- is delivered first and ends the running turn after its
-    /// write; other operator rows stay pending and stale server asks are dropped.
+    /// Answers the operator's lines the way `begin_turn` does, so the caller
+    /// publishes them before their position. A terminal inject (a context-only
+    /// first prompt, a `continue=false` context notice) comes first and ends the
+    /// turn after its write; stale asks are dropped. At a turn's own end a message
+    /// that owes a turn is not delivered: the ending turn only states it is owed.
     pub fn deliver_pending(
         &self,
         session_id: i64,
         session: &str,
         live_compact: bool,
         compact_mode: crate::live_compact::CompactMode,
-    ) -> anyhow::Result<(usize, i64, OperatorRows, bool)> {
+        boundary: Boundary,
+    ) -> anyhow::Result<Delivered> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let tasks = {
@@ -3209,11 +3210,8 @@ impl Store {
             })?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
-        let mut waited = 0;
-        let mut delivered = 0;
-        let mut end_turn = false;
-        // The watermark the caller announces, and the lines it publishes first.
-        let mut written = OperatorRows::default();
+        // What was written, and the lines the caller publishes first.
+        let mut delivered = Delivered::default();
         for (id, payload, written_at) in tasks {
             let payload: serde_json::Value = serde_json::from_str(&payload)?;
             if payload
@@ -3231,8 +3229,13 @@ impl Store {
                 if !active_turn {
                     tx.execute("DELETE FROM pending_tasks WHERE id = ?1", params![id])?;
                 }
-                end_turn = true;
+                delivered.end_turn = true;
                 break;
+            }
+            if boundary == Boundary::TurnEnd && crate::inbox::inject_owes_turn(&payload) {
+                // A message that owes a turn is that turn's, not a step of this one.
+                delivered.owed = true;
+                continue;
             }
             if let Some(notice) = payload.get("context_notice") {
                 let limit = notice
@@ -3357,7 +3360,7 @@ impl Store {
                         .then(|| injected_tool_result(&expanded.text, &format!("pending:{id}")))
                         .flatten()
                 });
-            written.index = self.append_user_conn(
+            delivered.rows.index = self.append_user_conn(
                 &tx,
                 session_id,
                 &expanded,
@@ -3365,7 +3368,7 @@ impl Store {
                 context_only_first,
                 render.as_ref(),
             )?;
-            written.lines.push(OperatorLine {
+            delivered.rows.lines.push(OperatorLine {
                 text: expanded.text.clone(),
                 injected: expanded.harness || render.is_some(),
                 render,
@@ -3395,10 +3398,10 @@ impl Store {
             }
             // The oldest wait is the one the operator felt.
             let age = now_millis() - written_at;
-            if delivered == 0 || age > waited {
-                waited = age;
+            if delivered.count == 0 || age > delivered.waited_ms {
+                delivered.waited_ms = age;
             }
-            delivered += 1;
+            delivered.count += 1;
             if context_only_first {
                 // A handoff reset makes outstanding measurements and checkpoint asks stale.
                 tx.execute(
@@ -3410,12 +3413,12 @@ impl Store {
                 )?;
             }
             if ends_turn {
-                end_turn = true;
+                delivered.end_turn = true;
                 break;
             }
         }
         tx.commit()?;
-        Ok((delivered, waited, written, end_turn))
+        Ok(delivered)
     }
 
     /// Commits the terminal status and the fate of this turn's durable obligations together.
@@ -4426,6 +4429,30 @@ pub struct SubscriptionRow {
     pub persistent: bool,
     /// The cmd a match runs, as `{"name":…,"args":{…}}`, when it carries one.
     pub action: Option<String>,
+}
+
+/// Which boundary an inbox delivery stands at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boundary {
+    /// A step boundary inside a turn: every row is folded into the running turn.
+    Step,
+    /// The turn's own end: a message that owes a turn is left pending for it.
+    TurnEnd,
+}
+
+/// What one inbox delivery wrote, and what it leaves owed.
+#[derive(Debug, Clone, Default)]
+pub struct Delivered {
+    /// How many rows were written into the transcript.
+    pub count: usize,
+    /// How long the oldest delivered row had waited, in milliseconds.
+    pub waited_ms: i64,
+    /// The operator's lines, to announce before their position.
+    pub rows: OperatorRows,
+    /// A terminal inject wrote what ends the turn: no request may follow.
+    pub end_turn: bool,
+    /// A message that owes a turn is left in the inbox for that turn.
+    pub owed: bool,
 }
 
 /// The operator's own lines a transaction wrote, and where the transcript ended.

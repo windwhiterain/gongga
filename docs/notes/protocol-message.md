@@ -31,6 +31,20 @@ them. A protocol-10 pair has none of these, so the number moves with them. The r
 payload is free-form data -- the new keys are a contract the bump declares, not a new
 `Event` variant. See `docs/notes/history-outline.md`.
 
+## A status that continues (protocol 12)
+
+Protocol 12 adds `continues` to `Event::Status`: the server starts another turn at
+once, so the stop this status announces is a round of a run and not a session that
+finished. Two things set it -- a running goal's next round, and a message that
+arrived as the turn finished and now takes the next turn (`inbox_after_turn` in
+`docs/notes/server-commands.md`). The turn's `turn_end` record, its outline node and
+its `ended_at` are still written: what continues is the session, not the record.
+
+A client gates its turn-end notice on this field alone
+(`docs/notes/client-notice.md`), and the bridge reads a waiting chat's answer back
+only on an `idle` that does not continue. The field is required and is `false` on a
+nonterminal status, and the number moves with the shape like every other one.
+
 ## ClientMessage::Watch
 
 `Watch { sessions }` states the whole set of sessions whose conversation this
@@ -420,7 +434,8 @@ and it is not a fact a program may parse: `"see log"` is a nudge, not a reason.
 it is `TurnOutcome` -- `done`, `cancelled`, `failed`. `wait` is nonterminal: the turn
 is waiting for a tool call and will return to `running` or finish with one of those
 outcomes. A client announces a turn end only for `idle` or `error`, never for an
-intermediate status.
+intermediate status, and never when `continues` (protocol 12) says the server starts
+the next turn at once.
 
 `PROTOCOL_VERSION` 5 adds `SessionStatus::Wait`: a 4 client cannot decode the new
 status variant, so the handshake refuses the older pair rather than dropping the

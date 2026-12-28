@@ -259,6 +259,13 @@ The exception is a context-only *first prompt* after a handoff emptied the trans
 the next boundary writes that note and ends the current turn without another model
 request. The message still clears a keepalive mute.
 
+A `continue=true` message that arrives while a turn is finishing is a turn of its
+own: the turn ends `Done` at that boundary -- its `turn_end` record, its outline
+node, its `Status` with `continues: true` -- and the message starts the next turn
+at once (`inbox_after_turn`). Folding it into the ending turn would leave that
+turn's end uncounted for a message that arrived one moment before the answer
+stopped streaming. See `docs/notes/server-agent.md`.
+
 ## set_raw_sse
 
 `set_raw_sse --enabled true|false` changes the home-wide raw SSE recording
@@ -709,6 +716,12 @@ folded into that turn at its next step boundary. This covers the edge -- the tur
 ended in the same instant the message was written, or a background job finished
 while the session was idle -- where the row would otherwise sit until the next
 `send_message`. A mailbox nobody checks is not delivery.
+
+A turn that ended `Done` hands its owed message over in the epilogue
+(`inbox_after_turn`), the way a running goal takes the next turn, so the message
+starts at once instead of on the next tick. The sweep is still what starts it
+after a failed or interrupted turn, and the second claim finds the gate taken or
+the row already delivered.
 
 Starting a second turn for a "turn" row would ask the model to continue for no
 reason. That is why the sweep's grouping is a hint only: `claim_recovery` reads
