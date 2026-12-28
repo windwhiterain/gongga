@@ -158,6 +158,8 @@ pub enum Part {
     Pane,
     /// One session's history outline column.
     Outline,
+    /// The way back to the newest outline node, drawn over the outline's last row.
+    OutlineBottom,
     /// The way back to the newest row, drawn over a pane's last row.
     Bottom,
     /// The way back to the newest row of a pane's streaming reservation.
@@ -424,6 +426,7 @@ impl Screen {
             let (name, part) = match target {
                 render::BottomTarget::History(name) => (name, Part::Bottom),
                 render::BottomTarget::Streaming(name) => (name, Part::StreamBottom),
+                render::BottomTarget::Outline(name) => (name, Part::OutlineBottom),
             };
             return Some(Hit { name, part });
         }
@@ -702,17 +705,8 @@ impl Screen {
         // it is filed under is the pane, not a session.
         match hit.part {
             Part::List | Part::Fold => self.panes.scroll_list_by(rows),
-            Part::Outline => {
-                let (slots, _, _) = self.layout_slots(width, height);
-                if let Some(rect) = slots
-                    .iter()
-                    .find(|slot| slot.name == hit.name)
-                    .and_then(|slot| slot.outline)
-                {
-                    let total = render::outline_rows(self.panes.outline_nodes(&hit.name)).len();
-                    self.panes
-                        .outline_scroll_by(&hit.name, rows, total, rect.height as usize);
-                }
+            Part::Outline | Part::OutlineBottom => {
+                self.panes.outline_scroll_by(&hit.name, rows);
             }
             _ => self.scroll_pane(&hit.name, rows),
         }
@@ -2164,6 +2158,10 @@ impl Tui {
         }
         if hit.part == Part::StreamBottom {
             self.screen.panes.pin_streaming(&hit.name);
+            return;
+        }
+        if hit.part == Part::OutlineBottom {
+            self.screen.panes.outline_to_bottom(&hit.name);
             return;
         }
         // SPEC's clicks: a name selects a window, the top bar of one folds it and
