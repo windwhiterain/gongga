@@ -154,4 +154,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 54: `image_kill_refusal` is a template this build requires. A protocol-53 build
 # has no image-name kill refusal to render, so it must keep the last content that
 # speaks 53.
-protocol = 54
+# 55: an argument alias lives in the model's own space -- `set_alias` stores the
+# model id the roster places a spelling as, and every lookup reads that id, so two
+# routes selling one model share the aliases. A protocol-54 build keys a row by the
+# `provider/model` string verbatim, so it must keep content 54.
+protocol = 55

@@ -4,6 +4,7 @@ use super::{Model, Price};
 fn bare(id: &str) -> Model {
     Model {
         id: id.to_string(),
+        model_id: None,
         name: id.to_string(),
         context: None,
         unmasked_context: None,

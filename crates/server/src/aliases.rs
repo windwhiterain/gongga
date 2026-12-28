@@ -4,18 +4,18 @@
 //!
 //! # Invariant
 //!
-//! An alias is a fact about one model's spelling, kept on this home: it is read
-//! at the tool-call layer (`tools::alias::apply`) and stamped into a new session's
-//! schema, and nowhere else. A command door never reads it, and a stored call row
-//! keeps the model's own words -- the alias is a reading, never a rewrite.
+//! An alias is a fact about one model's spelling, kept on this home: read at the
+//! tool-call layer (`tools::alias::apply`) and stamped into a new session's schema,
+//! nowhere else. A stored call row keeps the model's own words -- a reading, never
+//! a rewrite. The space is the model's own id (`providers::model_id`), never a
+//! provider: every route selling one model shares its aliases.
 
 use protocol::Args;
 use serde_json::{Value, json};
 
 use crate::commands::{Dispatch, Origin, Outcome};
 
-/// One registered alias: the name `alias` is read as `parameter` when `model`
-/// calls `tool`.
+/// One alias: `alias` is read as `parameter` when the model (its own id) calls `tool`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alias {
     pub model: String,
@@ -98,8 +98,10 @@ fn register(d: &Dispatch, model: &str, tool: &str, parameter: &str, alias: &str)
 ///
 /// # Invariant
 ///
-/// `model` is the caller's spelling, `provider/model`; the stored row and every
-/// alias lookup use it verbatim, so a model registers for itself only by name.
+/// `model` is any spelling the roster places -- the model's own id, or a
+/// `provider/model` naming a route that sells it -- and the row is kept under the
+/// model's own id (`providers::model_id`), never the provider: a provider is
+/// where the model is sold, not which model it is.
 pub async fn set_alias(d: &Dispatch, args: &Args) -> Outcome {
     let (model, tool, parameter, alias) = match (
         word("model", args),
@@ -113,6 +115,7 @@ pub async fn set_alias(d: &Dispatch, args: &Args) -> Outcome {
         | (_, _, Err(refusal), _)
         | (_, _, _, Err(refusal)) => return refusal,
     };
+    let model = d.providers.model_id(&model);
     register(d, &model, &tool, &parameter, &alias)
 }
 
@@ -121,9 +124,10 @@ pub async fn set_alias(d: &Dispatch, args: &Args) -> Outcome {
 /// # Invariant
 ///
 /// The model is read from the session row (`session: Session = caller()`), never
-/// spelled by the caller, so an alias call names the same `provider/model` the
-/// session's model row carries; a session with no model is refused rather than
-/// given an alias under the empty name.
+/// spelled by the caller, and kept under its own id (`providers::model_id`), so
+/// the row is the model's whether the session reaches it through one route or
+/// another; a session with no model is refused rather than given an alias under
+/// the empty name.
 pub async fn set_session_alias(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     let session = match crate::commands::caller_session("set_session_alias", args, origin.session())
     {
@@ -136,6 +140,7 @@ pub async fn set_session_alias(d: &Dispatch, args: &Args, origin: &Origin) -> Ou
              set one with `set_session` first"
         ));
     };
+    let model = d.providers.model_id(&model);
     let (tool, parameter, alias) = match (
         word("tool", args),
         word("parameter", args),
@@ -148,12 +153,22 @@ pub async fn set_session_alias(d: &Dispatch, args: &Args, origin: &Origin) -> Ou
 }
 
 /// Lists the aliases one model holds, or every alias this home holds.
+///
+/// # Invariant
+///
+/// A model named here is resolved by `providers::model_id`, so any spelling of it
+/// reads the one row its aliases live in.
 pub async fn ls_alias(d: &Dispatch, args: &Args) -> Outcome {
-    let model = args.word("model").unwrap_or_default().trim();
+    let named = args.word("model").unwrap_or_default().trim();
+    let model = if named.is_empty() {
+        String::new()
+    } else {
+        d.providers.model_id(named)
+    };
     let rows = if model.is_empty() {
         d.store.all_model_aliases()
     } else {
-        d.store.model_aliases(model)
+        d.store.model_aliases(&model)
     };
     let rows = match rows {
         Ok(rows) => rows,
@@ -171,6 +186,11 @@ pub async fn ls_alias(d: &Dispatch, args: &Args) -> Outcome {
 }
 
 /// Drops one registration; a key that held nothing is said, not an error.
+///
+/// # Invariant
+///
+/// The model is resolved by `providers::model_id` exactly as `set_alias` stored it,
+/// so the spelling dropped is the spelling registered.
 pub async fn del_alias(d: &Dispatch, args: &Args) -> Outcome {
     let (model, tool, parameter) = match (
         word("model", args),
@@ -180,6 +200,7 @@ pub async fn del_alias(d: &Dispatch, args: &Args) -> Outcome {
         (Ok(model), Ok(tool), Ok(parameter)) => (model, tool, parameter),
         (Err(refusal), _, _) | (_, Err(refusal), _) | (_, _, Err(refusal)) => return refusal,
     };
+    let model = d.providers.model_id(&model);
     match d.store.del_model_alias(&model, &tool, &parameter) {
         Ok(true) => Outcome::ok(format!(
             "{model}: `{tool}`'s `{parameter}` has no alias anymore"

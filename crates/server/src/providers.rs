@@ -117,6 +117,14 @@ pub struct Endpoint {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Model {
     pub id: String,
+    /// The shared `[[model]]` id this row sells, when a `[[serving]]` named one.
+    ///
+    /// # Invariant
+    ///
+    /// Every route selling the model carries this one id; `id` is the route's own
+    /// wire name and may differ. See `docs/notes/model-aliases.md`.
+    #[serde(default)]
+    pub model_id: Option<String>,
     pub name: String,
     /// Full-tape input+output ceiling when published.
     pub context: Option<u64>,
@@ -329,6 +337,9 @@ pub struct Entry {
     pub model: String,
     /// The name the provider's API takes in its `model` field.
     pub model_name: String,
+    /// The model's own id, without provider or wire name: the space an alias is
+    /// kept in. See `docs/notes/model-aliases.md`.
+    pub model_id: String,
     /// The model's display name.
     pub model_title: String,
     pub base_url: String,
@@ -614,6 +625,20 @@ impl Catalog {
         self.entry(model).ok().or_else(|| self.entry_by_name(model))
     }
 
+    /// The model a spelling names, without a provider or a route's wire name.
+    ///
+    /// # Invariant
+    ///
+    /// This is the space an alias lives in: every route selling one `[[model]]`
+    /// resolves to that row's id, whatever wire name the route sends. A spelling
+    /// the roster cannot place is taken as a bare model name -- what follows the
+    /// provider, if any -- because no roster entry says otherwise.
+    pub fn model_id(&self, spelling: &str) -> String {
+        self.place(spelling)
+            .map(|entry| entry.model_id)
+            .unwrap_or_else(|| bare_model(spelling).to_string())
+    }
+
     /// A bare model name, looked for in every provider in file order.
     pub fn resolve_by_name(&self, model_name: &str) -> Option<Choice> {
         self.entry_by_name(model_name)
@@ -742,6 +767,7 @@ impl Catalog {
             provider_name: provider.name.clone(),
             model: format!("{}/{}", provider.id, found.id),
             model_name: found.id.clone(),
+            model_id: found.model_id.clone().unwrap_or_else(|| found.id.clone()),
             model_title: found.name.clone(),
             base_url: endpoint.base_url.trim_end_matches('/').to_string(),
             api_key_env: provider.key_env.clone(),
@@ -770,6 +796,11 @@ impl Catalog {
 
 fn lookup_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
+}
+
+/// The model's own name: what follows the provider in `provider/model_name`.
+pub fn bare_model(model: &str) -> &str {
+    model.split_once('/').map(|(_, name)| name).unwrap_or(model)
 }
 
 /// The endpoint to talk to: the one this provider names, else `openai-responses`
@@ -923,6 +954,9 @@ struct FileEndpoint {
 #[derive(Debug, Deserialize)]
 struct FileModel {
     id: String,
+    /// The shared `[[model]]` id `layers::expand` records beside a `wire_id`.
+    #[serde(default)]
+    model_id: Option<String>,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -1026,6 +1060,7 @@ fn model_from_file(m: FileModel) -> Model {
             m.name
         },
         id: m.id,
+        model_id: m.model_id,
         context: m.context,
         unmasked_context: m.unmasked_context,
         max_output_tokens: m.max_output_tokens,
@@ -1421,6 +1456,10 @@ impl Handle {
 
     pub fn place(&self, model: &str) -> Option<Entry> {
         roster().place(model)
+    }
+
+    pub fn model_id(&self, spelling: &str) -> String {
+        roster().model_id(spelling)
     }
 
     pub fn generation(&self) -> u64 {
