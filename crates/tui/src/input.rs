@@ -3,12 +3,17 @@
 use crate::Completion;
 
 /// A text editor with a byte cursor; multi-line, breaks being `'\n'` in the text.
+///
+/// # Invariant
+///
+/// `anchor` is `Some` only while a non-empty selection exists: `anchor != cursor`,
+/// and both are char boundaries within `text`. Equal endpoints give `None`, and an
+/// edit or caret move with no selection leaves `anchor` at `None`.
 #[derive(Debug, Clone, Default)]
 pub struct InputLine {
     text: String,
     cursor: usize,
-    /// Where a selection began: the end that stays put while the cursor is the
-    /// end that moves.
+    /// Where a non-empty selection began: `None` whenever there is no selection.
     anchor: Option<usize>,
 }
 
@@ -28,9 +33,6 @@ impl InputLine {
     /// The bytes a selection covers, if there is one.
     pub fn selection(&self) -> Option<(usize, usize)> {
         let anchor = self.anchor?;
-        if anchor == self.cursor {
-            return None;
-        }
         Some((anchor.min(self.cursor), anchor.max(self.cursor)))
     }
 
@@ -48,8 +50,9 @@ impl InputLine {
 
     /// Selects from `anchor` to `at`, the way a drag does.
     pub fn select(&mut self, anchor: usize, at: usize) {
-        self.anchor = Some(boundary(&self.text, anchor));
+        let anchor = boundary(&self.text, anchor);
         self.cursor = boundary(&self.text, at);
+        self.anchor = (anchor != self.cursor).then_some(anchor);
     }
 
     pub fn clear(&mut self) {
@@ -180,11 +183,12 @@ impl InputLine {
     ///
     /// # Invariant
     ///
-    /// The caret ends where the selection began, so an edit that replaces a
-    /// selection leaves the text where the selection was, not where the caret
-    /// happened to be.
+    /// The caret ends where the selection began. `anchor` is `None` when this
+    /// returns, whichever branch ran, so the edit that follows runs with no
+    /// leftover anchor beside a moved caret or a shortened text.
     fn delete_selection(&mut self) -> bool {
         let Some((start, end)) = self.selection() else {
+            self.anchor = None;
             return false;
         };
         self.text.replace_range(start..end, "");

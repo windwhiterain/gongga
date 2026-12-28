@@ -26,13 +26,24 @@ history, submission, the wire -- keeps working unchanged.
 The bytes a selection covers, if there is one.
 
 A selection is an *anchor* and the cursor: the anchor is the end that stays put,
-the cursor is the end that moves. The two are the same when there is no
-selection, which is why the anchor is `Option` and not a pair.
+the cursor is the end that moves. `None` is the one and only spelling of "no
+selection": `anchor` is never `Some(cursor)`, and both are always character
+boundaries within `text`. `select` therefore normalizes equal endpoints to `None`
+instead of storing `Some(p)` with `p == cursor`.
 
 The anchor is the mouse's business -- a press sets it, a drag moves the cursor
 around it -- and the keyboard's business is only to end it: every key that moves
 the caret on its own clears the anchor, so a selection and a moving caret are
 never two different things at once.
+
+Why `None` is the sole spelling matters (2026-12-28 panic, window `pid 66244`):
+a mouse `Drag` landing on the press cell wrote `anchor = Some(22), cursor = 22`
+while `selection()` called that "no selection" because the two were equal. The
+first Backspace then deleted one byte (`text.len()` 22 -> 21, `cursor` 22 -> 21)
+without touching `anchor`, turning the stale `Some(22)` into a phantom selection
+`(21, 22)`; the second Backspace reached `replace_range(21..22, "")` at
+`input.rs:190` and panicked (`end 22 > len 21`), which also stopped the server
+following that window.
 
 ## InputLine::collapse
 
