@@ -18,7 +18,7 @@ client follows -- completion, `--help`, validation and all.
 
     {"op": "manifest"}                        -> {"commands": [...]}
     {"op": "run", "command": "x", "args": {...}, "home": ..., "server": ...}
-                                              -> {"ok": true, "message": ..., "data": ...}
+                                              -> {"ok": true, "result": ...}
 
 A declared command carries the same fields the built-in ones carry: `name`,
 `description`, `args`, and per argument `name`, `description`, `required`, `value_hint`

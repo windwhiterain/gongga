@@ -9,7 +9,7 @@ One JSON request on stdin, one JSON reply on stdout:
 
     {"op": "manifest"}                 -> {"commands": [...]}
     {"op": "run", "command": ..., "args": {...}, "home": ..., "server": ...}
-                                       -> {"ok": true, "message": ..., "data": ...}
+                                       -> {"ok": true, "result": ...}
 
 The server puts the harness's own command first on PATH and passes
 GONGGA_SERVER and GONGGA_HOME, so a script drives it through the same door the
@@ -82,13 +82,16 @@ def run(command, args):
     if command == "script_echo":
         return {
             "ok": True,
-            "message": args["message"],
-            "data": {"args": args, "home": os.environ.get("GONGGA_HOME")},
+            "result": {
+                "message": args["message"],
+                "args": args,
+                "home": os.environ.get("GONGGA_HOME"),
+            },
         }
     if command == "script_say":
         cli("send_message", args["session"], args["message"])
-        return {"ok": True, "message": f"said it to {args['session']}"}
-    return {"ok": False, "message": f"{command} is not mine"}
+        return {"ok": True, "result": f"said it to {args['session']}"}
+    return {"ok": False, "result": f"{command} is not mine"}
 
 
 def main():
@@ -99,9 +102,9 @@ def main():
         try:
             reply = run(request["command"], request.get("args") or {})
         except Exception as e:  # a traceback on stdout would not parse
-            reply = {"ok": False, "message": str(e)}
+            reply = {"ok": False, "result": str(e)}
     else:
-        reply = {"ok": False, "message": f"unknown op {request.get('op')!r}"}
+        reply = {"ok": False, "result": f"unknown op {request.get('op')!r}"}
     print(json.dumps(reply))
 
 

@@ -299,17 +299,16 @@ impl Scripts {
     /// Turns a script's reply into the outcome the caller reads.
     fn reply_outcome(&self, reply: Value) -> Outcome {
         let ok = reply.get("ok").and_then(Value::as_bool).unwrap_or(true);
-        let message = reply
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or(if ok { "done" } else { "the script refused" })
-            .to_string();
-        if !ok {
-            return Outcome::err(message);
-        }
-        match reply.get("data") {
-            Some(data) if !data.is_null() => Outcome::ok(data.clone()),
-            _ => Outcome::ok(message),
+        let result = reply
+            .get("result")
+            .filter(|value| !value.is_null())
+            .cloned()
+            .unwrap_or_else(|| {
+                Value::String(if ok { "done" } else { "the script refused" }.to_string())
+            });
+        match ok {
+            true => Outcome::ok(result),
+            false => Outcome::err(crate::tools::answer_text(&result)),
         }
     }
 
