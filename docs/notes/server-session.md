@@ -59,8 +59,10 @@ anyway would look like the cancel did nothing.
 A count, not a queue, because nobody cares how many messages are waiting -- only
 that one arrived while this turn was doing something it could not interrupt. A
 tool call takes `inbox_signal` (a copy of the count) when it starts waiting, so
-"did one arrive since I began" is one load and no bookkeeping: whatever was
-already queued when this call started belongs to some earlier call.
+"did one arrive since I began" is one load and no bookkeeping. A message
+already in the inbox when the call begins waiting ends that wait at once too,
+from the rows rather than the count: the next step boundary delivers it either
+way. See `docs/notes/server-tools-mod.md`.
 
 Shared rather than embedded so a call can hold a copy across an await; keeping
 it per session rather than per call is what stops every call in a turn from

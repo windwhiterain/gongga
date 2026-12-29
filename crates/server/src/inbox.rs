@@ -54,6 +54,23 @@ pub fn has_context_only_inject(tasks: &[PendingTask]) -> bool {
         .any(|task| task.kind == "inject" && !continues(&task.payload))
 }
 
+/// Whether `session`'s inbox already holds a message a waiting call ends on.
+///
+/// # Invariant
+///
+/// Any `inject` row counts: a call that begins waiting with one queued does not
+/// sit out its clock, and the next step boundary delivers it. An unreadable inbox
+/// is not a message, so the call waits as it would have.
+pub fn waiting_message(store: &Store, session: &str) -> bool {
+    match store.pending_injects_of(session) {
+        Ok(rows) => !rows.is_empty(),
+        Err(e) => {
+            tracing::warn!(session = %session, error = %e, "could not read the inbox before a wait");
+            false
+        }
+    }
+}
+
 /// Whether the inbox of `session` holds a message that owes a turn of its own.
 ///
 /// # Invariant
