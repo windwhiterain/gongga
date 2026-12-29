@@ -1245,6 +1245,8 @@ async fn waited(tool: &Arc<dyn Tool>, args: &Value, ctx: &ToolContext) -> ToolOu
         let outcome = work.run(given, &job).await;
         let _ = tx.send(outcome).await;
     });
+    // A queued inbox message ends the wait at once; the boundary delivers it next.
+    let inbox_waiting = crate::inbox::waiting_message(&ctx.store, &ctx.session);
     let mut punctual = tokio::time::interval(INBOX_POLL);
     let why = loop {
         tokio::select! {
@@ -1254,7 +1256,7 @@ async fn waited(tool: &Arc<dyn Tool>, args: &Value, ctx: &ToolContext) -> ToolOu
                 false => "cancel",
             },
             _ = punctual.tick() => {
-                if ctx.inbox.arrived() {
+                if inbox_waiting || ctx.inbox.arrived() {
                     break "message";
                 }
             }

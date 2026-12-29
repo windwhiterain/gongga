@@ -198,7 +198,10 @@ directory a program stands in".
 
 `waited` is the only wait: a call's work runs on a task with a token of its
 own, and the wait ends when the work answers, a message arrives, or the turn
-is interrupted. It has no clock of its own -- `exec`'s `wait` and `wait`'s
+is interrupted. A message already in the inbox when a call begins waiting
+ends that wait at once as well: the signal holds only what arrived after the
+call took its copy, while the queued row is what the next step boundary
+delivers anyway. It has no clock of its own -- `exec`'s `wait` and `wait`'s
 `time` are how a call says how long it will wait, and a number here would end
 waits nobody asked to end.
 
