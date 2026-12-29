@@ -2062,19 +2062,19 @@ impl Agent {
         let mut notes = Vec::new();
         // Read where printed, unless `remote://` names another. docs/notes/server-meta.md
         let printed_space = printed_space(ctx, printed);
-        let named: Vec<(String, Option<String>)> = crate::meta::mentions(output)
+        let named: Vec<crate::meta::Mention> = crate::meta::mentions(output)
             .into_iter()
             .filter(|m| m.kind == protocol::Reference::Multimodal)
-            .map(|m| (m.value, m.remote))
             .collect();
-        for (given, stated) in named {
-            if !crate::meta::names_a_path(&given) {
+        for mention in named {
+            let given = mention.value.as_str();
+            if !crate::meta::names_a_path(given) {
                 continue;
             }
-            let spelled = crate::meta::spelled(stated.as_deref(), &given);
-            // The reference as the model wrote it, so the note answers the string it
-            // printed rather than a fragment of it.
-            let shown = format!("{}{spelled})", protocol::Reference::Multimodal.prefix());
+            let spelled = crate::meta::spelled(mention.remote.as_deref(), given);
+            // Canonical spelling (with `fps` when stated), so the note answers what
+            // the model printed rather than a fragment of it.
+            let shown = crate::meta::spelling(&mention);
             let stated = match crate::space::stated(&spelled) {
                 Ok(stated) => stated,
                 Err(why) => {
@@ -2117,6 +2117,13 @@ impl Agent {
             let Some(mut media) = crate::multimodal::MediaRef::new(path, media_type) else {
                 continue;
             };
+            if mention.fps.is_some() && media.modality != crate::multimodal::Modality::Video {
+                notes.push(format!(
+                    "{shown} was not attached: fps applies only to video"
+                ));
+                continue;
+            }
+            media.fps = mention.fps;
             if !ctx.capabilities.accepts(media.modality) {
                 self.bus.publish(Event::Log {
                     index: None,

@@ -137,10 +137,12 @@ Upload parameters depend on `UploadKind` and dialect, not just `Face`:
   one-hour reuse margin keeps it inside the stated window.
 
   - On Anthropic Messages the part is
-    `{"type":"video","source":{"type":"url","url":"mm_file://<file_id>","detail":"default"}}`.
-    `detail` accepts `low`/`default`/`high` (default `default`); `fps` is omitted so the
-    provider default (2, allowed 0.2–5) applies.
-  - On Chat Completions it is `{"type":"video_url","video_url":{"url":"mm_file://<file_id>"}}`.
+    `{"type":"video","source":{"type":"url","url":"mm_file://<file_id>","detail":"default"}}`
+    plus `"fps": <f>` inside `source` when the attachment stated `fps`.
+    `detail` accepts `low`/`default`/`high` (default `default`); an omitted `fps` is
+    not sent, so the provider default (2, allowed 0.2–5) applies.
+  - On Chat Completions it is `{"type":"video_url","video_url":{"url":"mm_file://<file_id>"}}`
+    plus `"fps": <f>` inside `video_url` when the attachment stated `fps`.
   - Provider limits from MiniMax's docs: containers MP4, AVI, MOV, MKV; inline URL or
     base64 video ≤50 MB (request body ≤128 MB), `mm_file://` video ≤512 MB; at most 20
     videos per request; duration ≤30 minutes. Sources:
@@ -157,6 +159,22 @@ simply frees nothing and still retries the upload at most once.
 
 Audio uses the inline parts their selected faces define. OpenAI's audio part takes
 base64 WAV or MP3 and is not given a file id its wire shape does not accept.
+
+## video `fps`: attachment state, provider-scoped projection
+
+`MediaRef` carries `fps: Option<f64>` beside `copy` (an optional key in the row's
+`attachments` JSON; absent means `None`, so no database migrator or schema bump is
+involved). Two mentions of one video at different `fps` share one byte copy (`copy`
+id and `pictures` dedup unchanged) and each record its own `fps` in its row's
+attachment list.
+
+`fps` reaches a request part only through `Uploader::video_fps()` (MiniMax dialect
+only) or `anthropic_video` (already MiniMax-only): `source.fps` on Anthropic and
+`video_url.fps` on MiniMax Chat Completions. Kimi's `ms://` parts, generic inline
+`data:` `video_url` parts and Responses never carry `fps` — a field a provider did
+not document is never invented for it. The harness does not clamp `fps` to MiniMax's
+`0.2–5`: parsing admits any finite positive float and MiniMax refuses out-of-range
+values itself (the provider is the authority on its parameter domain).
 
 ## stored shape and migration
 

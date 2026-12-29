@@ -8,7 +8,7 @@ use crate::llm::LlmClient;
 use crate::multimodal::{self, MediaRef};
 
 /// One reference: where it sits in the text, what it is, what it names.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Mention {
     /// Byte offset of the opening `@`.
     pub start: usize,
@@ -19,6 +19,8 @@ pub struct Mention {
     pub value: String,
     /// The machine this reference names, when it names one; `none` is the session's own.
     pub remote: Option<String>,
+    /// Video sampling fps stated by `@multimodal`; `None` on other kinds or when omitted.
+    pub fps: Option<f64>,
 }
 
 /// The prefix that names a machine inside a reference's own group.
@@ -49,6 +51,7 @@ pub fn mentions(text: &str) -> Vec<Mention> {
                 kind: found.kind,
                 value: value.to_string(),
                 remote: remote.map(str::to_string),
+                fps: found.fps,
             }
         })
         .collect()
@@ -153,17 +156,23 @@ fn enqueue(
 ///
 /// # Invariant
 ///
-/// One spelling for one reference, whoever asks: the plan carries these and
-/// `expand` writes one back into every `@skill(...)` mention, so a second way of
-/// writing it would make the same file two entries. The machine is part of the
-/// spelling because `@file(x)` on this machine and `@file(x)` on a peer are two
-/// different texts. See `docs/notes/server-meta.md`.
+/// One canonical spelling for one reference: machine prefix, value, and `fps` when
+/// stated on `@multimodal` (a value holding `,` is quoted). `expand` and the plan
+/// share it, so the same reference is one entry and re-expands to itself.
+/// See `docs/notes/server-meta.md`.
 pub fn spelling(mention: &Mention) -> String {
-    format!(
-        "@{}({})",
-        mention.kind.name(),
-        spelled(mention.remote.as_deref(), &mention.value)
-    )
+    let value = spelled(mention.remote.as_deref(), &mention.value);
+    let value = if value.contains(',') {
+        format!("\"{value}\"")
+    } else {
+        value
+    };
+    match (mention.kind, mention.fps) {
+        (Reference::Multimodal, Some(fps)) => {
+            format!("@{}({value}, fps = {fps})", mention.kind.name())
+        }
+        _ => format!("@{}({value})", mention.kind.name()),
+    }
 }
 
 /// Whether a reference's value can name a file at all.
@@ -360,7 +369,7 @@ impl<'a> Machines<'a> {
 }
 
 /// A message with its references resolved, and the attachments they named.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Expanded {
     pub text: String,
     pub attachments: Vec<MediaRef>,
@@ -523,7 +532,7 @@ pub async fn expand(
                 if kept_copy.is_some() {
                     continue;
                 }
-                match attachment(store, &space, home, &mention.value, llm).await {
+                match attachment(store, &space, home, &mention.value, mention.fps, llm).await {
                     Some(media) => {
                         // SPEC keeps the mention and appends the copy it stands for, so
                         // the row still says which attachment it was sent with.
@@ -552,18 +561,21 @@ pub async fn expand(
     out
 }
 
-/// The attachment `@multimodal(<path>)` names, copied into this home.
+/// The attachment `@multimodal(<path>[, fps = <float>])` names, copied into this home.
 ///
 /// # Invariant
 ///
 /// The copy is the whole record, and the upload happens later: a request resolves the
 /// copy to whatever file the provider holds then, and inlines the bytes when it holds
 /// none. An attachment named here is therefore never lost to a Files API that is down.
+/// `fps` belongs to video alone: a non-video mention carrying it is refused whole,
+/// never attached with the rate silently dropped.
 async fn attachment(
     store: &crate::store::Store,
     space: &crate::space::Space,
     home: &Path,
     given: &str,
+    fps: Option<f64>,
     llm: Option<&LlmClient>,
 ) -> Option<MediaRef> {
     let path = space.spell(home, given);
@@ -577,6 +589,11 @@ async fn attachment(
         return None;
     };
     let mut reference = MediaRef::new(&path, media_type)?;
+    if fps.is_some() && reference.modality != multimodal::Modality::Video {
+        tracing::warn!(path = %path, modality = reference.modality.as_str(), "fps was named for a non-video attachment");
+        return None;
+    }
+    reference.fps = fps;
     let Some(llm) = llm else {
         tracing::warn!(path = %path, "an attachment was named with no model client to send it to");
         return None;

@@ -1408,6 +1408,17 @@ impl Uploader {
         self.dialect == UploadDialect::MiniMax
     }
 
+    /// Whether a video content part on this endpoint accepts an `fps` field.
+    ///
+    /// # Invariant
+    ///
+    /// Only MiniMax's documented video blocks (`source.fps` on Anthropic,
+    /// `video_url.fps` on Chat Completions) are sent `fps`; another dialect's
+    /// video part never gains a field its provider did not promise.
+    pub(crate) fn video_fps(&self) -> bool {
+        self.dialect == UploadDialect::MiniMax
+    }
+
     /// MiniMax's video upload URL: `{origin}/v1/files/upload`, never under `/anthropic`.
     fn video_upload_url(&self) -> String {
         match self.base_url.strip_suffix("/anthropic") {

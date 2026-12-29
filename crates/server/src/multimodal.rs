@@ -69,7 +69,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 /// Where an attachment is, and what it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MediaRef {
     pub path: String,
     pub media_type: String,
@@ -81,6 +81,13 @@ pub struct MediaRef {
     /// The bytes shown to a model come from this copy, never from the path: a file
     /// the user has since overwritten is still the file that was sent.
     pub copy: Option<i64>,
+    /// Video sampling fps stated by `@multimodal(..., fps = ...)`; `None` is the provider's default.
+    ///
+    /// # Invariant
+    ///
+    /// Only a video part carries `fps`; copies are still deduplicated by path and
+    /// bytes alone, because `fps` chooses how a video is read, not which bytes it is.
+    pub fps: Option<f64>,
 }
 
 impl MediaRef {
@@ -92,6 +99,7 @@ impl MediaRef {
             path: path.into(),
             media_type,
             copy: None,
+            fps: None,
         })
     }
 
@@ -105,6 +113,9 @@ impl MediaRef {
         if let Some(copy) = self.copy {
             row["copy"] = json!(copy);
         }
+        if let Some(fps) = self.fps {
+            row["fps"] = json!(fps);
+        }
         row
     }
 
@@ -113,7 +124,8 @@ impl MediaRef {
     /// # Invariant
     ///
     /// The migration adds `modality` to every older image row before this parser is
-    /// used; there is no second, older row shape to guess at.
+    /// used; there is no second, older row shape to guess at. `fps` is an optional
+    /// member of this shape: absent is the provider default, never a malformed value.
     pub fn from_json(value: &Value) -> Option<Self> {
         let media_type = value.get("media_type")?.as_str()?.to_string();
         Some(Self {
@@ -126,6 +138,10 @@ impl MediaRef {
             path: value.get("path")?.as_str()?.to_string(),
             media_type,
             copy: value.get("copy").and_then(serde_json::Value::as_i64),
+            fps: value
+                .get("fps")
+                .and_then(serde_json::Value::as_f64)
+                .filter(|fps| fps.is_finite() && *fps > 0.0),
         })
     }
 }

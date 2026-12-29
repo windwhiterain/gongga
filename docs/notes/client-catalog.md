@@ -271,8 +271,37 @@ test that would have caught it.
 A line that does not start with `/` is a message, and the only thing worth
 completing in one is an `@` reference: `@multimodal(...)`, `@skill(...)`, `@file(...)`
 or `@session(...)` first, then the value each one names -- a path for a picture or a
-file, a skill's name for a skill, a session's path for a session. Two steps, because
-the prefix is a decision and the value is a lookup.
+file, a skill's name for a skill, a session's path for a session.
+
+`@multimodal` is isomorphic to cmd JSON completion rather than two steps with a
+closing `)` appended to files:
+
+- Its prefix candidate writes `@multimodal($0)` (snippet over the typed `@...`
+  token), landing the caret inside the paired parentheses -- exactly as a command
+  name writes `/cmd{$0}`.
+- `multimodal_interior` finds the innermost open `@multimodal(` group containing the
+  caret (bounds via `protocol::reference::group`, or the newline/line end while
+  unclosed), so paths with spaces and `fps = ` with spaces never fall out of a
+  whitespace-token split. Once the caret is past the group's `)`, the group offers
+  nothing.
+- `multimodal_place` reads top-level commas before the caret: member 0 is `<path>`;
+  later members are `fps` key or value positions. Already-stated keyword names are
+  collected from earlier members (`fps` is never offered or valued twice).
+- Path items come from `path_value`, with the typed fragment first at `Rank::Special`
+  and sorted by `rank` like `values()`. A path containing `,` or an outer space is
+  wrapped in `"..."`; otherwise it stays bare (spaces inside parens need no quotes).
+  Items use `Item::at` snippet ranges over the path token alone and never write or
+  swallow the group's `)`; when the line already holds a comma right after the
+  token, the range takes that comma and writes `<token>,$0` back so the caret lands
+  after the separator, ready for `fps`.
+- Key position offers `fps =` writing `fps = $0` (no trailing comma invented when it
+  is the last member); value position offers `0.2`, `0.5`, `1`, `2` (marked default),
+  `5` through `narrowed`, writing `<v>$0` or `<v>,$0` when a trailing comma was taken.
+  `Offered.subject` is `multimodal` (key slot) or `multimodal.path` / `multimodal.fps`
+  (value slots), matching `object_completion`'s `subject` convention.
+
+`@skill(...)`, `@file(...)` and `@session(...)` keep the two-step shape: the prefix
+then the value, with a chosen value inserted as `path)`.
 
 Session values use the same next-component candidates as `--session`: a complete
 session closes the group, and the same segment as a parent keeps its trailing `/`
