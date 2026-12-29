@@ -562,9 +562,18 @@ impl Stream {
                             .push_str(delta["signature"].as_str().unwrap_or_default());
                     }
                     "input_json_delta" => {
-                        block
-                            .json
-                            .push_str(delta["partial_json"].as_str().unwrap_or_default());
+                        let partial = delta["partial_json"].as_str().unwrap_or_default();
+                        block.json.push_str(partial);
+                        // Invariant: argument bytes are model output; each non-empty piece moves the idle clock.
+                        if block.part == Some(ResponsePart::ToolCall) && !partial.is_empty() {
+                            out.send(LlmEvent::Delta {
+                                part: ResponsePart::ToolCall,
+                                item_id,
+                                text: partial.to_string(),
+                                field: None,
+                            })
+                            .await?;
+                        }
                     }
                     _ => {}
                 }
@@ -612,6 +621,13 @@ impl Stream {
                         } else {
                             crate::llm::repair_arguments(&block.json)
                         };
+                        out.send(LlmEvent::Delta {
+                            part: ResponsePart::ToolCall,
+                            item_id: item_id.clone(),
+                            text: ")".to_string(),
+                            field: None,
+                        })
+                        .await?;
                         out.send(LlmEvent::ToolCall {
                             item_id: item_id.clone(),
                             call_id: block.id.clone(),
