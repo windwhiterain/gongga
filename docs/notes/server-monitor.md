@@ -160,6 +160,11 @@ created, the report could not be written) advances the cursor and publishes one
 `Event::Log`; one the session would not take (`Refused`: it is being deleted, or the
 server is stopping) leaves the cursor where it is and the next tick asks again.
 
+A stopping server hands nothing over: `quota::publish` races its read against the
+stop token and writes no quota event row for a read the stop abandoned
+(`server-quota.md`), so a handover leaves no "cannot run the reader: task was
+cancelled" row for the successor's first sweep to wake this monitor with.
+
 ## What the report says, and what the skill says
 
 The first version put everything in the message. A measured run then spent 112

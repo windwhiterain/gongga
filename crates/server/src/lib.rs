@@ -576,6 +576,8 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
             ToolRegistry::configured(cfg, lib.clone(), arguments.clone())
         })
     };
+    // The one stop signal: the dispatch ends it, and a quota read listens to it too.
+    let shutdown = CancellationToken::new();
     let agent = Arc::new(Agent {
         store: store.clone(),
         sessions: sessions.clone(),
@@ -590,6 +592,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         home: cfg.home.clone(),
         output_dir: output_dir.clone(),
         raw_sse: Arc::new(AtomicBool::new(crate::llm::raw_sse_enabled())),
+        shutdown: shutdown.clone(),
     });
     clock.step("tools");
 
@@ -612,7 +615,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         declared,
         providers: providers::Handle,
         shutting_down: Arc::new(AtomicBool::new(false)),
-        shutdown: CancellationToken::new(),
+        shutdown,
     });
     providers::on_scripted_models({
         let wake = dispatch.clone();

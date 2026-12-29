@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use protocol::Quota;
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use crate::bus::EventBus;
 
@@ -175,6 +176,7 @@ pub fn publish(
     store: crate::store::Store,
     provider: Option<String>,
     interval: Duration,
+    shutdown: CancellationToken,
 ) {
     let Some(provider) = provider else {
         return;
@@ -188,7 +190,12 @@ pub fn publish(
         }
     }
     tokio::spawn(async move {
-        let mut reading = read(&provider, interval).await;
+        // A read the stop abandons is no answer: nothing is reported, announced or kept.
+        let mut reading = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => None,
+            reading = read(&provider, interval) => reading,
+        };
         // This row's place in SPEC's order: when the provider was last asked, not
         // when it answered.
         if let Some(reading) = reading.as_mut() {

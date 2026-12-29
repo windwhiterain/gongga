@@ -90,6 +90,19 @@ is not: asking a billing endpoint once per step
 is a request per step per provider, which is what a provider rate-limits, and the
 rows SPEC asks for do not change in between.
 
+A read the server's stop abandons is no answer. `publish` races the read against the
+dispatch's `shutdown` token, the token polled first (`biased`), so a stop wins even
+when something else has already woken the read: the spawned task is dropped with the
+read future inside it, the child dies through `kill_on_drop`, and nothing follows
+from it -- no `quota` event row, no `announced` entry, no `by_provider` row, and no
+`remember`ed answer, because the future that would have written that cache was
+dropped before it could. Without the race the runtime's own shutdown cancels every
+blocking read behind `Command::output()` with "task was cancelled", and that error
+was filed as a reader that could not run: one `quota` event row and one
+`@monitor/providers` wake per stopped server. A genuine failure -- the reader's
+timeout, a refused connection, a missing key, a non-zero exit -- is still reported
+and still kept.
+
 ## read, read_in
 
 One is the live roster, the other is a roster a test hands in. The split is what
