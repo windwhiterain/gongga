@@ -22,16 +22,17 @@ use crate::bus::EventBus;
 /// reason before this guard kills it.
 const READER_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A reader's own `--timeout`: three quarters of `READER_TIMEOUT`.
+/// A reader's own `--timeout`: nine tenths of `READER_TIMEOUT`.
 ///
 /// # Invariant
 ///
 /// Derived from `READER_TIMEOUT`, never set beside it, so the two cannot drift.
-/// The reader's budget has to expire inside the guard, or a slow endpoint is
-/// filed as this server's silence instead of the reader's reason; the share kept
-/// back covers the interpreter's launch and the reader printing that reason.
+/// It has to expire inside the guard, or a slow endpoint is filed as this
+/// server's silence instead of the reader's reason; the share kept back covers
+/// the launch (~0.12 s) and printing that reason. `contract.py` spends its own
+/// headroom inside this budget, so a wider share is a wider wait per attempt.
 fn reader_budget() -> Duration {
-    READER_TIMEOUT * 3 / 4
+    READER_TIMEOUT * 9 / 10
 }
 
 /// How long past a stated reset instant a request waits before it is sent again.

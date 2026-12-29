@@ -22,8 +22,12 @@ keep a child process alive for the life of the server, and the row is worth less
 than the turn it hangs behind.
 
 The reader is told its own clock as well: `ask` passes `--timeout` with
-`reader_budget()`, three quarters of `READER_TIMEOUT`, and the share the guard
-keeps back covers the interpreter's launch and the reader printing its reason.
+`reader_budget()`, nine tenths of `READER_TIMEOUT`, and the share the guard keeps
+back covers the interpreter's launch (measured ~0.12 s) and the reader printing
+its reason. Three quarters left the reader 6 s of HTTP inside `contract.py`'s
+1.5 s headroom, so a slow endpoint that answered in 4-8 s had a 2 s second
+attempt and failed where the default 10 s used to read it -- 2026-12-29, the
+usage endpoint answering in 2-4 s.
 Without it the guard killed the child first and every slow endpoint was filed as
 "the reader did not answer in time", dropping the cause the reader was about to
 print. The budget is derived from `READER_TIMEOUT`, never set beside it, so the
