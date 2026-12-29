@@ -207,8 +207,8 @@ publishes no more chunks. When the call answers, the remainder (its last, partia
 goes out before the verdict only while budget remains. A call whose stop, arriving
 message, or wait clock ends the wait answers with the whole lines it already streamed
 and advances the cursor past them; the model therefore receives the same bytes the
-window saw. A call that ran out of waiting also leaves the wait flag, so the watcher
-later delivers only the unread remainder.
+window saw. Such a call also leaves the wait flag -- whichever of the three stopped it --
+so the watcher later delivers only the unread remainder.
 
 The agent's forwarder counts what it published. An uncapped verdict carries no body,
 so the stream is the one displayed result. A capped verdict carries the spill notice
@@ -391,10 +391,21 @@ has to see, `""` for the end alone -- and the watcher looks at nothing else. Two
 answer it: the program ending, or the marker appearing in what it printed. The flag is
 the claim: whoever clears it is the one that tells. A call clears it when its own answer
 is what delivered the event, and the watcher skips a channel a call is inside. SPEC gives
-the flag to the call that *ran out* of waiting and to no other: `exec` resets it on the
-way in, so `wait: 0`, an `interrupt` and a call its own answer satisfied all leave it
-clear. Each of those has already said what it saw, and a flag one of them left behind
-would be the same window told twice, a turn after the session stopped listening.
+the flag to every wait that stopped without its answer -- the clock running out, a
+message arriving, a `cancel` -- because none of the three ends the channel: the call said
+what it had seen, the program runs on, and the rest of the window is still owed. `wait: 0`
+is no wait at all and leaves it clear, and so does a call its own answer satisfied, which
+took the window with it. What keeps a flag from telling the same window twice is the
+cursor: a stopped wait moves it past every whole line it streamed, and the notice reads
+from there.
+
+Before all three left the flag, only the clock did. A wait cut by a message or a `cancel`
+cleared it and left nothing, so the channel ran on with no speaker at all: the program's
+end reaped no row, `ls_channel` kept listing a channel nobody would answer for, and what
+the program printed after the cut was never read -- on this machine, thirty rows, one
+session holding eleven. The cut is the common case now: a queued inbox message ends a
+tool's wait at once (`docs/notes/server-tools-mod.md`), so more channels lose their call
+early than run out of clock.
 
 That is also the end of a double notice: one end told twice, once as a result and once
 as a notice. Measured on this machine before the change -- four calls in a row returned
