@@ -1133,11 +1133,15 @@ impl Channels {
             } else {
                 tokio::select! {
                     read = &mut read => read?,
-                    _ = cancel_fired(cancel) => {
-                        return self.answer_stopped_wait(row, streamed, upto, since, began);
-                    }
-                    _ = inbox_arrived(inbox) => {
-                        return self.answer_stopped_wait(row, streamed, upto, since, began);
+                    _ = stop_of(cancel, inbox) => {
+                        return self.answer_stopped_wait(
+                            row,
+                            streamed,
+                            upto,
+                            since,
+                            began,
+                            marker.as_deref(),
+                        );
                     }
                 }
             };
@@ -1174,12 +1178,14 @@ impl Channels {
             }
             // The clock ends the wait after this look's whole lines have been streamed.
             if Instant::now() >= deadline {
-                // SPEC: only a call that *ran out* leaves the flag, and a flag with no
-                // marker is still a wait. Other ends are queued.
-                self.store
-                    .set_channel_wait(session, id, marker.as_deref().unwrap_or(""))
-                    .map_err(quiet)?;
-                return self.answer_stopped_wait(row, streamed, upto, since, began);
+                return self.answer_stopped_wait(
+                    row,
+                    streamed,
+                    upto,
+                    since,
+                    began,
+                    marker.as_deref(),
+                );
             }
             tokio::time::sleep(LOOK).await;
         }
@@ -1190,7 +1196,15 @@ impl Channels {
     /// # Invariant
     ///
     /// Every stop owns exactly the bytes its stream delivered. The unread tail stays
-    /// beyond the cursor for the next call or the timeout watcher to deliver.
+    /// beyond the cursor for the next call or the watcher to deliver.
+    ///
+    /// # Invariant
+    ///
+    /// A wait that stopped without its answer leaves the channel's flag: the call said
+    /// what it had seen, the channel runs on, and the rest is still owed -- so the
+    /// watcher is what tells it, however the wait stopped. `wait: 0` is no wait at all
+    /// and never reaches here, so a poll leaves no flag. See
+    /// `docs/notes/server-channel.md`.
     fn answer_stopped_wait(
         &self,
         row: ChannelRow,
@@ -1198,7 +1212,14 @@ impl Channels {
         upto: u64,
         since: i64,
         began: Instant,
+        marker: Option<&str>,
     ) -> Result<Outcome, String> {
+        // A row that is already gone sets nothing: one end is still one tell.
+        if let Some(session) = row.session.as_deref() {
+            self.store
+                .set_channel_wait(session, &row.path, marker.unwrap_or(""))
+                .map_err(quiet)?;
+        }
         let read_to = upto + streamed.len() as u64;
         self.answer(row, streamed, false, read_to, None, None, since, began)
     }
@@ -2167,6 +2188,21 @@ async fn inbox_arrived(inbox: Option<&crate::session::InboxSignal>) {
             tokio::time::sleep(LOOK).await;
         },
         None => std::future::pending::<()>().await,
+    }
+}
+
+/// A wait ending for a reason that is not the channel: somebody spoke, or the turn
+/// stopped.
+///
+/// # Invariant
+///
+/// Neither is the program ending and neither is the call's answer: the channel runs on
+/// with what it prints owed to the session, which is why a wait stopped this way leaves
+/// the wait flag. See `Channels::answer_stopped_wait`.
+async fn stop_of(cancel: Option<&CancellationToken>, inbox: Option<&crate::session::InboxSignal>) {
+    tokio::select! {
+        _ = cancel_fired(cancel) => {}
+        _ = inbox_arrived(inbox) => {}
     }
 }
 

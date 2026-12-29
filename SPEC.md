@@ -119,7 +119,8 @@ fn gongga_cli(
   # a channel is non-persistent by default and ends after its first successful `until`
   # match. `persistent = true` at startup keeps it for later input. Timeout, cancellation
   # and an arriving message never end it.
-  - when waiting timeout without util macthed, set the channel's wait flag.
+  - when a wait stops without its answer -- the clock ran out, a message arrived, or a
+    `cancel` -- set the channel's wait flag; `wait: 0` is no wait and sets none.
   - `exec` will reset channel's wait flag.
   - when channel matched the util or finished, if there is wait flag, reset it and notice the session with `Result`.
 - wait: if none, wait default time, if 0, return immediately. A tool's stated or default
