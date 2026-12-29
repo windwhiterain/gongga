@@ -176,7 +176,7 @@ def main():
         answer = cell("import bare_ptc\nbare_ptc.answer()")
         assert answer["result"] == "43" and "bare_ptc" not in answer["unavailable"]
         answer = cell("import gongga\ngongga.connect().set_state(namespace='ptc', key='ptc-probe', value='stored')\ngongga.connect().get_state(namespace='ptc', key='ptc-probe')")
-        assert answer["error"] is None and "session probe" in answer["result"] and "ptc-probe" in answer["result"]
+        assert answer["error"] is None and "'session': 'probe'" in answer["result"] and "ptc-probe" in answer["result"]
         answer = cell("1 / 0")
         assert answer["error"]["name"] == "ZeroDivisionError" and "ptc-cell" in answer["error"]["traceback"]
         answer = cell("value + 1")
