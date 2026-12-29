@@ -91,6 +91,8 @@ pub struct Agent {
     pub output_dir: PathBuf,
     /// The live raw SSE switch shared by every model client for this home.
     pub raw_sse: Arc<AtomicBool>,
+    /// The server's stop token: a quota read the stop abandons is not a failure.
+    pub shutdown: tokio_util::sync::CancellationToken,
 }
 
 impl Agent {
@@ -1857,6 +1859,7 @@ impl Agent {
                         self.store.clone(),
                         attempt.llm.provider().map(str::to_string),
                         self.config.now().quota_interval,
+                        self.shutdown.clone(),
                     );
                     // A delta, not a whole list: republishing that every step
                     // would cost every view its scroll.
