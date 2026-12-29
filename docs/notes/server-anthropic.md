@@ -140,6 +140,16 @@ The client names the block it draws after the item id, so an id that comes back 
 previous item's block and appends to it -- a killed stream's block takes the next item's
 text and keeps the plain ink it was born with. See `docs/notes/tui-log.md`.
 
+## tool arguments stream as content
+
+A `tool_use` block opens its call stream with `name(`, sends every non-empty
+`input_json_delta` piece as a `ToolCall` delta, and closes with `)` before the
+`ToolCall` event. Argument bytes are model output: they move the 60s idle clock just
+like reasoning or text deltas do. Keeping them only in `block.json` made a large
+`write` call on MiniMax-M4 look silent for 60s while SSE chunks were still arriving,
+so every attempt was cut and retried (measured 2026-12-29 on `round-video` step 62:
+five consecutive `nothing said for 60s` retries).
+
 ## builtin web search
 
 The Anthropic face projects the roster's builtin search and read-url tools into
