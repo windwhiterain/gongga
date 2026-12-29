@@ -339,12 +339,14 @@ after the system prompt, before the first user message, inject two messages: one
 
 ## Meta
 preprocess before saving to transcripts.
-- `@multimodal(<path>)`, append id to it `@multimodal(<path>) (id)`.
-  - copy the media file to the transcript, dedup by path.
+- `@multimodal(<path>[, fps = <float>])`, append id to it `@multimodal(<path>[, fps = <float>]) (id)`.
+  - copy the media file to the transcript, dedup by path (and bytes): `fps` rides on the mention's attachment, not on the copy, so one copy serves different rates.
+  - `fps` is an optional video sampling frequency: finite and `> 0` (MiniMax range `0.2–5`, default `2`; the provider enforces its own range, never clamped or defaulted by the harness). Omitted `fps` sends no `fps` field and the provider default applies. `fps` is sent only to MiniMax video parts (`source.fps` on Anthropic Messages, `video_url.fps` on Chat Completions); other providers' video parts carry no `fps`.
+  - `fps` on a non-video file refuses the attachment. A non-positive or non-finite `fps`, an unknown keyword, a repeated `fps` or an empty interior member is not a reference (the group stays literal). A path holding `,` is quoted (`@multimodal("a,b.mp4", fps = 2)`); one trailing comma before `)` is tolerated. `@multimodal` links jump to `<path>` alone.
 - `@skill(<name>)` append path metadata to it `@skill(<name>) (path)`.
 - `@file(<path>)` no replace.
 - a file's text enters only through the plan: a message carries `@file(<path>)` as written, and nothing expands it.
-in cmd_input, those three should be auto complete.
+in cmd_input, those should be auto complete. `@multimodal` completion is isomorphic to cmd JSON completion: the prefix candidate writes paired `@multimodal()` with the caret inside; inside, member 0 completes path tokens (without touching `)`, quoting comma paths), and after `,` the `fps` key writes `fps = $0` and its value position offers sampling rates, on the same token-range, trailing-comma and `subject` rules as cmd JSON.
 
 Detect the modality from the bytes and the model's accepted modalities from the roster.
 Project each attachment into the selected provider face's image, video or audio part;

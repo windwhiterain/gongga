@@ -80,7 +80,10 @@ usable.
 
 **A word candidate still replaces the word it completes.** `Completion::apply` takes the
 item's own range or the answer's, never part of either, and a word never doubles the space
-it ends with. That is the flag form and the `@` references.
+it ends with. That is the flag form and the `@file`/`@skill`/`@session` references.
+`@multimodal` is the exception: like a command name it opens paired `(...)` with a snippet
+`$0` and then completes its `path` / `fps = ...` members on the same item-range, value-comma
+and `subject` rules as the JSON object completion (see `client-catalog.md`).
 
 **A snippet stop is `$0`..`$9` or `${n}`/`${n:word}`** (`expand`). The lowest stop
 decides, at its first appearance; a snippet stating none leaves the caret at the

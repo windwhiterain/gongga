@@ -84,30 +84,35 @@ pub fn local_machine() -> &'static str {
     "local"
 }
 
-/// One reference as a text writes it: `@kind(value)`, and the bytes it covers.
+/// One reference as written: its kind, target value, `fps` and byte span.
 ///
 /// # Invariant
 ///
-/// A reference is `@kind(value)`, the parentheses doing the delimiting: the value ends
-/// where its group closes, so no prose around it is guessed at -- `@` need not open a
-/// word, and a name need not stop at a space. The server reads one to resolve it and the
-/// client reads one to draw it, so one reader is what keeps both reading the same bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `@kind(value)` is delimited by its parentheses, never by spaces or prose around
+/// it; `written` is the one reader for both the server's resolver and the client's
+/// link drawing. `value` is the trimmed, unquoted target alone: a `@multimodal`'s
+/// `fps` member never rides in `value`.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Written<'a> {
     /// Byte offset of the opening `@`.
     pub start: usize,
     /// Byte offset just past the closing `)`.
     pub end: usize,
     pub kind: Reference,
-    /// The value between the group's parentheses, trimmed and unquoted.
+    /// The path or value the reference names, trimmed and unquoted.
     pub value: &'a str,
+    /// Video sampling fps of a `@multimodal`; `None` on other kinds or when omitted.
+    pub fps: Option<f64>,
 }
 
 /// The reference written at `start`, when one opens there: `start` is its `@`.
 pub fn written(text: &str, start: usize) -> Option<Written<'_>> {
     let kind = Reference::of_prefix(text.get(start..)?)?;
-    let (value, end) = group(text, start + kind.prefix().len())?;
-    let value = unquote(value.trim());
+    let (inner, end) = group(text, start + kind.prefix().len())?;
+    let (value, fps) = match kind {
+        Reference::Multimodal => multimodal_args(inner)?,
+        _ => (unquote(inner.trim()), None),
+    };
     if value.is_empty() {
         return None;
     }
@@ -116,7 +121,73 @@ pub fn written(text: &str, start: usize) -> Option<Written<'_>> {
         end,
         kind,
         value,
+        fps,
     })
+}
+
+/// A `@multimodal` group's inner text as `(path, fps)`.
+///
+/// # Invariant
+///
+/// The first member is the path, bare or quoted; `fps` is the only keyword after
+/// it and appears at most once (`fps = <float>`). A bare path with a comma in it
+/// must be quoted. A lone trailing comma is forgiven (the key completion's comma
+/// rule), a double comma, an unknown key or a non-positive/non-finite `fps` is not:
+/// the whole group is refused rather than half-read.
+pub fn multimodal_args(inner: &str) -> Option<(&str, Option<f64>)> {
+    let parts = top_level_members(inner);
+    let path = unquote(parts.first()?.trim());
+    if path.is_empty() {
+        return None;
+    }
+    let mut fps = None;
+    for (at, part) in parts.iter().enumerate().skip(1) {
+        let member = part.trim();
+        if member.is_empty() {
+            if at + 1 == parts.len() {
+                continue;
+            }
+            return None;
+        }
+        let (key, value) = member.split_once('=')?;
+        if key.trim() != "fps" || fps.is_some() {
+            return None;
+        }
+        let parsed: f64 = value.trim().parse().ok()?;
+        if !parsed.is_finite() || parsed <= 0.0 {
+            return None;
+        }
+        fps = Some(parsed);
+    }
+    Some((path, fps))
+}
+
+/// `inner` split at top-level commas, outside quotes and nested parentheses.
+fn top_level_members(inner: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for (at, c) in inner.char_indices() {
+        if let Some(opened) = quote {
+            if c == opened {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => quote = Some(c),
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(&inner[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&inner[start..]);
+    out
 }
 
 /// Every reference `text` carries, oldest first.
@@ -169,7 +240,7 @@ pub fn split_machine(value: &str) -> (Option<&str>, &str) {
 /// count, and a quoted run carries its own -- so a name holding either character is
 /// written as it is. A group with no closing `)` is not a reference at all: the operator
 /// is still typing, and prose is not a hole.
-fn group(text: &str, open: usize) -> Option<(&str, usize)> {
+pub fn group(text: &str, open: usize) -> Option<(&str, usize)> {
     // The `(` is behind `open`, so this group is already one deep.
     let mut depth = 1usize;
     let mut quote: Option<char> = None;
@@ -197,7 +268,7 @@ fn group(text: &str, open: usize) -> Option<(&str, usize)> {
 
 /// A value written in quotes, without them: the way to name something that itself starts
 /// or ends with a space.
-fn unquote(value: &str) -> &str {
+pub fn unquote(value: &str) -> &str {
     for quote in ['"', '\'', '`'] {
         if let Some(inner) = value
             .strip_prefix(quote)

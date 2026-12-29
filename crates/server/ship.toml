@@ -163,4 +163,8 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # the command's own return value, a transcript read's rows being `{index, event}` --
 # and reads no `unescape` pointer: every string reaches the model as the XML envelope
 # of that answer. Content 55 names a pointer into `/message`, so this build requires 56.
-protocol = 56
+# 57: this build parses `@multimodal(<path>, fps = <float>)` (`reference::multimodal_args`)
+# and stores `fps` on attachment rows. Content 56's multimodal skill neither teaches
+# `fps` nor has `show`'s `fps` parameter; this build's reader and content 57's grammar
+# are paired, so a protocol-56 build must keep content 56.
+protocol = 57

@@ -165,15 +165,31 @@ impl Files {
     /// Endpoints without a video file dialect send the inline data URL their face
     /// defines. Kimi and MiniMax reference the uploaded id and get a `text` notice when
     /// no id can be had, never a data URL or a public URL their face would reject.
+    ///
+    /// # Invariant
+    ///
+    /// `video_url.fps` is written only on a dialect that documents it (`video_fps`)
+    /// and only when `media.fps` is `Some`.
     async fn chat_video(&mut self, media: &MediaRef) -> Value {
         let Some(scheme) = self.uploader.video_scheme() else {
             return chat_video_inline(media);
         };
         match self.video_file_id(media).await {
-            Some(id) => json!({
-                "type": "video_url",
-                "video_url": {"url": format!("{scheme}://{id}")},
-            }),
+            Some(id) => {
+                let mut video_url = serde_json::Map::from_iter([(
+                    "url".to_string(),
+                    json!(format!("{scheme}://{id}")),
+                )]);
+                if self.uploader.video_fps()
+                    && let Some(fps) = media.fps
+                {
+                    video_url.insert("fps".to_string(), json!(fps));
+                }
+                json!({
+                    "type": "video_url",
+                    "video_url": Value::Object(video_url),
+                })
+            }
             None => note(
                 media,
                 Face::ChatCompletions,
@@ -188,16 +204,24 @@ impl Files {
     ///
     /// Reached only when `Uploader::anthropic_video` admitted the endpoint, so a
     /// `type="video"` block never reaches stock Anthropic or an unverified face.
+    /// `source.fps` is stated only when `media.fps` is `Some`; omitted, MiniMax's
+    /// own default applies.
     async fn anthropic_video(&mut self, media: &MediaRef) -> Value {
         match self.video_file_id(media).await {
-            Some(id) => json!({
-                "type": "video",
-                "source": {
-                    "type": "url",
-                    "url": format!("mm_file://{id}"),
-                    "detail": "default",
-                },
-            }),
+            Some(id) => {
+                let mut source = serde_json::Map::from_iter([
+                    ("type".to_string(), json!("url")),
+                    ("url".to_string(), json!(format!("mm_file://{id}"))),
+                    ("detail".to_string(), json!("default")),
+                ]);
+                if let Some(fps) = media.fps {
+                    source.insert("fps".to_string(), json!(fps));
+                }
+                json!({
+                    "type": "video",
+                    "source": Value::Object(source),
+                })
+            }
             None => note(
                 media,
                 Face::Anthropic,

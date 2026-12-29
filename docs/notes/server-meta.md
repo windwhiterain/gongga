@@ -5,7 +5,7 @@ something different:
 
 | written | becomes |
 | --- | --- |
-| `@multimodal(<path>)` | the mention plus the id of its copy: `@multimodal(<path>) (id)`, with the picture on the row |
+| `@multimodal(<path>)` / `@multimodal(<path>, fps = <float>)` | the mention plus the id of its copy: `@multimodal(<path>) (id)` (or the `fps = ...` mention, unchanged, plus ` (id)`), with the media on the row and `fps` on its `MediaRef` |
 | `@skill(<name>)` | its spelling kept, with the `SKILL.md` it names: `@skill(<name>) (<path>)` |
 | `@file(<path>)` | nothing: a mention, left exactly as written |
 | `@session(<name>)` | nothing: a literal session pointer, left exactly as written |
@@ -234,6 +234,11 @@ What the parser does with the group, in order:
 - the value is what stands between them, trimmed of the spaces around it and of one
   pair of quotes if that is all it is -- the way to name something that itself starts or
   ends with a space;
+- `@multimodal(...)` is the one multi-member group: `<path>` first, optional
+  `fps = <float>` after a top-level comma (`multimodal_args`, see
+  `protocol-reference.md`). A path with a comma must be quoted. `Mention.value` is the
+  path alone and `Mention.fps` holds the rate; `spelling` writes a comma-bearing value
+  quoted and a stated `fps` back as `, fps = <v>`, so it round-trips.
 - a group with no closing `)` is not a reference at all: the operator is still typing,
   and prose is not a hole.
 
@@ -241,9 +246,17 @@ Two things this buys beyond the parse. A picture pasted into the prompt is writt
 `@multimodal(<path>)` with the path as it is, spaces and all. And the monitor's own session
 name, `@monitor`, is not a reference and never was: it opens no group.
 
-The completion popup inserts what the parser reads (`client-catalog.md`): the prefix
-candidate is `@file(`, and a chosen value is inserted as `path)` -- a group the operator
-has to close by hand is a reference the parser reads as prose until they do.
+`fps` is a video sampling rate. On a non-video attachment it refuses the attachment
+rather than riding along unused: in a user message `meta::attachment` logs and leaves
+the mention literal (nothing attached), and in a tool result `attach_references` leaves
+the file unattached with a note naming the reference and `fps applies only to video`.
+Invalid `fps` syntax is refused earlier, by `written` returning `None` (no mention,
+literal text), matching how an empty `@multimodal()` is prose.
+
+The completion popup inserts what the parser reads (`client-catalog.md`): for
+`@file`/`@skill`/`@session` the prefix candidate is `@file(` and a chosen value is
+`path)`; `@multimodal` instead writes paired `@multimodal()` and completes its members
+inside (`client-catalog.md`).
 
 ## which machine a reference is read on
 

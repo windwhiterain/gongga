@@ -587,13 +587,20 @@ impl Completer for Catalog {
 ///
 /// # Invariant
 ///
-/// Two steps that never overlap: the prefix, then the value -- a path for a picture
-/// or a file, a skill's name for a skill. What the popup inserts is what the parser
-/// reads: `@file(` opens the group and `path)` closes it. See
-/// `docs/notes/client-catalog.md`.
+/// Two steps that never overlap for `@file`/`@skill`/`@session`: the prefix, then
+/// the value. `@multimodal` opens paired parentheses and then completes its members
+/// (`<path>` first, `fps = <float>` after a comma) the way a command's JSON object
+/// completes (`multimodal_group`). See `docs/notes/client-catalog.md`.
 fn reference(ctx: &Ctx, line: &str, cursor: usize, token: &str) -> Offered {
-    let (start, _, _) = token_bounds(line, cursor);
+    if let Some(offered) = multimodal_group(ctx, line, cursor) {
+        return offered;
+    }
+    let (start, token_end, _) = token_bounds(line, cursor);
     if let Some((at, kind, typed)) = opening(token) {
+        if kind == Reference::Multimodal {
+            // Cursor stands past the group's `)`, where nothing of the group is typed.
+            return Offered::default();
+        }
         // `@file(pa`: the value is what gets replaced, from just past the `(`.
         return Offered {
             start: Some(start + at + kind.prefix().len()),
@@ -620,7 +627,10 @@ fn reference(ctx: &Ctx, line: &str, cursor: usize, token: &str) -> Offered {
         items: Reference::ALL
             .into_iter()
             .filter(|kind| kind.name().contains(bare))
-            .map(prefix_candidate)
+            .map(|kind| match kind {
+                Reference::Multimodal => multimodal_prefix((start + at, token_end)),
+                other => prefix_candidate(other),
+            })
             .collect(),
         ..Offered::default()
     }
@@ -640,6 +650,326 @@ fn reference_detail(kind: Reference) -> &'static str {
 /// stands inside the group it opens.
 fn prefix_candidate(kind: Reference) -> Item {
     Item::path(kind.prefix(), reference_detail(kind))
+}
+
+/// `@multimodal($0)` paired, caret inside -- a command's `{...}` counterpart.
+fn multimodal_prefix(range: (usize, usize)) -> Item {
+    Item::at(
+        range,
+        format!("{}$0)", Reference::Multimodal.prefix()),
+        true,
+        Reference::Multimodal.prefix(),
+        reference_detail(Reference::Multimodal),
+    )
+}
+
+/// Where the caret stands inside a partly typed `@multimodal(...)` group.
+struct MultimodalPlace {
+    /// Member index separated by top-level commas: `0` is `<path>`, `1` is `fps`.
+    segment: usize,
+    /// Byte range in `line` the candidate replaces (including a member's comma for values).
+    range: (usize, usize),
+    /// What has been typed of the value or key fragment, unquoted where a path.
+    fragment: String,
+    /// Whether the range swallowed the `,` that ended its member.
+    comma: bool,
+    /// `true` when the caret names a keyword (`fps`), `false` when it fills a value.
+    typing_key: bool,
+    /// In value position, whether the `=` that opened the value belongs to `fps`.
+    key_fps: bool,
+    /// Keyword field names already stated in earlier members of this group.
+    stated: Vec<String>,
+}
+
+/// Completes inside an open `@multimodal(` group containing `cursor`, if any.
+///
+/// # Invariant
+///
+/// The group's `)` stays the operator's: no candidate here writes or swallows it.
+/// Member 0 is `<path>`; after a comma `fps` is offered unless an earlier member
+/// already stated it, and `fps`'s value offers MiniMax's sampling rates. Same token,
+/// comma and subject rules as `object_completion`. See `docs/notes/client-catalog.md`.
+fn multimodal_group(ctx: &Ctx, line: &str, cursor: usize) -> Option<Offered> {
+    let mut cursor = cursor.min(line.len());
+    while !line.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    let (open, inner_end) = multimodal_interior(line, cursor)?;
+    let place = multimodal_place(line, open, inner_end, cursor);
+    let range = place.range;
+    if place.segment == 0 {
+        return Some(multimodal_path_offered(
+            ctx,
+            &place.fragment,
+            range,
+            place.comma,
+        ));
+    }
+    if place.typing_key {
+        let already = place.stated.iter().any(|key| key == "fps");
+        let matched = "fps".contains(&place.fragment.to_ascii_lowercase());
+        let items = match !already && matched {
+            true => vec![Item::at(
+                range,
+                "fps = $0",
+                true,
+                "fps =",
+                "video sampling fps (0.2–5, default 2)",
+            )],
+            false => Vec::new(),
+        };
+        return Some(Offered {
+            subject: Some("multimodal".to_string()),
+            start: Some(range.0),
+            end: Some(range.1),
+            items,
+        });
+    }
+    if !place.key_fps || place.stated.iter().any(|key| key == "fps") {
+        return Some(Offered {
+            subject: Some("multimodal.fps".to_string()),
+            start: Some(range.0),
+            end: Some(range.1),
+            items: Vec::new(),
+        });
+    }
+    let rates = [
+        ("0.2", "MiniMax fps (0.2–5)"),
+        ("0.5", "MiniMax fps (0.2–5)"),
+        ("1", "MiniMax fps (0.2–5)"),
+        ("2", "default · MiniMax fps (0.2–5)"),
+        ("5", "MiniMax fps (0.2–5)"),
+    ];
+    let listed: Vec<Item> = rates
+        .into_iter()
+        .map(|(label, detail)| Item::word(label, detail))
+        .collect();
+    let items = narrowed(&listed, &place.fragment)
+        .into_iter()
+        .map(|item| {
+            let whole = match place.comma {
+                true => format!("{},$0", item.label),
+                false => format!("{}$0", item.label),
+            };
+            Item::at(range, whole, true, item.label, item.detail)
+        })
+        .collect();
+    Some(Offered {
+        subject: Some("multimodal.fps".to_string()),
+        start: Some(range.0),
+        end: Some(range.1),
+        items,
+    })
+}
+
+/// The innermost open `@multimodal(` group containing `cursor`: its interior byte bounds.
+///
+/// # Invariant
+///
+/// Bounds follow `protocol::reference::group` (quotes and nested parentheses count).
+/// A group closed after `cursor` ends at its own `)`; an unclosed one ends at the next
+/// newline or the line's end, so prose on the next line is never read as a member.
+fn multimodal_interior(line: &str, cursor: usize) -> Option<(usize, usize)> {
+    let prefix = Reference::Multimodal.prefix();
+    let mut found = None;
+    let mut search = 0usize;
+    while let Some(relative) = line.get(search..)?.find(prefix) {
+        let start = search + relative;
+        let open = start + prefix.len();
+        if open > cursor {
+            break;
+        }
+        let closed_end = match protocol::reference::group(line, open) {
+            Some((inner, _)) => open + inner.len(),
+            None => line.len(),
+        };
+        let inner_end = line[open..closed_end.min(line.len())]
+            .find('\n')
+            .map(|at| open + at)
+            .unwrap_or(closed_end);
+        if cursor >= open && cursor <= inner_end {
+            found = Some((open, inner_end));
+        }
+        search = open;
+    }
+    found
+}
+
+/// The member and token span the caret stands on inside `[open, inner_end)`.
+///
+/// # Invariant
+///
+/// Only text before `cursor` decides which member the caret is in; a comma inside
+/// quotes or nested parentheses never splits members. Ranges never pass `inner_end`
+/// (`)` stays untouched), and a value alone takes its trailing `,` into its range.
+fn multimodal_place(line: &str, open: usize, inner_end: usize, cursor: usize) -> MultimodalPlace {
+    let interior = &line[open..inner_end];
+    let at = cursor.saturating_sub(open).min(interior.len());
+    let commas = top_level_comma_offsets(interior);
+    let before: Vec<usize> = commas
+        .iter()
+        .copied()
+        .filter(|offset| *offset < at)
+        .collect();
+    let segment = before.len();
+    let seg_from = before.last().map(|offset| offset + 1).unwrap_or(0);
+    let seg_to = commas
+        .iter()
+        .copied()
+        .find(|offset| *offset >= seg_from)
+        .unwrap_or(interior.len());
+    let seg = &interior[seg_from..seg_to];
+    let leading = seg.len() - seg.trim_start().len();
+    let tok_start = seg_from + leading;
+    let tok_end = (seg_from + seg.trim_end().len()).max(tok_start);
+    let mut stated: Vec<String> = Vec::new();
+    for index in 1..segment {
+        let from = commas[index - 1] + 1;
+        let to = commas[index];
+        if let Some((key, _)) = interior[from..to].split_once('=') {
+            let key = key.trim();
+            if !key.is_empty() {
+                stated.push(key.to_string());
+            }
+        }
+    }
+
+    let mut comma = false;
+    let (start_rel, end_rel, fragment, typing_key, key_fps) = if segment == 0 {
+        let partial = &interior[tok_start.min(at)..at];
+        let stripped = partial
+            .trim()
+            .strip_prefix(['"', '\'', '`'])
+            .unwrap_or(partial.trim());
+        let unquoted = stripped.strip_suffix(['"', '\'', '`']).unwrap_or(stripped);
+        let end = tok_end.max(at).min(seg_to);
+        (tok_start.min(at), end, unquoted.to_string(), false, false)
+    } else {
+        let head = &interior[seg_from..at.min(seg_to)];
+        if let Some(eq_in_head) = head.find('=') {
+            let eq = seg_from + eq_in_head;
+            let key = interior[seg_from..eq].trim();
+            let val_slice = &interior[eq + 1..seg_to];
+            let val_lead = val_slice.len() - val_slice.trim_start().len();
+            let val_start = eq + 1 + val_lead;
+            let val_end = (eq + 1 + val_slice.trim_end().len()).max(val_start);
+            if at < val_start {
+                (at, at, String::new(), false, key == "fps")
+            } else {
+                let end = val_end.max(at).min(seg_to);
+                (
+                    val_start,
+                    end,
+                    interior[val_start..at.min(end)].to_string(),
+                    false,
+                    key == "fps",
+                )
+            }
+        } else {
+            let key_end = match seg.find('=') {
+                Some(eq) => {
+                    let mut end = seg_from + eq;
+                    while end > tok_start && interior.as_bytes()[end - 1].is_ascii_whitespace() {
+                        end -= 1;
+                    }
+                    end
+                }
+                None => tok_end,
+            };
+            let start = if at <= key_end { tok_start.min(at) } else { at };
+            let end = if at <= key_end {
+                key_end.max(start)
+            } else {
+                at
+            };
+            let fragment = interior[start..at.min(end).max(start)].to_string();
+            (start, end, fragment, true, false)
+        }
+    };
+    let mut end_rel = end_rel;
+    if !typing_key && interior.as_bytes().get(end_rel) == Some(&b',') {
+        end_rel += 1;
+        comma = true;
+    }
+    MultimodalPlace {
+        segment,
+        range: (open + start_rel, open + end_rel),
+        fragment,
+        comma,
+        typing_key,
+        key_fps,
+        stated,
+    }
+}
+
+/// Offsets of commas outside quotes and nested parentheses in `text`.
+fn top_level_comma_offsets(text: &str) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for (at, c) in text.char_indices() {
+        if let Some(opened) = quote {
+            if c == opened {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => quote = Some(c),
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => offsets.push(at),
+            _ => {}
+        }
+    }
+    offsets
+}
+
+fn multimodal_path_offered(
+    ctx: &Ctx,
+    fragment: &str,
+    range: (usize, usize),
+    comma: bool,
+) -> Offered {
+    let mut candidates: Vec<(String, String, Rank)> = Vec::new();
+    if !fragment.is_empty() {
+        candidates.push((fragment.to_string(), "path".to_string(), Rank::Special));
+    }
+    for item in path_value(ctx, fragment) {
+        let rank = item.rank;
+        candidates.push((item.label, item.detail, rank));
+    }
+    candidates.sort_by_key(|(_, _, rank)| *rank);
+    let items = candidates
+        .into_iter()
+        .map(|(path, detail, rank)| {
+            let token = multimodal_path_token(&path);
+            let whole = match comma {
+                true => format!("{token},$0"),
+                false => format!("{token}$0"),
+            };
+            let mut item = Item::at(range, whole, true, path, detail).ranked(rank);
+            item.path = false;
+            item
+        })
+        .collect();
+    Offered {
+        subject: Some("multimodal.path".to_string()),
+        start: Some(range.0),
+        end: Some(range.1),
+        items,
+    }
+}
+
+/// One path member's spelling: bare, or `"..."` when a comma or outer space needs it.
+fn multimodal_path_token(path: &str) -> String {
+    let needs_quotes = path.contains(',')
+        || path.starts_with(char::is_whitespace)
+        || path.ends_with(char::is_whitespace);
+    match needs_quotes {
+        true => format!("\"{path}\""),
+        false => path.to_string(),
+    }
 }
 
 /// Candidates that close the group they are written in.
