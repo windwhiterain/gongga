@@ -73,6 +73,32 @@ is down for a day is waited out rather than quietly given up on, and with
 `max_retries == 0` the cancel is the only end. The wait is spent where the cancel can
 still reach it, so `interrupt_session` answers at once even inside a very long delay.
 
+`max_retries` is the one ceiling this ladder has: `0` is *no ceiling*, `N` allows
+`N` retries after the first message request, and the shipped content states `5`
+(`ship/config/config.toml`, content `14ad31d`). Exhausted, the last failure is sent
+as `LlmEvent::Failed` and the turn ends `Failed` -- by design: a provider that has
+failed the same request six times is the monitor's business, not a wait. It counts
+attempts, never the delay: the delays of those five retries are 1s, 2s, 4s, 8s,
+16s.
+
+The ceiling in force is the one in the installed config snapshot, never the file
+on disk: `Config::Current` reads the home's `config.toml` at startup and on
+`update_config` alone (`docs/notes/server-config.md`), and a client built after
+that read takes `ModelConfig::max_retries` from that snapshot. A shell edit -- or
+`git checkout` -- of the home's `ship/config/config.toml` changes nothing until
+`update_config` is called. Measured 2026-12-30 (UTC): session
+`agent-animation/benchmark2` set the home's copy to `5` at 11:54:36 and ran
+`update_config` at 11:54:44 (`config refreshed read=5`); at 14:48:13 another
+session restored the file with `git checkout -- config/config.toml` back to
+`max_retries = 0` and refreshed nothing, so at 16:50:27
+`agent-animation/benchmark2/hierarchy-3plus` step=33 (model
+`minimax-cn-plan/MiniMax-M4`) was still on the `5` snapshot: HTTP 200 headers, then
+the stream's `Internal server error. Please retry your request. (500)`, retried
+`attempt=1..5` (delay_ms 1000, 2000, 4000, 8000, 16000) and ended `Failed` on the
+sixth failure at 16:51:53 (session `status=error`, the monitor woken). The same
+model reached `attempt=11` at 07:14 that morning, before the 11:54 edit, while the
+snapshot was still `0`. The next refresh, at 17:25:57, read the file's `0` again.
+
 One second thing reaches that wait: the model the session sends on. The request holds
 the watch `SessionHandle::model_in_force` gave it, and a session that names another
 model ends the stream with `LlmEvent::ModelChanged` rather than making another attempt.
@@ -211,9 +237,10 @@ retry always, unless the provider says the request itself is invalid -- which is
 `error_retryable` and `status_retryable`, not this function.
 
 `max_retries == 0` is *no ceiling*: a long-running turn is not allowed to die on
-a transient outage at hour three, so the default retries until the turn's cancel
-token fires. The cancel is the only honest stop -- nothing about a bad
-provider's recovery time is knowable in advance.
+a transient outage at hour three, so a home that sets nothing retries until the
+turn's cancel token fires. The cancel is the only honest stop -- nothing about a
+bad provider's recovery time is knowable in advance. The shipped default is `5`,
+which stops after five retries and fails the turn.
 
 ## the wait for an answer grows with the session
 
@@ -695,9 +722,9 @@ than on a word of it. The prompt replays clean, the captured thinking is ordinar
 and a keyword scan of three sessions found nothing. So the inspection is misfiring, and
 the request is worth sending again.
 
-It is retried under `MODERATION_RETRIES` of its own, never under `max_retries`: this home
-sets that to 0, which this module reads as *no ceiling*, and a provider genuinely
-blocking content must not loop for ever. Exhausted, the verdict stands, the turn ends,
+It is retried under `MODERATION_RETRIES` of its own, never under `max_retries`: a home
+that sets that to 0 gets *no ceiling* from it, and a provider genuinely blocking
+content must not loop for ever. Exhausted, the verdict stands, the turn ends,
 and the failure is the monitor's -- which is the same path a refusal always took.
 
 `agent` adds the second half: each absorbed verdict is counted per turn, and the fourth
