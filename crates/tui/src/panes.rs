@@ -278,6 +278,13 @@ pub struct Panes {
     listed: Vec<crate::Listed>,
     /// The rows that announcement puts in the list: SPEC's session list, as a tree.
     list_rows: Vec<Row>,
+    /// The marked sessions, drawn in the list's fixed bottom section.
+    ///
+    /// # Invariant
+    ///
+    /// A view of the announcement's `marked` flag: the tree holds no marked session,
+    /// and the bottom section holds every one of them, in the announcement's order.
+    marked_rows: Vec<Row>,
     /// The names whose rows are folded away, by their own full name.
     ///
     /// # Invariant
@@ -332,6 +339,7 @@ impl Panes {
             panes: Vec::new(),
             listed: Vec::new(),
             list_rows: Vec::new(),
+            marked_rows: Vec::new(),
             folded: std::collections::BTreeSet::new(),
             expanded_headers: std::collections::BTreeSet::new(),
             unseen: std::collections::BTreeSet::new(),
@@ -471,9 +479,17 @@ impl Panes {
         &self.list_rows
     }
 
-    /// The row a session's own name draws, when the tree holds one.
+    /// The rows of the list's fixed bottom section: the pinned sessions.
+    pub fn marked_rows(&self) -> &[Row] {
+        &self.marked_rows
+    }
+
+    /// The row a session's own name draws, when the list holds one.
     pub fn row_of(&self, name: &str) -> Option<&Row> {
-        self.list_rows.iter().find(|row| row.name == name)
+        self.marked_rows
+            .iter()
+            .chain(self.list_rows.iter())
+            .find(|row| row.name == name)
     }
 
     /// Folds this row's children away, or brings them back.
@@ -492,7 +508,9 @@ impl Panes {
 
     /// The rows of the list, as the announcement and the folded names make them.
     fn rebuild_rows(&mut self) {
-        self.list_rows = tree::rows(&self.listed, &self.folded, &self.unseen);
+        let rows = tree::rows(&self.listed, &self.folded, &self.unseen);
+        self.list_rows = rows.tree;
+        self.marked_rows = rows.marked;
     }
 
     /// Whether this session has a window beside the list.

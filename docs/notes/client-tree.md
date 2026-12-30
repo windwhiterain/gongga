@@ -13,7 +13,10 @@ its own row.
 
 One row of the list. `name` is what the row stands for, `label` is what it draws --
 the last segment. The two differ on purpose: the list draws `api` under `work`, and a
-command, a click or a window header still names `work/api`.
+command, a click or a window header still names `work/api`. A marked session is the
+one exception: it is drawn in the fixed bottom section by its whole name, `depth` 0,
+because its group rows are not in that section. `marked` is the session's pin as the
+server states it (`SessionInfo.marked`).
 
 `session` and `group` are two facts about one row, because a name can have both. A
 session called `work` and a session called `work/api` draw one row for `work` that is

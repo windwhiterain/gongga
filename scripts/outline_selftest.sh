@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The history outline: a turn's end states its answer's row, `ls_outline` reads the
-# nodes, the client draws them and keeps its own key marks, and a jump places the
-# answer. A real server, the fake LLM, real `gongga-client` children over the pipe,
-# and a restart: the nodes are the event log's and outlive the process; the marks
-# are client.toml's and outlive the client.
+# nodes, the client draws them, the key marks are server state, and a jump places
+# the answer. A real server, the fake LLM, real `gongga-client` children over the
+# pipe, and a restart: the nodes and their marks outlive the process and are shared
+# by every client.
 #
 # One verdict line at the end. `-v` prints each check.
 set -uo pipefail
@@ -82,13 +82,10 @@ trap cleanup EXIT
 
 mkdir -p "$work"
 rm -rf "$home" "$client_a" "$client_b"; mkdir -p "$home" "$client_a" "$client_b"
-# The content checkout, cloned from this repository's own ship: a start needs no
-# network, and the clone is independent (no gitfile pointing at another repo).
-main_repo=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-main_repo=$(dirname "$main_repo")
-if [[ -d "$main_repo/ship" ]]; then
-  git clone -q --local "$main_repo/ship" "$home/ship" 2>/dev/null
-fi
+# The checkout under test, not the running home: a worktree has its own submodule,
+# and a test must not depend on what somebody's home installed. A clone, not a copy:
+# the submodule's `.git` is a file pointing outside it, which the server refuses.
+git clone -q --no-hardlinks "$root/ship" "$home/ship" 2>/dev/null
 : > "$log"
 
 # The endpoint refuses this model id, which is how a failed turn is produced fast.
@@ -317,9 +314,8 @@ def outline_frame(client, name, pred, since=0):
         40, since)
 
 def marks_of(client_home):
-    return {m.group(1): m.group(2) for m in re.finditer(
-        r'\[\[outline_mark\]\]\nname = "(.*?)"\nvalue = "(.*?)"',
-        read(os.path.join(client_home, "client.toml")))}
+    """No mark lives in client.toml any more: the outline's marks are server state."""
+    return "outline_mark" in read(os.path.join(client_home, "client.toml"))
 
 a = Client(client_a, "a")
 try:
@@ -337,9 +333,12 @@ try:
                       since)
     ok("a key mark republishes the outline with the node marked", f is not None,
        json.dumps(f) if f else json.dumps(a.frames[since:])[:800])
-    ok("the mark is client.toml's, per session and row",
-       wait_for(lambda: marks_of(client_a).get("outline/one") == str(node2.get("index")), 10),
-       json.dumps(marks_of(client_a)))
+    ok("the mark is server state, stated by ls_outline",
+       wait_for(lambda: any(n.get("index") == node2.get("index") and n.get("marked")
+                            for n in (outline("outline/one") or [])), 10),
+       json.dumps(outline("outline/one")))
+    ok("client.toml holds no outline mark", not marks_of(client_a),
+       read(os.path.join(client_a, "client.toml")))
 
     since = len(a.frames)
     a.submit('/jump_to --session "outline/one" --index %d' % node1.get("index", 0))
@@ -351,10 +350,9 @@ try:
     try:
         b.submit('/set_render_session --session "outline/one" --show true')
         b.send({"intent": "room", "windows": [["outline/one", 40]]})
-        f = outline_frame(b, "outline/one", lambda ns: len(ns) == 2)
-        ok("another client marks independently",
-           f is not None and all(n.get("marked") is False for n in f.get("nodes", [])),
-           json.dumps(f))
+        f = outline_frame(b, "outline/one",
+                          lambda ns: any(n.get("index") == node2.get("index") and n.get("marked") for n in ns))
+        ok("another client sees the same mark", f is not None, json.dumps(f))
     finally:
         b.close()
 finally:
@@ -369,6 +367,20 @@ try:
     ok("the mark outlives the client", f is not None, json.dumps(f))
 finally:
     a2.close()
+
+# The mark is a row of `outline_marks`: it outlives the server that stated it.
+pid = read(os.path.join(home, "server.lock")).strip()
+if pid.isdigit():
+    subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True)
+wait_for(lambda: not os.path.exists(os.path.join(home, "server.lock"))
+         or read(os.path.join(home, "server.lock")).strip() != pid, 15)
+env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+srv = subprocess.Popen([server_bin, "--home", home, "--bind", "127.0.0.1:" + port, "--log", "info"],
+                       stdout=open(log, "ab"), stderr=subprocess.STDOUT, env=env)
+ok("the server comes back with the mark",
+   wait_for(lambda: any(n.get("index") == node2.get("index") and n.get("marked")
+                        for n in (outline("outline/one") or [])), 60),
+   json.dumps(outline("outline/one")))
 
 sys.exit(1 if any(not passed for _, passed in checks) else 0)
 PY

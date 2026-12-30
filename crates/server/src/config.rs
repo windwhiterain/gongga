@@ -59,6 +59,14 @@ pub const DEFAULT_CACHE_TTL_SECS: u64 = 0;
 /// The share of a planned entry's lines that may change before it is re-sent.
 pub const DEFAULT_PLAN_CHANGE_TOLERANCE: f64 = 0.2;
 
+/// How long a session stays inactive before the archive sweep moves it out.
+///
+/// # Invariant
+///
+/// Seconds, and `0` is off: a home that states nothing gets three days, and a home
+/// that states `0` archives nothing. SPEC's `## Session Archive`.
+pub const DEFAULT_ARCHIVE_AFTER_SECS: u64 = 3 * 24 * 3600;
+
 /// The room left below which a volume counts as out of room, in MiB.
 ///
 /// # Invariant
@@ -459,6 +467,8 @@ pub struct SessionDefaults {
     /// keeps it; a row this build cannot read reads as `read` (`Mode::of`), so a
     /// newer build's word is never a widening here.
     pub mode: crate::explore::Mode,
+    /// How long a session stays inactive before the archive sweep moves it.
+    pub archive_after_secs: u64,
 }
 
 /// The on-disk shape. Every field is optional so a config file can be tiny.
@@ -504,6 +514,8 @@ impl FileConfig {
 struct FileSession {
     /// `all`, `read`, or `chat`. Absent is the compiled default, `all`.
     mode: Option<String>,
+    /// Seconds a session stays inactive; absent is three days, `0` archives nothing.
+    archive_after_secs: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -991,7 +1003,15 @@ impl Config {
                 crate::explore::Mode::parse(word).map_err(|e| anyhow::anyhow!("[session] {e}"))?
             }
         };
-        let session = SessionDefaults { mode: session_mode };
+        let session = SessionDefaults {
+            mode: session_mode,
+            archive_after_secs: file
+                .session
+                .as_ref()
+                .and_then(|session| session.archive_after_secs)
+                .or_else(|| env_or("GONGGA_ARCHIVE_AFTER_SECS").and_then(|v| v.parse().ok()))
+                .unwrap_or(DEFAULT_ARCHIVE_AFTER_SECS),
+        };
 
         Ok(Self {
             read: READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,

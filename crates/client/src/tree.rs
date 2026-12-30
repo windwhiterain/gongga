@@ -61,6 +61,8 @@ pub struct Row {
     pub mark: Mark,
     /// Whether this row's children are folded away. Only a group can be.
     pub collapsed: bool,
+    /// Whether the session is pinned: drawn in the bottom section, never archived.
+    pub marked: bool,
 }
 
 impl Row {
@@ -73,10 +75,10 @@ impl Row {
     ///
     /// # Invariant
     ///
-    /// The frame and the click both place the marker here: the status column and its
-    /// space come first, then the indent.
+    /// The frame and the click both place the marker here: the pin column and its
+    /// space, then the status column and its space, then the indent.
     pub fn marker_column(&self) -> usize {
-        2 + self.indent()
+        4 + self.indent()
     }
 
     /// The column a fold is drawn in: `|` when this row is folded, nothing otherwise.
@@ -95,6 +97,21 @@ impl Row {
     }
 }
 
+/// The session list as the frame draws it: the tree above, the pins below.
+///
+/// # Invariant
+///
+/// A marked session is drawn in `marked` and nowhere in `tree`: its row names its
+/// whole name and stands at no depth, so the bottom section never depends on a
+/// group row it would have to indent under. See `docs/notes/client-tree.md`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Rows {
+    /// The unmarked sessions' tree: every name and every prefix of one.
+    pub tree: Vec<Row>,
+    /// The marked sessions, each one row, in the layout's order.
+    pub marked: Vec<Row>,
+}
+
 /// One node of the tree being built, before it is a row.
 struct Node {
     name: String,
@@ -111,21 +128,38 @@ struct Node {
     latest: usize,
 }
 
-/// The rows the list draws: every session's name, and every prefix of one.
+/// The list's rows: the unmarked sessions' tree, and the marked sessions.
 ///
 /// # Invariant
 ///
-/// Siblings keep the layout's order, oldest first, and a group stands where its newest
-/// session is; a folded name keeps its rows, and unfolding it costs no data.
+/// Siblings keep the layout's order, oldest first, and a group stands where its
+/// newest session is; a folded name keeps its rows. A marked session leaves the
+/// tree wholly: the bottom section draws it by its whole name.
 ///
-/// A row that names a session reports that session alone; a row that only groups
-/// reports the strongest mark below it. The row clicked for a window answers for that
-/// window. See `docs/notes/client-tree.md`.
-pub fn rows(listed: &[Listed], folded: &BTreeSet<String>, unseen: &BTreeSet<String>) -> Vec<Row> {
+/// A row that names a session reports that session alone; a group row reports the
+/// strongest mark below it. See `docs/notes/client-tree.md`.
+pub fn rows(listed: &[Listed], folded: &BTreeSet<String>, unseen: &BTreeSet<String>) -> Rows {
+    let mut marked: Vec<Row> = Vec::new();
+    let mut inside: Vec<&Listed> = Vec::new();
+    for listed in listed {
+        match listed.marked {
+            true => marked.push(Row {
+                name: listed.name.clone(),
+                label: listed.name.clone(),
+                depth: 0,
+                session: true,
+                group: false,
+                mark: mark_of(listed, unseen),
+                collapsed: false,
+                marked: true,
+            }),
+            false => inside.push(listed),
+        }
+    }
     let mut nodes: Vec<Node> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut roots: Vec<usize> = Vec::new();
-    for (place, listed) in listed.iter().enumerate() {
+    for (place, listed) in inside.into_iter().enumerate() {
         let mark = mark_of(listed, unseen);
         let mut prefix = String::new();
         let mut parent: Option<usize> = None;
@@ -192,13 +226,14 @@ pub fn rows(listed: &[Listed], folded: &BTreeSet<String>, unseen: &BTreeSet<Stri
                 false => node.under,
             },
             collapsed,
+            marked: false,
         });
         if collapsed {
             continue;
         }
         stack.extend(node.children.iter().rev().copied());
     }
-    rows
+    Rows { tree: rows, marked }
 }
 
 /// The mark of one session: what it is doing, or that it stopped unseen.

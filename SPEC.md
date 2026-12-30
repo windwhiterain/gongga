@@ -302,11 +302,19 @@ fn import_skill(path: path, name: optional[str] = none, session: Session = calle
 fn del_skill(name: str, session: Session = caller())
   # removes one import; installed layers are untouched, and a name the import
   # shadowed resolves to the installed skill again.
-fn ls_outline(session: Session = caller()) -> list[{turn: int, index: int, label: str}]
+fn ls_outline(session: Session = caller()) -> list[{turn: int, index: int, label: str, marked: bool}]
   # one node per turn that ended with a final answer, in turn order: `index` is the
   # transcript row of the turn's last assistant text row, `label` its first non-empty
-  # line. Read from the session's `turn_end` records; a turn that ended without an
-  # answer, or one recorded before the outline, states no node.
+  # line, `marked` whether the node is a key node. Read from the session's `turn_end`
+  # records; a turn that ended without an answer, or one recorded before the outline,
+  # states no node.
+fn set_outline_mark(session: Session = caller(), index: int, marked: bool = true)
+  # states one outline node's key mark. Server state, shared by every client: one
+  # row per marked transcript row, and every client applies the change to the node
+  # it holds. `marked: false` clears it.
+fn mark_session(session: Session = caller(), marked: bool = true)
+  # pins or unpins one session. A marked session is drawn in the session list's
+  # fixed bottom section and is never archived.
 ```
 ## Python Cmd
 provided by a shipped uv python package.
@@ -332,6 +340,21 @@ runs on.
 
 ## Server State
 everything in database (sqlite) under a home directory, structured for agentic retrieval/mutation.
+
+## Session Archive
+- a session inactive for `[session] archive_after_secs` (default three days; `0` archives
+  nothing) is moved out of the live database into `archive.db` beside it, a database
+  no migration touches.
+- activity is the latest of creation, the session's last turn end, and the last watch a
+  client stated. A session watched right now, a marked one, one running or waiting, and
+  one that still holds work (goal, draft, dream, schedule, subscription, channel,
+  detached job, pending task) is never archived.
+- the archive database is one fixed table `archived_rows(session, table_name, row,
+  archived_at)`: each row the JSON object of its columns. The copy commits before the
+  live rows go, and the session disappears from every client like a deletion.
+- `mark_session` pins a session: it is drawn in the session list's fixed bottom section
+  and never archived. The pin is server state, published in the session's `state` and
+  `ls_session`.
 
 ## Prompt
 after the system prompt, before the first user message, inject two messages: one with useful information about session name, harness version (commit id), cwd, time; one introducing the parameters every tool call shares besides its own arguments. they are stamped once with the session's first prompt row and never re-rendered.
@@ -413,7 +436,11 @@ continuation can read back what the copy came from.
 ## UI
 - main (vertical)
   - horizontal
-    - [session{name (click: toggle show, if show change to true, set sticky session, if false and sticky, del sticky session; a modifier click toggles that one alone, a shift/alt+click (Alt in the Windows Terminal and VS Code, which reserve Shift for text selection) selects the visible rows from the last plain click through this one, one shown set)}] (vertical scroll, tree: a prefix of a name is a group row, a click on its marker folds it away)
+    - [session{pin, name (click: toggle show, if show change to true, set sticky session, if false and sticky, del sticky session; a modifier click toggles that one alone, a shift/alt+click (Alt in the Windows Terminal and VS Code, which reserve Shift for text selection) selects the visible rows from the last plain click through this one, one shown set)}] (vertical scroll, tree: a prefix of a name is a group row, a click on its marker folds it away)
+      - the pin column (two columns at a row's left, a session row's own) toggles the
+        session's mark; a click on the name keeps the gesture above. A marked session is
+        drawn again in a fixed bottom section below a rule (one row per marked session,
+        in the list's order, never scrolling), and the tree holds no marked session.
     - [{session(show = true){name, context (in tokens), cached (in n%, latest), tps (latest), ttft (latest), cwd, worktree{merged, changed}, model, thinking_effort, context_limit}(click: set sticky session), events, outline}] (horizontal split):(vertical)
   - [active_quota{[provider, [mouth n%] [week n%] [5h n%] [credit n] [money n¥]] [resets: [mouth MM-DD HH:MM] [week MM-DD HH:MM] [5h MM-DD HH:MM]]} (horizontal, wrapped)]: update each step end. A window's reset instant is shown as `MM-DD HH:MM` in the front-end machine's local zone beside it only when the provider reported a parseable instant with an explicit offset; unstated or unreadable stays unstated.
     - the `k` providers asked most recently, one row each, in that order; the rows are drawn side
@@ -489,11 +516,12 @@ events (vertical) :=
 - a click on a node's label jumps the events to that row, the answer at the pane's top;
   a click on its mark column toggles the key mark. Both the node list and the key section
   answer clicks.
-- key marks are this client's own state (`client.toml`, per session and transcript row),
-  never sent to the server: two clients mark independently, and a mark outlives a
-  connection because the row it names is append-only.
+- key marks are server state (`outline_marks`, one row per marked transcript row),
+  stated by `set_outline_mark` and shared by every client of the server: a mark
+  outlives a connection because the row it names is append-only, and every client
+  applies a changed mark to the node it holds.
 - nodes are server state: the `turn_end` record carries `turn` and `answer_index`, and
-  `ls_outline` reads the session's whole outline from those records. A client asks it for
+  `ls_outline` reads the session's whole outline and its marks. A client asks it for
   the sessions it shows and appends nodes as `turn_end` records arrive.
 
 ## Sticky
@@ -514,8 +542,6 @@ RenderConfig := {
   outline_width: int = 24, # columns each shown window gives its history outline; 0 folds it
 }
 def set_render(config: RenderConfig[..])
-def set_outline_mark(session: Session, index: int, marked: bool = true)
-  # this client's key mark for one outline node; kept in client.toml, never sent to the server.
 def jump_to(session: Session, index: int)
   # place the session's events at a transcript row, the answer at the top of the pane.
 ClientSessionConfig := {

@@ -182,6 +182,30 @@ fn schema() -> &'static str {
 /// What a character costs when nothing has been measured; see `docs/notes/server-store.md`.
 pub const CHARS_PER_TOKEN: f64 = 4.0;
 
+/// The tables one session's rows live in, and the column that names the session.
+///
+/// # Invariant
+///
+/// The one list the archive copies and the delete below mirrors: a table that
+/// names a session is a row here, or archiving would leave half a session behind.
+/// See `docs/notes/server-archive.md`.
+const ARCHIVED_TABLES: &[(&str, &str)] = &[
+    ("sessions", "id"),
+    ("messages", "session_id"),
+    ("steps", "session_id"),
+    ("tool_calls", "session_id"),
+    ("events", "session_id"),
+    ("drafts", "session_id"),
+    ("goals", "session_id"),
+    ("outline_marks", "session_id"),
+    ("pending_tasks", "session"),
+    ("detached_jobs", "session"),
+    ("schedules", "session"),
+    ("subscriptions", "session"),
+    ("channels", "session"),
+    ("state", "session"),
+];
+
 /// The head occupies indexes `1..=HEAD_SLOTS`: instructions, tools, agents_md, index, and info. Ordinary rows follow.
 pub const HEAD_SLOTS: i64 = 5;
 
@@ -694,7 +718,8 @@ impl Store {
                     s.live_compact_mode,
                     s.prefix_cache_plan, s.tape_tokens,
                     (SELECT g.state FROM goals g WHERE g.session_id = s.id) AS goal,
-                    s.extensions, s.skills, s.harness_control
+                    s.extensions, s.skills, s.harness_control,
+                    s.marked, s.active_at
              FROM sessions s";
 
     /// Every session in `error` because of a provider, with what a monitor turn
@@ -914,6 +939,8 @@ impl Store {
             extensions: r.get(31)?,
             skills: r.get(32)?,
             harness_control: r.get::<_, i64>(33)? != 0,
+            marked: r.get::<_, i64>(34)? != 0,
+            active_at: r.get(35)?,
         })
     }
 
@@ -1099,6 +1126,218 @@ impl Store {
             params![mode, now_millis(), id],
         )?;
         Ok(())
+    }
+
+    /// Pins or unpins one session: a marked row is drawn in the list's bottom section.
+    pub fn set_session_marked(&self, id: i64, marked: bool) -> anyhow::Result<()> {
+        self.lock().execute(
+            "UPDATE sessions SET marked = ?1 WHERE id = ?2",
+            params![i64::from(marked), id],
+        )?;
+        Ok(())
+    }
+
+    /// Writes the watch instant on every session a connection renders.
+    ///
+    /// # Invariant
+    ///
+    /// One statement for the whole set, so a watch that names three sessions is one
+    /// write and a session the set never named keeps the instant it had.
+    pub fn touch_sessions_active(&self, names: &[String], at: i64) -> anyhow::Result<usize> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let mut touched = 0;
+        for name in names {
+            touched += tx.execute(
+                "UPDATE sessions SET active_at = ?1 WHERE name = ?2",
+                params![at, name],
+            )?;
+        }
+        tx.commit()?;
+        Ok(touched)
+    }
+
+    /// States one outline node's key mark for a session.
+    ///
+    /// # Invariant
+    ///
+    /// One row per marked transcript row: the row is append-only, so a mark names
+    /// the same answer across restarts. A session's delete takes its marks with it
+    /// through the foreign key.
+    pub fn set_outline_mark(
+        &self,
+        session_id: i64,
+        index: i64,
+        marked: bool,
+    ) -> anyhow::Result<()> {
+        let conn = self.lock();
+        match marked {
+            true => conn.execute(
+                "INSERT OR IGNORE INTO outline_marks (session_id, [index]) VALUES (?1, ?2)",
+                params![session_id, index],
+            )?,
+            false => conn.execute(
+                "DELETE FROM outline_marks WHERE session_id = ?1 AND [index] = ?2",
+                params![session_id, index],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// The outline rows this session marks as key.
+    pub fn outline_marks(
+        &self,
+        session_id: i64,
+    ) -> anyhow::Result<std::collections::BTreeSet<i64>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare("SELECT [index] FROM outline_marks WHERE session_id = ?1")?;
+        let rows = stmt.query_map(params![session_id], |r| r.get::<_, i64>(0))?;
+        let mut marks = std::collections::BTreeSet::new();
+        for row in rows {
+            marks.insert(row?);
+        }
+        Ok(marks)
+    }
+
+    /// Whether any work still belongs to one session: a turn owed, a goal, a dream or a job.
+    ///
+    /// # Invariant
+    ///
+    /// One statement over every table that can name the session, so the archive
+    /// sweep asks once and a table it forgot would be a missing term here.
+    pub fn session_held(&self, id: i64, name: &str) -> anyhow::Result<bool> {
+        let conn = self.lock();
+        let held: i64 = conn.query_row(
+            "SELECT
+                EXISTS(SELECT 1 FROM sessions WHERE id = ?1
+                       AND (canceled != 0 OR waiting_until IS NOT NULL))
+             OR EXISTS(SELECT 1 FROM goals WHERE session_id = ?1)
+             OR EXISTS(SELECT 1 FROM drafts WHERE session_id = ?1)
+             OR EXISTS(SELECT 1 FROM sessions WHERE dream_of = ?1)
+             OR EXISTS(SELECT 1 FROM schedules WHERE session = ?2)
+             OR EXISTS(SELECT 1 FROM subscriptions WHERE session = ?2)
+             OR EXISTS(SELECT 1 FROM channels WHERE session = ?2)
+             OR EXISTS(SELECT 1 FROM detached_jobs WHERE session = ?2)
+             OR EXISTS(SELECT 1 FROM pending_tasks WHERE session = ?2)",
+            params![id, name],
+            |r| r.get(0),
+        )?;
+        Ok(held != 0)
+    }
+
+    /// The archive database beside the live one: `archive.db` in the same home.
+    pub fn archive_path(&self) -> PathBuf {
+        match self.path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join("archive.db"),
+            _ => PathBuf::from("archive.db"),
+        }
+    }
+
+    /// Moves one session out of the live database and into `archive.db` beside it.
+    ///
+    /// # Invariant
+    ///
+    /// The archive database is one fixed table no migration touches:
+    /// `archived_rows(session, table_name, row, archived_at)`, each row the JSON
+    /// object of its columns. The copy commits before the live rows go, and rows
+    /// already archived for the session are replaced, so a retry writes one archive.
+    /// Answers the rows moved; `None` is a name no row holds.
+    pub fn archive_session(&self, name: &str) -> anyhow::Result<Option<usize>> {
+        let mut conn = self.lock();
+        let Some(id): Option<i64> = conn
+            .query_row(
+                "SELECT id FROM sessions WHERE name = ?1",
+                params![name],
+                |r| r.get(0),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut rows: Vec<(&'static str, String)> = Vec::new();
+        for (table, key) in ARCHIVED_TABLES {
+            let value = match *key {
+                "session" => rusqlite::types::Value::Text(name.to_string()),
+                _ => rusqlite::types::Value::Integer(id),
+            };
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {table} WHERE {key} = ?1"))?;
+            let columns: Vec<String> = stmt
+                .column_names()
+                .iter()
+                .map(|column| (*column).to_string())
+                .collect();
+            let mut query = stmt.query(params![value])?;
+            while let Some(row) = query.next()? {
+                let mut object = serde_json::Map::new();
+                for (at, column) in columns.iter().enumerate() {
+                    let value = match row.get_ref(at)? {
+                        rusqlite::types::ValueRef::Null => serde_json::Value::Null,
+                        rusqlite::types::ValueRef::Integer(n) => serde_json::json!(n),
+                        rusqlite::types::ValueRef::Real(f) => serde_json::json!(f),
+                        rusqlite::types::ValueRef::Text(t) => {
+                            serde_json::Value::String(String::from_utf8_lossy(t).into_owned())
+                        }
+                        rusqlite::types::ValueRef::Blob(b) => anyhow::bail!(
+                            "a {table} row holds a blob ({column}, {} bytes), which the \
+                             archive stores as columns only",
+                            b.len()
+                        ),
+                    };
+                    object.insert(column.clone(), value);
+                }
+                rows.push((*table, serde_json::Value::Object(object).to_string()));
+            }
+        }
+        let moved = rows.len();
+        let archived_at = now_millis();
+        let archive = Connection::open(self.archive_path())?;
+        archive.pragma_update(None, "journal_mode", "WAL")?;
+        archive.execute_batch(
+            "CREATE TABLE IF NOT EXISTS archived_rows (
+                 id INTEGER PRIMARY KEY,
+                 session TEXT NOT NULL,
+                 table_name TEXT NOT NULL,
+                 row TEXT NOT NULL,
+                 archived_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS archived_rows_by_session
+                 ON archived_rows(session, id);",
+        )?;
+        {
+            let tx = archive.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM archived_rows WHERE session = ?1",
+                params![name],
+            )?;
+            for (table, row) in &rows {
+                tx.execute(
+                    "INSERT INTO archived_rows (session, table_name, row, archived_at) \
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![name, table, row, archived_at],
+                )?;
+            }
+            tx.commit()?;
+        }
+        // The live rows go only after the archive holds every one of them.
+        let tx = conn.transaction()?;
+        // The session row goes first: its delete cascades the transcript and the
+        // cut trigger spares a session that is gone.
+        tx.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        for (table, key) in ARCHIVED_TABLES {
+            if *table == "sessions" {
+                continue;
+            }
+            let value = match *key {
+                "session" => rusqlite::types::Value::Text(name.to_string()),
+                _ => rusqlite::types::Value::Integer(id),
+            };
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE {key} = ?1"),
+                params![value],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(moved))
     }
 
     pub fn set_status(&self, id: i64, status: SessionStatus) -> anyhow::Result<()> {
@@ -4695,6 +4934,10 @@ pub struct SessionRow {
     /// shadows an installed name here and nowhere else. Published whole in the
     /// session's `state`, so the row's delta carries it without a second event.
     pub skills: Option<String>,
+    /// Whether the operator pinned this session: see `docs/notes/server-archive.md`.
+    pub marked: bool,
+    /// When a client last watched this session, in epoch milliseconds.
+    pub active_at: Option<i64>,
 }
 
 /// A dream clone: dreaming off, live compact explicitly off, the default mode.

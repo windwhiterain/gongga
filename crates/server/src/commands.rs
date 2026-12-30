@@ -74,6 +74,8 @@ pub struct Dispatch {
     pub shutting_down: Arc<AtomicBool>,
     /// Pulled after the cancel acknowledgement has had a chance to leave.
     pub shutdown: CancellationToken,
+    /// The sessions the open connections render: in use right now, never archived.
+    pub watching: Arc<crate::net::Watching>,
 }
 
 /// Who asked for a command, as far as the server can tell.
@@ -657,6 +659,8 @@ const NATIVE: &[&str] = &[
     "rename_channel",
     "get_trajectory",
     "ls_outline",
+    "set_outline_mark",
+    "mark_session",
     "clone_session",
     "sync_session",
     "list_skills",
@@ -884,6 +888,8 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         }
         "get_trajectory" => get_trajectory(d, args, origin.session()).await,
         "ls_outline" => ls_outline(d, args, origin.session()).await,
+        "set_outline_mark" => set_outline_mark(d, args, origin.session()).await,
+        "mark_session" => mark_session(d, args, origin).await,
         "new_channel" => new_channel(d, args, origin.session()).await,
         "new_channel_id" => new_channel_id(d, args, origin.session()).await,
         "input_channel" => input_channel(d, args, origin.session()).await,
@@ -1223,12 +1229,11 @@ pub(crate) fn guard_harness_control(
     };
     let named = args.word("session").map(path_of);
     let target = match name {
-        "send_message" | "get_trajectory" | "ls_outline" | "mute_keepalive" | "new_channel"
-        | "new_channel_id" | "input_channel" | "rename_channel" | "ls_channel" | "del_channel"
-        | "subscribe" | "del_subscription" | "ls_subscription" | "set_goal" | "del_goal"
-        | "import_skill" | "del_skill" | "ls_skill" | "set_session_alias" => {
-            session_of(args, Some(caller))
-        }
+        "send_message" | "get_trajectory" | "ls_outline" | "set_outline_mark" | "mark_session"
+        | "mute_keepalive" | "new_channel" | "new_channel_id" | "input_channel"
+        | "rename_channel" | "ls_channel" | "del_channel" | "subscribe" | "del_subscription"
+        | "ls_subscription" | "set_goal" | "del_goal" | "import_skill" | "del_skill"
+        | "ls_skill" | "set_session_alias" => session_of(args, Some(caller)),
         "set_session" | "new_session" | "interrupt_session" | "sync_session" => {
             args.word("id").map(path_of)
         }
@@ -2677,6 +2682,7 @@ async fn ls_session(d: &Dispatch, args: &Args) -> Outcome {
                 "thinking_effort": row.thinking_effort,
                 "created_at": row.created_at,
                 "updated_at": row.updated_at,
+                "marked": row.marked,
             })
         })
         .collect();
@@ -4378,11 +4384,92 @@ async fn ls_outline(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome 
         Ok(nodes) => nodes,
         Err(e) => return Outcome::err(e.to_string()),
     };
+    let marks = match d.store.outline_marks(session.id()) {
+        Ok(marks) => marks,
+        Err(e) => return Outcome::err(e.to_string()),
+    };
     let listed: Vec<serde_json::Value> = nodes
         .iter()
-        .map(|(turn, index, label)| serde_json::json!({"turn": turn, "index": index, "label": label}))
+        .map(|(turn, index, label)| {
+            serde_json::json!({
+                "turn": turn,
+                "index": index,
+                "label": label,
+                "marked": marks.contains(index),
+            })
+        })
         .collect();
     Outcome::ok(serde_json::json!({"nodes": listed}))
+}
+
+/// States one outline node's key mark: server state, shared by every client.
+///
+/// # Invariant
+///
+/// One row per marked transcript row, and the mark is announced to every connection:
+/// a client that draws the session applies it to the node it holds, and one that
+/// draws no such window ignores it. See `docs/notes/history-outline.md`.
+async fn set_outline_mark(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
+    let name = match caller_session("set_outline_mark", args, caller) {
+        Ok(name) => name,
+        Err(refusal) => return refusal,
+    };
+    let index = match count_of(args, "index") {
+        Ok(Some(index)) => index,
+        Ok(None) => {
+            return Outcome::err("set_outline_mark takes an `index`: the node's transcript row");
+        }
+        Err(e) => return Outcome::err(format!("--index: {e}")),
+    };
+    let marked = match flag_of(args, "marked") {
+        Ok(flag) => flag.unwrap_or(true),
+        Err(e) => return Outcome::err(format!("--marked: {e}")),
+    };
+    let Ok(Some(row)) = d.store.get_session(&name) else {
+        return Outcome::err(format!("no session named {name}"));
+    };
+    if let Err(e) = d.store.set_outline_mark(row.id, index, marked) {
+        return Outcome::err(format!("could not state the mark: {e}"));
+    }
+    d.bus.publish(Event::OutlineMark {
+        session: name.clone(),
+        index,
+        marked,
+    });
+    Outcome::ok(format!(
+        "outline node {index} of {name} {}",
+        if marked { "marked" } else { "unmarked" }
+    ))
+}
+
+/// Pins or unpins one session: a marked session is drawn in the list's bottom section.
+///
+/// # Invariant
+///
+/// The row is the one state: the sweep reads it and every client reads the session's
+/// delta, so two windows cannot disagree about what is pinned. A changed mark is
+/// published once, the way any other row change is. See `docs/notes/server-archive.md`.
+async fn mark_session(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
+    let marked = match flag_of(args, "marked") {
+        Ok(flag) => flag.unwrap_or(true),
+        Err(e) => return Outcome::err(format!("--marked: {e}")),
+    };
+    let Some(name) = session_of(args, origin.session()) else {
+        return Outcome::err(
+            "mark_session acts on a session: name one, or run it from a session's shell",
+        );
+    };
+    let Ok(Some(row)) = d.store.get_session(&name) else {
+        return Outcome::err(format!("no session named {name}"));
+    };
+    if let Err(e) = d.store.set_session_marked(row.id, marked) {
+        return Outcome::err(format!("could not state the mark: {e}"));
+    }
+    publish_sessions(d);
+    Outcome::ok(format!(
+        "session {name} {}",
+        if marked { "marked" } else { "unmarked" }
+    ))
 }
 
 /// The reply `get_trajectory` makes: the window and where the transcript ends.
@@ -5580,6 +5667,7 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
         }),
         state: d.store.session_state(&row.name).unwrap_or_default(),
         goal: row.goal.map(|state| state.as_str().to_string()),
+        marked: row.marked,
     }
 }
 

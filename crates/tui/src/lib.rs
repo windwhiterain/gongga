@@ -149,6 +149,8 @@ pub enum UiEvent {
 pub enum Part {
     /// The session list, which scrolls its own rows.
     List,
+    /// The pin column of one session row: the click toggles the session's mark.
+    Pin,
     /// The two columns that fold one row of the list away.
     Fold,
     /// One session's top bar: its header rows and the seam under them. A click folds
@@ -431,10 +433,12 @@ impl Screen {
             return Some(Hit { name, part });
         }
         if let Some(hit) = render::list_at(list, &self.panes, column, row) {
-            // The fold target folds; the name beside it does what a name does.
-            let part = match hit.fold {
-                true => Part::Fold,
-                false => Part::List,
+            // The pin toggles the mark, the fold target folds; the name beside
+            // them does what a name does.
+            let part = match (hit.pin, hit.fold) {
+                (true, _) => Part::Pin,
+                (false, true) => Part::Fold,
+                (false, false) => Part::List,
             };
             return Some(Hit {
                 name: hit.name,
@@ -704,7 +708,7 @@ impl Screen {
         // The list is its own scroll -- SPEC gives it one -- and the empty name
         // it is filed under is the pane, not a session.
         match hit.part {
-            Part::List | Part::Fold => self.panes.scroll_list_by(rows),
+            Part::List | Part::Pin | Part::Fold => self.panes.scroll_list_by(rows),
             Part::Outline | Part::OutlineBottom => {
                 self.panes.outline_scroll_by(&hit.name, rows);
             }
@@ -2176,6 +2180,18 @@ impl Tui {
             // A row that names no session is only a group, and the only thing that
             // can happen to it is folding.
             Part::Fold => self.screen.panes.toggle_row(&hit.name),
+            // The pin column toggles the session's mark: the archive sweep spares it.
+            Part::Pin => {
+                let marked = self
+                    .screen
+                    .panes
+                    .row_of(&hit.name)
+                    .is_some_and(|row| row.marked);
+                self.clicked = Some(client::protocol::Operation::MarkSession {
+                    session: hit.name.clone(),
+                    marked: !marked,
+                });
+            }
             // The outline's own clicks: the mark column toggles the key mark, the
             // label beside it jumps the events to the answer.
             Part::Outline => {

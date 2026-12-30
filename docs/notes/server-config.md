@@ -179,6 +179,14 @@ reads as. It is the creation default only: `set_session --mode` moves a session
 afterwards, and an old row keeps reading as `all` whatever the file says now, so a
 config edit cannot hand an existing session more rights.
 
+## Config::load_with_home (`[session] archive_after_secs`)
+
+How long a session stays inactive before the archive sweep moves it into `archive.db`
+beside the live database; absent is `DEFAULT_ARCHIVE_AFTER_SECS`, three days, and `0`
+archives nothing. `GONGGA_ARCHIVE_AFTER_SECS` states the same value. It is a threshold,
+not a budget: what it decides is when a row is moved, never whether it is kept. See
+`docs/notes/server-archive.md`.
+
 ## Config::load_with_home (key)
 
 Without a key anyone on the network could drive this machine's shell, so an

@@ -6,6 +6,7 @@ mod agent;
 mod agents;
 mod aliases;
 mod anthropic;
+mod archive;
 pub(crate) use ::relay::base64;
 mod blobs;
 mod body;
@@ -616,6 +617,7 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
         providers: providers::Handle,
         shutting_down: Arc::new(AtomicBool::new(false)),
         shutdown,
+        watching: Arc::new(crate::net::Watching::default()),
     });
     providers::on_scripted_models({
         let wake = dispatch.clone();
@@ -791,6 +793,18 @@ pub async fn run(args: Args) -> anyhow::Result<()> {
                 tracing::info!(started, "woke sessions holding an undelivered message");
             }
             monitor::sweep(&wake, &watch_home).await;
+        }
+    });
+
+    // SPEC's session archive: inactive sessions move out of the live database.
+    let archiving = dispatch.clone();
+    tokio::spawn(async move {
+        loop {
+            let swept = archive::sweep(&archiving).await;
+            if swept.archived > 0 {
+                tracing::info!(archived = swept.archived, "inactive sessions archived");
+            }
+            tokio::time::sleep(swept.pause).await;
         }
     });
 

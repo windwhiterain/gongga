@@ -481,6 +481,9 @@ pub struct Listed {
     /// The peer this session's shells run on; `None` is the server's machine.
     #[serde(default)]
     pub remote: Option<String>,
+    /// Whether the server pins this session: drawn in the list's bottom section.
+    #[serde(default)]
+    pub marked: bool,
 }
 
 /// Everything the window needs to lay itself out, as SPEC's UI section has it.
@@ -1058,8 +1061,6 @@ pub struct Client {
     quiet_reads: HashMap<u64, (u64, u64)>,
     /// Outline reads in flight, by server command id: the session each asked for.
     quiet_outlines: HashMap<u64, String>,
-    /// This client's key marks, merged into every outline it publishes.
-    marks: crate::window_state::OutlineMarks,
     /// Whether a link is open right now; while false, all server knowledge is
     /// stale.
     connected: bool,
@@ -1507,6 +1508,7 @@ impl Client {
                 title: title_note(s),
                 cwd: s.cwd.clone(),
                 remote: s.remote.clone(),
+                marked: s.marked,
             })
             .collect();
         for row in &self.seeded {
@@ -1693,7 +1695,6 @@ impl Client {
             quiet_skills: HashMap::new(),
             quiet_reads: HashMap::new(),
             quiet_outlines: HashMap::new(),
-            marks: crate::window_state::OutlineMarks::default(),
             connected: false,
             attempts: 0,
             draining: false,
@@ -1719,7 +1720,6 @@ impl Client {
     /// none: nothing is guessed, and nothing is written anywhere else.
     pub fn repoint(&mut self, root: &Path, endpoint: &str) {
         self.state = Some((root.to_path_buf(), endpoint.to_string()));
-        self.marks = crate::window_state::OutlineMarks::load(root);
         self.open_copy(root, endpoint);
         // Another endpoint is another server: no window of that one is a window of this.
         self.windows.clear();
@@ -1935,7 +1935,7 @@ impl Client {
                 (window.outline_fetched, window.outline.clone())
             };
             if !nodes.is_empty() {
-                sink.outline(&name, &self.merged_outline(&name, &nodes));
+                sink.outline(&name, &nodes);
             }
             if fetched || self.quiet_outlines.values().any(|asked| asked == &name) {
                 continue;
@@ -1957,26 +1957,31 @@ impl Client {
         messages
     }
 
-    /// One window's nodes with this client's key marks merged in.
-    fn merged_outline(
-        &self,
-        session: &str,
-        nodes: &[protocol::OutlineNode],
-    ) -> Vec<protocol::OutlineNode> {
-        nodes
-            .iter()
-            .map(|node| protocol::OutlineNode {
-                marked: self.marks.marked(session, node.index),
-                ..node.clone()
-            })
-            .collect()
-    }
-
-    /// Publishes one window's outline as it stands, marks merged.
+    /// Publishes one window's outline as the server stated it, marks included.
     fn emit_outline(&self, session: &str, sink: &mut dyn Sink) {
         if let Some(window) = self.windows.get(session) {
-            sink.outline(session, &self.merged_outline(session, &window.outline));
+            sink.outline(session, &window.outline);
         }
+    }
+
+    /// Records one `OutlineMark` event: the mark changed on the server.
+    ///
+    /// # Invariant
+    ///
+    /// A node this window does not hold yet is left alone: the next `ls_outline`
+    /// answer states the mark with the node. A duplicate event changes nothing.
+    fn apply_outline_mark(&mut self, session: &str, index: i64, marked: bool, sink: &mut dyn Sink) {
+        let Some(window) = self.windows.get_mut(session) else {
+            return;
+        };
+        let Some(node) = window.outline.iter_mut().find(|node| node.index == index) else {
+            return;
+        };
+        if node.marked == marked {
+            return;
+        }
+        node.marked = marked;
+        self.emit_outline(session, sink);
     }
 
     /// Records an `ls_outline` answer: the session's whole node list.
@@ -1991,7 +1996,7 @@ impl Client {
                     turn: row.get("turn")?.as_i64()?,
                     index: row.get("index")?.as_i64()?,
                     label: row.get("label")?.as_str()?.to_string(),
-                    marked: false,
+                    marked: row.get("marked").and_then(|v| v.as_bool()).unwrap_or(false),
                 })
             })
             .collect();
@@ -2036,19 +2041,6 @@ impl Client {
             marked: false,
         });
         self.emit_outline(session, sink);
-    }
-
-    /// States one node's key mark and republishes the outline it belongs to.
-    pub fn set_outline_mark(
-        &mut self,
-        session: &str,
-        index: i64,
-        marked: bool,
-        sink: &mut dyn Sink,
-    ) -> anyhow::Result<()> {
-        self.marks.set(session, index, marked)?;
-        self.emit_outline(session, sink);
-        Ok(())
     }
 
     /// Asks that one transcript row be placed at the top of a session's pane.
@@ -2453,6 +2445,13 @@ impl Client {
             Event::SessionGone { name } => {
                 self.drop_session(&name, sink);
                 self.refresh(sink);
+            }
+            Event::OutlineMark {
+                session,
+                index,
+                marked,
+            } => {
+                self.apply_outline_mark(&session, index, marked, sink);
             }
             // Where a session's transcript ends: a stamp, never a line of its own.
             Event::Transcript {
@@ -3185,7 +3184,7 @@ impl Client {
             if let Some(window) = self.windows.get(name)
                 && !window.outline.is_empty()
             {
-                sink.outline(name, &self.merged_outline(name, &window.outline));
+                sink.outline(name, &window.outline);
             }
         }
         let mut facts = if self.connected && self.draining {
@@ -3877,7 +3876,9 @@ impl Client {
     pub fn apply(&mut self, operation: protocol::Operation, sink: &mut dyn Sink) -> Submission {
         let _ = sink;
         match operation {
-            protocol::Operation::DeleteSession { .. } => {
+            protocol::Operation::DeleteSession { .. }
+            | protocol::Operation::MarkNode { .. }
+            | protocol::Operation::MarkSession { .. } => {
                 let id = self.next_id();
                 Submission::Send(ClientMessage::Operation { id, operation })
             }
@@ -3885,7 +3886,6 @@ impl Client {
             | protocol::Operation::RenderSession { .. }
             | protocol::Operation::SelectSession { .. }
             | protocol::Operation::JumpToNode { .. }
-            | protocol::Operation::MarkNode { .. }
             | protocol::Operation::ToggleOutline => Submission::Local,
         }
     }

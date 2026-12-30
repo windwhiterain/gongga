@@ -170,4 +170,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 58: this build seeds the session's scratch skill on the first PTC call and tells
 # the session its path through the inbox; content 58's ptc skill teaches that
 # directory, so a protocol-57 build must keep content 57.
-protocol = 58
+# 59: this build adds `mark_session` and `set_outline_mark` (server state), adds
+# `sessions.marked`, `sessions.active_at` and `outline_marks` through `27-to-28.py`,
+# and answers `marked` on each `ls_outline` node; content 59 declares those commands.
+protocol = 59

@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 13: `cmd_result` is `{id, ok, result}`; rows arrive in it. See `docs/notes/protocol-message.md`.
-pub const PROTOCOL_VERSION: u32 = 13;
+/// 14: session pin, outline marks as server state, `Event::OutlineMark`.
+/// See `docs/notes/protocol-message.md`.
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -403,6 +404,17 @@ pub enum Event {
     Session { session: SessionInfo },
     /// A session is gone: a window named after it is emptied.
     SessionGone { name: String },
+    /// One outline node's key mark changed: the marks are server state.
+    ///
+    /// # Invariant
+    ///
+    /// One node, never the list: a client applies it to the node it holds and one
+    /// that draws no such window ignores it. See `docs/notes/history-outline.md`.
+    OutlineMark {
+        session: String,
+        index: i64,
+        marked: bool,
+    },
     /// Where one session's transcript ends: every row up to `index` is written down.
     ///
     /// # Invariant
@@ -538,6 +550,7 @@ impl Event {
             Event::Log { session, .. } => session.as_deref(),
             Event::Session { session } => Some(session.name.as_str()),
             Event::SessionGone { name } => Some(name.as_str()),
+            Event::OutlineMark { session, .. } => Some(session.as_str()),
             Event::Transcript { session, .. } => Some(session.as_str()),
             Event::Cmd { .. }
             | Event::CmdResult { .. }
@@ -566,6 +579,7 @@ impl Event {
             Event::ToolAnswer(_) => "tool_answer",
             Event::Session { .. } => "session",
             Event::SessionGone { .. } => "session_gone",
+            Event::OutlineMark { .. } => "outline_mark",
             Event::Transcript { .. } => "transcript",
             Event::Models { .. } => "models",
             Event::Remotes { .. } => "remotes",
@@ -1194,6 +1208,8 @@ pub struct SessionInfo {
     /// published without another edit here: a reader draws what it is given, and a
     /// field nobody remembers to hand-copy is the one that goes missing.
     pub state: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Whether the operator pinned this session: drawn in the list's bottom section.
+    pub marked: bool,
 }
 
 /// SPEC's `LiveCompact` as a session states it.
@@ -1327,18 +1343,21 @@ pub enum Operation {
     /// front-end is told to place it only once the run holds it. The server never
     /// sees this gesture.
     JumpToNode { session: String, index: i64 },
-    /// State one outline node's key mark, this client's own view state.
+    /// State one outline node's key mark, server state shared by every client.
     ///
     /// # Invariant
     ///
-    /// A mark is kept in `client.toml` per session and transcript index, never sent
-    /// to the server: two clients mark independently, and a mark outlives a
-    /// connection because the index it names is append-only.
+    /// The mark is a row of `outline_marks`, stated by the `set_outline_mark`
+    /// command: every client of the server sees the same marks, and a mark outlives
+    /// a connection because the row it names is append-only.
     MarkNode {
         session: String,
         index: i64,
         marked: bool,
     },
+    /// Pin or unpin one session: a marked session is drawn in the list's bottom
+    /// section and the archive sweep never moves it.
+    MarkSession { session: String, marked: bool },
     /// Fold or unfold the outline column of the shown windows.
     ToggleOutline,
 }
@@ -1348,9 +1367,8 @@ pub enum Operation {
 /// # Invariant
 ///
 /// `index` is the transcript row of the answer and the node's identity; `label` is
-/// the answer's first line. The server states `turn`, `index` and `label`; `marked`
-/// is the client's own key mark, merged in before a front-end draws the node, so a
-/// server row never carries it.
+/// the answer's first line. `marked` is the server's key mark for that row, so
+/// every client draws the same key nodes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutlineNode {
     pub turn: i64,
@@ -1375,11 +1393,27 @@ impl Operation {
                 args.insert("path".to_string(), session.clone());
                 Some(("del_session", args))
             }
+            Operation::MarkNode {
+                session,
+                index,
+                marked,
+            } => {
+                let mut args = Args::new();
+                args.insert("session".to_string(), session.clone());
+                args.insert("index".to_string(), serde_json::json!(index));
+                args.insert("marked".to_string(), serde_json::json!(marked));
+                Some(("set_outline_mark", args))
+            }
+            Operation::MarkSession { session, marked } => {
+                let mut args = Args::new();
+                args.insert("session".to_string(), session.clone());
+                args.insert("marked".to_string(), serde_json::json!(marked));
+                Some(("mark_session", args))
+            }
             Operation::StickySession { .. }
             | Operation::RenderSession { .. }
             | Operation::SelectSession { .. }
             | Operation::JumpToNode { .. }
-            | Operation::MarkNode { .. }
             | Operation::ToggleOutline => None,
         }
     }
@@ -1608,38 +1642,6 @@ pub fn client_commands() -> Vec<CommandSpec> {
                     Some("name"),
                     CompletionSource::Sessions,
                 ),
-            ],
-        ),
-        (
-            "set_outline_mark",
-            "Mark or unmark one history outline node as a key node. The mark is this client's own, kept in client.toml; key nodes are listed in the outline's own section.",
-            vec![
-                spec_arg(
-                    "session",
-                    "The session whose outline node this marks.",
-                    true,
-                    Some("session"),
-                    Some("name"),
-                    CompletionSource::Sessions,
-                ),
-                spec_arg(
-                    "index",
-                    "The transcript row of the node's final answer: the node's identity.",
-                    true,
-                    None,
-                    Some("row"),
-                    CompletionSource::None,
-                )
-                .typed_as("int"),
-                spec_arg(
-                    "marked",
-                    "`true` marks the node as key, `false` unmarks it. Omitted is `true`.",
-                    false,
-                    None,
-                    Some("true|false"),
-                    CompletionSource::Static(SHOW_VALUES.iter().map(|m| m.to_string()).collect()),
-                )
-                .typed_as("bool"),
             ],
         ),
         (
