@@ -35,6 +35,7 @@ you are about to touch.
 | add or change a command a session drives itself with | [`server-commands.md`](server-commands.md), [`server-goal.md`](server-goal.md), [`server-schedule.md`](server-schedule.md), [`server-state.md`](server-state.md) |
 | change what the window remembers (`client.toml`) | [`tui-state.md`](tui-state.md), [`tui-command.md`](tui-command.md) |
 | change the history outline, its nodes, jumps or key marks | [`history-outline.md`](history-outline.md), [`protocol-message.md`](protocol-message.md) |
+| change when a session leaves the live database, or what pins it | [`server-archive.md`](server-archive.md), [`server-store.md`](server-store.md), [`server-config.md`](server-config.md) |
 
 ## Naming debt (2026-11-07)
 

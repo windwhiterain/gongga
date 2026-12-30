@@ -193,14 +193,15 @@ pub fn body(area: Rect, panes: &Panes) -> (Rect, Rect) {
     (list, panes)
 }
 
-/// Columns the session list needs: the mark, the indent, the marker, the name, air.
+/// Columns the session list needs: pin, status mark, indent, marker, name, air.
 pub fn list_width(panes: &Panes) -> u16 {
     let longest = panes
         .list_rows()
         .iter()
+        .chain(panes.marked_rows().iter())
         .map(|row| {
-            // The status mark and its space are `marker_column`'s own first two, and
-            // a folded row spends one more on its `|`.
+            // The pin and status mark with their spaces are `marker_column`'s first
+            // four; a folded row spends one more on its `|`.
             row.marker_column()
                 + UnicodeWidthStr::width(row.marker())
                 + UnicodeWidthStr::width(row.label.as_str())
@@ -506,40 +507,116 @@ fn split_at_width(text: &str, width: usize) -> (String, &str) {
     (text.to_string(), "")
 }
 
-/// What a click on the list landed on: the row's name, and whether it asked to fold.
+/// What a click on the list landed on: the row's name, the pin column, and whether it
+/// asked to fold.
 ///
 /// # Invariant
 ///
 /// A row's fold is one gesture with two places to start it and its name is neither:
-/// the `|` while folded, and the status mark -- the only column left that is not text
-/// -- while expanded, since an expanded row holds no column for a fold.
+/// the `|` while folded, and the status mark -- the only column left on a group that
+/// is not text -- while expanded, since an expanded row holds no column for a fold.
+/// The pin column is the two columns before the status mark, and only a session row
+/// has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListHit {
     pub name: String,
     pub fold: bool,
+    /// Whether the click landed on a session row's pin column: the mark toggles.
+    pub pin: bool,
+    /// Whether that session is marked now.
+    pub marked: bool,
+}
+
+/// Where the list draws its two regions: the scrolling tree and the fixed bottom
+/// section of marked sessions.
+///
+/// # Invariant
+///
+/// One geometry for the frame and the pointer: the marked section owns the bottom
+/// rows -- a rule, then one row per marked session -- and the tree owns everything
+/// above it. The section exists only while a session is marked, and leaves the tree
+/// at least one row when the list has one. See `docs/notes/tui-render.md`.
+pub struct ListAreas {
+    /// The scrolling tree, with its own go-to-bottom hint.
+    pub scroll: Rect,
+    /// The rule between the tree and the marked section, when any session is marked.
+    pub rule: Option<Rect>,
+    /// The fixed marked section below the tree.
+    pub marked: Rect,
+}
+
+fn list_areas(panes: &Panes, rect: Rect) -> ListAreas {
+    let keys = panes.marked_rows().len();
+    let height = rect.height as usize;
+    let key_height = match keys {
+        0 => 0,
+        count => (count + 1).min(height.saturating_sub(1)),
+    };
+    let scroll = Rect {
+        height: rect.height.saturating_sub(key_height as u16),
+        ..rect
+    };
+    if key_height == 0 {
+        return ListAreas {
+            scroll,
+            rule: None,
+            marked: Rect {
+                y: rect.bottom(),
+                height: 0,
+                ..rect
+            },
+        };
+    }
+    let rule = Rect {
+        y: rect.bottom() - key_height as u16,
+        height: 1,
+        ..rect
+    };
+    ListAreas {
+        scroll,
+        rule: Some(rule),
+        marked: Rect {
+            y: rule.y + 1,
+            height: key_height.saturating_sub(1) as u16,
+            ..rect
+        },
+    }
 }
 
 /// The session whose row in the list covers `row`, for a click.
 ///
 /// # Invariant
 ///
-/// It reads the same rows `draw_list` writes -- from the list's own offset -- so a
-/// click lands on the name the operator read. See `docs/notes/tui-render.md`.
+/// It reads the same rows `draw_list` writes -- from the list's own offset, and the
+/// same two regions -- so a click lands on the name the operator read.
+/// See `docs/notes/tui-render.md`.
 pub fn list_at(area: Rect, panes: &Panes, column: u16, row: u16) -> Option<ListHit> {
     if !covers(&area, column, row) {
         return None;
     }
-    let rows = panes.list_rows();
-    let scroll = panes.list().map(|pane| pane.from_bottom()).unwrap_or(0);
-    let (start, _end) = list_window(rows.len(), area.height as usize, scroll);
-    let index = start + (row - area.y) as usize;
-    let hit = rows.get(index)?;
+    let areas = list_areas(panes, area);
     let cell = (column - area.x) as usize;
+    let (hit, below) = if covers(&areas.scroll, column, row) {
+        let rows = panes.list_rows();
+        let scroll = panes.list().map(|pane| pane.from_bottom()).unwrap_or(0);
+        let (start, _end) = list_window(rows.len(), areas.scroll.height as usize, scroll);
+        let index = start + (row - areas.scroll.y) as usize;
+        (rows.get(index)?, false)
+    } else if covers(&areas.marked, column, row) {
+        let rows = panes.marked_rows();
+        let index = (row - areas.marked.y) as usize;
+        (rows.get(index)?, true)
+    } else {
+        return None;
+    };
     Some(ListHit {
         name: hit.name.clone(),
-        // The `|`, or the mark of a row that draws none. Both are the frame's own
+        // The pin column: two columns at the row's left, a session row's alone.
+        pin: hit.session && cell < 2,
+        marked: hit.marked,
+        // The `|`, or the status mark of an expanded group. Both are the frame's own
         // columns. See `docs/notes/tui-render.md`.
-        fold: hit.group && (cell == 0 || (hit.collapsed && cell == hit.marker_column())),
+        fold: hit.group && !below && (cell < 4 || (hit.collapsed && cell == hit.marker_column())),
     })
 }
 
@@ -700,19 +777,21 @@ fn draw_header(f: &mut Frame, s: &Screen, area: Rect) {
     );
 }
 
-/// The session list: a status mark, then a name bright when it has a window.
+/// The session list: a pin column, a status mark, then a name bright when it has a
+/// window.
 ///
 /// # Invariant
 ///
-/// Two facts, two looks, one column each: the mark is what the announcement says the
-/// session is doing, and the name is bright exactly when that session is shown beside
-/// the list. The sticky session is not marked here -- it is shown by definition, and
-/// the frame around its window is its mark. See `docs/notes/tui-render.md`.
+/// The status mark is what the announcement says the session is doing, and the name
+/// is bright exactly when that session is shown beside the list. Marked sessions are
+/// drawn in the fixed section below the rule, which never scrolls.
+/// See `docs/notes/tui-render.md`.
 fn draw_list(f: &mut Frame, s: &mut Screen, area: Rect) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let height = area.height as usize;
+    let areas = list_areas(&s.panes, area);
+    let height = areas.scroll.height as usize;
     let total = s.panes.list_rows().len();
     let Some(scroll) = s.panes.list_mut().map(|pane| {
         pane.bound(0, total, height);
@@ -726,30 +805,56 @@ fn draw_list(f: &mut Frame, s: &mut Screen, area: Rect) {
         .get(start..end)
         .unwrap_or_default()
         .iter()
-        .map(|row| {
-            let shown = row.session
-                && s.panes
-                    .get(&row.name)
-                    .is_some_and(|pane| pane.kind == crate::panes::Kind::Shown);
-            let (mark, style) = status_mark(row.mark);
-            // The indent and the marker are structure: cyan, as every rule is.
-            let indent = " ".repeat(row.indent());
-            let name = match row.session {
-                true => bracketed(&row.label),
-                false => row.label.clone(),
-            };
-            Line::from(vec![
-                Span::styled(format!("{mark} "), style),
-                Span::styled(indent, dim()),
-                Span::styled(row.marker(), structure()),
-                Span::styled(name, if shown { bright() } else { dim() }),
-            ])
-        })
+        .map(|row| list_line(s, row))
         .collect();
-    f.render_widget(Paragraph::new(drawn), area);
+    f.render_widget(Paragraph::new(drawn), areas.scroll);
     if scroll > 0 {
-        draw_bottom(f, area);
+        draw_bottom(f, areas.scroll);
     }
+    if let Some(rule) = areas.rule {
+        let line = "─".repeat(area.width as usize);
+        f.render_widget(Paragraph::new(Line::from(Span::styled(line, dim()))), rule);
+    }
+    if areas.marked.height == 0 {
+        return;
+    }
+    let marked: Vec<Line> = s
+        .panes
+        .marked_rows()
+        .iter()
+        .take(areas.marked.height as usize)
+        .map(|row| list_line(s, row))
+        .collect();
+    f.render_widget(Paragraph::new(marked), areas.marked);
+}
+
+/// One list row: its pin column, its status mark, the indent, and its name.
+fn list_line(s: &Screen, row: &crate::tree::Row) -> Line<'static> {
+    let shown = row.session
+        && s.panes
+            .get(&row.name)
+            .is_some_and(|pane| pane.kind == crate::panes::Kind::Shown);
+    let (mark, style) = status_mark(row.mark);
+    // The pin column: a star on a marked session, a dot on an unmarked one, and no
+    // column at all on a group row.
+    let (pin, pin_style) = match (row.session, row.marked) {
+        (false, _) => ("  ", dim()),
+        (true, true) => ("* ", Style::default().fg(Color::Yellow)),
+        (true, false) => ("\u{b7} ", dim()),
+    };
+    // The indent and the marker are structure: cyan, as every rule is.
+    let indent = " ".repeat(row.indent());
+    let name = match row.session {
+        true => bracketed(&row.label),
+        false => row.label.clone(),
+    };
+    Line::from(vec![
+        Span::styled(pin, pin_style),
+        Span::styled(format!("{mark} "), style),
+        Span::styled(indent, dim()),
+        Span::styled(row.marker(), structure()),
+        Span::styled(name, if shown { bright() } else { dim() }),
+    ])
 }
 
 /// A status as one column: what the session is doing, in the space of a letter.
@@ -881,10 +986,13 @@ pub fn bottom_at(
     row: u16,
 ) -> Option<BottomTarget> {
     let scrolled = panes.list().is_some_and(|pane| pane.from_bottom() > 0);
-    if scrolled && bottom_rect(list).is_some_and(|rect| covers(&rect, column, row)) {
-        return panes
-            .list()
-            .map(|pane| BottomTarget::History(pane.name.clone()));
+    if scrolled {
+        let areas = list_areas(panes, list);
+        if bottom_rect(areas.scroll).is_some_and(|rect| covers(&rect, column, row)) {
+            return panes
+                .list()
+                .map(|pane| BottomTarget::History(pane.name.clone()));
+        }
     }
     for slot in slots {
         if let Some(rect) = slot.outline {

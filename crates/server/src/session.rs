@@ -1588,6 +1588,9 @@ impl SessionManager {
                 extensions: None,
                 // A session that just came into existence has imported nothing.
                 skills: None,
+                // A session that just came into existence is not pinned and unwatched.
+                marked: false,
+                active_at: None,
             },
             &mut live,
         )
@@ -1936,6 +1939,22 @@ impl SessionManager {
             crate::blobs::drop_all(&orphans);
         }
         Ok(dropped)
+    }
+
+    /// Moves one session out of the live database and into `archive.db` beside it.
+    ///
+    /// # Invariant
+    ///
+    /// The live handle goes first, marked deleted, so a turn already waiting behind
+    /// this stops instead of writing into a session no longer live. Its files stay:
+    /// the archive keeps what its rows name, and a blob another session shares would
+    /// be lost by a drop keyed on one name.
+    pub fn archive(&self, name: &str) -> anyhow::Result<bool> {
+        if let Some(handle) = self.live().get(name) {
+            handle.mark_deleted();
+        }
+        self.live().remove(name);
+        Ok(self.store.archive_session(name)?.is_some())
     }
 
     pub fn list(&self) -> anyhow::Result<Vec<SessionRow>> {

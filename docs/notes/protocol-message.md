@@ -45,6 +45,18 @@ A client gates its turn-end notice on this field alone
 only on an `idle` that does not continue. The field is required and is `false` on a
 nonterminal status, and the number moves with the shape like every other one.
 
+## Marks and the pin (protocol 14)
+
+Protocol 14 moves the outline's key marks to the server and adds the session pin:
+`SessionInfo.marked` (required, like every field on `SessionInfo`),
+`Event::OutlineMark { session, index, marked }` (state, not body: it reaches every
+connection and a client without such a window ignores it), `Operation::MarkSession`
+and `Operation::MarkNode` now name server commands (`mark_session`,
+`set_outline_mark`) through `as_command`. `ls_outline` answers each node's `marked`.
+`set_outline_mark` is no longer a client command, and `OutlineNode.marked` is what the
+server stated instead of what the client merged. See `docs/notes/history-outline.md`
+and `docs/notes/server-archive.md`.
+
 ## ClientMessage::Watch
 
 `Watch { sessions }` states the whole set of sessions whose conversation this

@@ -65,7 +65,6 @@ pub fn run(
         "set_render" => render(client, state, args, sink),
         "set_client_session" => client_session(client, state, args, sink),
         "set_render_session" => render_session(client, state, args, sink),
-        "set_outline_mark" => outline_mark(client, args, sink),
         "jump_to" => jump(client, args, sink),
         "set_sticky" => {
             let kind = args.word("type").unwrap_or_default().to_string();
@@ -240,39 +239,6 @@ fn render(client: &mut crate::Client, state: &mut State, args: &Args, sink: &mut
         ),
         sink,
     );
-    Done::Local
-}
-
-/// `set_outline_mark`: this client's key mark for one outline node.
-fn outline_mark(client: &mut crate::Client, args: &Args, sink: &mut dyn Sink) -> Done {
-    let Some(session) = named_session(client, args, sink) else {
-        return Done::Local;
-    };
-    let Some(index) = node_index(client, args, sink) else {
-        return Done::Local;
-    };
-    // The argument is a bool on the wire; a typed line may still spell its word.
-    let marked = match args.value("marked") {
-        None => true,
-        Some(value) => match value.as_bool() {
-            Some(marked) => marked,
-            None => match value.as_str().map(state::parse_show) {
-                Some(Ok(marked)) => marked,
-                _ => {
-                    client.answer(LineKind::Error, "marked wants true or false", sink);
-                    return Done::Local;
-                }
-            },
-        },
-    };
-    match client.set_outline_mark(&session, index, marked, sink) {
-        Ok(()) => client.answer(
-            LineKind::Result,
-            &format!("outline mark {session} row {index} = {marked}"),
-            sink,
-        ),
-        Err(e) => client.answer(LineKind::Error, &format!("could not save: {e}"), sink),
-    }
     Done::Local
 }
 
@@ -488,16 +454,6 @@ pub fn operate(
         }
         protocol::Operation::JumpToNode { session, index } => {
             client.jump_to(&session, index);
-            crate::Submission::Local
-        }
-        protocol::Operation::MarkNode {
-            session,
-            index,
-            marked,
-        } => {
-            if let Err(error) = client.set_outline_mark(&session, index, marked, sink) {
-                client.answer(LineKind::Error, &format!("could not save: {error}"), sink);
-            }
             crate::Submission::Local
         }
         protocol::Operation::ToggleOutline => {

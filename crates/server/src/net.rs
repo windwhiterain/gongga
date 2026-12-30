@@ -286,6 +286,42 @@ pub async fn serve(
     Ok(())
 }
 
+/// The sessions each open connection renders, by connection id.
+///
+/// # Invariant
+///
+/// One entry per connection, replaced whole by its `Watch` and removed when the
+/// connection ends: a session in it is in use right now and is never archived.
+/// See `docs/notes/server-archive.md`.
+#[derive(Default)]
+pub struct Watching {
+    sets: Mutex<HashMap<u32, HashSet<String>>>,
+}
+
+impl Watching {
+    /// Replaces one connection's whole set; the last statement is the one it renders.
+    pub fn set(&self, conn_id: u32, sessions: HashSet<String>) {
+        let mut sets = self.sets.lock().unwrap_or_else(|e| e.into_inner());
+        if sessions.is_empty() {
+            sets.remove(&conn_id);
+        } else {
+            sets.insert(conn_id, sessions);
+        }
+    }
+
+    /// Forgets a connection's set: a closed connection renders nothing.
+    pub fn clear(&self, conn_id: u32) {
+        let mut sets = self.sets.lock().unwrap_or_else(|e| e.into_inner());
+        sets.remove(&conn_id);
+    }
+
+    /// Whether any open connection watches this session right now.
+    pub fn watching(&self, name: &str) -> bool {
+        let sets = self.sets.lock().unwrap_or_else(|e| e.into_inner());
+        sets.values().any(|sessions| sessions.contains(name))
+    }
+}
+
 pub(crate) fn server_info(cfg: &Config, d: &Dispatch) -> ServerInfo {
     ServerInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -449,8 +485,19 @@ async fn handle_connection(
                     Ok(ClientMessage::Watch { sessions }) => {
                         // The whole set replaces the last: a connection renders
                         // what it last said, and nothing before that.
-                        let mut st = conn_stream.lock().unwrap_or_else(|e| e.into_inner());
-                        st.watched = sessions.into_iter().collect();
+                        let names: Vec<String> = sessions.iter().cloned().collect();
+                        {
+                            let mut st = conn_stream.lock().unwrap_or_else(|e| e.into_inner());
+                            st.watched = sessions.into_iter().collect();
+                            d.watching.set(conn_id, st.watched.clone());
+                        }
+                        // A watch is activity: the archive clock reads this instant
+                        // beside the session's last turn end.
+                        if let Err(e) =
+                            d.store.touch_sessions_active(&names, crate::store::now_millis())
+                        {
+                            tracing::warn!(%peer, error = %e, "could not record a watch instant");
+                        }
                     }
                     Ok(ClientMessage::Bye) => break,
                     Err(e) => {
@@ -503,6 +550,7 @@ async fn handle_connection(
         let mut st = conn_stream.lock().unwrap_or_else(|e| e.into_inner());
         st.closed = true;
     }
+    d.watching.clear(conn_id);
     wake.notify_waiters();
     tracing::info!(%peer, conn_id, "client disconnected");
 }

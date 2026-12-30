@@ -32,19 +32,22 @@ without another round trip.
 Nodes are runtime state, like the interval: the server's log is the source, and the
 client copy keeps no second copy of it.
 
-## Key marks are the client's own
+## Key marks are server state
 
-`window_state::OutlineMarks` keeps marks in `client.toml` (`[outline_mark]`, one entry
-per session, value the comma-separated transcript rows), per session and index. The
-index is append-only, so a mark names the same answer across restarts, checkpoints and
-reconnects. Marks never travel to the server; two clients mark independently. The
-client merges marks into every outline it publishes (`merged_outline`); a server row
-never carries `marked`.
+`outline_marks` holds one row per marked transcript row of a session (`session_id`,
+`[index]`, both keyed; a session's delete cascades). The index is append-only, so a
+mark names the same answer across restarts, checkpoints and reconnects, and the marks
+are shared by every client of the server. `set_outline_mark` (server command) states
+one mark and publishes `Event::OutlineMark { session, index, marked }`; a client
+applies it to the node it holds and one that draws no such window ignores it.
+`ls_outline` answers each node's `marked`.
 
-`set_outline_mark` (client command) and `Operation::MarkNode` (the mark column's
-click) write the file and republish the outline. `State::toggle_outline` folds the
-width to 0 and remembers what it took away, so an unfold restores the operator's width;
-the memory is runtime only.
+`Operation::MarkNode` (the mark column's click) sends `set_outline_mark` like any
+other server command. `State::toggle_outline` folds the width to 0 and remembers what
+it took away, so an unfold restores the operator's width; the memory is runtime only.
+
+The mark is server state and is archived with the session; it is not copied by
+`clone_session` and not carried by `handoff`.
 
 ## A jump is a Replace fill plus a placement
 

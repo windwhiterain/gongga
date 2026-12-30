@@ -142,7 +142,15 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- of the skill walk: an import shadows an installed name in this session only,
     -- and the row is published whole in the session's `state`, so a client reads it
     -- without a second event. See `docs/notes/server-tools-skill.md`.
-    skills TEXT
+    skills TEXT,
+    -- Whether the operator pinned this row: a marked session is drawn in the list's
+    -- bottom section and is never archived. Server state, so the archive sweep and
+    -- every client read one mark. See `docs/notes/server-archive.md`.
+    marked INTEGER NOT NULL DEFAULT 0,
+    -- When a client last watched this session, in epoch milliseconds: a watch counts
+    -- as activity, so the archive clock reads this beside `ended_at`. NULL is a
+    -- session nobody watched since the column existed.
+    active_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS sessions_by_status ON sessions(status);
 
@@ -202,6 +210,15 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, [index]);
+-- SPEC's history outline key marks: one row per marked transcript row of a session.
+-- The row is append-only, so a mark names the same answer across restarts, and the
+-- marks are server state, shared by every client of the server.
+-- See `docs/notes/history-outline.md`.
+CREATE TABLE IF NOT EXISTS outline_marks (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    [index]    INTEGER NOT NULL,
+    PRIMARY KEY (session_id, [index])
+);
 -- A call and its answer are paired by their number, and a start asks that of every
 -- call in every session: without this the question is a scan of the session per
 -- call, which is minutes of a large home's start. See `docs/notes/server-store.md`.
