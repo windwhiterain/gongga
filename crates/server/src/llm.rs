@@ -1768,8 +1768,8 @@ pub fn moderation_refusal(message: &str) -> bool {
 ///
 /// # Invariant
 ///
-/// Its own budget, never `max_retries`: that one is 0 on this machine, which this module
-/// reads as no ceiling, and a provider genuinely blocking content must not loop.
+/// Its own budget, never `max_retries`: a home that sets that to 0 gets no
+/// ceiling, so a provider genuinely blocking content must not loop on it.
 const MODERATION_RETRIES: u32 = 2;
 
 /// Whether another attempt is worth making.
@@ -1779,7 +1779,8 @@ const MODERATION_RETRIES: u32 = 2;
 /// `max_retries == 0` is no ceiling, and how far an attempt got is not part of
 /// the question: a provider that dies mid-answer is the same bad minute as one
 /// that dies before its first byte, and the caller drops what the failed attempt
-/// wrote before the next one is sent. Only a refusal ends the stream.
+/// wrote before the next one is sent. A refusal, a spent `max_retries`, and the
+/// caller's cancel each end the stream.
 ///
 /// See `docs/notes/server-llm.md`.
 fn retryable(attempt: u32, max_retries: u32) -> bool {

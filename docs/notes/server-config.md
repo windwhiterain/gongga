@@ -86,7 +86,11 @@ provider's own output cap, not by a socket timer.
 ## ModelConfig::max_retries
 
 Extra attempts after a request fails, times out, or comes back with no content
-at all. `0` is no ceiling: retry until the turn is cancelled.
+at all. `0` is no ceiling: retry until the turn is cancelled; the shipped content
+states `5`. The value in force is the one in the installed snapshot -- the read at
+startup or by `update_config` -- never a fresh look at the file: editing the home's
+`config.toml` or restoring it with `git checkout` without `update_config` leaves
+the old ceiling running (`docs/notes/server-llm.md`, measured 2026-12-30).
 
 ## ModelConfig::retry_base
 
@@ -235,7 +239,8 @@ Nothing outside this repository is consulted.
 
 `0` is no ceiling: retry until the turn is cancelled. A long run must not die
 because a provider had a bad minute at hour three, and nothing about a
-provider's recovery time is knowable in advance.
+provider's recovery time is knowable in advance. A nonzero value counts attempts,
+not the delay, which doubles with no ceiling of its own.
 
 ## pick_model
 
