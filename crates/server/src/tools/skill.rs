@@ -93,11 +93,12 @@ impl Skills {
             skills,
             machine,
             false,
+            false,
             self.timeout,
         )
         .await
         {
-            Ok(prepared) => prepared,
+            Ok((prepared, _seeded)) => prepared,
             Err(why) => return ToolOutcome::err(why),
         };
         let contract = format!("{}/gongga_skill.py", prepared.gongga);

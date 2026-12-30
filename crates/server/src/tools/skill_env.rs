@@ -22,6 +22,33 @@ const MANIFEST: &str = ".gongga-skill-set.json";
 
 /// The two directories the runtime occupies in a set root; no skill may take their names.
 const RUNTIME: [&str; 2] = ["gongga", "ptc"];
+/// The session-owned scratch skill inside a set root; no copied skill may take its name.
+///
+/// # Invariant
+///
+/// Seeded by the first PTC prepare and never written or removed by a sync afterwards:
+/// its bytes are the session's own. The environment script installs it like any package
+/// skill, so a changed `pyproject.toml` is a new generation, and scripts the session
+/// writes there are importable through the set root without a rebuild.
+const SCRATCH: &str = "scratch";
+/// The scratch package's seed: a docstring only, so the kernel's startup import is trivial.
+const SCRATCH_INIT: &str = "\"\"\"Session-owned scratch space: temporary scripts and dependencies for the PTC kernel.\"\"\"\n";
+/// The scratch project's seed: hatchling builds it, so `uv pip install -e`
+/// puts the directory on the import path.
+const SCRATCH_PROJECT: &str = r#"[project]
+name = "gongga-scratch"
+version = "0.1.0"
+description = "Session-owned scratch scripts and dependencies for the PTC kernel"
+requires-python = ">=3.9"
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["__init__.py"]
+"#;
 
 /// One environment build at a time: the content script writes one selection per root.
 static PREPARE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -279,7 +306,8 @@ fn runtime_sources(home: &Path) -> Result<Runtime, String> {
 /// # Invariant
 ///
 /// A plain name of this server's sanitising: no separator, never `.`/`..`, and never
-/// the runtime's own `gongga`/`ptc` -- a skill of that name would shadow the runtime.
+/// the runtime's own `gongga`/`ptc` nor the session's `scratch` -- a skill of such a
+/// name would shadow what the set root itself holds.
 fn target_name(found: &Found, plain: &str) -> String {
     let base = plain.trim_end_matches(['/', '\\']);
     let base = base.rsplit(['/', '\\']).next().unwrap_or(base);
@@ -298,6 +326,7 @@ fn target_name(found: &Found, plain: &str) -> String {
     }
     if RUNTIME
         .iter()
+        .chain(std::iter::once(&SCRATCH))
         .any(|reserved| name.eq_ignore_ascii_case(reserved))
     {
         name = format!("{name}-{}", short(&[found.dir.as_bytes()]));
@@ -549,10 +578,11 @@ async fn tree(space: &Space, dir: &str) -> Result<Vec<(String, Vec<u8>)>, String
 ///
 /// # Invariant
 ///
-/// The manifest is written last, so a sync interrupted halfway is retried rather than
-/// believed: a changed tree is removed and written whole, an unchanged one is left
-/// alone, and a skill that left the session's set goes. A manifest key that is not a
-/// plain directory name is never removed -- the root belongs to one session's set.
+/// The manifest is written last: an interrupted sync is retried, not believed. A
+/// changed tree is rewritten whole, an unchanged one left alone, a skill that left
+/// the set goes; a key that is not a plain name is never removed. `scratch` is not
+/// a manifest skill: a sync neither writes nor removes it, and `target_name`
+/// reserves its name.
 async fn sync(
     device: &Device,
     set_root: &str,
@@ -735,23 +765,26 @@ async fn interpreter(device: &Device, environment: &str) -> Result<String, Strin
     ))
 }
 
-/// Builds or reuses the session's skill set on `machine`, and its uv environment.
+/// Builds or reuses the session's skill set on `machine`; also answers whether
+/// this call seeded the scratch skill.
 ///
 /// # Invariant
 ///
-/// One `prepare` at a time: the content script writes the device root's one selection
-/// file, and two concurrent builds for different sessions would race over it. A
-/// `full = false` call answers from the cache only when the interpreter and the
-/// contract it would run are both still there; anything else syncs and builds.
+/// One `prepare` at a time: the content script writes the device root's one
+/// selection file, and concurrent builds would race over it. A `full = false` call
+/// answers from the cache only when the interpreter and its contract are both still
+/// there; anything else syncs and builds. Only the PTC door seeds scratch, under
+/// this same lock, so two first calls notify once.
 pub async fn prepare(
     sessions: &SessionManager,
     home: &Path,
     session: &str,
     skills: &[Found],
     machine: Option<&str>,
+    scratch: bool,
     full: bool,
     timeout: Duration,
-) -> Result<Prepared, String> {
+) -> Result<(Prepared, bool), String> {
     let _one = PREPARE.lock().await;
     let device = device_of(sessions, home, machine).await?;
     let runtime = runtime_sources(home)?;
@@ -770,10 +803,15 @@ pub async fn prepare(
             && exists(&device.space, &prepared.python).await
             && exists(&device.space, &prepared.gongga_skill()).await
         {
-            return Ok(prepared);
+            return Ok((prepared, false));
         }
     }
     sync(&device, &set_root, &runtime, &sources, timeout).await?;
+    let seeded = if scratch {
+        seed_scratch(&device, &set_root, timeout).await?
+    } else {
+        false
+    };
     install_command(&device, timeout).await?;
     let environment = build(&device, &set_root, timeout).await?;
     let python = interpreter(&device, &environment).await?;
@@ -788,7 +826,78 @@ pub async fn prepare(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(cache_key, prepared.clone());
-    Ok(prepared)
+    Ok((prepared, seeded))
+}
+
+/// Seeds the session's scratch skill into its set root, once.
+///
+/// # Invariant
+///
+/// The marker is `pyproject.toml`: present means the session owns the directory and
+/// nothing here writes it again; absent means a seed interrupted or never started,
+/// so both files are written whole. The environment script installs it like any
+/// package skill: scripts are live through the set root, a changed dependency list
+/// is a new generation.
+async fn seed_scratch(device: &Device, set_root: &str, timeout: Duration) -> Result<bool, String> {
+    let space = &device.space;
+    let directory = join_path(set_root, SCRATCH);
+    if exists(space, &join_path(&directory, "pyproject.toml")).await {
+        return Ok(false);
+    }
+    for (name, contents) in [
+        ("__init__.py", SCRATCH_INIT),
+        ("pyproject.toml", SCRATCH_PROJECT),
+    ] {
+        let at = join_path(&directory, name);
+        space
+            .write_bytes(&at, contents.as_bytes(), Some(timeout))
+            .await
+            .map_err(|e| format!("could not seed {at} on {}: {e}", space.describe()))?;
+    }
+    Ok(true)
+}
+
+/// Removes one session's skill set everywhere known here; answers what could
+/// not be removed -- reported, not fatal.
+///
+/// # Invariant
+///
+/// The set root is the session's own, scratch included: a delete takes it whole;
+/// generations are shared by fingerprint and stay. The local root is named by the
+/// session key; a peer's is known only while cached, so a restart leaves peer roots
+/// behind. An entry is evicted even when removal failed: the next build must not
+/// believe a half-removed tree.
+pub async fn discard(home: &Path, session: &str, timeout: Duration) -> Vec<String> {
+    let key = key_of(session);
+    let mut targets: Vec<(Space, String)> = Vec::new();
+    {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gone: Vec<CacheKey> = Vec::new();
+        for (cache_key, prepared) in cache.iter() {
+            if cache_key.1 != key {
+                continue;
+            }
+            targets.push((prepared.device.space.clone(), prepared.set_root.clone()));
+            gone.push(cache_key.clone());
+        }
+        for cache_key in gone {
+            cache.remove(&cache_key);
+        }
+    }
+    let local = format!(
+        "{}/skill-set/{key}",
+        home.to_string_lossy().trim_end_matches('/')
+    );
+    if !targets.iter().any(|(_, root)| *root == local) {
+        targets.push((Space::local(), local));
+    }
+    let mut problems = Vec::new();
+    for (space, root) in targets {
+        if let Err(why) = remove_dir(&space, &root, timeout).await {
+            problems.push(why);
+        }
+    }
+    problems
 }
 
 /// The PTC kernel a channel starts as, on the machine `machine` names.
@@ -800,16 +909,42 @@ pub async fn prepare(
 /// not inherit this machine's home, key or HTTP endpoint.
 pub async fn ptc_kernel(ctx: &ToolContext, machine: Option<&str>) -> Result<Kernel, String> {
     let skills = session_skills(&ctx.sessions, &ctx.session, &ctx.space, &ctx.cwd).await;
-    let prepared = prepare(
+    let (prepared, seeded) = prepare(
         &ctx.sessions,
         &ctx.home,
         &ctx.session,
         &skills,
         machine,
         true,
+        true,
         ctx.python_timeout,
     )
     .await?;
+    if seeded {
+        // Told through the inbox, not the Result: SPEC's shape stays, and the notice
+        // survives a first call whose wait ran out.
+        let directory = join_path(&prepared.set_root, SCRATCH);
+        let spelled = match machine {
+            None => directory,
+            Some(name) => format!("remote://{name}/{directory}"),
+        };
+        let message = format!(
+            "ptc: this session's scratch skill is at {spelled}. Write temporary scripts \
+             there (importable as scratch.<name> in the running kernel) and state temporary \
+             Python dependencies in its pyproject.toml; a changed dependency list takes \
+             effect on the next kernel: del_channel the ptc channel and run a new cell \
+             (the namespace resets). The directory is removed with the session."
+        );
+        if let Err(why) =
+            crate::commands::deliver_injected(&ctx.session, message, false, None).await
+        {
+            tracing::warn!(
+                session = %ctx.session,
+                error = %why,
+                "could not tell the session where its scratch skill is"
+            );
+        }
+    }
     let mut env = match machine {
         None => {
             let mut env = ctx.env.clone();

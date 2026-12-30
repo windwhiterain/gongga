@@ -4685,8 +4685,22 @@ async fn finish_delete(
             // SPEC: a deleted session's bash go with it, and so do its
             // subscriptions -- there is nobody left to tell.
             let forgotten = d.subscriptions.forget_session(name).await;
+            // The session's skill set, PTC scratch included, goes with the rows;
+            // a failed removal is reported, never fatal.
+            let leftover = crate::tools::skill_env::discard(
+                &d.agent.home,
+                name,
+                d.agent.config.now().python.timeout,
+            )
+            .await;
             publish_sessions(d);
             let mut message = format!("deleted session {name}");
+            if !leftover.is_empty() {
+                message.push_str(&format!(
+                    "; its skill set could not be fully removed: {}",
+                    leftover.join("; ")
+                ));
+            }
             if stopping_bash > 0 {
                 message.push_str(&format!("; stopping {stopping_bash} background bash(es)"));
             }

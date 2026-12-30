@@ -167,4 +167,7 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # and stores `fps` on attachment rows. Content 56's multimodal skill neither teaches
 # `fps` nor has `show`'s `fps` parameter; this build's reader and content 57's grammar
 # are paired, so a protocol-56 build must keep content 56.
-protocol = 57
+# 58: this build seeds the session's scratch skill on the first PTC call and tells
+# the session its path through the inbox; content 58's ptc skill teaches that
+# directory, so a protocol-57 build must keep content 57.
+protocol = 58
