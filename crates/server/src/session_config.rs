@@ -246,20 +246,17 @@ pub fn flatten(
             if allowed { "true" } else { "false" }.to_string(),
         );
     }
-    // Declared fields: validated by their owner's schema; null clears what is held.
+    // Declared fields: values checked by Python in extensions::check; null clears.
     let mut patch = crate::extensions::Patch::default();
     for (field, value) in entries {
-        let Some(declared) = registry.get(field) else {
+        if registry.get(field).is_none() {
             continue;
-        };
+        }
         if value.is_null() {
             patch.push(field.clone(), None);
-            continue;
+        } else {
+            patch.push(field.clone(), Some(value.clone()));
         }
-        if let Err(why) = declared.check(field, value) {
-            return Err(format!("--config.{why}"));
-        }
-        patch.push(field.clone(), Some(value.clone()));
     }
     Ok(patch)
 }
@@ -354,7 +351,7 @@ pub fn declare_config(row: &mut protocol::CommandSpec, remotes: &[String], updat
             .map(|(field, skill)| format!("`{field}` (declared by the `{skill}` skill)"))
             .collect();
         sentence.push_str(&format!(
-            "A skill also declares fields here: {}; each is validated against the schema its skill declares, and `null` clears it.",
+            "A skill also declares fields here: {}; each value is checked by Python against the type its skill declares in SESSION_CONFIG, and `null` clears it.",
             listed.join(", ")
         ));
     }
@@ -380,9 +377,9 @@ pub fn declare_config(row: &mut protocol::CommandSpec, remotes: &[String], updat
 ///
 /// Field names, the values each leaf offers, the sticky types it carries, and the
 /// default each one has. A sticky entry precedes a default; the default remains the
-/// fallback when no entry names the field. A field a skill declares is published as
-/// the skill's own schema, its `$ref`s hoisted into this document's `$defs`. See
-/// `docs/notes/server-session-config.md`.
+/// fallback when no entry names the field. A field a skill declares is an open `dict`
+/// property here: its value's type lives in Python's `SESSION_CONFIG`, not in this
+/// document. See `docs/notes/server-session-config.md`.
 pub fn schema(remotes: &[String]) -> serde_json::Value {
     use protocol::CompletionSource;
     use serde_json::Value;
@@ -532,38 +529,29 @@ pub fn schema(remotes: &[String]) -> serde_json::Value {
     fields.push(("dream", dream.build()));
     fields.push(("mode", mode.build()));
     fields.push(("harness_control", harness_control.build()));
-    // The fields skills declare, as each owner's schema.json states them.
+    // Declared fields: open dicts here; Python checks their values.
     let registry = crate::extensions::Registry::load();
     for (field, declared) in registry.iter() {
-        fields.push((field, declared.schema.clone()));
+        let description = format!(
+            "Declared by the `{}` skill; its value is a `{}` checked by Python's SESSION_CONFIG type.",
+            declared.skill, declared.label
+        );
+        fields.push((
+            field,
+            Field {
+                description: &description,
+                spelling: "dict",
+                ..Default::default()
+            }
+            .build(),
+        ));
     }
-    let mut document = object(
+    object(
         "The session's settings as SPEC spells them.",
         "SessionConfig",
         None,
         fields,
-    );
-    let mut defs = registry.defs();
-    if !defs.is_empty() {
-        // The annotated built-ins are the definitions a declared `$ref` names.
-        defs.insert("ModelConfig".to_string(), model_config);
-        defs.insert("Model".to_string(), model_leaf);
-        defs.insert("Workspace".to_string(), workspace);
-        defs.insert("LiveCompact".to_string(), live_compact);
-        if let serde_json::Value::Object(doc) = &mut document {
-            let properties = doc.get("properties").cloned().unwrap_or_default();
-            defs.insert(
-                "SessionConfig".to_string(),
-                serde_json::json!({
-                    "type": "object",
-                    "properties": properties,
-                    "additionalProperties": false,
-                }),
-            );
-            doc.insert("$defs".to_string(), serde_json::Value::Object(defs));
-        }
-    }
-    document
+    )
 }
 
 #[cfg(test)]

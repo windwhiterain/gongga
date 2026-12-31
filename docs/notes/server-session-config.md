@@ -109,24 +109,31 @@ unnoticed.
 ## Fields a skill declares
 
 A `SessionConfig` also carries the fields installed skills declare for it: the server
-spells none of their names. A package skill's generated `schema.json` states them
-under `session_config` (`ship/skills/gongga/schemas.py`), the owner's schema beside it, and
-`$defs` for whatever that schema names.
+spells none of their names. A package declares them in `__init__.py` as
+`SESSION_CONFIG = {field: PythonType}`. Its generated `schema.json` lists only
+`"session_config": {"<field>": "<Python type name>"}` (`ship/skills/gongga/schemas.py`)
+so a reader knows which fields exist, who owns them and what type name to look for --
+it never carries a JSON Schema for them.
 
-`extensions::Registry::load` reads them from every package skill of the harness and
-machine layers -- the layers `skill::Roots::all` reads, not a project layer, because a
-session setting does not come from one checkout. The first skill to declare a name
-owns it; a second is refused a warning, and a name the server gives a session
-(`model_config`, `workspace`, `dream`, `mode`, `harness_control`) is no skill's to add.
+`extensions::Registry::load` reads those field names from every package skill of the
+harness and machine layers -- the layers `skill::Roots::all` reads, not a project
+layer, because a session setting does not come from one checkout. The first skill to
+declare a name owns it; a second is ignored with a warning, and a name the server gives
+a session (`model_config`, `workspace`, `dream`, `mode`, `harness_control`) is no
+skill's to add.
 
-A declared value is validated **deep** against the declaring skill's schema
-(`json_schema.rs`): `type`, `properties`, `required`, `additionalProperties`, `items`,
-`enum`, `anyOf`, and `$ref` local to `#/$defs/<Name>`. The keyword set is closed, and an
-unsupported keyword is a refusal by name rather than a silent pass, for the reason the
-built-in objects are hand-typed: a key that landed one level too deep must say so.
-`$ref` is what lets a type name itself -- `SessionConfig` states the skill's field, the
-field's type states a `SessionConfig` -- and the validator walks a value rather than a
-type, so the recursion ends where the value does.
+A declared value is checked by Python itself (`gongga_skill.py`'s `session_config`
+request -> `session_config_types.py::check_session_config`), against the package's own
+`SESSION_CONFIG` Python annotations (`TypedDict` via `typing.get_type_hints`,
+`Union`/`Optional`, `Literal`, `list`, `dict`, `Enum`, primitives). A `SessionConfig`
+TypedDict inside a declared value also admits the declaring package's `SESSION_CONFIG`
+fields, so a child's config may itself carry `subagent_config` for grandchildren.
+The server holds no type-checker for these fields and validates no JSON Schema for
+them (`json_schema.rs` keeps only string coercion and offered shapes for tool and
+command argument schemas). `set_session` runs `extensions::check` on the patch's
+non-null declared values before touching any session; fields owned by one package are
+checked together in one Python process, and a non-zero exit refuses the whole patch
+with Python's sentence. A stated `null` skips Python because it only clears the key.
 
 A declared field is stored in one column, `sessions.extensions`: a JSON object keyed by
 field name, `NULL` when the session holds none. A skill adding a field needs no
@@ -136,11 +143,11 @@ published `config` (`SessionInfo.config`), and `gongga_types.config_of_session` 
 any key it does not know through, so a skill reads its own field back through
 `self_config()`.
 
-`schema` appends the declared fields, as their owners state them, and hoists the
-registry's `$defs` into the document; `config_arg`'s description names each declared
-field and the skill that declares it. The client follows the `$ref`
-(`argschema::deref`), and `argschema::of` puts an argument's `$defs` on the document's
-own root, since a `$ref` is a pointer into the document that holds it.
+`schema` publishes each declared field as an open `dict` property (`type: "object"`,
+no nested `properties`, no `$defs`) with its owner's skill and Python type name in the
+description; `config_arg`'s description names each declared field and the skill that
+declares it. Completion offers the field name without pretending to know the type
+leaves the server does not check.
 
 Content step `19-to-20.py` adds the column and moves the subagent skill's kept
 `subagent_config` rows out of the `state` table into it -- that table stays, as the
