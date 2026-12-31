@@ -173,4 +173,10 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # 59: this build adds `mark_session` and `set_outline_mark` (server state), adds
 # `sessions.marked`, `sessions.active_at` and `outline_marks` through `27-to-28.py`,
 # and answers `marked` on each `ls_outline` node; content 59 declares those commands.
-protocol = 59
+# 60: this build checks a skill-declared `SessionConfig` field by running Python
+# against the package's `SESSION_CONFIG` type annotations (`gongga_skill.py`
+# `session_config` request), and reads `schema.json`'s `session_config` member as
+# field name to type name, never as JSON Schema. A protocol-59 build expects
+# `session_config.properties` and `json_schema` validation, so it would silently
+# drop the declared fields from `SessionConfig` on content 60; it must keep content 59.
+protocol = 60

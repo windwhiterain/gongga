@@ -1685,7 +1685,16 @@ async fn set_session(
     let mut declared = crate::extensions::Patch::default();
     if let Some(raw) = owned.value("config").cloned() {
         match crate::session_config::flatten(&raw, &mut owned) {
-            Ok(patch) => declared = patch,
+            Ok(patch) => {
+                let checked = {
+                    let tools = d.agent.tools();
+                    crate::extensions::check(tools.skills(), &d.agent.home, &patch).await
+                };
+                if let Err(refusal) = checked {
+                    return Outcome::err(refusal);
+                }
+                declared = patch;
+            }
             Err(refusal) => return Outcome::err(refusal),
         }
     }
