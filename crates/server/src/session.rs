@@ -1854,13 +1854,8 @@ impl SessionManager {
         // The row's own spelling, kept for the placement below: `row.cwd` moves on.
         let row_cwd = row.cwd.clone();
         let remote = self.peer(row.remote.as_deref())?;
+        // A removed directory keeps its session there; only a stated `--cwd` is refused.
         let cwd = (!row.cwd.trim().is_empty()).then(|| PathBuf::from(&row.cwd));
-        // The endpoint judges its own directory: this filesystem would answer wrongly.
-        let cwd = match (&remote, cwd) {
-            (None, Some(cwd)) if cwd.exists() => Some(cwd),
-            (None, _) => Some(std::env::current_dir()?),
-            (Some(_), cwd) => cwd,
-        };
         let workspace = Workspace::of(self.local_endpoint()?, remote, cwd.clone())?;
         let space = self.space_for(row.remote.as_deref())?;
         tracing::debug!(session = %row.name, model = %row.model, cwd = ?cwd, "session workspace ready");
