@@ -233,7 +233,10 @@ states one (`SessionManager::check_placement`), never a start that reads a row.
 Refusing at the statement is what keeps a removed directory from costing a session:
 reached at the start instead, it would either kill a session that was working or --
 worse, for this machine's own shells -- fall back to the server's directory and say
-`ok`, so a command ran somewhere the operator never named.
+`ok`, so a command ran somewhere the operator never named. `materialise_locked`
+therefore takes the row's directory exactly as recorded, a removed one included;
+only a row that states none falls back to where this machine starts. See
+`docs/notes/server-remote.md`.
 
 `placed_directory` is the one place the two spellings meet: a path landing here is
 made absolute, and a path landing on a peer is passed on exactly as written, because

@@ -400,8 +400,9 @@ Two rules a reader should not have to re-derive:
   destination -- `is_dir` here, `Op::Stat` through the session's `Space` on a peer --
   and refuses the command when the answer is no. Both machines are asked the same
   question, so a local `--cwd` no longer falls back to the server's directory and
-  reports `ok`; a session whose row already names a removed directory still starts,
-  because the check is on what a caller states, not on what a row records.
+  reports `ok`; a session whose row already names a removed directory still starts
+  in that directory, because the check is on what a caller states, not on what a row
+  records.
 - **a path kept or handed to a shell is the endpoint's spelling.** The peer answers
   it -- `Op::Stat` canonicalises, drops the verbatim `\\?\` prefix and uses `/`
   throughout -- and that is what is stored in the row, what `open` is given back, and
