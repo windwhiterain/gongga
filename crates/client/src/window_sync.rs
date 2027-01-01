@@ -77,20 +77,30 @@ pub fn settle(
             let _ = state.set_client(name, true);
         }
         let written: Vec<String> = follow.sticky.iter().map(|(kind, _)| kind.clone()).collect();
+        let mut entries = Vec::with_capacity(follow.sticky.len());
         let mut changed: Vec<String> = Vec::new();
         for (kind, value) in &follow.sticky {
             // A use: the entry states it, and it is the newest value of its kind.
             let before = state.sticky().get(kind).map(str::to_string);
-            if state.set_sticky(kind, value).is_ok() && before.as_deref() != Some(value.as_str()) {
+            if before.as_deref() != Some(value.as_str()) {
                 changed.push(kind.clone());
             }
+            entries.push((kind.clone(), value.clone()));
+        }
+        // One accepted command writes its sticky values in one file save.
+        if !entries.is_empty() {
+            let _ = state.use_sticky(&entries);
         }
         // SPEC's `sticky to xxx`: what follows a changed model is forgotten, unless
         // this command stated it too.
+        let mut forgotten = Vec::new();
         for (kind, parent) in command::follows(client) {
             if changed.contains(&parent) && !written.contains(&kind) {
-                let _ = state.del_sticky(&kind);
+                forgotten.push(kind);
             }
+        }
+        if !forgotten.is_empty() {
+            let _ = state.del_sticky_values(&forgotten);
         }
     }
 }

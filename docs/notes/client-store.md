@@ -8,7 +8,16 @@ The copy stores:
 
 * `sessions`, from the greeting and session deltas: a name's server id and
   creation time, plus the published session facts;
-* `messages`, keyed by `(session_id, [index])`: the last event observed for each row.
+* `messages`, keyed by `(session_id, [index])`: each row's stored event (non-tail
+  rows are immutable and skipped when already present; the tail row updates).
+
+Rows are queued in memory and committed once per runtime loop step in a single
+transaction (`Store::upsert_rows`), so a page or a streaming burst costs one commit
+rather than two autocommit transactions per row. Because the server triggers permit
+deleting only the current maximum index, session removal deletes indices in
+descending order inside one transaction. Session rows in a greeting are likewise
+written in one transaction, and a stale same-name row with another server id is
+removed first so `session_by_name` never maps to an old id.
 
 `messages` is an event record, not a render-object cache. A streamed item arrives
 in chunks, so its last event is not its whole body. Refills therefore read whole

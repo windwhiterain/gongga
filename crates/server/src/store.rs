@@ -1190,7 +1190,8 @@ impl Store {
         session_id: i64,
     ) -> anyhow::Result<std::collections::BTreeSet<i64>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare("SELECT [index] FROM outline_marks WHERE session_id = ?1")?;
+        let mut stmt =
+            conn.prepare_cached("SELECT [index] FROM outline_marks WHERE session_id = ?1")?;
         let rows = stmt.query_map(params![session_id], |r| r.get::<_, i64>(0))?;
         let mut marks = std::collections::BTreeSet::new();
         for row in rows {
@@ -1771,16 +1772,20 @@ impl Store {
     /// here invents a row for it. The label is the answer's first non-empty line:
     /// body-derived, so only a watcher receives it.
     pub fn outline_nodes(&self, session_id: i64) -> anyhow::Result<Vec<(i64, i64, String)>> {
-        let conn = self.lock();
-        let mut stmt = conn.prepare(
-            "SELECT payload FROM events WHERE session_id = ?1 AND kind = 'turn_end' \
-             ORDER BY id",
-        )?;
-        let rows = stmt.query_map(params![session_id], |r| r.get::<_, String>(0))?;
-        let mut nodes = Vec::new();
-        for row in rows {
+        // Hold the store lock only for SQL, never for JSON parsing.
+        let payloads: Vec<String> = {
+            let conn = self.lock();
+            let mut stmt = conn.prepare_cached(
+                "SELECT payload FROM events WHERE session_id = ?1 AND kind = 'turn_end' \
+                 ORDER BY id",
+            )?;
+            let rows = stmt.query_map(params![session_id], |r| r.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut nodes = Vec::with_capacity(payloads.len());
+        for row in payloads {
             let payload: serde_json::Value =
-                serde_json::from_str(&row?).unwrap_or(serde_json::Value::Null);
+                serde_json::from_str(&row).unwrap_or(serde_json::Value::Null);
             let (Some(turn), Some(index)) = (
                 payload.get("turn").and_then(serde_json::Value::as_i64),
                 payload

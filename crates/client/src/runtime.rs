@@ -475,9 +475,10 @@ pub async fn run(
                     ui.sink().as_mut(),
                     &mut moved,
                 );
-                // Whatever the line changed of the window's own state reaches
-                // the screen and the completion before the next keystroke.
-                crate::window_sync::sync(&mut client, &state, &window, &mut *ui);
+                // A Send syncs once after follow below; local and offline lines sync here.
+                if !matches!(outcome, crate::Submission::Send(_)) {
+                    crate::window_sync::sync(&mut client, &state, &window, &mut *ui);
+                }
                 // A `connect_server` moved the address: drop the link and let
                 // the next dial find the new one.
                 if let Some(addr) = moved {
@@ -487,6 +488,7 @@ pub async fn run(
                     endpoint = crate::endpoint_name(&conn);
                     let unanswered = client.set_offline(0, ui.sink().as_mut());
                     give_back(&mut *ui, unanswered);
+                    client.flush_store_rows();
                     ui.repoint(&client_home, &endpoint);
                     client = crate::build_client(args);
                     client.repoint(&client_home, &endpoint);
@@ -539,28 +541,29 @@ pub async fn run(
                 }
             }
             Step::Wire(Some(bytes)) => {
-                // Decoding stays in the command layer; this crate never names a protocol type.
-                let decoded = client.handle_bytes(&bytes, ui.sink().as_mut());
-                if let Err(e) = decoded {
-                    ui.sink()
-                        .note(LineKind::Error, &format!("bad message: {e}"));
-                }
-                // Everything waiting goes in before the next frame: one paint
-                // per burst, not per delta.
-                if let Some(open) = link.as_mut() {
-                    let mut taken = 0usize;
-                    let mut read = 0usize;
-                    while taken < BURST && read < BURST_BYTES {
-                        let Some(more) = open.try_recv() else {
-                            break;
-                        };
-                        taken += 1;
-                        read += more.len();
-                        let decoded = client.handle_bytes(&more, ui.sink().as_mut());
-                        if let Err(e) = decoded {
-                            ui.sink()
-                                .note(LineKind::Error, &format!("bad message: {e}"));
-                            break;
+                // One sink per burst so the pipe flushes and coalesces once.
+                {
+                    let mut sink = ui.sink();
+                    let decoded = client.handle_bytes(&bytes, sink.as_mut());
+                    if let Err(e) = decoded {
+                        sink.note(LineKind::Error, &format!("bad message: {e}"));
+                    }
+                    // Everything waiting goes in before the next frame: one paint
+                    // per burst, not per delta.
+                    if let Some(open) = link.as_mut() {
+                        let mut taken = 0usize;
+                        let mut read = 0usize;
+                        while taken < BURST && read < BURST_BYTES {
+                            let Some(more) = open.try_recv() else {
+                                break;
+                            };
+                            taken += 1;
+                            read += more.len();
+                            let decoded = client.handle_bytes(&more, sink.as_mut());
+                            if let Err(e) = decoded {
+                                sink.note(LineKind::Error, &format!("bad message: {e}"));
+                                break;
+                            }
                         }
                     }
                 }
@@ -759,7 +762,9 @@ pub async fn run(
                 }
             }
         }
+        client.flush_store_rows();
     };
+    client.flush_store_rows();
 
     // SPEC's stop, for the server the bar drew as own, and nothing for one that is
     // somebody else's: one answer decides both.

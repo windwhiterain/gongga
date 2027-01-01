@@ -98,7 +98,7 @@ pub fn submission(
 /// said, because the caller never wrote it. See `docs/notes/client-window-input.md`.
 fn filled(client: &Client, state: &State, tokens: Vec<String>, sink: &mut dyn Sink) -> Vec<String> {
     let head = tokens.first().cloned().unwrap_or_default();
-    let Some(spec) = client.commands().into_iter().find(|spec| spec.name == head) else {
+    let Some(spec) = client.command_spec(&head) else {
         return tokens;
     };
     let Ok(args) = crate::commands::parse_args(&tokens[1..], Some(&spec)) else {

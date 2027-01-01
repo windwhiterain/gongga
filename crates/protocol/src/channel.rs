@@ -19,6 +19,28 @@ use crate::frame::{DEFAULT_MTU, Flags, Frame, FrameError, HEADER_LEN, LOOPBACK_M
 /// Largest message one send may carry, reassembled across fragments.
 pub const MAX_MESSAGE_LEN: usize = 8 * 1024 * 1024;
 
+/// Sizes the OS UDP buffers above the largest window burst `cfg` can emit.
+///
+/// # Invariant
+///
+/// A full `window` of loopback datagrams is larger than Windows' default 64 KiB
+/// receive buffer (measured: only 9 of 64 8 KiB datagrams survived in the kernel
+/// queue). Dropping them in the kernel turns loopback bursts into RTO stalls, so
+/// the kernel buffer holds at least four full windows (and never under 256 KiB).
+fn tune_socket_buffers(socket: &UdpSocket, cfg: &ChannelConfig) {
+    let target = usize::from(cfg.window)
+        .saturating_mul(cfg.mtu.max(1200))
+        .saturating_mul(4)
+        .max(256 * 1024);
+    let socket_ref = socket2::SockRef::from(socket);
+    if let Err(e) = socket_ref.set_recv_buffer_size(target) {
+        tracing::debug!(error = %e, bytes = target, "could not set UDP receive buffer");
+    }
+    if let Err(e) = socket_ref.set_send_buffer_size(target) {
+        tracing::debug!(error = %e, bytes = target, "could not set UDP send buffer");
+    }
+}
+
 /// Channel tuning; the defaults assume one CLI-to-server link with few-ms RTTs.
 #[derive(Debug, Clone)]
 pub struct ChannelConfig {
@@ -185,7 +207,7 @@ impl Inbound {
     fn took(&self) {
         let _ = self
             .pending
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
     }
 }
 
@@ -759,6 +781,7 @@ pub async fn connect(
     peer: SocketAddr,
     cfg: ChannelConfig,
 ) -> Result<Channel, ChannelError> {
+    tune_socket_buffers(&socket, &cfg);
     let (tx, rx) = mpsc::channel::<Frame>(512);
     let reader = socket.clone();
     // Shared with the reader and the handle: only the read sees a refusal.
@@ -810,6 +833,7 @@ pub fn accept(
     cfg: ChannelConfig,
     conn_id: u32,
 ) -> Channel {
+    tune_socket_buffers(&socket, &cfg);
     // The demux owns the read and answers a refusal itself. See `docs/notes/server-net.md`.
     let refused = Arc::new(AtomicBool::new(false));
     spawn_inner(
@@ -871,33 +895,41 @@ fn spawn_inner(
             core.recv_window = window;
             tokio::select! {
                 incoming = inbox.recv() => {
-                    match incoming {
-                        Some(frame) => {
-                            out.clear();
-                            if let Err(e) = core.on_frame(frame, &mut out) {
-                                result = Err(e);
-                                break 'outer;
-                            }
-                            for msg in out.drain(..) {
-                                if deliver(&in_tx, &window_source, msg).is_err() {
-                                    result = Err(ChannelError::Closed);
+                    let mut first = incoming;
+                    // Drain queued frames in one pass instead of a select per frame.
+                    loop {
+                        match first {
+                            Some(frame) => {
+                                out.clear();
+                                if let Err(e) = core.on_frame(frame, &mut out) {
+                                    result = Err(e);
                                     break 'outer;
                                 }
+                                for msg in out.drain(..) {
+                                    if deliver(&in_tx, &window_source, msg).is_err() {
+                                        result = Err(ChannelError::Closed);
+                                        break 'outer;
+                                    }
+                                }
                             }
+                            // The demultiplexer or reader task went away.
+                            None => break 'outer,
                         }
-                        // The demultiplexer or reader task went away.
-                        None => break 'outer,
+                        match inbox.try_recv() {
+                            Ok(next) => first = Some(next),
+                            Err(_) => break,
+                        }
                     }
                 }
                 maybe_msg = out_rx.recv() => {
-                    match maybe_msg {
-                        Some(msg) => {
-                            if let Err(e) = core.enqueue(msg) {
-                                tracing::warn!(error = %e, "dropping oversized message");
-                                continue;
-                            }
+                    if maybe_msg.is_none() {
+                        break 'outer; // handle dropped: shut down cleanly
+                    }
+                    for msg in maybe_msg.into_iter().chain(std::iter::from_fn(|| out_rx.try_recv().ok())) {
+                        if let Err(e) = core.enqueue(msg) {
+                            tracing::warn!(error = %e, "dropping oversized message");
+                            break;
                         }
-                        None => break 'outer, // handle dropped: shut down cleanly
                     }
                 }
                 _ = ticker.tick() => {
@@ -964,7 +996,7 @@ fn deliver(
         // Nobody is left to take it; the caller of the channel is gone.
         let _ = backlog
             .pending
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
         return Err(());
     }
     Ok(())

@@ -18,7 +18,7 @@ use gongga_client::window_roster::Roster;
 use gongga_client::window_state::State;
 use gongga_client::window_sync::WindowView;
 use gongga_client::{COMMAND_WINDOW, Client, Layout, LineKind, Listed, Sink, protocol};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, Stdin};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 /// The sentence this program answers `--help` with.
@@ -38,7 +38,15 @@ async fn main() -> anyhow::Result<()> {
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
         while let Some(frame) = rx.recv().await {
-            if out.write_all(frame.as_bytes()).await.is_err() {
+            let mut batch = frame;
+            // Batch queued frames up to BURST_BYTES per write; no frame is dropped.
+            while batch.len() < runtime::BURST_BYTES {
+                match rx.try_recv() {
+                    Ok(next) => batch.push_str(&next),
+                    Err(_) => break,
+                }
+            }
+            if out.write_all(batch.as_bytes()).await.is_err() {
                 break;
             }
             if out.flush().await.is_err() {
@@ -47,12 +55,31 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let lines = BufReader::new(tokio::io::stdin()).lines();
+    // Read stdin on one OS thread: async stdio costs a blocking-pool hop per read.
+    let (line_tx, line_rx) = mpsc::unbounded_channel::<std::io::Result<String>>();
+    std::thread::spawn(move || {
+        let mut input = std::io::BufReader::new(std::io::stdin());
+        loop {
+            let mut line = String::new();
+            match std::io::BufRead::read_line(&mut input, &mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if line_tx.send(Ok(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = line_tx.send(Err(e));
+                    break;
+                }
+            }
+        }
+    });
     let result = runtime::run(&args, owner_pid, |_, root, endpoint| {
         // The frame keeps nothing across endpoints, and the copy is the client's.
         let frame = Frame::new();
         let roster = Roster::new(root, endpoint);
-        Ok(Box::new(PipeFrontend::new(lines, tx, frame, roster)) as Box<dyn Frontend>)
+        Ok(Box::new(PipeFrontend::new(line_rx, tx, frame, roster)) as Box<dyn Frontend>)
     })
     .await;
     // The front-end drops its sender with the loop, so the writer drains and ends.
@@ -61,7 +88,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 struct PipeFrontend {
-    lines: Lines<BufReader<Stdin>>,
+    lines: mpsc::UnboundedReceiver<std::io::Result<String>>,
     out: mpsc::UnboundedSender<String>,
     frame: Frame,
     roster: Roster,
@@ -115,7 +142,7 @@ const DEFAULT_COLUMNS: usize = 80;
 
 impl PipeFrontend {
     fn new(
-        lines: Lines<BufReader<Stdin>>,
+        lines: mpsc::UnboundedReceiver<std::io::Result<String>>,
         out: mpsc::UnboundedSender<String>,
         frame: Frame,
         roster: Roster,
@@ -438,9 +465,9 @@ impl Frontend for PipeFrontend {
     fn next_event(&mut self) -> Pin<Box<dyn Future<Output = FrontendEvent> + Send + '_>> {
         Box::pin(async move {
             loop {
-                match self.lines.next_line().await {
-                    Ok(Some(line)) if line.trim().is_empty() => continue,
-                    Ok(Some(line)) => match decode_intent(&line) {
+                match self.lines.recv().await {
+                    Some(Ok(line)) if line.trim().is_empty() => continue,
+                    Some(Ok(line)) => match decode_intent(&line) {
                         Ok(intent) => {
                             if matches!(&intent, UiIntent::Submit { .. }) {
                                 self.draft = false;
@@ -450,8 +477,8 @@ impl Frontend for PipeFrontend {
                         // A bad line is news, not a silently dropped frame.
                         Err(e) => self.note(format!("unreadable intent: {e}")),
                     },
-                    Ok(None) => return FrontendEvent::Closed,
-                    Err(e) => {
+                    None => return FrontendEvent::Closed,
+                    Some(Err(e)) => {
                         self.note(format!("the UI pipe ended: {e}"));
                         return FrontendEvent::Closed;
                     }
@@ -543,7 +570,54 @@ impl<'a> PipeSink<'a> {
 
 impl Drop for PipeSink<'_> {
     fn drop(&mut self) {
-        for message in self.wire.take_render() {
+        // A Document snapshot supersedes the adjacent one for its key; a terminal Stream covers its Relabel.
+        let frames = self.wire.take_render();
+        let mut out = Vec::with_capacity(frames.len());
+        for message in frames {
+            match &message {
+                RenderMessage::Document { window, key, .. } => {
+                    if matches!(
+                        out.last(),
+                        Some(RenderMessage::Document { window: w, key: k, .. })
+                            if w == window && k == key
+                    ) {
+                        if let Some(last) = out.last_mut() {
+                            *last = message;
+                        }
+                        continue;
+                    }
+                }
+                RenderMessage::Relabel {
+                    window,
+                    key,
+                    tag,
+                    kind,
+                } => {
+                    if matches!(
+                        out.last(),
+                        Some(RenderMessage::Stream {
+                            window: w,
+                            key: k,
+                            kind: prev_kind,
+                            prefix,
+                            text,
+                            done,
+                            ..
+                        }) if w == window
+                            && k == key
+                            && prev_kind == kind
+                            && *done
+                            && text.is_empty()
+                            && prefix == tag
+                    ) {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            out.push(message);
+        }
+        for message in out {
             self.front.send(message);
         }
         for cursor in self.wire.take_cursor() {
@@ -578,14 +652,14 @@ impl Sink for PipeSink<'_> {
         let text = self.front.plain_stream(window, key, text, done);
         let prefix = terminal_text(prefix);
         let index = self.wire.row_of(window);
-        self.wire.stream(window, key, kind, &prefix, &text, done);
-        // The same words twice: text drawn before, rows drawn now, queued after the
-        // stream so a `Clear` still comes first.
+        // TUI and desktop draw Assistant bodies from Document and ignore Stream.
         if let Some(message) = self
             .front
             .answer(window, key, kind, &prefix, &text, done, index)
         {
             self.wire.push(message);
+        } else {
+            self.wire.stream(window, key, kind, &prefix, &text, done);
         }
     }
     fn status(&mut self, text: &str) {

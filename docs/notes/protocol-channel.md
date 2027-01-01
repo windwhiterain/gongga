@@ -68,6 +68,16 @@ an SSH tunnel is therefore the known blind spot -- the client would send 8192
 -byte datagrams through a path that fragments them; point it at a non-loopback
 address in that setup.
 
+## tune_socket_buffers
+
+`connect` and `accept` size the OS UDP receive and send buffers to at least four
+in-flight windows (`window * mtu`, minimum 256 KiB). Windows' default 64 KiB receive
+buffer holds only about nine 8 KiB loopback datagrams; without sizing it, a full
+64-packet window burst loses most of its datagrams in the kernel before the channel
+task can read them, turning loopback bursts into RTO and head-of-line stalls. Each
+channel loop pass also drains everything already queued in `inbox` and `out_rx`
+with `try_recv` before flushing once, instead of paying a `select!` pass per frame.
+
 ## Inbound
 
 Two things must not live in the I/O task: how far behind the caller is, and the
