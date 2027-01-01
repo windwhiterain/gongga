@@ -94,24 +94,34 @@ is not: asking a billing endpoint once per step
 is a request per step per provider, which is what a provider rate-limits, and the
 rows SPEC asks for do not change in between.
 
-A read the server's stop abandons is no answer. `publish` races the read against the
-dispatch's `shutdown` token, the token polled first (`biased`), so a stop wins even
-when something else has already woken the read: the spawned task is dropped with the
-read future inside it, the child dies through `kill_on_drop`, and nothing follows
-from it -- no `quota` event row, no `announced` entry, no `by_provider` row, and no
-`remember`ed answer, because the future that would have written that cache was
-dropped before it could. Without the race the runtime's own shutdown cancels every
-blocking read behind `Command::output()` with "task was cancelled", and that error
-was filed as a reader that could not run: one `quota` event row and one
-`@monitor/providers` wake per stopped server. A genuine failure -- the reader's
-timeout, a refused connection, a missing key, a non-zero exit -- is still reported
-and still kept.
+A read the server's stop abandons is no answer, and two checks hold that. `publish`
+races the read against the dispatch's `shutdown` token, the token polled first
+(`biased`), so a poll after the stop takes the stop branch and drops the read with
+its child (`kill_on_drop`). And the token is read again where the answer is filed:
+`run` reads it after every await and before it `remember`s an answer, `publish`
+reads it once more before filing a row.
+
+The second check is the one the stop actually rests on. The runtime is dropped only
+after the stop (`net::serve` returns on the token, `run` returns, `main` drops it),
+and dropping it cancels the blocking pipe read behind `Command::output()`; its
+`JoinHandle` reports "task was cancelled", which `io::blocking::Blocking` turns into
+an `io::Error` that `ask` formats as `cannot run the reader: task was cancelled`.
+That error can only be produced inside `drop(runtime)`, so it is always produced
+with the stop already cancelled. It is also produced *inside the read future*, by
+the await that returns, and the read's note and `remember` are that same poll, so
+the race alone was not enough: the failure is filed and remembered with the token
+already set, and one `quota` event row plus one `@monitor/providers` wake lands on
+the next server. A genuine failure -- the reader's timeout, a refused connection, a
+missing key, a non-zero exit -- is produced with the stop unset, so it is still
+reported and still kept.
 
 ## read, read_in
 
 One is the live roster, the other is a roster a test hands in. The split is what
 makes the whole path testable without a network: a temp `providers.toml` naming a
-temp script is read exactly as a real provider's is.
+temp script is read exactly as a real provider's is. Both take the caller's stop
+token: `publish` hands the dispatch's, `llm::wait_for_allowance` the turn's, and a
+read either of them took is `None` -- no row, no note, no `remember`ed answer.
 
 ## interpreter
 
@@ -135,6 +145,11 @@ preference order -- and it is what lets one provider carry two products: the
 Minimax entry lists the M Plan reader first and the pay-as-you-go wallet second,
 so a subscription key reads the plan and a pay-as-you-go key falls through to the
 wallet without either naming the other.
+
+`run` reads the stop token before each query, right after each reader answers, and
+before it returns the failures it collected. All three are the same rule: an answer
+a stop took is no answer, so it is never `remember`ed, never turned into a failure
+note, and never handed back to `publish` to file.
 
 A query that fails is remembered rather than reported immediately: a provider whose
 first reader needs a credential this machine does not have should still get the
