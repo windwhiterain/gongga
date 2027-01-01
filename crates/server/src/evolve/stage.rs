@@ -76,7 +76,7 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
                 Ok(report) => format!("evolve stage {asked} finished.\n{report}"),
                 Err(why) => {
                     // A stage that did not finish is not a handover in flight.
-                    release_if_ours(&run, &asked);
+                    super::release_lease_for(&run, &asked);
                     format!("evolve stage {asked} failed: {why}")
                 }
             };
@@ -89,13 +89,6 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
          snapshot of the home, starts it outside this server, then cancels\n",
         parts.stated()
     ))
-}
-
-/// Drops the lease only while it still names this stage.
-fn release_if_ours(run: &Run, stamp: &str) {
-    if super::lease_holder(run).as_deref() == Some(stamp) {
-        let _ = std::fs::remove_dir_all(run.lease());
-    }
 }
 
 async fn build_and_manifest(

@@ -168,23 +168,24 @@ pub(super) fn clean(d: &Dispatch, args: &protocol::Args, _origin: &Origin) -> Ou
     ));
 
     if let Some(holder) = lease_holder(&run) {
-        let holder_pid = std::fs::read_to_string(run.lease().join("pid"))
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok())
-            .unwrap_or(0);
         let waiter_pid = std::fs::read_to_string(run.pid_file(&holder))
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok())
             .unwrap_or(0);
-        // Not `lease_live`: a stage that is only staged is exactly what clean is for.
-        if os::alive(holder_pid) || os::alive(waiter_pid) {
+        // Keep only a lease still building, or one a live current/server waiter owns.
+        let keep = if !run.manifest(&holder).is_file() {
+            lease_live(&run)
+        } else {
+            os::alive(waiter_pid) && (holder == current || same_as_server(waiter_pid, server_pid))
+        };
+        if keep {
             text.push_str(&format!(
-                "  lease   stage {holder} (pid {holder_pid}) is still evolving; kept\n"
+                "  lease   stage {holder} is still owned by a live task or waiter; kept\n"
             ));
         } else {
             let _ = std::fs::remove_dir_all(run.lease());
             text.push_str(&format!(
-                "  lease   stage {holder} was abandoned; released\n"
+                "  lease   stage {holder} holds no live waiter or task; released\n"
             ));
         }
     }

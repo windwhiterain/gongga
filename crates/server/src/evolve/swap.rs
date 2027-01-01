@@ -138,9 +138,8 @@ pub(super) async fn run(d: &Dispatch, args: &protocol::Args, origin: &Origin) ->
                     &format!("evolve swap {asked} failed: {why}"),
                 );
                 let _ = protocol::evolve::fail_phase(&phase_path, std::process::id(), &why);
-                if !parts.server && super::lease_holder(&run).as_deref() == Some(asked.as_str()) {
-                    let _ = std::fs::remove_dir_all(run.lease());
-                }
+                // Invariant: Err precedes any server cancel; release our lease.
+                super::release_lease_for(&run, &asked);
                 super::notice(
                     &worker,
                     &session,
@@ -290,9 +289,7 @@ async fn work(
         }
         if !parts.server {
             // The successor is proved ready; only a server part still holds the lease.
-            if super::lease_holder(run).as_deref() == Some(stamp) {
-                let _ = std::fs::remove_dir_all(run.lease());
-            }
+            super::release_lease_for(run, stamp);
             return Ok(Done::Requested(format!(
                 "evolve: {} handoff confirmed for UI pid {owner}: {}",
                 manifest.get("parts").unwrap_or(""),

@@ -344,20 +344,23 @@ fn now_secs() -> u64 {
         .as_secs()
 }
 
-/// Whether a lease is still somebody's: a live holder, or a stage awaiting
-/// its swap.
+/// Whether a lease is still somebody's: a live waiter, a running task, or a
+/// stage awaiting its swap.
 ///
 /// # Invariant
 ///
-/// The window between `stage` and `swap` is worth guarding, and the *absence*
-/// of anything the waiter writes is what makes it that window. Once a waiter's
-/// pid, beat or outside claim is on disk, the question is whether the process
-/// is alive; a lease whose holders are all gone is abandoned, not waiting.
+/// `lease/pid` is the server process that ran `stage`; it never proves a task is
+/// still running on its own. A live waiter holds the lease, a terminal phase
+/// (`failed`/`settled`) never does, a build holds it while `pid` lives and no
+/// manifest exists, and a staged manifest awaits `swap` until a swap starts.
 fn lease_live(run: &Run) -> bool {
     let holder = std::fs::read_to_string(run.lease().join("stamp"))
         .ok()
         .map(|text| text.trim().to_string())
         .unwrap_or_default();
+    if holder.is_empty() {
+        return false;
+    }
     let pid = std::fs::read_to_string(run.lease().join("pid"))
         .ok()
         .and_then(|text| text.trim().parse::<u32>().ok())
@@ -366,15 +369,27 @@ fn lease_live(run: &Run) -> bool {
         .ok()
         .and_then(|text| text.trim().parse::<u32>().ok())
         .unwrap_or(0);
-    if os::alive(pid) || os::alive(waiter) {
+    if os::alive(waiter) {
         return true;
     }
-    !holder.is_empty()
-        && run.read_current().as_deref() == Some(holder.as_str())
-        && run.manifest(&holder).is_file()
+    if let Some(phases) = protocol::evolve::read_phase(&run.phase_file(&holder))
+        && (phases.reached(protocol::evolve::HandoffPhase::Failed)
+            || phases.reached(protocol::evolve::HandoffPhase::Settled))
+    {
+        return false;
+    }
+    if !run.manifest(&holder).is_file() {
+        return os::alive(pid);
+    }
+    if run.read_current().as_deref() == Some(holder.as_str())
         && !run.outside_file(&holder).exists()
         && !run.pid_file(&holder).exists()
         && !run.beat_file(&holder).exists()
+        && protocol::evolve::read_phase(&run.phase_file(&holder)).is_none()
+    {
+        return true;
+    }
+    os::alive(pid)
 }
 
 /// Takes the lease for `stamp`, or says who holds it.
@@ -626,8 +641,12 @@ fn release_lease(phase_path: &std::path::Path) {
     let (Some(dir), Some(stamp)) = (phase_path.parent(), phase_stamp(phase_path)) else {
         return;
     };
-    let run = Run::at(dir.to_path_buf());
-    if lease_holder(&run).as_deref() == Some(stamp.as_str()) {
+    release_lease_for(&Run::at(dir.to_path_buf()), &stamp);
+}
+
+/// Drops the lease only while it still names `stamp`.
+pub(super) fn release_lease_for(run: &Run, stamp: &str) {
+    if lease_holder(run).as_deref() == Some(stamp) {
         let _ = std::fs::remove_dir_all(run.lease());
     }
 }
