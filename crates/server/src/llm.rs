@@ -1884,7 +1884,7 @@ async fn wait_for_allowance(
         }
         // The reader is a child process, so even this question is interruptible.
         let reading = tokio::select! {
-            reading = crate::quota::read(provider.unwrap_or_default(), Duration::ZERO) => reading,
+            reading = crate::quota::read(provider.unwrap_or_default(), Duration::ZERO, cancel) => reading,
             _ = cancel.cancelled() => {
                 let _ = tx.send(LlmEvent::Cancelled).await;
                 return false;
@@ -1894,6 +1894,11 @@ async fn wait_for_allowance(
                 return false;
             }
         };
+        // Cancelled is not a roster with no reader: say cancelled.
+        if cancel.is_cancelled() {
+            let _ = tx.send(LlmEvent::Cancelled).await;
+            return false;
+        }
         let Some(quota) = reading else {
             let _ = tx
                 .send(LlmEvent::failed(

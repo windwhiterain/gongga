@@ -195,8 +195,12 @@ pub fn publish(
         let mut reading = tokio::select! {
             biased;
             _ = shutdown.cancelled() => None,
-            reading = read(&provider, interval) => reading,
+            reading = read(&provider, interval, &shutdown) => reading,
         };
+        // Read again: a read that finished before the stop is no answer once it is.
+        if shutdown.is_cancelled() {
+            reading = None;
+        }
         // This row's place in SPEC's order: when the provider was last asked, not
         // when it answered.
         if let Some(reading) = reading.as_mut() {
@@ -244,12 +248,13 @@ pub fn publish(
 }
 
 /// One provider's allowance, or `None` when it publishes no reader at all.
-pub async fn read(provider: &str, interval: Duration) -> Option<Quota> {
+pub async fn read(provider: &str, interval: Duration, stop: &CancellationToken) -> Option<Quota> {
     read_in(
         &crate::providers::roster(),
         provider,
         interpreter(),
         interval,
+        stop,
     )
     .await
 }
@@ -260,9 +265,10 @@ pub async fn read_in(
     provider: &str,
     program: Option<PathBuf>,
     interval: Duration,
+    stop: &CancellationToken,
 ) -> Option<Quota> {
     let access = catalog.quota_of(provider)?;
-    run(&access, program, interval).await
+    run(&access, program, interval, stop).await
 }
 
 /// The uv runner, found once.
@@ -275,15 +281,16 @@ fn interpreter() -> Option<PathBuf> {
 ///
 /// # Invariant
 ///
-/// File order is the preference order: the first reading that answers is the
-/// one shown; every query that failed is reported, in roster order, only when
-/// every one failed. A provider whose queries name no script is `None`: no
-/// allowance to show, and saying so at every step is noise. A query answered
-/// within `interval` is not asked again; its kept answer is what this run uses.
+/// File order is the preference order: the first answer is the one shown; every
+/// failed query is reported, in roster order, only when every one failed. A
+/// query answered within `interval` is not asked again. `stop` is read after
+/// each await: the runtime tears down only after it, so the teardown's
+/// "task was cancelled" arrives with the stop already set, and is no answer.
 pub async fn run(
     access: &crate::providers::QuotaAccess,
     program: Option<PathBuf>,
     interval: Duration,
+    stop: &CancellationToken,
 ) -> Option<Quota> {
     let readable: Vec<&crate::providers::QuotaQuery> = access
         .queries
@@ -304,6 +311,9 @@ pub async fn run(
     for query in readable {
         let script = query.script.as_ref()?;
         let endpoint = format!("{}/{}", access.provider, query.id);
+        if stop.is_cancelled() {
+            return None;
+        }
         let answer = match kept(&endpoint, interval) {
             Some(answer) => answer,
             None => {
@@ -315,6 +325,10 @@ pub async fn run(
                     access.key.as_deref(),
                 )
                 .await;
+                // The stop takes the reader's child: read it again after the await.
+                if stop.is_cancelled() {
+                    return None;
+                }
                 remember(&endpoint, &answer);
                 answer
             }
@@ -323,6 +337,9 @@ pub async fn run(
             Answer::Reading(reading) => return Some(reading),
             Answer::Failed(e) => failures.push(format!("{}: {e}", query.id)),
         }
+    }
+    if stop.is_cancelled() {
+        return None;
     }
     Some(Quota {
         provider: access.provider.clone(),
