@@ -1410,13 +1410,10 @@ impl Agent {
         }
         // A request cannot answer the model's own half step; fill the boundary first.
         self.fill_resume_mark(id, &name);
-        // Pinned here, so every retry of this request replays the window that was
-        // current when it started.
         let phase_started = std::time::Instant::now();
         let source = self.store.request_source(id, compact_mode)?;
         phases.source_ms = phase_started.elapsed().as_millis() as u64;
-        // Where a failed attempt's rows end: the retry inside `llm.stream` sends this
-        // window. See `docs/notes/server-agent.md`.
+        // Where this step's rows began: the model-change truncate's bound.
         let window = source.upto_index;
         // One number for "how long the model took": the whole stream, retries included.
         let requested = std::time::Instant::now();
@@ -1449,9 +1446,6 @@ impl Agent {
         // The parts already handed out as blocks: a refusal mid-item must not take the
         // next answer's text.
         let mut began: std::collections::HashSet<(String, ResponsePart)> = Default::default();
-        // The items whose content the reader has already seen, so the failure line
-        // can say that fragment is being withdrawn.
-        let mut said: std::collections::HashSet<String> = Default::default();
         // Chunks that no completion event will store. See `docs/notes/server-agent.md`.
         // Two buffers: one per field.
         let mut streamed: std::collections::HashMap<String, (ResponsePart, String, String)> =
@@ -1494,7 +1488,6 @@ impl Agent {
                 } => {
                     let call_id = calls.get(&item_id).cloned();
                     began.insert((item_id.clone(), part));
-                    said.insert(item_id.clone());
                     let whole = streamed
                         .entry(item_id.clone())
                         .or_insert_with(|| (part, String::new(), String::new()));
@@ -1567,7 +1560,6 @@ impl Agent {
                     // The item, not a summary of it; see `docs/notes/server-agent.md`.
                     let payload = json!({"item": item, "summary": summary, "item_id": item_id,
                                          "turn": turn, "step": step});
-                    said.insert(item_id.clone());
                     streamed.remove(&item_id);
                     // Keep the reservation until the step ends: the following
                     // `PartDone` must name the same row as the streamed deltas.
@@ -1583,7 +1575,6 @@ impl Agent {
                     replayable,
                 } => {
                     provider_tool = true;
-                    said.insert(item_id.clone());
                     streamed.remove(&item_id);
                     self.settle_item(session, &item_id, turn, u64::from(step));
                     self.announce_row(
@@ -1880,6 +1871,7 @@ impl Agent {
                     max,
                     delay,
                     reason,
+                    settled,
                 } => {
                     // Absorb a misfire; the fourth in one turn is a provider that keeps refusing.
                     if crate::llm::moderation_refusal(&reason) {
@@ -1898,6 +1890,26 @@ impl Agent {
                         message: retry_warning(attempt, max, delay, &reason),
                         session: Some(name.to_string()),
                     });
+                    // Close what the attempt left open, drop its unfinished drafts, fill the boundary.
+                    // See `docs/notes/server-agent.md`.
+                    self.close_streamed_parts(&name, turn, step, &began, &calls, &reserved);
+                    for item_id in streamed.keys() {
+                        if let Err(e) = self.store.drop_draft(id, item_id, turn, u64::from(step)) {
+                            tracing::warn!(
+                                session = %name,
+                                step,
+                                error = %e,
+                                "a streamed fragment outlived its attempt"
+                            );
+                        }
+                    }
+                    streamed.clear();
+                    drafted.clear();
+                    calls.clear();
+                    reserved.clear();
+                    began.clear();
+                    self.fill_resume_mark(id, &name);
+                    let _ = settled.send(());
                 }
                 // A spent allowance parks the request on the account's own clock.
                 LlmEvent::Waiting { after, reason } => {
@@ -1978,33 +1990,23 @@ impl Agent {
 
         // Nothing follows a failure: `llm.stream` retried what another attempt could fix.
         if let Some(message) = failure {
-            for (item_id, part) in began {
-                let call_id = calls.get(&item_id).cloned();
-                self.bus.publish(Event::Response(ResponseEvent {
-                    session: name.to_string(),
-                    turn,
-                    step: u64::from(step),
-                    part,
-                    text: String::new(),
-                    done: true,
-                    item_id: item_id.clone(),
-                    index: reserved.get(&item_id).copied().unwrap_or(0),
-                    call_id,
-                }));
-            }
-            let discarded = match self.store.truncate_after(id, window) {
-                Ok(count) => count,
-                Err(e) => {
-                    tracing::warn!(session = %name, step, error = %e, "a failed attempt's rows stayed");
-                    0
+            self.close_streamed_parts(&name, turn, step, &began, &calls, &reserved);
+            // What the attempts completed stays; what streamed and never finished is dropped.
+            // See `docs/notes/server-agent.md`.
+            for item_id in streamed.keys() {
+                if let Err(e) = self.store.drop_draft(id, item_id, turn, u64::from(step)) {
+                    tracing::warn!(
+                        session = %name,
+                        step,
+                        error = %e,
+                        "a streamed fragment outlived its attempt"
+                    );
                 }
-            };
-            // One line for the operator, in the retries' voice; taken-for-an-answer text
-            // is never resumed.
+            }
             self.bus.publish(Event::Log {
                 index: None,
                 level: LogLevel::Warn,
-                message: failed_warning(&name, &message, &said, discarded),
+                message: failed_warning(&name, &message),
                 session: None,
             });
             return Err(anyhow::Error::new(ProviderFailure(message)));
@@ -2491,6 +2493,39 @@ impl Agent {
         }
     }
 
+    /// Closes every part this step has handed out as a block.
+    ///
+    /// # Invariant
+    ///
+    /// One closing frame for every part the reader was given a start for, carrying the
+    /// row its chunks were drawn at: a part whose stream stopped with no `done` is one
+    /// the reader cannot tell from a running one. Called when an attempt ends without
+    /// finishing what it streamed, and again when a retry drops that attempt's
+    /// fragments. See `docs/notes/server-agent.md`.
+    fn close_streamed_parts(
+        &self,
+        name: &str,
+        turn: u64,
+        step: u32,
+        began: &std::collections::HashSet<(String, ResponsePart)>,
+        calls: &std::collections::HashMap<String, String>,
+        reserved: &std::collections::HashMap<String, i64>,
+    ) {
+        for (item_id, part) in began {
+            self.bus.publish(Event::Response(ResponseEvent {
+                session: name.to_string(),
+                turn,
+                step: u64::from(step),
+                part: *part,
+                text: String::new(),
+                done: true,
+                item_id: item_id.clone(),
+                index: reserved.get(item_id).copied().unwrap_or(0),
+                call_id: calls.get(item_id).cloned(),
+            }));
+        }
+    }
+
     /// Forgets the drafts of items whose finished rows were just written.
     ///
     /// # Invariant
@@ -2709,41 +2744,21 @@ impl Agent {
     ///
     /// # Invariant
     ///
-    /// One row at most per request: what it appends is a user turn, so the check after it
-    /// finds a tail to answer. The mark is required content. See `docs/notes/server-agent.md`.
+    /// The row is `Store::fill_resume_mark`'s: one at most per request, because what it
+    /// appends is a user turn. It is drawn as the harness's own line before its
+    /// transcript stamp. See `docs/notes/server-agent.md`.
     fn fill_resume_mark(&self, id: i64, session: &str) {
-        match self.store.answerable_tail(id) {
-            Ok(true) => return,
-            Ok(false) => {}
-            Err(e) => {
-                tracing::warn!(
-                    session = %session, error = %e,
-                    "cannot tell whether the request ends on the model's own words"
-                );
-                return;
-            }
-        }
-        let text = crate::prompts::shared().render(crate::prompts::RESUME_MARK, &[]);
-        if text.trim().is_empty() {
-            tracing::warn!(
-                session = %session,
-                "the transcript stops on the model's own words, and this home has no resume mark to fill"
-            );
-            return;
-        }
-        match self
-            .store
-            .append_message(id, Kind::ThinkingMark, &json!({"text": text.clone()}))
-        {
-            Ok(index) => {
+        match self.store.fill_resume_mark(id) {
+            Ok(Some((index, text))) => {
                 self.announce_injected(session, text, index);
                 tracing::info!(
                     session = %session,
                     "filled a resume boundary: the request would have ended on the model's own words"
                 );
             }
+            Ok(None) => {}
             Err(e) => {
-                tracing::warn!(session = %session, error = %e, "cannot append the resume mark")
+                tracing::warn!(session = %session, error = %e, "cannot fill the resume boundary")
             }
         }
     }
@@ -2963,20 +2978,14 @@ fn model_changed_notice(session: &str, left: &str, now: &str, discarded: usize) 
 /// attempt that streamed part of an answer leaves text the reader has seen and
 /// the transcript does not keep, and the line has to say so or the gap is
 /// unexplained. See `docs/notes/server-agent.md`.
-fn failed_warning(
-    session: &str,
-    reason: &str,
-    said: &std::collections::HashSet<String>,
-    discarded: usize,
-) -> String {
-    let mut line = format!("{session}: model request failed and will not be retried ({reason})");
-    if !said.is_empty() {
-        line.push_str("; the partial answer this attempt streamed is discarded");
-    }
-    if discarded > 0 {
-        line.push_str(&format!(" ({discarded} row(s) the attempt wrote dropped)"));
-    }
-    line
+/// One line for the operator when a request is not retried again.
+///
+/// # Invariant
+///
+/// The rows the attempts completed stay in the transcript, so the line says the
+/// provider's own reason and nothing about discarded text. See `docs/notes/server-agent.md`.
+fn failed_warning(session: &str, reason: &str) -> String {
+    format!("{session}: model request failed and will not be retried ({reason})")
 }
 
 /// The message that asks a model to stop repeating the same tool call.

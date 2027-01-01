@@ -126,10 +126,11 @@ annotation cannot be lost on the slow path.
 
 The source names a session and a pinned `upto_index` rather than holding a body,
 because a body is consumed by the attempt that sends it. Retries are `LlmClient`'s
-own loop, so every attempt opens the same window again: the same rows, in the same
-order, for the same request. In mask mode the source also owns the complete
-`MemoryView` -- generation and every masked index span -- so a later recall cannot
-change what a retry sends.
+own loop, and every attempt pins the window again (`RequestSource::repin`): the
+transcript as the store has it then, which holds what the attempts before it
+completed, in index order, for the same request. In mask mode the source also owns
+the complete `MemoryView` -- generation and every masked index span -- which the
+re-pin reads again, and the head stating it is rebuilt from it.
 
 ## encrypted reasoning recovery
 
