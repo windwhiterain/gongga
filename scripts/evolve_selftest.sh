@@ -251,7 +251,7 @@ out=$(GONGGA_SESSION=visibility-probe cli '{"name":"events","args":{"kind":"evol
 grep -q '"owner":'"$tui_pid" <<<"$out"
 ok "the evolve record is visible from a session shell (implicit caller filter)" $?
 out=$(GONGGA_SESSION=visibility-probe cli '{"name":"events","args":{"kind":"evolve","session":"visibility-probe"}}'); say "$out"
-grep -q 'no rows' <<<"$out"
+grep -Eq '"result":\s*\[\]' <<<"$out"
 ok "an explicit session still excludes session-less rows" $?
 taskkill //PID "$tui_pid" //F >/dev/null 2>&1
 

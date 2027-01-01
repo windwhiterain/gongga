@@ -27,8 +27,8 @@ in the agent's shell:
   (`OpenProcess`/`GetExitCodeProcess`, unix `kill(pid, 0)`), the image by
   `QueryFullProcessImageNameW`, and the port by probe-bind (`evolve/os.rs`).
 - `uv run python copy_home.py` became `evolve/snapshot.rs`: rusqlite's backup
-  API (the `backup` feature) plus the tree without runtime claim files,
-  symlinks re-made as links.
+  API (the `backup` feature) plus an allowlist of what `--dry-run` reads
+  (`ship`, `blobs`, `version`), symlinks re-made as links.
 
 ## Module map
 
@@ -36,11 +36,11 @@ in the agent's shell:
 | --- | --- |
 | `evolve.rs` | `Run` paths (incl. `receipt_file` = `evolve-<stamp>-receipt.json`, `phase_file` = `evolve-<stamp>-phase.json`), `Manifest` (key=value, bash-era compatible), `Parts`, lease, `evolve-current`, root walk, stamp, `same_as_server`, `active_tui_owner`, `notice_settled`, verb dispatch |
 | `evolve/stage.rs` | answer a receipt → lease → background: `mbx build` → `migrate_chain_check` → copy four binaries → own facts → resolve `owner` to active leaf TUI (`active_tui_owner`) → manifest + pointer → notice the outcome |
-| `evolve/swap.rs` | answer a receipt (current/lease/staged/session checks) → background: always query staged `--protocol-version` (refuse a non-server or server-only cross-protocol swap) → snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → phase `requested` → `request_evolve` in-process with `receipt` + `phase` → wait for the `ready` (`ok`) receipt naming a live pid while re-resolving the active leaf TUI (no total deadline; owner exit or failure receipt refuses) → phase `committed` → notice → `cancel(keep_alive)` in-process (or notice only and release lease when no server part) |
+| `evolve/swap.rs` | answer a receipt (current/lease/staged/session checks) → background: always query staged `--protocol-version` (refuse a non-server or server-only cross-protocol swap) → snapshot + `--dry-run` → detached waiter spawn → pid/beat proof (no total deadline; child exit is the refusal) → phase `requested` → `request_evolve` in-process with `receipt` + `phase` → wait for the `ready` (`ok`) receipt naming a live pid while re-resolving the active leaf TUI (no total deadline; owner exit or failure receipt refuses) → phase `committed` → notice → `cancel(keep_alive)` in-process (or notice only and release lease when no server part); any `Err` releases the lease before returning |
 | `evolve/waiter.rs` | `gongga-server --evolve-wait <manifest>`: std-only loop, supersede exit, hung-shape escalation, takeover gated on the owning window being alive and the phase reaching `committed` (withdrawing otherwise; a pre-phase handoff with an `ok` receipt and live pid bridges `ready`/`committed`), writes `served` and passes `GONGGA_EVOLVE_PHASE` to the successor (cd `server.cwd`, spawn old argv with `--parent-protocol` rewritten to the successor's `PROTOCOL_VERSION`; unix exec) |
 | `evolve/status.rs` | `status` and `clean` (pid-only kills, server/parent guard, lease release, `artifacts`) |
 | `evolve/os.rs` | alive / image / terminate / port probe / disk free, no shell per tick |
-| `evolve/snapshot.rs` | the disposable home copy for the dry run: one SQLite backup step, on a thread the runtime does not own |
+| `evolve/snapshot.rs` | the disposable home copy for the dry run: `ship`, `blobs`, `version` allowlist plus one SQLite backup step, on a thread the runtime does not own |
 
 `main.rs` carries `--evolve-wait` and the hidden `--protocol-version` query; both
 are in `supervise::answers_alone`, so the waiter gets no supervisor and the
@@ -92,6 +92,24 @@ outcome is noticed to the calling session on the ordinary message branch
   (`docs/notes/client-ui-evolve.md` §Settled belongs to the successor server).
 - `status` and `clean` answer directly; neither builds nor waits.
 
+## What the snapshot copies, and why it is small
+
+`--dry-run` reads a home's `ship` checkout (`config/config.toml`, prompt templates,
+`ship.toml`, skill `SESSION_CONFIG` packages and git blobs for migrator scripts), its
+`version` stamp, and `gongga.db`. It also runs `Store::open` (which creates an empty
+`pictures/` beside the database) and, on a home old enough for `9-to-10.py`, reads
+legacy `result_blob` JSON files under `blobs/`. `migrate/` scripts are fetched from
+`ship` and written into the copy itself.
+
+So `snapshot::copy` copies **only** `NEEDED_DIRS = ["ship", "blobs"]`,
+`NEEDED_FILES = ["version"]` and a one-step SQLite backup of `gongga.db`. Everything
+else is never copied -- `.ptc-venvs` (20 GB, 250k files on one live home), `skill-set`,
+`bin`, `cache`, `channels`, `outputs`, `pictures` image bytes, `archive.db` (1.3 GB),
+`server.log`, locks, `server.key`/`server.http`. An allowlist rather than a blocklist
+means a new home directory is excluded by default instead of silently adding minutes
+and gigabytes to every handover. Copy order is the allowlist first and the database
+last; the snapshot directory is removed once the dry run finishes.
+
 ## The snapshot is one step, on a thread the runtime does not own
 
 Two defects from the 2026-12-25 incident:
@@ -138,8 +156,12 @@ Two defects from the 2026-12-25 incident:
   always refused: the server is not replaced, so the new client could never
   speak to it.
 - only the newest stage takes the home; the lease admits one handover at a
-  time; a failed stage releases it (and a failed non-server `swap` releases its
-  own lease).
+  time; a failed `stage` or a failed `swap` (before any server cancel) releases
+  its own lease. `lease/pid` is the server pid that ran `stage`; liveness reads
+  live waiter pids, terminal phase steps (`failed`/`settled`), manifest state and
+  that server pid for a still-building stage, never `os::alive(server pid)` as
+  proof a task is still running. `evolve clean` releases any lease that has no
+  live current/server waiter once the stage has a manifest (or failed).
 - no total wait deadline; the only escalated shape is port-free/pid-alive held
   past the grace (`GONGGA_EVOLVE_HUNG_GRACE`, default 60s, self-test seam).
 - kills pid-only, image-guarded, supervisor-first, never a tree.

@@ -24,7 +24,7 @@ description: 替换正在运行的 server、client 或 TUI。原生服务端命�
 ## swap 做什么（顺序就是安全）
 
 1. 校验 stamp 是 `evolve-current`、租约属于它；
-2. 总是先跑 staged `gongga-server --protocol-version` 核对 wire protocol：非 server 的 `client`/`ui` 交换跨协议一律拒绝（server 不换，新 client 永远说不上话）；只换 server 而跨协议也拒绝（会留下读不懂新 server 的旧 client）；`server` 带 `client`/`ui` 才允许跨协议。然后 SQLite backup 快照 home 到 `.dev/evolve-<stamp>-check-home`，staged server 在快照上跑 `--dry-run`；失败则旧 server 与当前回合原样保留；
+2. 总是先跑 staged `gongga-server --protocol-version` 核对 wire protocol：非 server 的 `client`/`ui` 交换跨协议一律拒绝（server 不换，新 client 永远说不上话）；只换 server 而跨协议也拒绝（会留下读不懂新 server 的旧 client）；`server` 带 `client`/`ui` 才允许跨协议。然后把 dry-run 真正读取的东西快照到 `.dev/evolve-<stamp>-check-home`（只拷 `ship/`、`blobs/`、`version` 文件，加 `gongga.db` 的一步 SQLite backup；不拷 `.ptc-venvs`、`skill-set`、`archive.db`、`pictures`、`outputs`、日志和锁），staged server 在快照上跑 `--dry-run`；失败则释放租约、旧 server 与当前回合原样保留；
 3. 以 detached、无 job 的方式拉起继任者：staged `gongga-server --evolve-wait <manifest>`，等它写出 pid 与心跳（要么 beating，要么子进程退出即拒绝，没有总时限）；
 4. client/UI 部分：走原生 `request_evolve`（event-log record，wire protocol 不变，owner 已解析为叶子 TUI，并带 `.dev/evolve-<stamp>-receipt.json` 回执路径和 `.dev/evolve-<stamp>-phase.json` phase 路径）。**receipt 无条件表示“继任者就绪”**：活 pid、持有 `client.lock`、runtime 已起、说的是 staged 协议——同协议和跨协议一个含义，不要求已连接，连接发生在新 server 起来之后。swap 等这个 `ok` 回执（无总时限；每轮重解析 active leaf TUI，不钉死第一个 leaf；owner 退出或 `ok:false` 即失败，绝不 cancel server）；
 5. client-only（未选 server）：拿到 `ok:true` 且回执 pid 活着即释放租约并通知成功，旧 server 不动。UI-only 且旧 server 属于窗口：旧 client 退出时停掉它，swap worker 随之而死，所以这条通知改由继任 server 在 bind 时发——它把 phase 写 `settled`、放掉仍写着本 stamp 的租约、通知 swap 记下的会话。选了 server：回执确认后再验继任者活着且心跳新鲜，向 phase 文件写 `committed`，notice 调用会话（`continue_turn: false`），然后 `cancel`（`keep_alive: true`）：本回合取消并保留，继任者 bind 后 resume；继任 server 启动时把 phase 写到 `settled` 并向会话发一条 settled 通知。
@@ -46,7 +46,7 @@ staged server 二进制的一个模式：无 runtime、无 lock、无 bind、无
 
 ## 规范
 
-1. **租约挡并发**：`.dev/evolve-lease/` 一次只容一个交接；`stage` 失败自动释放。
+1. **租约挡并发**：`.dev/evolve-lease/` 一次只容一个交接；`stage` 或未取消旧 server 的 `swap` 失败都自动释放租约。staged 未 swap 的租约守交接窗口直到被 `swap` 或 `evolve clean` 处理；`clean` 会释放已有 manifest 且没有活 waiter 持有的租约，不再因为 lease 里记的是活着的 server pid 而永远保留。
 2. **只有最新 stage 能接管**：旧 waiter 看到 `evolve-current` 指向别人就退出。
 3. **swap 失败就停下读原因**，不要绕过守卫手动 cancel。
 4. **swap 后不要马上再 swap**：先确认新进程真的在服务、回合真的 resume 了。
