@@ -41,7 +41,7 @@ pub use crate::complete::{
 pub use crate::server::{ensure, spawn, starts_here, stop};
 pub use protocol;
 
-use crate::store::Store;
+use crate::store::{PendingRow, Store};
 use crate::used::Used;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1088,6 +1088,8 @@ pub struct Client {
     quota: Vec<QuotaRow>,
     /// The copy of the server's state, where its rows are written.
     store: Option<Store>,
+    /// Replica rows queued for one commit at this runtime step's end. See `docs/notes/client-store.md`.
+    pending_rows: Vec<PendingRow>,
     /// Where this client's own records are: the home it writes copies under, and the
     /// endpoint the copy it holds belongs to.
     ///
@@ -1703,6 +1705,7 @@ impl Client {
             home_note: None,
             quota: Vec::new(),
             store: None,
+            pending_rows: Vec::new(),
             state: None,
             copy_note: None,
             windows: HashMap::new(),
@@ -1719,6 +1722,7 @@ impl Client {
     /// own half goes with it. A copy this process cannot open leaves the client with
     /// none: nothing is guessed, and nothing is written anywhere else.
     pub fn repoint(&mut self, root: &Path, endpoint: &str) {
+        self.flush_store_rows();
         self.state = Some((root.to_path_buf(), endpoint.to_string()));
         self.open_copy(root, endpoint);
         // Another endpoint is another server: no window of that one is a window of this.
@@ -1764,6 +1768,8 @@ impl Client {
             return;
         }
         // The handle goes first: a copy still open cannot be removed on Windows.
+        // Old-shape rows go with the files cleared here.
+        self.pending_rows.clear();
         self.store = None;
         if let Err(error) =
             crate::store::clear(&root).and_then(|()| crate::store::stamp(&root, ship))
@@ -1830,6 +1836,11 @@ impl Client {
     /// The commands the server published, as published.
     pub fn commands(&self) -> Vec<protocol::CommandSpec> {
         self.catalog.commands()
+    }
+
+    /// One command's spec, without cloning the whole catalog for one lookup.
+    pub(crate) fn command_spec(&self, name: &str) -> Option<protocol::CommandSpec> {
+        self.catalog.command(name)
     }
 
     fn handle(&mut self, msg: ServerMessage, sink: &mut dyn Sink) {
@@ -2300,37 +2311,54 @@ impl Client {
         }
     }
 
-    /// Writes one row of a transcript into the copy.
+    /// Queues one row of a transcript for the replica write at this step's end.
     ///
     /// # Invariant
     ///
-    /// The row is the server's, under the key the server gave it: `(session_id, index)`
-    /// is an upsert, so a row delivered twice is stored once, and a row the copy has no
-    /// session for is not stored at all -- the id is the server's to state.
-    fn store_row(&self, session: &str, index: i64, event: &Event) {
-        let Some(store) = self.store.as_ref() else {
+    /// The row is serialized once here and committed in one transaction per runtime
+    /// step by `flush_store_rows`, never with per-event autocommit on the receive path.
+    fn store_row(&mut self, session: &str, index: i64, event: &Event) {
+        if self.store.is_none() {
+            return;
+        }
+        let Ok(display) = serde_json::to_string(event) else {
             return;
         };
-        let Some((id, _)) = store.session_by_name(session) else {
-            return;
+        let (kind, call_id) = match event {
+            Event::Response(e) => ("response", e.call_id.clone()),
+            Event::ToolCall(e) => ("tool_call", Some(e.call_id.clone())),
+            Event::ToolAnswer(e) => ("tool_answer", Some(e.call_id.clone())),
+            Event::Log { .. } => ("log", None),
+            _ => ("row", None),
         };
-        let Ok(fields) = serde_json::to_value(event) else {
-            return;
-        };
-        let display = fields.to_string();
-        let kind = fields
-            .get("t")
-            .and_then(|t| t.as_str())
-            .unwrap_or("row")
-            .to_string();
-        let call_id = fields.get("call_id").and_then(|c| c.as_str());
         let created_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
-        let _ = store.upsert_row(
-            id, index, &kind, None, &display, call_id, None, None, created_at,
-        );
+        self.pending_rows.push(PendingRow {
+            session: session.to_string(),
+            index,
+            kind: kind.to_string(),
+            display,
+            call_id,
+            created_at,
+        });
+    }
+
+    /// Commits queued replica rows to the open copy and reports a failure once.
+    pub fn flush_store_rows(&mut self) {
+        if self.pending_rows.is_empty() {
+            return;
+        }
+        if let Some(store) = self.store.as_ref()
+            && let Err(error) = store.upsert_rows(&self.pending_rows)
+        {
+            eprintln!(
+                "client state copy write failed ({} rows): {error}",
+                self.pending_rows.len()
+            );
+        }
+        self.pending_rows.clear();
     }
 
     /// One event from the server, given to the front-end whatever window it names.
@@ -2783,18 +2811,27 @@ impl Client {
             sink.forget(&name);
             self.forget_session(&name);
         }
-        for old in &self.seeded {
-            if !current.contains_key(old.name.as_str()) {
-                self.forget_copy(&old.name);
-                sink.forget(&old.name);
-            }
+        let stale_seeded: Vec<String> = self
+            .seeded
+            .iter()
+            .filter(|old| !current.contains_key(old.name.as_str()))
+            .map(|old| old.name.clone())
+            .collect();
+        for name in stale_seeded {
+            self.forget_copy(&name);
+            sink.forget(&name);
         }
         self.catalog.set_sessions(sessions.clone());
         let names: std::collections::HashSet<String> =
             current.keys().map(|name| (*name).to_string()).collect();
         drop(current);
+        if let Some(store) = self.store.as_ref()
+            && let Err(error) = store.upsert_sessions(&sessions)
+        {
+            eprintln!("client state copy sessions write failed: {error}");
+        }
         for row in &sessions {
-            self.stamp_server(row);
+            self.windows.entry(row.name.clone()).or_default();
         }
         self.sessions = sessions;
         self.seeded.clear();
@@ -2808,8 +2845,10 @@ impl Client {
     /// The session row is the copy's, and a window exists for every session the
     /// server has: one with nothing in it asks for nothing.
     fn stamp_server(&mut self, row: &SessionInfo) {
-        if let Some(store) = self.store.as_ref() {
-            let _ = store.upsert_session(row);
+        if let Some(store) = self.store.as_ref()
+            && let Err(error) = store.upsert_session(row)
+        {
+            eprintln!("client state copy session write failed: {error}");
         }
         self.windows.entry(row.name.clone()).or_default();
     }
@@ -3525,12 +3564,15 @@ impl Client {
     }
 
     /// Forgets a session's rows in the copy, and its window with them.
-    fn forget_copy(&self, name: &str) {
+    fn forget_copy(&mut self, name: &str) {
+        self.flush_store_rows();
         let Some(store) = self.store.as_ref() else {
             return;
         };
         if let Some((id, _)) = store.session_by_name(name) {
-            let _ = store.remove_session(id);
+            if let Err(error) = store.remove_session(id) {
+                eprintln!("client state copy remove failed: {error}");
+            }
         }
     }
 

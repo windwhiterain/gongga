@@ -12,14 +12,13 @@
 //!
 //! # Invariant
 //!
-//! The only writer is [`Store::upsert_row`], reached from the sink that the
-//! server's events arrive at. Nothing this process invents -- a command echo, a
-//! notice, a rendered block -- is a row.
+//! The writer is [`Store::upsert_rows`], fed by rows queued as events arrive and
+//! flushed once per runtime loop step in one transaction.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, params};
 
 /// One endpoint's copy under this client's root.
 ///
@@ -90,6 +89,16 @@ const TABLES: &str = include_str!("../../server/src/schema_tables.sql");
 /// rows may disagree with themselves.
 const TRIGGERS: &str = include_str!("../../server/src/schema_triggers.sql");
 
+/// One queued replica row, serialized once when the event arrives.
+pub struct PendingRow {
+    pub session: String,
+    pub index: i64,
+    pub kind: String,
+    pub display: String,
+    pub call_id: Option<String>,
+    pub created_at: i64,
+}
+
 /// One client's copy of one server's state.
 pub struct Store {
     conn: Connection,
@@ -123,46 +132,96 @@ impl Store {
         Ok(Self { conn })
     }
 
-    /// Writes down one row of a session's transcript, as the server stated it.
+    /// Writes a batch of transcript rows in one SQLite transaction.
     ///
     /// # Invariant
     ///
-    /// `(session_id, index)` is the identity the server gave the row, so this is an
-    /// upsert and never an append: the same delta applied twice leaves one row.
-    #[allow(clippy::too_many_arguments)]
-    pub fn upsert_row(
-        &self,
-        session: i64,
-        index: i64,
-        kind: &str,
-        content: Option<&str>,
-        display: &str,
-        call_id: Option<&str>,
-        turn: Option<i64>,
-        step: Option<i64>,
-        created_at: i64,
-    ) -> rusqlite::Result<()> {
-        // `messages.id` is primary: remove the delta row before inserting, never duplicating it.
-        self.conn
-            .prepare_cached("DELETE FROM messages WHERE session_id = ?1 AND [index] = ?2")?
-            .execute(rusqlite::params![session, index])?;
-        let mut statement = self.conn.prepare_cached(
-            "INSERT OR REPLACE INTO messages
-                 (session_id, [index], kind, content, display, call_id, turn, step, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        )?;
-        statement.execute(rusqlite::params![
-            session, index, kind, content, display, call_id, turn, step, created_at
-        ])?;
-        Ok(())
+    /// Triggers forbid deleting or updating a non-tail row: a missing row is inserted
+    /// directly, only the maximum-index tail row is replaced, and an existing non-tail
+    /// row is left alone. All rows commit in one transaction and errors reach the caller.
+    pub fn upsert_rows(&self, rows: &[PendingRow]) -> rusqlite::Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut ids: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+            let mut session_id = tx.prepare("SELECT id FROM sessions WHERE name = ?1")?;
+            let mut max_index =
+                tx.prepare("SELECT COALESCE(MAX([index]), 0) FROM messages WHERE session_id = ?1")?;
+            let mut row_exists = tx.prepare(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ?1 AND [index] = ?2)",
+            )?;
+            let mut delete_tail = tx.prepare(
+                "DELETE FROM messages WHERE session_id = ?1 AND [index] = ?2 \
+                 AND [index] = (SELECT COALESCE(MAX([index]), 0) FROM messages WHERE session_id = ?1)",
+            )?;
+            let mut insert = tx.prepare(
+                "INSERT INTO messages
+                     (session_id, [index], kind, content, display, call_id, turn, step, created_at)
+                 VALUES (?1, ?2, ?3, NULL, ?4, ?5, NULL, NULL, ?6)",
+            )?;
+            for row in rows {
+                let id = match ids.get(row.session.as_str()).copied() {
+                    Some(id) => id,
+                    None => {
+                        let found = session_id
+                            .query_row(params![row.session.as_str()], |r| r.get::<_, i64>(0))
+                            .optional()?;
+                        let Some(id) = found else {
+                            continue;
+                        };
+                        ids.insert(row.session.as_str(), id);
+                        id
+                    }
+                };
+                let exists: bool = row_exists.query_row(params![id, row.index], |r| r.get(0))?;
+                if exists {
+                    let max: i64 = max_index.query_row(params![id], |r| r.get(0))?;
+                    if max != row.index {
+                        continue;
+                    }
+                    delete_tail.execute(params![id, row.index])?;
+                }
+                insert.execute(params![
+                    id,
+                    row.index,
+                    row.kind.as_str(),
+                    row.display.as_str(),
+                    row.call_id.as_deref(),
+                    row.created_at
+                ])?;
+            }
+        }
+        tx.commit()
     }
 
     /// Forgets a session's rows: the server no longer has the session.
+    ///
+    /// # Invariant
+    ///
+    /// The append-only trigger permits cutting only the current maximum index, so
+    /// a whole-session removal deletes in descending index order inside one
+    /// transaction; a single ascending `DELETE` aborts on its first row.
     pub fn remove_session(&self, session: i64) -> rusqlite::Result<()> {
-        let mut statement = self
-            .conn
-            .prepare_cached("DELETE FROM messages WHERE session_id = ?1")?;
-        statement.execute(rusqlite::params![session])?;
+        let tx = self.conn.unchecked_transaction()?;
+        Self::delete_messages_tx(&tx, session)?;
+        tx.commit()
+    }
+
+    fn delete_messages_tx(conn: &Connection, session: i64) -> rusqlite::Result<()> {
+        let indices: Vec<i64> = {
+            let mut query = conn.prepare(
+                "SELECT [index] FROM messages WHERE session_id = ?1 ORDER BY [index] DESC",
+            )?;
+            let rows = query.query_map(params![session], |r| r.get::<_, i64>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut delete =
+            conn.prepare("DELETE FROM messages WHERE session_id = ?1 AND [index] = ?2")?;
+        for index in indices {
+            delete.execute(params![session, index])?;
+        }
         Ok(())
     }
 
@@ -189,13 +248,44 @@ impl Store {
     /// own affinity key and is not on the wire, so the copy leaves it empty rather than
     /// inventing one: a column this copy cannot state is a column nobody reads here.
     pub fn upsert_session(&self, row: &crate::protocol::SessionInfo) -> rusqlite::Result<()> {
-        let mut statement = self.conn.prepare_cached(
+        let tx = self.conn.unchecked_transaction()?;
+        Self::upsert_session_tx(&tx, row)?;
+        tx.commit()
+    }
+
+    /// Writes the greeting's whole session list in one transaction.
+    pub fn upsert_sessions(&self, rows: &[crate::protocol::SessionInfo]) -> rusqlite::Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        for row in rows {
+            Self::upsert_session_tx(&tx, row)?;
+        }
+        tx.commit()
+    }
+
+    fn upsert_session_tx(
+        conn: &Connection,
+        row: &crate::protocol::SessionInfo,
+    ) -> rusqlite::Result<()> {
+        // A stale id must not keep this name, or `session_by_name` mis-maps new rows.
+        let stale: Vec<i64> = {
+            let mut query = conn.prepare("SELECT id FROM sessions WHERE name = ?1 AND id != ?2")?;
+            let rows = query.query_map(params![row.name, row.id], |r| r.get::<_, i64>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for old_id in stale {
+            Self::delete_messages_tx(conn, old_id)?;
+            conn.execute("DELETE FROM sessions WHERE id = ?1", params![old_id])?;
+        }
+        conn.prepare_cached(
             "INSERT INTO sessions (id, session_key, name, status, model, cwd, created_at, updated_at) \
              VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7) \
              ON CONFLICT(id) DO UPDATE SET name = ?2, status = ?3, model = ?4, cwd = ?5, \
              updated_at = ?7",
-        )?;
-        statement.execute(rusqlite::params![
+        )?
+        .execute(rusqlite::params![
             row.id,
             row.name,
             format!("{:?}", row.status).to_lowercase(),

@@ -29,10 +29,15 @@ UI (parent)                gongga-client (child)                  server
 ```
 
 `PipeSink` exists because `Frontend::sink()` returns `Box<dyn Sink + '_>` and the
-loop calls it many times per iteration. It owns a `WireSink` for exactly one call
-and drains it in `Drop`: render frames go to the writer task, cursor frames are
-consumed by `client::frame::Frame`. Nothing in the library knows
-the pipe exists. See `client-frame.md`.
+loop calls it many times per iteration. The runtime holds one `Sink` across a whole
+wire burst (`BURST`), so one `WireSink` collects that burst and drains in `Drop`:
+adjacent `Document` snapshots for one key collapse to the latest, and an identical
+`Relabel` immediately following a terminal empty-text `Stream` is omitted (both
+front-ends already applied the label and seal on that `Stream`). Assistant bodies
+travel as `Document` alone: both pipe front-ends ignore `Stream` for `Assistant`.
+Cursor frames are consumed by `client::frame::Frame`, and the stdout writer merges
+queued lines up to `BURST_BYTES` into one `write_all` and one `flush` per batch.
+Nothing in the library knows the pipe exists. See `client-frame.md`.
 
 ## Decisions worth keeping
 

@@ -699,6 +699,18 @@ impl Sticky {
             None => Ok(false),
         }
     }
+
+    /// Removes related entries and saves once: a gesture's follower cleanup is one write.
+    fn del_values(&mut self, kinds: &[String]) -> anyhow::Result<bool> {
+        let mut removed = false;
+        for kind in kinds {
+            removed |= self.args.remove(kind).is_some();
+        }
+        if removed {
+            self.save()?;
+        }
+        Ok(removed)
+    }
 }
 
 /// One object laid over another: what both name is merged, and the newer wins.
@@ -913,6 +925,11 @@ impl State {
 
     pub fn del_sticky(&mut self, kind: &str) -> anyhow::Result<bool> {
         self.sticky.del(kind)
+    }
+
+    /// Removes several sticky entries with at most one file write.
+    pub fn del_sticky_values(&mut self, kinds: &[String]) -> anyhow::Result<bool> {
+        self.sticky.del_values(kinds)
     }
 
     /// Writes one session's mode down, keeping every other section of the file.
