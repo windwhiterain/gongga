@@ -181,25 +181,31 @@ client draws the line in that session's window (`client-lib.md`), so naming it a
 would be the same name twice. Display only -- it never becomes a transcript row, or the
 model would be sent it again on every turn.
 
-## a failed attempt's fragments are dropped before the retry
+## a retry sends what the failed attempt wrote
 
-`llm.stream` retries inside one call, so a retry sends the window pinned when the
-request started (`RequestSource::upto_index`, which is `store.last_index` at that
-moment). Anything a failed attempt wrote after that number is therefore *not* in
-the retry's request and cannot be in its answer: it is a fragment of a stream
-that died. `step_inner` keeps the number as `window` and, when the stream finally
-reports a failure no retry could fix, deletes everything after it with
-`store.truncate_after`.
+`llm.stream` retries inside one call. What an attempt completed is already in the
+transcript -- its rows are written as the items arrive -- and nothing truncates
+them when the attempt fails: they stay, so the next attempt carries them, and so
+does whatever request follows the ladder. A retry therefore cannot send the window
+the call started with. `LlmEvent::Retrying` carries a `settled` sender; `step_inner`
+answers it only after doing the boundary's work, and the next attempt re-pins its
+source at the store's end (`RequestSource::repin`, which re-reads the mask a
+mask-mode head states as well).
 
-Without this the transcript kept a piece of an answer the model never gave: the
-row sat there for every later request to replay, and the operator read it as the
-start of the sentence that was never finished. `builtin_call` rows go the same
-way -- a provider-side call from an attempt nobody will resume is not a fact
-about this turn.
+What is *not* kept is what streamed and never completed: the parts the reader saw
+open are closed on the front-end (`done: true`, no text) and their drafts are
+dropped (`drop_draft`), because no row holds them and no provider takes a half item
+back. `store.truncate_after` is left to the model change, where the rows belong to
+a model the transcript will never send again.
 
-The parts the attempt streamed are closed on the front-end at the same moment
-(`done: true` with no text), because a block is a partial answer by definition
-and the failure is the end of that answer.
+Measured 2026-12-30 on `agent-animation/benchmark2/hierarchy-3plus`: MiniMax's
+Anthropic face streams a whole signed thinking block and then its SSE `error` 10 to
+22 seconds in, six attempts in a row on turn 4 step 7. Each attempt was the same
+pinned window, so each re-derived the thought; the four completed blocks of step 5
+sat in the transcript as four near-identical reasoning rows once the fourth attempt
+succeeded, and step 7's six were all dropped when the ladder ran out. With the
+boundary filled and the source re-pinned, the second attempt sends the first one's
+thought with a resume mark after it.
 
 ## a model change ends the retry wait, and the ladder with it
 
@@ -214,22 +220,22 @@ and the wait is a `select!` arm on that count as well. When it moves, `stream` e
 with `LlmEvent::ModelChanged` instead of making another attempt: the body in flight
 belongs to the model it was built for and is never sent again. `step_inner` closes
 the parts it streamed (`done: true`), drops their drafts, and truncates back to
-`window` -- the same clean-up a failed attempt gets -- and returns
-`StepResult::ModelChanged`.
+`window` -- everything this step wrote, which is the one clean-up a failure no
+longer needs -- and returns `StepResult::ModelChanged`.
 
 The turn loop then asks the *same* step number again: `settings` builds the client
 for the model in force, and the new `llm.stream` counts its attempts from the first
 rung. "The exponential resets" therefore needs no state to reset: the ladder belongs
 to one call, and a model change is a new call. That is also why nothing of the old
-attempt is kept -- the next request replays the window it was pinned to, and a row
-past it would be text the new model never wrote.
+attempt is kept -- the next request reads the transcript at its end, and a row past
+`window` would be text the new model never wrote.
 
 ## failed_warning
 
 One line for the operator when nothing more will be tried, in the voice
-`retry_warning` uses. It says what the provider said, whether the attempt had
-already streamed part of an answer, and how many rows went with it: a reader who
-watched six characters appear needs to know they were withdrawn.
+`retry_warning` uses: the session and what the provider said. The rows the
+attempts completed are still in the transcript, so the line says nothing about
+discarded text -- there is none to withdraw.
 
 ## Agent::error
 
@@ -607,11 +613,15 @@ given a turn to answer. Resuming such a session therefore restarted the thought 
 the same prefix -- a second derivation of the same plan, at full price, for a
 320k-token context.
 
-So a request is checked at send time, before its window is pinned: when the last row
-a request would send is the model's own (`reasoning`, or assistant-role `text`), the
-step appends one `thinking_mark` carrying the home's `resume_mark` template, and the
-request ends on a turn after all. Tool output is the other way round -- it is what
-the model answers -- so an ordinary step whose tools just ran gets no mark.
+So a request is checked at send time, before its window is pinned, and again at every
+retry: when the last row a request would send is the model's own (`reasoning`, or
+assistant-role `text`), one `thinking_mark` carrying the home's `resume_mark`
+template is appended, and the request ends on a turn after all. Tool output is the
+other way round -- it is what the model answers -- so an ordinary step whose tools
+just ran gets no mark. The row is written by `Store::fill_resume_mark`, which the
+agent calls at a step's start and `step_inner` calls before answering
+`LlmEvent::Retrying`, so a retry continues the thought its attempt left instead of
+re-deriving it from the same prefix.
 
 The mark is appended, never synthesised while the body is written: SPEC's "auto
 validate and fix the latest saved step" is satisfied by a row the next request also
@@ -655,9 +665,9 @@ in the store, so the transcript is complete rather than patched at send time.
 
 ## failed_warning_names_what_was_dropped
 
-Left silent about discarded text, the line is the one that made this bug
-invisible: the operator saw a partial answer on screen and a failure with no
-mention of it.
+The wording that rule served is gone: a failed attempt's completed rows are kept
+(`## a retry sends what the failed attempt wrote`), and the fragments it never
+finished are dropped before any of them could be read as the start of an answer.
 
 ## a_turn_leaves_its_outcome_as_a_row
 
@@ -743,9 +753,10 @@ returned are exactly the ones the plan carries, so `meta::expand` leaves those m
 literal. Everything is read in `home`, the session's own directory: a `cd` in its shell
 must not rewrite what was already sent.
 
-**A failed attempt's window.** The pinned `upto_index` is also where a failed attempt's
-rows end: the retry inside `llm.stream` sends that window, so what the failed attempt
-wrote after it is dropped before the next one is sent.
+**A failed attempt's window.** The pinned `upto_index` is where this step's rows
+began, and it is the window a *model change* truncates back to: what an attempt
+completed stays in the transcript, so a retry re-pins its source at the store's end
+and sends it (`RequestSource::repin`).
 
 **Three "where"s.** The prose states where a session is three ways -- its name, the
 placement a move stated, and the peer whose shells are there now -- because a template

@@ -66,7 +66,10 @@ A request that fails, times out, or completes with nothing in it is retried
 with a doubling delay, because all three look identical from here and all
 three are the provider's bad minute rather than ours. The caller sees one
 stream either way; a retry that is about to happen is announced as
-`LlmEvent::Retrying` so the operator can watch it happen.
+`LlmEvent::Retrying` so the operator can watch it happen. That event carries a
+`settled` sender the caller answers once it has written the boundary the next
+request needs, and the retry opens the transcript from the store after it
+(`RequestSource::repin`): the window is never the index this request started at.
 
 The delay doubles and is never capped (`docs/notes/protocol-retry.md`): a provider that
 is down for a day is waited out rather than quietly given up on, and with
@@ -141,9 +144,11 @@ inside `catch_unwind`, so a beat this code cannot survive arrives as a retryable
 failure rather than unwinding past the loop. Before that, a panicking read
 dropped the event channel, the caller saw a stream that had merely stopped, and
 the turn ended in `Error` with no retry and no reason for either. A stream that
-ends with neither a completion nor a failure reports itself the same way.
-Whether it gets tried again is still the produced rule: text already forwarded
-cannot be unsaid, so an attempt that spoke keeps its partial answer and fails.
+ends with neither a completion nor a failure reports itself the same way, and is
+asked again on the same rule as any other attempt. What the attempt completed
+stays in the transcript and the next attempt sends it (see
+`## retryable`), so a stream cut after a thought resumes from that thought
+instead of re-deriving it.
 Silence is a different question with a different answer: `read_stream` moves its
 idle clock only when the attempt *said* something (`Outbox`), never when the
 socket merely carried bytes, so a long answer is cut by nothing but its own
@@ -228,13 +233,22 @@ Whether another attempt is worth making.
 How far the attempt got is *not* part of the question. It used to be: an attempt
 that had streamed anything was never resent, on the theory that asking again
 would stand a second answer behind the first. That theory cost a whole turn to a
-provider that died six characters into its answer, and the six characters were
-never an answer -- they were a fragment the transcript does not keep, because
-`Agent::step_inner` discards what the failed attempt wrote before the retry is
-sent (see `server-agent.md`). A provider that dies mid-sentence is the same bad
-minute as one that dies before its first byte, and the user's rule is explicit:
-retry always, unless the provider says the request itself is invalid -- which is
-`error_retryable` and `status_retryable`, not this function.
+provider that died six characters into its answer. A provider that dies
+mid-sentence is the same bad minute as one that dies before its first byte, and
+the user's rule is explicit: retry always, unless the provider says the request
+itself is invalid -- which is `error_retryable` and `status_retryable`, not this
+function.
+
+What the attempt completed is kept: `Agent::step_inner` truncates nothing when an
+attempt fails, and `LlmEvent::Retrying` is answered only after the caller has
+written the boundary the next request needs. The retry then sends the transcript
+as the store has it (`RequestSource::repin`), so an attempt cut off after a
+thought resumes from that thought with a resume mark after it instead of
+re-deriving it from the same prefix. Measured 2026-12-30: MiniMax's Anthropic face
+streams a whole signed thinking block and then its SSE `error` 10-22 s in, six
+attempts in a row; before this, each attempt re-thought the same ground at full
+price and the six copies either piled up in the transcript (when a later attempt
+succeeded) or were all dropped (when the ladder ran out).
 
 `max_retries == 0` is *no ceiling*: a long-running turn is not allowed to die on
 a transient outage at hour three, so a home that sets nothing retries until the

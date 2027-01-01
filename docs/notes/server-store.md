@@ -473,10 +473,12 @@ watermark needs: "every row up to here" is not a claim about any one of them.
 
 ## Store::truncate_after
 
-The other half of the retry rule. `llm.stream` retries a failed attempt against
-the window that was pinned before it was sent, so a row past that number belongs
-to the failed attempt alone and is deleted before the next attempt runs --
-otherwise the transcript replays half an answer the model never gave.
+The one place a transcript is cut back to an index: a model change, where the rows
+past `window` were written by the model the session no longer sends on and the next
+request reads the transcript at its end.
+
+A failed attempt is not cut: what it completed stays, because the retry sends it
+and so does the request after the ladder (`docs/notes/server-llm.md`, `## retryable`).
 
 Only `messages` rows: the attempt's tool calls ran inside that window and their
 `tool_calls` rows are the record of what actually happened on the machine.
@@ -500,8 +502,18 @@ true if a new kind is added: role `assistant` is the model's, and everything els
 A `function_call` with no output is a different brokenness (`answer_open_calls` owns
 it): a user turn after it would not make the pair whole.
 
-`Agent::fill_resume_mark` is the only caller, and it appends rather than patches:
-see `docs/notes/server-agent.md`.
+`Store::fill_resume_mark` is the only caller: see below.
+
+## Store::fill_resume_mark
+
+The row a request needs when `answerable_tail` says the transcript ends on the
+model's own words: one `thinking_mark` carrying the home's `resume_mark` template,
+appended and handed back as `(index, text)` for its caller to draw. `None` is a tail
+that is already a turn, or a home with no resume mark.
+
+It appends rather than patching, so the row is replayed by the next request like any
+other; it is called at a step's start and before a retry opens its next attempt
+(`docs/notes/server-agent.md`, `## Agent::fill_resume_mark`).
 
 ## Store::messages_between
 

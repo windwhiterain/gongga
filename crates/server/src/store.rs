@@ -2930,6 +2930,7 @@ impl Store {
             session_key,
             upto_index,
             store: self.clone(),
+            mode,
             memory,
         })
     }
@@ -2967,6 +2968,34 @@ impl Store {
             _ => false,
         };
         Ok(!said_by_model)
+    }
+
+    /// The boundary row a request needs when the transcript ends on the model's own words.
+    ///
+    /// # Invariant
+    ///
+    /// One row at most, and only when `answerable_tail` says the tail is the model's:
+    /// what it appends is a user turn, so the check after it finds a tail to answer.
+    /// The row is appended, never synthesised while a body is written, so the next
+    /// request replays it like any other. See `docs/notes/server-store.md`.
+    pub fn fill_resume_mark(&self, session_id: i64) -> anyhow::Result<Option<(i64, String)>> {
+        if self.answerable_tail(session_id)? {
+            return Ok(None);
+        }
+        let text = crate::prompts::shared().render(crate::prompts::RESUME_MARK, &[]);
+        if text.trim().is_empty() {
+            tracing::warn!(
+                session = session_id,
+                "the transcript stops on the model's own words, and this home has no resume mark to fill"
+            );
+            return Ok(None);
+        }
+        let index = self.append_message(
+            session_id,
+            Kind::ThinkingMark,
+            &json!({"text": text.clone()}),
+        )?;
+        Ok(Some((index, text)))
     }
 
     // -- tool calls --------------------------------------------------------

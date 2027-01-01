@@ -205,14 +205,33 @@ pub struct RequestSource {
     pub session_id: i64,
     /// The stored provider-affinity key, shared by this session and its clones.
     pub session_key: String,
+    /// The row the window ends at: the store's end when this attempt pinned its source.
     pub upto_index: i64,
     /// Where the pictures are kept: owned, because the body outlives the call.
     pub store: crate::store::Store,
+    /// Which projection the window is read through, so a re-pin reads it the same way.
+    pub mode: crate::live_compact::CompactMode,
     /// Present only in mask mode, including an empty masked snapshot at generation 0.
     pub memory: Option<MemoryView>,
 }
 
 impl RequestSource {
+    /// Moves the window to the transcript's end, and with it the mask a mask-mode
+    /// request carries.
+    ///
+    /// # Invariant
+    ///
+    /// The window is the store's own end, never an index a request chose: a retry
+    /// sends everything the attempts before it wrote, because those rows are kept.
+    /// Called between attempts, after the caller has written the boundary the next
+    /// request needs (`LlmEvent::Retrying`'s `settled`). See `docs/notes/server-llm.md`.
+    pub fn repin(&mut self) -> anyhow::Result<()> {
+        let fresh = self.store.request_source(self.session_id, self.mode)?;
+        self.upto_index = fresh.upto_index;
+        self.memory = fresh.memory;
+        Ok(())
+    }
+
     /// Opens the window as a body; `uploader` is the only handle it may use.
     #[allow(clippy::too_many_arguments)]
     async fn open(
@@ -418,7 +437,7 @@ impl LlmClient {
     ///
     /// # Invariant
     ///
-    /// A failed, timed-out, or empty attempt retries with doubling delay; only a provider's invalid-request refusal ends the stream. Each attempt allows the longer of the configured wait and twice the session's longest, then doubles per spent attempt. `answer_budget` is the caller's reservation, stated by the request so body and reservation agree. See `docs/notes/server-llm.md`.
+    /// A failed, timed-out, or empty attempt retries with doubling delay; only an invalid-request refusal ends the stream. Each attempt waits the longer of the configured time and twice the session's longest, then doubles. Every attempt sends the transcript as the store has it: a failed attempt's rows are kept, its boundary written. See `docs/notes/server-llm.md`.
     #[allow(clippy::too_many_arguments)]
     pub fn stream(
         &self,
@@ -475,7 +494,7 @@ impl LlmClient {
         let effort_sent = effort.map(str::to_string);
         let build_head_ms = build_started.elapsed().as_millis() as u64;
         let mut head_bytes = head.len();
-        let source = source.clone();
+        let mut source = source.clone();
         let url = format!("{}{}", self.base_url, self.face.path());
         let face = self.face;
         let api_key = self.api_key.clone();
@@ -515,8 +534,36 @@ impl LlmClient {
                     let _ = tx.send(LlmEvent::ModelChanged).await;
                     return;
                 }
-                // Opened again for every attempt: a body is read once, and a retry
-                // has to send what the attempt before it sent.
+                // Pinned again for every attempt: the window is the store's end, not the call's
+                // first. See `docs/notes/server-llm.md`.
+                if let Err(e) = source.repin() {
+                    let _ = tx
+                        .send(LlmEvent::failed(
+                            format!("could not read the transcript: {e}"),
+                            false,
+                        ))
+                        .await;
+                    return;
+                }
+                if memory_mask {
+                    // The mask the head states is the one the window just re-read.
+                    head = client.build_head(
+                        &instructions_owned,
+                        plan_owned.as_deref(),
+                        parameters_owned.as_deref(),
+                        tail_owned.as_deref(),
+                        &session_id,
+                        &tools_owned,
+                        effort_sent.as_deref(),
+                        cache_tier_owned.as_deref(),
+                        answer,
+                        source.memory.as_ref(),
+                        encrypted_reasoning,
+                    );
+                    head_bytes = head.len();
+                }
+                // Opened again for every attempt: a body is read once, and an attempt
+                // sends the window it was pinned to.
                 let open_started = Instant::now();
                 let opened = source
                     .open(
@@ -843,12 +890,16 @@ impl LlmClient {
                     reason = %reason,
                     "model request gave nothing usable; retrying"
                 );
+                // The caller answers `settled` once the transcript holds what this attempt left
+                // and the boundary the next request needs.
+                let (settled, boundary) = tokio::sync::oneshot::channel();
                 let _ = tx
                     .send(LlmEvent::Retrying {
                         attempt,
                         max: max_retries,
                         delay,
                         reason,
+                        settled,
                     })
                     .await;
                 // The wait ends on a cancel or a model change: both are the operator's.
@@ -857,10 +908,18 @@ impl LlmClient {
                         let _ = tx.send(LlmEvent::Cancelled).await;
                         return;
                     }
-                    _ = protocol::retry::sleep(delay) => {}
                     _ = model.wait() => {
                         let _ = tx.send(LlmEvent::ModelChanged).await;
                         return;
+                    }
+                    settled = async {
+                        protocol::retry::sleep(delay).await;
+                        boundary.await
+                    } => {
+                        // A caller that stopped is a transcript nothing may be sent on.
+                        if settled.is_err() {
+                            return;
+                        }
                     }
                 }
             }
@@ -1583,7 +1642,7 @@ pub enum Field {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum LlmEvent {
     /// Which part of the response the following deltas belong to.
     PartStart {
@@ -1676,12 +1735,21 @@ pub enum LlmEvent {
     /// starts at its first rung: a model change is a new request, not a later attempt.
     ModelChanged,
     /// The previous attempt gave nothing usable; another follows after `delay`.
+    ///
+    /// # Invariant
+    ///
+    /// Everything this attempt completed is already in the transcript and stays
+    /// there, so the answer to this event is the boundary the next request needs: the
+    /// caller writes it and then answers `settled`. A dropped `settled` is a caller
+    /// that stopped: no attempt follows. See `docs/notes/server-agent.md`.
     Retrying {
         attempt: u32,
         max: u32,
         delay: Duration,
         /// Why that attempt gave nothing; the first failure's only record.
         reason: String,
+        /// Answered once the transcript holds what the attempt left and its boundary.
+        settled: tokio::sync::oneshot::Sender<()>,
     },
     /// The allowance is spent: nothing is sent until `after` says so.
     ///
@@ -1776,13 +1844,7 @@ const MODERATION_RETRIES: u32 = 2;
 ///
 /// # Invariant
 ///
-/// `max_retries == 0` is no ceiling, and how far an attempt got is not part of
-/// the question: a provider that dies mid-answer is the same bad minute as one
-/// that dies before its first byte, and the caller drops what the failed attempt
-/// wrote before the next one is sent. A refusal, a spent `max_retries`, and the
-/// caller's cancel each end the stream.
-///
-/// See `docs/notes/server-llm.md`.
+/// `max_retries == 0` is no ceiling, and how far an attempt got is not part of the question: a provider that dies mid-answer is the same bad minute as one that dies before its first byte. What it completed stays, and the next attempt sends it with the boundary a request needs. A refusal, a spent ceiling and a cancel end the stream. See `docs/notes/server-llm.md`.
 fn retryable(attempt: u32, max_retries: u32) -> bool {
     max_retries == 0 || attempt < max_retries
 }
