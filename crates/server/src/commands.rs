@@ -583,25 +583,15 @@ pub(crate) fn rows_value(events: Vec<(Option<u64>, Event)>) -> serde_json::Value
     )
 }
 
-/// The commands the server runs itself.
+/// The native command catalog for one declaration generation.
 ///
 /// # Invariant
 ///
 /// Not the whole catalog: `Dispatch::catalog` adds the client's commands and
-/// whatever scripts registered. One list, reused until a declaration or a remote moves.
-pub fn server_catalog(remotes: &[String]) -> std::sync::Arc<Vec<CommandSpec>> {
-    native_cache(remotes)
-}
-
-/// The native catalog without peer-specific completion values.
-///
-/// # Invariant
-///
-/// Only `set_session` and `new_session` embed the remote roster. Every other
-/// native command validates against this one table, so dispatch does not rebuild
-/// schemas and descriptions for each message or transcript read.
-pub(crate) fn server_catalog_static() -> std::sync::Arc<Vec<CommandSpec>> {
-    native_cache(&[])
+/// whatever scripts registered. One cached table per `skill_commands::generation`;
+/// remote names are absent because a path names its machine. A hit never rebuilds.
+pub fn native_catalog() -> Arc<Vec<CommandSpec>> {
+    NATIVE_CATALOG.get(crate::skill_commands::generation(), build_native_catalog)
 }
 
 /// The commands this build runs itself: a name is all this file states of one.
@@ -672,30 +662,46 @@ const NATIVE: &[&str] = &[
     "recall",
 ];
 
-/// The native catalog, rebuilt only when a schema file moved or the remotes changed.
-fn native_cache(remotes: &[String]) -> std::sync::Arc<Vec<CommandSpec>> {
-    struct Built {
-        generation: u64,
-        remotes: Vec<String>,
-        rows: std::sync::Arc<Vec<CommandSpec>>,
+static NATIVE_CATALOG: GenerationCache<Vec<CommandSpec>> = GenerationCache::new();
+static PUBLISHED_ROWS: GenerationCache<Vec<CommandSpec>> = GenerationCache::new();
+
+/// Cache of schema-derived rows keyed only by the declaration generation.
+///
+/// # Invariant
+///
+/// The stored `Arc` was built at the generation passed to `get`: storing that pre-build
+/// generation when a build overlaps a generation move costs one extra rebuild, never a
+/// stale hit. Double-checked write lock rebuilds once for concurrent callers.
+struct GenerationCache<T> {
+    rows: std::sync::RwLock<Option<(u64, Arc<T>)>>,
+}
+
+impl<T> GenerationCache<T> {
+    const fn new() -> Self {
+        Self {
+            rows: std::sync::RwLock::new(None),
+        }
     }
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Built>>> = std::sync::OnceLock::new();
-    let cell = CACHE.get_or_init(|| std::sync::Mutex::new(None));
-    let mut kept = cell.lock().unwrap_or_else(|held| held.into_inner());
-    let generation = crate::skill_commands::generation();
-    if let Some(built) = kept.as_ref()
-        && built.generation == generation
-        && built.remotes.as_slice() == remotes
-    {
-        return built.rows.clone();
+
+    fn get(&self, generation: u64, build: impl FnOnce() -> T) -> Arc<T> {
+        {
+            let read = self.rows.read().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached, rows)) = read.as_ref()
+                && *cached == generation
+            {
+                return Arc::clone(rows);
+            }
+        }
+        let mut write = self.rows.write().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached, rows)) = write.as_ref()
+            && *cached == generation
+        {
+            return Arc::clone(rows);
+        }
+        let built = Arc::new(build());
+        *write = Some((generation, Arc::clone(&built)));
+        built
     }
-    let rows = std::sync::Arc::new(build_server_catalog(remotes));
-    *kept = Some(Built {
-        generation,
-        remotes: remotes.to_vec(),
-        rows: rows.clone(),
-    });
-    rows
 }
 
 /// One command's row as this build publishes it without a catalog.
@@ -714,36 +720,20 @@ pub(crate) fn command_row(name: &str) -> Option<CommandSpec> {
 }
 
 /// Every native and skill-declared row, rebuilt when a package's schema file moved.
-fn published_rows() -> std::sync::Arc<Vec<CommandSpec>> {
-    struct Built {
-        generation: u64,
-        rows: std::sync::Arc<Vec<CommandSpec>>,
-    }
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Built>>> = std::sync::OnceLock::new();
-    let cell = CACHE.get_or_init(|| std::sync::Mutex::new(None));
-    let mut kept = cell.lock().unwrap_or_else(|held| held.into_inner());
-    let generation = crate::skill_commands::generation();
-    if let Some(built) = kept.as_ref()
-        && built.generation == generation
-    {
-        return built.rows.clone();
-    }
-    let native = server_catalog_static();
-    let mut rows = native.as_ref().clone();
-    rows.extend(crate::skill_commands::rows(&native));
-    let rows = std::sync::Arc::new(rows);
-    *kept = Some(Built {
-        generation,
-        rows: rows.clone(),
-    });
-    rows
+fn published_rows() -> Arc<Vec<CommandSpec>> {
+    PUBLISHED_ROWS.get(crate::skill_commands::generation(), || {
+        let native = native_catalog();
+        let mut rows = native.as_ref().clone();
+        rows.extend(crate::skill_commands::rows(&native));
+        rows
+    })
 }
 
-fn build_server_catalog(remotes: &[String]) -> Vec<CommandSpec> {
+fn build_native_catalog() -> Vec<CommandSpec> {
     let mut rows = crate::skill_commands::native_rows(NATIVE);
     for name in ["set_session", "new_session"] {
         if let Some(row) = rows.iter_mut().find(|row| row.name == name) {
-            crate::session_config::declare_config(row, remotes, name == "set_session");
+            crate::session_config::declare_config(row, name == "set_session");
         }
     }
     rows
@@ -833,11 +823,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         return skill_command(d, skill, name, args, origin.session()).await;
     }
     // Native rows validate without rebuilding the skill and script catalog.
-    let native = if matches!(name, "set_session" | "new_session") {
-        server_catalog(&d.sessions.remote_names())
-    } else {
-        server_catalog_static()
-    };
+    let native = native_catalog();
     let spec = match native.iter().find(|spec| spec.name == name) {
         Some(_) => match resolve(native.as_slice(), name, args) {
             Ok(spec) => spec,
@@ -1013,9 +999,7 @@ fn argument_schema(argument: &protocol::ArgSpec) -> serde_json::Value {
 impl Dispatch {
     /// Every command offered, from all four sources: the only list there is.
     pub async fn catalog(&self) -> Vec<CommandSpec> {
-        let mut all = server_catalog(&self.sessions.remote_names())
-            .as_ref()
-            .clone();
+        let mut all = native_catalog().as_ref().clone();
         let tools = self.agent.tools();
         let scripts = self.scripts.commands().await;
         // A name this build implements is not a declaration's to take.
