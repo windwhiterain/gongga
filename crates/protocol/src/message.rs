@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 14: session pin, outline marks as server state, `Event::OutlineMark`.
-/// See `docs/notes/protocol-message.md`.
-pub const PROTOCOL_VERSION: u32 = 14;
+/// 15: path marks as server state: `Event::MarkPath`, `Operation::MarkPath`,
+/// `Hello::marks`.
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// One command's arguments: SPEC's `Cmd.args` is `dict[str, any]`.
 ///
@@ -289,6 +289,16 @@ pub enum ServerMessage {
         /// row's [`SessionInfo::transcript`] is what a client's own record is compared
         /// with, and a difference means a gap to fetch when that window is read.
         sessions: Vec<SessionInfo>,
+        /// Every marked path, in name order.
+        ///
+        /// # Invariant
+        ///
+        /// The whole set, because a mark is not a fact about one session: a path
+        /// marks every session under it, and a path that names no session is marked
+        /// too. A greeting is the one moment a client has none; every later change is
+        /// one [`Event::MarkPath`], and every pin a row is drawn with is derived from
+        /// this set (`protocol::marked_by`).
+        marks: Vec<String>,
         /// The models a request could run on here, and what each of them takes.
         models: Vec<ModelInfo>,
         /// The stream position this connection starts from: zero, because the
@@ -415,6 +425,14 @@ pub enum Event {
         index: i64,
         marked: bool,
     },
+    /// One path's mark changed: the marks are server state.
+    ///
+    /// # Invariant
+    ///
+    /// One path, never the list, and no session: which sessions it holds is the
+    /// client's derivation (`protocol::marked_by`). A duplicate event changes
+    /// nothing. See `docs/notes/server-archive.md`.
+    MarkPath { path: String, marked: bool },
     /// Where one session's transcript ends: every row up to `index` is written down.
     ///
     /// # Invariant
@@ -554,6 +572,7 @@ impl Event {
             Event::Transcript { session, .. } => Some(session.as_str()),
             Event::Cmd { .. }
             | Event::CmdResult { .. }
+            | Event::MarkPath { .. }
             | Event::Models { .. }
             | Event::Remotes { .. }
             | Event::Commands { .. } => None,
@@ -580,6 +599,7 @@ impl Event {
             Event::Session { .. } => "session",
             Event::SessionGone { .. } => "session_gone",
             Event::OutlineMark { .. } => "outline_mark",
+            Event::MarkPath { .. } => "mark_path",
             Event::Transcript { .. } => "transcript",
             Event::Models { .. } => "models",
             Event::Remotes { .. } => "remotes",
@@ -1208,8 +1228,6 @@ pub struct SessionInfo {
     /// published without another edit here: a reader draws what it is given, and a
     /// field nobody remembers to hand-copy is the one that goes missing.
     pub state: std::collections::BTreeMap<String, serde_json::Value>,
-    /// Whether the operator pinned this session: drawn in the list's bottom section.
-    pub marked: bool,
 }
 
 /// SPEC's `LiveCompact` as a session states it.
@@ -1355,9 +1373,9 @@ pub enum Operation {
         index: i64,
         marked: bool,
     },
-    /// Pin or unpin one session: a marked session is drawn in the list's bottom
-    /// section and the archive sweep never moves it.
-    MarkSession { session: String, marked: bool },
+    /// Mark or unmark one path: drawn in the list's bottom section, with every
+    /// session under it, never archived.
+    MarkPath { path: String, marked: bool },
     /// Fold or unfold the outline column of the shown windows.
     ToggleOutline,
 }
@@ -1404,11 +1422,11 @@ impl Operation {
                 args.insert("marked".to_string(), serde_json::json!(marked));
                 Some(("set_outline_mark", args))
             }
-            Operation::MarkSession { session, marked } => {
+            Operation::MarkPath { path, marked } => {
                 let mut args = Args::new();
-                args.insert("session".to_string(), session.clone());
+                args.insert("path".to_string(), path.clone());
                 args.insert("marked".to_string(), serde_json::json!(marked));
-                Some(("mark_session", args))
+                Some(("mark_path", args))
             }
             Operation::StickySession { .. }
             | Operation::RenderSession { .. }

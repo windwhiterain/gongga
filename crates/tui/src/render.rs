@@ -513,17 +513,15 @@ fn split_at_width(text: &str, width: usize) -> (String, &str) {
 /// # Invariant
 ///
 /// A row's fold is one gesture with two places to start it and its name is neither:
-/// the `|` while folded, and the status mark -- the only column left on a group that
-/// is not text -- while expanded, since an expanded row holds no column for a fold.
-/// The pin column is the two columns before the status mark, and only a session row
-/// has one.
+/// the `|` while folded, and the status column -- not text -- while expanded. The
+/// pin column is the two columns before it, and every row has one: a mark is a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListHit {
     pub name: String,
     pub fold: bool,
-    /// Whether the click landed on a session row's pin column: the mark toggles.
+    /// Whether the click landed on a row's pin column: the path's mark toggles.
     pub pin: bool,
-    /// Whether that session is marked now.
+    /// Whether that path is marked now.
     pub marked: bool,
 }
 
@@ -596,27 +594,28 @@ pub fn list_at(area: Rect, panes: &Panes, column: u16, row: u16) -> Option<ListH
     }
     let areas = list_areas(panes, area);
     let cell = (column - area.x) as usize;
-    let (hit, below) = if covers(&areas.scroll, column, row) {
+    let hit = if covers(&areas.scroll, column, row) {
         let rows = panes.list_rows();
         let scroll = panes.list().map(|pane| pane.from_bottom()).unwrap_or(0);
         let (start, _end) = list_window(rows.len(), areas.scroll.height as usize, scroll);
         let index = start + (row - areas.scroll.y) as usize;
-        (rows.get(index)?, false)
+        rows.get(index)?
     } else if covers(&areas.marked, column, row) {
         let rows = panes.marked_rows();
         let index = (row - areas.marked.y) as usize;
-        (rows.get(index)?, true)
+        rows.get(index)?
     } else {
         return None;
     };
     Some(ListHit {
         name: hit.name.clone(),
-        // The pin column: two columns at the row's left, a session row's alone.
-        pin: hit.session && cell < 2,
+        // The pin column: the two columns at the row's left, on every row.
+        pin: cell < 2,
         marked: hit.marked,
-        // The `|`, or the status mark of an expanded group. Both are the frame's own
-        // columns. See `docs/notes/tui-render.md`.
-        fold: hit.group && !below && (cell < 4 || (hit.collapsed && cell == hit.marker_column())),
+        // The status column of a group, or the `|` of a folded one; both are the
+        // frame's own. See `docs/notes/tui-render.md`.
+        fold: hit.group
+            && ((2..4).contains(&cell) || (hit.collapsed && cell == hit.marker_column())),
     })
 }
 
@@ -783,9 +782,9 @@ fn draw_header(f: &mut Frame, s: &Screen, area: Rect) {
 /// # Invariant
 ///
 /// The status mark is what the announcement says the session is doing, and the name
-/// is bright exactly when that session is shown beside the list. Marked sessions are
-/// drawn in the fixed section below the rule, which never scrolls.
-/// See `docs/notes/tui-render.md`.
+/// is bright exactly when that session is shown beside the list. The sessions a
+/// marked path covers are drawn in the fixed section below the rule, as the same
+/// tree, and that section never scrolls. See `docs/notes/tui-render.md`.
 fn draw_list(f: &mut Frame, s: &mut Screen, area: Rect) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -835,12 +834,11 @@ fn list_line(s: &Screen, row: &crate::tree::Row) -> Line<'static> {
             .get(&row.name)
             .is_some_and(|pane| pane.kind == crate::panes::Kind::Shown);
     let (mark, style) = status_mark(row.mark);
-    // The pin column: a star on a marked session, a dot on an unmarked one, and no
-    // column at all on a group row.
-    let (pin, pin_style) = match (row.session, row.marked) {
-        (false, _) => ("  ", dim()),
-        (true, true) => ("* ", Style::default().fg(Color::Yellow)),
-        (true, false) => ("\u{b7} ", dim()),
+    // The pin column: a star on a marked path, a dot on an unmarked one; every row
+    // has one, since a mark is a path.
+    let (pin, pin_style) = match row.marked {
+        true => ("* ", Style::default().fg(Color::Yellow)),
+        false => ("\u{b7} ", dim()),
     };
     // The indent and the marker are structure: cyan, as every rule is.
     let indent = " ".repeat(row.indent());

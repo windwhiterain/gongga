@@ -179,4 +179,9 @@ url = "https://github.com/windwhiterain/gongga-ship.git"
 # field name to type name, never as JSON Schema. A protocol-59 build expects
 # `session_config.properties` and `json_schema` validation, so it would silently
 # drop the declared fields from `SessionConfig` on content 60; it must keep content 59.
-protocol = 60
+# 61: this build adds `mark_path` (a mark is a path, holding every session under it;
+# protocol 15) and `29-to-30.py` moves the pin onto `path_marks` and drops
+# `sessions.marked`; content 61 declares that command. A protocol-60 build dispatches
+# no `mark_path` and reads `sessions.marked`, which that migration removes, so it
+# must keep content 60.
+protocol = 61

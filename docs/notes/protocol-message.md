@@ -56,6 +56,17 @@ and `Operation::MarkNode` now name server commands (`mark_session`,
 server stated instead of what the client merged. See `docs/notes/history-outline.md`
 and `docs/notes/server-archive.md`.
 
+## Path marks (protocol 15)
+
+Protocol 15 moves the pin from a session to a path: `ServerMessage::Hello` carries
+`marks` (the whole marked path set, the way it carries the whole session list),
+`Event::MarkPath { path, marked }` is one change (state, not body: it reaches every
+connection), and `Operation::MarkPath` names the server command `mark_path` through
+`as_command`. `SessionInfo.marked` is gone: every pin a client draws is derived from
+the set it holds (`protocol::marked_by`), so marking one path pins everything under
+it with one answer. `ls_session` still answers a derived `marked` per row.
+See `docs/notes/server-archive.md` and `docs/notes/client-tree.md`.
+
 ## ClientMessage::Watch
 
 `Watch { sessions }` states the whole set of sessions whose conversation this

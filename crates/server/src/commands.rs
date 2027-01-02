@@ -660,7 +660,7 @@ const NATIVE: &[&str] = &[
     "get_trajectory",
     "ls_outline",
     "set_outline_mark",
-    "mark_session",
+    "mark_path",
     "clone_session",
     "sync_session",
     "list_skills",
@@ -889,7 +889,7 @@ async fn run_now(d: &Dispatch, cmd: &protocol::Cmd, origin: &Origin) -> Outcome 
         "get_trajectory" => get_trajectory(d, args, origin.session()).await,
         "ls_outline" => ls_outline(d, args, origin.session()).await,
         "set_outline_mark" => set_outline_mark(d, args, origin.session()).await,
-        "mark_session" => mark_session(d, args, origin).await,
+        "mark_path" => mark_path(d, args, origin).await,
         "new_channel" => new_channel(d, args, origin.session()).await,
         "new_channel_id" => new_channel_id(d, args, origin.session()).await,
         "input_channel" => input_channel(d, args, origin.session()).await,
@@ -1229,7 +1229,14 @@ pub(crate) fn guard_harness_control(
     };
     let named = args.word("session").map(path_of);
     let target = match name {
-        "send_message" | "get_trajectory" | "ls_outline" | "set_outline_mark" | "mark_session"
+        "mark_path" => {
+            let path = path_of(args.word("path").unwrap_or_default());
+            match path.is_empty() {
+                true => Some(caller.to_string()),
+                false => Some(path),
+            }
+        }
+        "send_message" | "get_trajectory" | "ls_outline" | "set_outline_mark"
         | "mute_keepalive" | "new_channel" | "new_channel_id" | "input_channel"
         | "rename_channel" | "ls_channel" | "del_channel" | "subscribe" | "del_subscription"
         | "ls_subscription" | "set_goal" | "del_goal" | "import_skill" | "del_skill"
@@ -2447,11 +2454,7 @@ pub fn checked_path(what: &str, name: &str) -> Option<String> {
 /// Empty is every path, which is what "list them all" and "delete them all" mean.
 pub(crate) fn under(name: &str, path: &str) -> bool {
     let path = path_of(path);
-    path.is_empty()
-        || name == path
-        || name
-            .strip_prefix(path.as_str())
-            .is_some_and(|rest| rest.starts_with('/'))
+    path.is_empty() || protocol::under_path(name, &path)
 }
 
 async fn ls_channel(d: &Dispatch, args: &Args, caller: Option<&str>) -> Outcome {
@@ -2678,6 +2681,10 @@ async fn ls_session(d: &Dispatch, args: &Args) -> Outcome {
         Ok(rows) => rows,
         Err(e) => return Outcome::err(format!("could not read the sessions: {e}")),
     };
+    let marks = match d.store.path_marks() {
+        Ok(marks) => marks,
+        Err(e) => return Outcome::err(format!("could not read the marked paths: {e}")),
+    };
     let listed: Vec<serde_json::Value> = rows
         .into_iter()
         .filter(|row| under(&row.name, &prefix))
@@ -2691,7 +2698,7 @@ async fn ls_session(d: &Dispatch, args: &Args) -> Outcome {
                 "thinking_effort": row.thinking_effort,
                 "created_at": row.created_at,
                 "updated_at": row.updated_at,
-                "marked": row.marked,
+                "marked": protocol::marked_by(&row.name, &marks),
             })
         })
         .collect();
@@ -4451,32 +4458,43 @@ async fn set_outline_mark(d: &Dispatch, args: &Args, caller: Option<&str>) -> Ou
     ))
 }
 
-/// Pins or unpins one session: a marked session is drawn in the list's bottom section.
+/// Marks or unmarks one path: its sessions are drawn in the bottom section and
+/// never archived.
 ///
 /// # Invariant
 ///
-/// The row is the one state: the sweep reads it and every client reads the session's
-/// delta, so two windows cannot disagree about what is pinned. A changed mark is
-/// published once, the way any other row change is. See `docs/notes/server-archive.md`.
-async fn mark_session(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
+/// The path is the one state: a session is pinned because a marked path covers it,
+/// never by a column of its row, and the path need not name a session. One change is
+/// published as [`Event::MarkPath`], and every client derives the pins.
+/// See `docs/notes/server-archive.md`.
+async fn mark_path(d: &Dispatch, args: &Args, origin: &Origin) -> Outcome {
     let marked = match flag_of(args, "marked") {
         Ok(flag) => flag.unwrap_or(true),
         Err(e) => return Outcome::err(format!("--marked: {e}")),
     };
-    let Some(name) = session_of(args, origin.session()) else {
-        return Outcome::err(
-            "mark_session acts on a session: name one, or run it from a session's shell",
-        );
+    let path = match args.word("path") {
+        Some(raw) => path_of(raw),
+        None => match origin.session() {
+            Some(caller) => caller.to_string(),
+            None => {
+                return Outcome::err(
+                    "mark_path acts on a path: name one, or run it from a session's shell",
+                );
+            }
+        },
     };
-    let Ok(Some(row)) = d.store.get_session(&name) else {
-        return Outcome::err(format!("no session named {name}"));
-    };
-    if let Err(e) = d.store.set_session_marked(row.id, marked) {
+    if let Some(refusal) = checked_path("path", &path) {
+        return Outcome::err(refusal);
+    }
+    if let Err(e) = d.store.set_path_mark(&path, marked) {
         return Outcome::err(format!("could not state the mark: {e}"));
     }
-    publish_sessions(d);
+    d.bus.publish(Event::MarkPath {
+        path: path.clone(),
+        marked,
+    });
     Outcome::ok(format!(
-        "session {name} {}",
+        "path {path} {}",
         if marked { "marked" } else { "unmarked" }
     ))
 }
@@ -5676,7 +5694,6 @@ pub fn session_info(d: &Dispatch, row: &crate::store::SessionRow) -> protocol::S
         }),
         state: d.store.session_state(&row.name).unwrap_or_default(),
         goal: row.goal.map(|state| state.as_str().to_string()),
-        marked: row.marked,
     }
 }
 

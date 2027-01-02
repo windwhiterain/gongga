@@ -2180,15 +2180,16 @@ impl Tui {
             // A row that names no session is only a group, and the only thing that
             // can happen to it is folding.
             Part::Fold => self.screen.panes.toggle_row(&hit.name),
-            // The pin column toggles the session's mark: the archive sweep spares it.
+            // The pin column toggles the row's path mark: every session under it and
+            // the archive sweep answer to that one mark.
             Part::Pin => {
                 let marked = self
                     .screen
                     .panes
                     .row_of(&hit.name)
                     .is_some_and(|row| row.marked);
-                self.clicked = Some(client::protocol::Operation::MarkSession {
-                    session: hit.name.clone(),
+                self.clicked = Some(client::protocol::Operation::MarkPath {
+                    path: hit.name.clone(),
                     marked: !marked,
                 });
             }

@@ -481,9 +481,6 @@ pub struct Listed {
     /// The peer this session's shells run on; `None` is the server's machine.
     #[serde(default)]
     pub remote: Option<String>,
-    /// Whether the server pins this session: drawn in the list's bottom section.
-    #[serde(default)]
-    pub marked: bool,
 }
 
 /// Everything the window needs to lay itself out, as SPEC's UI section has it.
@@ -507,6 +504,15 @@ pub struct Layout {
     pub shown: Vec<String>,
     /// The window `cmd` and `cmd_result` are drawn in.
     pub command: String,
+    /// Every marked path, in name order.
+    ///
+    /// # Invariant
+    ///
+    /// The marks are server state and this is the whole set, so a front-end draws
+    /// the list's bottom section from them: a session's pin is derived
+    /// (`protocol::marked_by`) and never a field of its row.
+    #[serde(default)]
+    pub marks: Vec<String>,
     /// SPEC's `active_quota` rows: the providers asked most recently, the newest
     /// request first.
     pub quota: Vec<QuotaRow>,
@@ -1035,6 +1041,14 @@ pub struct Client {
     /// through `set_offline`. See `docs/notes/client-lib.md`.
     unconfirmed: Vec<(u64, String)>,
     sessions: Vec<SessionInfo>,
+    /// Every marked path, in name order, as the server states it.
+    ///
+    /// # Invariant
+    ///
+    /// Server state, never a decision of this process: the greeting is the whole
+    /// set and [`Event::MarkPath`] is one change. Every pin a row is drawn with is
+    /// derived from it, so two windows cannot disagree about what is pinned.
+    marks: BTreeSet<String>,
     /// The session list this client was handed before it ever dialled, from the
     /// window's own record of the last one it drew.
     ///
@@ -1510,7 +1524,6 @@ impl Client {
                 title: title_note(s),
                 cwd: s.cwd.clone(),
                 remote: s.remote.clone(),
-                marked: s.marked,
             })
             .collect();
         for row in &self.seeded {
@@ -1643,6 +1656,7 @@ impl Client {
             listed: self.listed(),
             shown: self.split(),
             command: self.command_window(),
+            marks: self.marks.iter().cloned().collect(),
             quota: self.quota.clone(),
         }
     }
@@ -1690,6 +1704,7 @@ impl Client {
             calls: HashSet::new(),
             streamed_results: HashSet::new(),
             sessions: Vec::new(),
+            marks: BTreeSet::new(),
             seeded: Vec::new(),
             model: "-".to_string(),
             next_id: Self::seed_command_id(),
@@ -1850,6 +1865,7 @@ impl Client {
                 server,
                 commands,
                 sessions,
+                marks,
                 models,
                 cursor,
                 ..
@@ -1860,6 +1876,8 @@ impl Client {
                 // A redial is a resync, so a session deleted while this client was
                 // away leaves the list here too.
                 self.set_sessions(sessions, sink);
+                // The marks are the whole set in a greeting, the way the list is.
+                self.marks = marks.into_iter().collect();
                 self.catalog.set_commands(commands);
                 self.catalog.set_remotes(server.remotes.clone());
                 self.catalog.set_models(models);
@@ -1972,6 +1990,19 @@ impl Client {
     fn emit_outline(&self, session: &str, sink: &mut dyn Sink) {
         if let Some(window) = self.windows.get(session) {
             sink.outline(session, &window.outline);
+        }
+    }
+
+    /// Records one `MarkPath` event: one path's mark changed on the server.
+    ///
+    /// # Invariant
+    ///
+    /// The set is the state and every pin is derived from it, so nothing else is
+    /// touched here. A duplicate event changes nothing and asks for no repaint.
+    fn apply_mark_path(&mut self, path: &str, marked: bool) -> bool {
+        match marked {
+            true => self.marks.insert(path.to_string()),
+            false => self.marks.remove(path),
         }
     }
 
@@ -2490,6 +2521,11 @@ impl Client {
                 marked,
             } => {
                 self.apply_outline_mark(&session, index, marked, sink);
+            }
+            Event::MarkPath { path, marked } => {
+                if self.apply_mark_path(&path, marked) {
+                    self.refresh(sink);
+                }
             }
             // Where a session's transcript ends: a stamp, never a line of its own.
             Event::Transcript {
@@ -3932,7 +3968,7 @@ impl Client {
         match operation {
             protocol::Operation::DeleteSession { .. }
             | protocol::Operation::MarkNode { .. }
-            | protocol::Operation::MarkSession { .. } => {
+            | protocol::Operation::MarkPath { .. } => {
                 let id = self.next_id();
                 Submission::Send(ClientMessage::Operation { id, operation })
             }

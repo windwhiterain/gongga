@@ -719,7 +719,7 @@ impl Store {
                     s.prefix_cache_plan, s.tape_tokens,
                     (SELECT g.state FROM goals g WHERE g.session_id = s.id) AS goal,
                     s.extensions, s.skills, s.harness_control,
-                    s.marked, s.active_at
+                    s.active_at
              FROM sessions s";
 
     /// Every session in `error` because of a provider, with what a monitor turn
@@ -939,8 +939,7 @@ impl Store {
             extensions: r.get(31)?,
             skills: r.get(32)?,
             harness_control: r.get::<_, i64>(33)? != 0,
-            marked: r.get::<_, i64>(34)? != 0,
-            active_at: r.get(35)?,
+            active_at: r.get(34)?,
         })
     }
 
@@ -1128,13 +1127,42 @@ impl Store {
         Ok(())
     }
 
-    /// Pins or unpins one session: a marked row is drawn in the list's bottom section.
-    pub fn set_session_marked(&self, id: i64, marked: bool) -> anyhow::Result<()> {
-        self.lock().execute(
-            "UPDATE sessions SET marked = ?1 WHERE id = ?2",
-            params![i64::from(marked), id],
-        )?;
+    /// Marks or unmarks one path.
+    ///
+    /// # Invariant
+    ///
+    /// One row per marked path, and the path is the whole key: a mark holds every
+    /// session under the path and outlives the sessions it holds, so a path that
+    /// names none yet is a row like any other. See `docs/notes/server-archive.md`.
+    pub fn set_path_mark(&self, path: &str, marked: bool) -> anyhow::Result<()> {
+        match marked {
+            true => self.lock().execute(
+                "INSERT OR IGNORE INTO path_marks (path) VALUES (?1)",
+                params![path],
+            )?,
+            false => self
+                .lock()
+                .execute("DELETE FROM path_marks WHERE path = ?1", params![path])?,
+        };
         Ok(())
+    }
+
+    /// Every marked path, in name order.
+    ///
+    /// # Invariant
+    ///
+    /// The whole set, and the only source of a pin: a session is marked because a
+    /// path that covers it is here (`protocol::marked_by`), never a column of its
+    /// own row.
+    pub fn path_marks(&self) -> anyhow::Result<std::collections::BTreeSet<String>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare_cached("SELECT path FROM path_marks ORDER BY path")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut marks = std::collections::BTreeSet::new();
+        for row in rows {
+            marks.insert(row?);
+        }
+        Ok(marks)
     }
 
     /// Writes the watch instant on every session a connection renders.
@@ -4988,8 +5016,6 @@ pub struct SessionRow {
     /// shadows an installed name here and nowhere else. Published whole in the
     /// session's `state`, so the row's delta carries it without a second event.
     pub skills: Option<String>,
-    /// Whether the operator pinned this session: see `docs/notes/server-archive.md`.
-    pub marked: bool,
     /// When a client last watched this session, in epoch milliseconds.
     pub active_at: Option<i64>,
 }

@@ -143,10 +143,6 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- and the row is published whole in the session's `state`, so a client reads it
     -- without a second event. See `docs/notes/server-tools-skill.md`.
     skills TEXT,
-    -- Whether the operator pinned this row: a marked session is drawn in the list's
-    -- bottom section and is never archived. Server state, so the archive sweep and
-    -- every client read one mark. See `docs/notes/server-archive.md`.
-    marked INTEGER NOT NULL DEFAULT 0,
     -- When a client last watched this session, in epoch milliseconds: a watch counts
     -- as activity, so the archive clock reads this beside `ended_at`. NULL is a
     -- session nobody watched since the column existed.
@@ -218,6 +214,14 @@ CREATE TABLE IF NOT EXISTS outline_marks (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     [index]    INTEGER NOT NULL,
     PRIMARY KEY (session_id, [index])
+);
+-- SPEC's path marks: one row per marked path. A mark names a path in the session
+-- namespace and never a session's own column, so marking `work` holds every session
+-- under it and the path need not name a session at all. Server state: the archive
+-- sweep and every client read the same set, and a session's pin is derived from it.
+-- See `docs/notes/server-archive.md`.
+CREATE TABLE IF NOT EXISTS path_marks (
+    path TEXT NOT NULL PRIMARY KEY
 );
 -- A call and its answer are paired by their number, and a start asks that of every
 -- call in every session: without this the question is a scan of the session per

@@ -4,9 +4,10 @@
 //!
 //! # Invariant
 //!
-//! A session is archived only when nothing holds it: not marked, not running, not
-//! watched, and no goal, draft, dream, schedule, subscription, channel or pending
-//! task names it. The archive database is a fixed table no migration touches.
+//! A session is archived only when nothing holds it: no marked path covers it, it
+//! is not running, not watched, and no goal, draft, dream, schedule, subscription,
+//! channel or pending task names it. The archive database is a fixed table no
+//! migration touches.
 
 use std::time::Duration;
 
@@ -57,11 +58,15 @@ pub async fn sweep(d: &Dispatch) -> Swept {
     let Ok(rows) = d.sessions.list() else {
         return idle;
     };
+    // No marks, no sweep: archiving a pinned session cannot be taken back.
+    let Ok(marks) = d.store.path_marks() else {
+        return idle;
+    };
     let now = now_millis();
     let mut archived = 0;
     let mut next: Option<i64> = None;
     for row in &rows {
-        let Some(due) = due_instant(row, after_ms, d) else {
+        let Some(due) = due_instant(row, after_ms, d, &marks) else {
             continue;
         };
         if due <= now {
@@ -88,10 +93,18 @@ pub async fn sweep(d: &Dispatch) -> Swept {
 ///
 /// Activity is the latest of the session's creation, its last turn's end and the
 /// last watch a client stated; the clock reads all three so a session shown
-/// recently is not moved. Marked, running, waiting and watched sessions are no
-/// candidates at all, and neither is one that still holds work.
-fn due_instant(row: &SessionRow, after_ms: i64, d: &Dispatch) -> Option<i64> {
-    if row.marked || matches!(row.status, SessionStatus::Running | SessionStatus::Wait) {
+/// recently is not moved. A session a marked path covers, one running or waiting
+/// and one a connection watches are no candidates at all, and neither is one that
+/// still holds work.
+fn due_instant(
+    row: &SessionRow,
+    after_ms: i64,
+    d: &Dispatch,
+    marks: &std::collections::BTreeSet<String>,
+) -> Option<i64> {
+    if protocol::marked_by(&row.name, marks)
+        || matches!(row.status, SessionStatus::Running | SessionStatus::Wait)
+    {
         return None;
     }
     if d.watching.watching(&row.name) {
@@ -116,7 +129,9 @@ fn due_instant(row: &SessionRow, after_ms: i64, d: &Dispatch) -> Option<i64> {
 /// # Invariant
 ///
 /// The claim is taken first and the row re-read under it: a turn that started while
-/// the gate was queued is a session that is no longer inactive. The archive copy
+/// the gate was queued is a session that is no longer inactive. The marks are read
+/// again under the gate too, so a path marked while the sweep queued still spares
+/// the session; a set that cannot be read spares it as well. The archive copy
 /// commits before the live rows go, in `Store::archive_session`.
 async fn archive_one(d: &Dispatch, row: &SessionRow) -> bool {
     let name = row.name.as_str();
@@ -128,7 +143,10 @@ async fn archive_one(d: &Dispatch, row: &SessionRow) -> bool {
     let Ok(Some(fresh)) = d.store.get_session(name) else {
         return false;
     };
-    if fresh.marked
+    let Ok(marks) = d.store.path_marks() else {
+        return false;
+    };
+    if protocol::marked_by(name, &marks)
         || matches!(fresh.status, SessionStatus::Running | SessionStatus::Wait)
         || d.watching.watching(name)
         || d.store.session_held(fresh.id, name).unwrap_or(true)

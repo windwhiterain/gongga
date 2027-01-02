@@ -49,7 +49,7 @@ impl Mark {
 pub struct Row {
     /// The name this row stands for: a session's own name, or a prefix of one.
     pub name: String,
-    /// The last segment of `name`, which is what the row draws.
+    /// What the row draws: the last segment of `name`, or a marked root's whole path.
     pub label: String,
     /// How many segments precede `label`; the row's indent is two columns each.
     pub depth: usize,
@@ -61,7 +61,8 @@ pub struct Row {
     pub mark: Mark,
     /// Whether this row's children are folded away. Only a group can be.
     pub collapsed: bool,
-    /// Whether the session is pinned: drawn in the bottom section, never archived.
+    /// Whether this path is itself marked; a session under a marked path draws
+    /// unmarked unless its own path is marked too.
     pub marked: bool,
 }
 
@@ -97,22 +98,23 @@ impl Row {
     }
 }
 
-/// The session list as the frame draws it: the tree above, the pins below.
+/// The session list as the frame draws it: the tree above, the marks below.
 ///
 /// # Invariant
 ///
-/// A marked session is drawn in `marked` and nowhere in `tree`: its row names its
-/// whole name and stands at no depth, so the bottom section never depends on a
-/// group row it would have to indent under. See `docs/notes/client-tree.md`.
+/// One partition of the list: a session a marked path covers is drawn in `marked`
+/// and nowhere in `tree`. Both are trees built by the same rules; the bottom one
+/// is cut at the shortest marked path, its root at depth zero with its whole name.
+/// See `docs/notes/client-tree.md`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Rows {
-    /// The unmarked sessions' tree: every name and every prefix of one.
+    /// The sessions no mark covers, and every prefix of one.
     pub tree: Vec<Row>,
-    /// The marked sessions, each one row, in the layout's order.
+    /// The marked paths and every session under them, in the same tree shape.
     pub marked: Vec<Row>,
 }
 
-/// One node of the tree being built, before it is a row.
+/// One node of a tree being built, before it is a row.
 struct Node {
     name: String,
     label: String,
@@ -123,90 +125,224 @@ struct Node {
     own: Mark,
     /// The strongest mark of everything under this node, itself included.
     under: Mark,
-    /// The greatest index under this node in the list it was built from: the place
-    /// the newest session it holds stands in.
-    latest: usize,
+    /// The place of the newest session under this node; `None` is none under it.
+    latest: Option<usize>,
+    /// Whether this path is in the marked set.
+    marked: bool,
 }
 
-/// The list's rows: the unmarked sessions' tree, and the marked sessions.
+/// One name a tree grows from.
+struct Seed<'a> {
+    name: &'a str,
+    /// The session this name is: its mark and place in the layout; `None` is a
+    /// marked path that names no session.
+    own: Option<(Mark, usize)>,
+}
+
+/// The list's rows: the tree of what no mark covers, and the tree of the marks.
 ///
 /// # Invariant
 ///
-/// Siblings keep the layout's order, oldest first, and a group stands where its
-/// newest session is; a folded name keeps its rows. A marked session leaves the
-/// tree wholly: the bottom section draws it by its whole name.
-///
-/// A row that names a session reports that session alone; a group row reports the
-/// strongest mark below it. See `docs/notes/client-tree.md`.
-pub fn rows(listed: &[Listed], folded: &BTreeSet<String>, unseen: &BTreeSet<String>) -> Rows {
-    let mut marked: Vec<Row> = Vec::new();
-    let mut inside: Vec<&Listed> = Vec::new();
-    for listed in listed {
-        match listed.marked {
-            true => marked.push(Row {
-                name: listed.name.clone(),
-                label: listed.name.clone(),
-                depth: 0,
-                session: true,
-                group: false,
-                mark: mark_of(listed, unseen),
-                collapsed: false,
-                marked: true,
+/// A pin is derived from `marks` (`protocol::marked_by`), never a row's column. A
+/// session no mark covers is in `tree` and every marked path and covered session is
+/// in `marked`. Siblings keep the layout's order, a group standing where its newest
+/// session is; a node with no session sorts after them, by name.
+/// See `docs/notes/client-tree.md`.
+pub fn rows(
+    listed: &[Listed],
+    marks: &BTreeSet<String>,
+    folded: &BTreeSet<String>,
+    unseen: &BTreeSet<String>,
+) -> Rows {
+    let mut plain: Vec<Seed<'_>> = Vec::new();
+    let mut pinned: Vec<(&str, Mark, usize)> = Vec::new();
+    for (place, listed) in listed.iter().enumerate() {
+        let mark = mark_of(listed, unseen);
+        match protocol::marked_by(&listed.name, marks) {
+            true => pinned.push((listed.name.as_str(), mark, place)),
+            false => plain.push(Seed {
+                name: listed.name.as_str(),
+                own: Some((mark, place)),
             }),
-            false => inside.push(listed),
         }
     }
+    Rows {
+        tree: build(&plain, "", folded, marks),
+        marked: marked_tree(marks, &pinned, folded),
+    }
+}
+
+/// The bottom section: one tree per shortest marked path.
+///
+/// # Invariant
+///
+/// Every marked path and every session a mark covers is a row exactly once: a name
+/// belongs to the first marked prefix the set holds, that path is the root of its
+/// tree, and a mark below another mark is a row of the same tree rather than a
+/// second root. See [`rows`].
+fn marked_tree<'a>(
+    marks: &'a BTreeSet<String>,
+    sessions: &[(&'a str, Mark, usize)],
+    folded: &BTreeSet<String>,
+) -> Vec<Row> {
+    let mut roots: Vec<&String> = Vec::new();
+    let mut seeds: HashMap<&String, Vec<Seed<'a>>> = HashMap::new();
+    let mut places: HashMap<&String, usize> = HashMap::new();
+    for path in marks {
+        let Some(root) = root_of(path, marks) else {
+            continue;
+        };
+        if root == path {
+            roots.push(root);
+        }
+        seeds.entry(root).or_default().push(Seed {
+            name: path.as_str(),
+            own: None,
+        });
+    }
+    for &(name, mark, place) in sessions {
+        let Some(root) = root_of(name, marks) else {
+            continue;
+        };
+        seeds.entry(root).or_default().push(Seed {
+            name,
+            own: Some((mark, place)),
+        });
+        places
+            .entry(root)
+            .and_modify(|held| *held = (*held).max(place))
+            .or_insert(place);
+    }
+    roots.sort_by(|a, b| match (places.get(a), places.get(b)) {
+        (Some(one), Some(other)) => one.cmp(other).then_with(|| a.cmp(b)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.cmp(b),
+    });
+    let mut rows = Vec::new();
+    for root in roots {
+        let Some(taken) = seeds.get(root) else {
+            continue;
+        };
+        rows.extend(build(taken, root.as_str(), folded, marks));
+    }
+    rows
+}
+
+/// The shortest marked path that covers `name`: the root of the tree it stands in.
+///
+/// # Invariant
+///
+/// The first prefix the set holds, so a mark below a marked path belongs to the
+/// marked path above it. `None` is a name no mark covers, which no caller has: only
+/// marked paths and the sessions they cover are sent here.
+fn root_of<'a>(name: &'a str, marks: &'a BTreeSet<String>) -> Option<&'a String> {
+    name.match_indices('/')
+        .map(|(at, _)| &name[..at])
+        .chain(std::iter::once(name))
+        .find(|prefix| marks.contains(*prefix))
+        .and_then(|prefix| marks.get(prefix))
+}
+
+/// One tree's rows, from its seeds.
+///
+/// # Invariant
+///
+/// An empty `floor` is the top tree, which starts at the top of the hierarchy; a
+/// path is the root of a marked tree, which stands at depth zero and draws its
+/// whole name, with its descendants' indents counted from it. One rule for both,
+/// so a row cannot be indented by one tree's arithmetic and placed by another's.
+fn build(
+    seeds: &[Seed<'_>],
+    floor: &str,
+    folded: &BTreeSet<String>,
+    marks: &BTreeSet<String>,
+) -> Vec<Row> {
     let mut nodes: Vec<Node> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut roots: Vec<usize> = Vec::new();
-    for (place, listed) in inside.into_iter().enumerate() {
-        let mark = mark_of(listed, unseen);
+    let floor_depth = floor.split('/').filter(|part| !part.is_empty()).count();
+    let base = floor_depth.saturating_sub(1);
+    if !floor.is_empty() {
+        let at = nodes.len();
+        nodes.push(Node {
+            name: floor.to_string(),
+            label: floor.to_string(),
+            depth: 0,
+            children: Vec::new(),
+            session: false,
+            own: Mark::Idle,
+            under: Mark::Idle,
+            latest: None,
+            marked: marks.contains(floor),
+        });
+        index.insert(floor.to_string(), at);
+        roots.push(at);
+    }
+    for seed in seeds {
+        let segments: Vec<&str> = seed.name.split('/').collect();
         let mut prefix = String::new();
         let mut parent: Option<usize> = None;
-        for (depth, segment) in listed.name.split('/').enumerate() {
-            if depth > 0 {
+        for (at, segment) in segments.iter().enumerate() {
+            if at > 0 {
                 prefix.push('/');
             }
             prefix.push_str(segment);
-            let at = match index.get(prefix.as_str()) {
-                Some(&at) => at,
+            // Above the floor is not this tree's: the marked section starts at the
+            // mark, and what stands above it is not drawn.
+            if at + 1 < floor_depth {
+                continue;
+            }
+            let place = match index.get(prefix.as_str()) {
+                Some(&place) => place,
                 None => {
-                    let at = nodes.len();
+                    let place = nodes.len();
+                    let label = match floor_depth > 0 && at + 1 == floor_depth {
+                        true => prefix.clone(),
+                        false => (*segment).to_string(),
+                    };
                     nodes.push(Node {
                         name: prefix.clone(),
-                        label: segment.to_string(),
-                        depth,
+                        label,
+                        depth: at - base,
                         children: Vec::new(),
                         session: false,
                         own: Mark::Idle,
                         under: Mark::Idle,
-                        latest: place,
+                        latest: None,
+                        marked: marks.contains(prefix.as_str()),
                     });
-                    index.insert(prefix.clone(), at);
+                    index.insert(prefix.clone(), place);
                     match parent {
-                        Some(parent) => nodes[parent].children.push(at),
-                        None => roots.push(at),
+                        Some(parent) => nodes[parent].children.push(place),
+                        None => roots.push(place),
                     }
-                    at
+                    place
                 }
             };
             // Every row above this one holds this session too, so a group among
             // them answers for it.
-            nodes[at].under = nodes[at].under.max(mark);
-            nodes[at].latest = nodes[at].latest.max(place);
-            parent = Some(at);
+            if let Some((own, at_place)) = seed.own {
+                nodes[place].under = nodes[place].under.max(own);
+                nodes[place].latest = Some(
+                    nodes[place]
+                        .latest
+                        .map_or(at_place, |held| held.max(at_place)),
+                );
+            }
+            parent = Some(place);
         }
-        if let Some(last) = parent {
+        if let (Some(last), Some((own, _))) = (parent, seed.own) {
             nodes[last].session = true;
-            nodes[last].own = nodes[last].own.max(mark);
+            nodes[last].own = nodes[last].own.max(own);
         }
     }
     // A row's place is the last index under its name, so a group moves as one.
     // See `docs/notes/client-tree.md`.
-    roots.sort_by_key(|&at| nodes[at].latest);
+    roots.sort_by(|&a, &b| node_order(&nodes, a, b));
     for at in 0..nodes.len() {
         let mut children = std::mem::take(&mut nodes[at].children);
-        children.sort_by_key(|&child| nodes[child].latest);
+        children.sort_by(|&a, &b| node_order(&nodes, a, b));
         nodes[at].children = children;
     }
     // Depth first without recursion: a name is arbitrarily deep and a stack is not.
@@ -226,14 +362,31 @@ pub fn rows(listed: &[Listed], folded: &BTreeSet<String>, unseen: &BTreeSet<Stri
                 false => node.under,
             },
             collapsed,
-            marked: false,
+            marked: node.marked,
         });
         if collapsed {
             continue;
         }
         stack.extend(node.children.iter().rev().copied());
     }
-    Rows { tree: rows, marked }
+    rows
+}
+
+/// The order two nodes stand in: by the place of the newest session under a node.
+///
+/// # Invariant
+///
+/// A node with no session under it sorts after every node that has one, and by name
+/// among themselves; the order is total, so the frame draws the same rows each time.
+fn node_order(nodes: &[Node], a: usize, b: usize) -> std::cmp::Ordering {
+    match (nodes[a].latest, nodes[b].latest) {
+        (Some(one), Some(other)) => one
+            .cmp(&other)
+            .then_with(|| nodes[a].name.cmp(&nodes[b].name)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => nodes[a].name.cmp(&nodes[b].name),
+    }
 }
 
 /// The mark of one session: what it is doing, or that it stopped unseen.

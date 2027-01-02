@@ -205,8 +205,18 @@ def make_session(name, model="fake/flash-fake"):
 def send(name, message):
     cli({"name": "send_message", "args": {"session": name, "message": message}})
 
-def mark(name, marked=True):
-    return cli({"name": "mark_session", "args": {"session": name, "marked": marked}})
+def mark(path, marked=True):
+    return cli({"name": "mark_path", "args": {"path": path, "marked": marked}})
+
+def marked_paths():
+    path = os.path.join(home, "gongga.db")
+    conn = sqlite3.connect(path)
+    try:
+        return sorted(row[0] for row in conn.execute("SELECT path FROM path_marks"))
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
 
 def archived_rows(session, table=None):
     path = os.path.join(home, "archive.db")
@@ -315,10 +325,33 @@ try:
     send("arch/pin", "pin me")
     ok("the pinned session's turn ends", turn_ended("arch/pin"), str(status_of("arch/pin")))
     m = mark("arch/pin", True)
-    ok("mark_session pins the session", bool(m and m.get("ok")), json.dumps(m))
+    ok("mark_path pins a session's own path", bool(m and m.get("ok")), json.dumps(m))
     ok("ls_session states the pin",
        wait_for(lambda: (session_row("arch/pin") or {}).get("marked") is True, 10),
        json.dumps(session_row("arch/pin")))
+
+    # A mark is a path: marking a prefix holds every session under it, and the path
+    # need not name a session at all.
+    make_session("arch/sub/one")
+    send("arch/sub/one", "under a marked path")
+    ok("the subtree session's turn ends", turn_ended("arch/sub/one"), str(status_of("arch/sub/one")))
+    m = mark("arch/sub", True)
+    ok("mark_path pins a path no session names", bool(m and m.get("ok")), json.dumps(m))
+    ok("the path is in path_marks", wait_for(lambda: "arch/sub" in marked_paths(), 10),
+       json.dumps(marked_paths()))
+    seen = client.wait(
+        lambda f: f.get("type") == "layout"
+        and "arch/sub" in ((f.get("layout") or {}).get("marks") or []),
+        20)
+    ok("the layout a front-end draws from carries the marked path", seen is not None,
+       json.dumps(seen or {})[:200])
+    ok("ls_session marks the session under the marked path",
+       wait_for(lambda: (session_row("arch/sub/one") or {}).get("marked") is True, 10),
+       json.dumps(session_row("arch/sub/one")))
+    m = mark("arch/none", True)
+    ok("a path nothing sits under is marked too",
+       bool(m and m.get("ok")) and wait_for(lambda: "arch/none" in marked_paths(), 10),
+       json.dumps(marked_paths()))
 
     make_session("arch/goal")
     cli({"name": "set_goal", "args": {"session": "arch/goal", "prompt": "keep going", "paused": True}})
@@ -337,11 +370,13 @@ try:
        and live_rows("arch/old", "messages", "session_id") == 0)
     body = [json.loads(row) for table, row in rows if table == "sessions"]
     ok("the archived row is the session's own columns",
-       bool(body) and body[0].get("name") == "arch/old" and "marked" in body[0],
+       bool(body) and body[0].get("name") == "arch/old" and "active_at" in body[0],
        json.dumps(body[:1])[:200])
 
     time.sleep(6)
     ok("a marked session is never archived", present("arch/pin"), json.dumps(session_row("arch/pin")))
+    ok("every session under a marked path is never archived",
+       present("arch/sub/one"), json.dumps(session_row("arch/sub/one")))
     ok("a session holding a goal is never archived", present("arch/goal"),
        json.dumps(session_row("arch/goal")))
     ok("a session watched right now is not archived", present("arch/watched"),
@@ -356,11 +391,22 @@ ok("a session nobody watches is archived",
 # -- unpinning puts a session back under the clock -------------------------------
 
 m = mark("arch/pin", False)
-ok("mark_session unpins the session", bool(m and m.get("ok")), json.dumps(m))
+ok("mark_path unpins the path", bool(m and m.get("ok")), json.dumps(m))
 ok("an unpinned session is archived",
    wait_for(lambda: not present("arch/pin"), 30), json.dumps(session_row("arch/pin")))
 ok("the archived pin kept its session row",
    len(archived_rows("arch/pin", "sessions")) == 1)
+
+# -- unpinning the path puts every session under it back under the clock ---------
+
+m = mark("arch/sub", False)
+ok("mark_path unpins the subtree path", bool(m and m.get("ok")), json.dumps(m))
+ok("a session under an unpinned path is archived",
+   wait_for(lambda: not present("arch/sub/one"), 30), json.dumps(session_row("arch/sub/one")))
+ok("arch/none is still marked and holds no session",
+   "arch/none" in marked_paths() and not present("arch/none"), json.dumps(marked_paths()))
+m = mark("arch/none", False)
+ok("a mark on an empty path is cleared", bool(m and m.get("ok")) and not marked_paths(), json.dumps(marked_paths()))
 
 sys.exit(1 if any(not passed for _, passed in checks) else 0)
 PY

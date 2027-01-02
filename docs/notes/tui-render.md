@@ -245,14 +245,15 @@ window stop my server", which is why the bar exists at all -- the four labels ar
 
 SPEC's session list, on the left of the body: a tree, one row per prefix of a name.
 
-The list splits vertically: the scrolling tree above, and -- only while a session is
-marked -- a fixed bottom section below a rule (one row per marked session, in the
-list's order, never scrolling), with the same geometry rule the outline's key section
-uses (`list_areas`: the section leaves the tree at least one row). A row's pin column
-is its first two columns: `*` on a marked session, `·` on an unmarked one, blank on a
-group row. Clicking it toggles the mark (`Operation::MarkSession`); the marked session
-then leaves the tree for the bottom section. The list's go-to-bottom hint belongs to
-the tree's scroll area, so the marked section keeps its rows.
+The list splits vertically: the scrolling tree above, and -- only while a path is
+marked -- a fixed bottom section below a rule (the marked paths and every session
+under them, as the same tree, never scrolling), with the same geometry rule the
+outline's key section uses (`list_areas`: the section leaves the tree at least one
+row). A row's pin column is its first two columns on every row: `*` on a marked path,
+`·` on an unmarked one. Clicking it toggles that row's path mark
+(`Operation::MarkPath`); every session under the path then leaves the tree for the
+bottom section. The list's go-to-bottom hint belongs to the tree's scroll area, so the
+marked section keeps its rows.
 
 The rows themselves are `client-tree.md`'s; what this function decides is their look. One
 row reads as `○  [api]` expanded and `○ |[work]` folded: the status mark and its space,

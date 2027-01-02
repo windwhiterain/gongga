@@ -210,6 +210,8 @@ impl Window {
 pub struct Model {
     pub windows: HashMap<String, Window>,
     pub sessions: Vec<client::Listed>,
+    /// Every marked path, as the layout stated them; the list's pins derive from it.
+    pub marks: Vec<String>,
     pub shown: Vec<String>,
     pub command: String,
     pub quota: Vec<client::QuotaRow>,
@@ -233,6 +235,7 @@ impl Default for Model {
         Self {
             windows: HashMap::new(),
             sessions: Vec::new(),
+            marks: Vec::new(),
             shown: Vec::new(),
             command: String::new(),
             quota: Vec::new(),
@@ -485,6 +488,7 @@ impl Model {
             }
             RenderMessage::Layout { layout } => {
                 self.sessions = layout.listed;
+                self.marks = layout.marks;
                 // `shown` is the client's statement of the panes there are; a
                 // sticky target no session holds is gone.
                 self.shown = layout.shown;

@@ -24,9 +24,6 @@ struct Row {
     name: String,
     status: String,
     title: String,
-    /// Whether the server last said this session was pinned.
-    #[serde(default)]
-    marked: bool,
 }
 
 impl Row {
@@ -36,7 +33,6 @@ impl Row {
             name: listed.name.clone(),
             status: listed.status.clone(),
             title: listed.title.clone(),
-            marked: listed.marked,
         }
     }
 
@@ -48,7 +44,6 @@ impl Row {
             title: self.title.clone(),
             cwd: String::new(),
             remote: None,
-            marked: self.marked,
         }
     }
 }
@@ -177,7 +172,6 @@ mod tests {
             title: "hello".to_string(),
             cwd: String::new(),
             remote: None,
-            marked: false,
         }];
         {
             let mut roster = Roster::new(&root, "endpoint");

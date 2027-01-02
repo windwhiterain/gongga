@@ -148,11 +148,14 @@ impl State {
     }
 
     pub fn visible_session_names(&self) -> Vec<String> {
+        let marks: std::collections::BTreeSet<String> = self.model.marks.iter().cloned().collect();
         client::tree::rows(
             &self.model.sessions,
+            &marks,
             &self.folded_groups,
             &self.model.unseen,
         )
+        .tree
         .into_iter()
         .filter(|row| row.session)
         .map(|row| row.name)

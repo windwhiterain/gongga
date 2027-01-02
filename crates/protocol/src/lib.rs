@@ -37,3 +37,33 @@ pub use message::{
     Worktree, client_commands, decode_client, decode_server, encode_client, encode_server, spent,
 };
 pub use reference::{Reference, Written, local_machine, meta_prefix, split_machine, written};
+
+/// Whether `name` is `path` itself or stands below it, by whole `/` segments.
+///
+/// # Invariant
+///
+/// The boundary is a segment, never a letter: `work/a` covers `work/a` and
+/// `work/a/b`, and never `work/ab`. One rule for every path-keyed relation -- the
+/// session namespace, a path mark, a list filter -- so two of them cannot disagree
+/// about which names a path holds.
+pub fn under_path(name: &str, path: &str) -> bool {
+    name == path
+        || name
+            .strip_prefix(path)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether a marked path covers `name`: the name itself or one of its ancestors is
+/// marked. See [`under_path`].
+///
+/// # Invariant
+///
+/// One lookup per segment of `name`, never a scan of the marks: the prefix of a name
+/// is the only place a mark that covers it can stand, so the walk and
+/// [`under_path`] answer the same thing.
+pub fn marked_by(name: &str, marks: &std::collections::BTreeSet<String>) -> bool {
+    marks.contains(name)
+        || name
+            .match_indices('/')
+            .any(|(at, _)| marks.contains(&name[..at]))
+}

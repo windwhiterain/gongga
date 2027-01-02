@@ -1588,8 +1588,7 @@ impl SessionManager {
                 extensions: None,
                 // A session that just came into existence has imported nothing.
                 skills: None,
-                // A session that just came into existence is not pinned and unwatched.
-                marked: false,
+                // A session that just came into existence has been watched by nobody.
                 active_at: None,
             },
             &mut live,

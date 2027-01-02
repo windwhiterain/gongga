@@ -13,10 +13,13 @@ its own row.
 
 One row of the list. `name` is what the row stands for, `label` is what it draws --
 the last segment. The two differ on purpose: the list draws `api` under `work`, and a
-command, a click or a window header still names `work/api`. A marked session is the
-one exception: it is drawn in the fixed bottom section by its whole name, `depth` 0,
-because its group rows are not in that section. `marked` is the session's pin as the
-server states it (`SessionInfo.marked`).
+command, a click or a window header still names `work/api`. The root of a marked tree
+is the one exception: it is drawn in the fixed bottom section by its whole path,
+`depth` 0, because its ancestors are not in that section.
+
+`marked` is whether this row's own path is in the marked set (`Layout.marks`, server
+state). It is never a session's column: a mark is a path, so the session under a
+marked path draws unmarked until its own path is marked too.
 
 `session` and `group` are two facts about one row, because a name can have both. A
 session called `work` and a session called `work/api` draw one row for `work` that is
@@ -57,9 +60,10 @@ window that already spends two columns per level on indent.
 That cost one thing the reserved column had: the `|` of a folded row is also the only
 place that could unfold it, so an expanded group has nothing to click. The name is not
 free either -- on a row that names a session it toggles the window -- which leaves the
-status mark, the one column on the row that is not text. `list_at` therefore answers
-`fold` for the `|` of a folded row *and* for column zero of any group row, and the two
-targets are the same decision: whether this click folds the row.
+status column, the one part of the row that is not text, and the pin column before it
+belongs to the mark. `list_at` therefore answers `fold` for the `|` of a folded row
+*and* for the status column of any group row, and the two targets are the same
+decision: whether this click folds the row.
 
 The consequence is a one-column shift: a folded row's label sits one column right of the
 row below it. That is what `|lab` over `lab` reads as, and it is where the space was
@@ -118,6 +122,23 @@ if one did, it would be a row drawn as nothing rather than a panic.
 A folded node keeps its own row and drops its children; nothing is removed from
 `nodes`, so unfolding costs no data and `folded` holding a name that no longer exists
 costs one string that matches nothing.
+
+## The marks are a tree too
+
+`Layout.marks` is the marked path set, and `rows` returns two trees from one rule:
+`tree` holds the sessions no mark covers, `marked` holds the marked paths and every
+session under them. The two are one partition of the list -- a session a mark covers
+is in `marked` and nowhere in `tree` -- and both are built by the same segment split,
+the same fold column and the same sibling order.
+
+The bottom tree is cut at the **shortest** marked paths: the root is the mark the
+operator made and stands at depth zero with its whole path as the label, so a mark
+does not indent under ancestors nobody marked. Every marked path and every session a
+mark covers is a row exactly once: a name belongs to the first marked prefix the set
+holds, and a mark below another mark is a row of that tree rather than a second root.
+A marked path no session stands under is a row like any other -- a group when marks or
+sessions sit below it -- and it sorts after the nodes that do have a session, by name,
+where a node with a session keeps the place of its newest one.
 
 ## Folding is a view
 

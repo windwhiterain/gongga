@@ -18,7 +18,7 @@ Activity is the latest of three instants on the session row:
 A session is not even a candidate while anything holds it
 (`store::session_held`, one SQL statement):
 
-- it is `marked` (the operator pinned it: see below);
+- a marked path covers it (the operator pinned the path: see below);
 - its status is `running` or `wait`;
 - a `canceled` flag or `waiting_until` is set (an owed turn);
 - it has a goal, a draft, a dream (`dream_of` points at it), a schedule, a
@@ -72,11 +72,18 @@ The schema-independent shape is the reason it is not migrated: the live schema m
 through the Python chain (`docs/notes/server-migrate.md`), and an archive written by
 one build is still readable by the next.
 
-## The pin: `mark_session`
+## The pin: `mark_path`
 
-`sessions.marked` is server state: the same pin every client reads (published in
-`SessionInfo.marked`, in the session's `state`, and in `ls_session`). `mark_session`
-writes it and `publish_sessions` sends the row delta. A marked session is drawn in the
-session list's fixed bottom section (`docs/notes/client-tree.md`,
-`docs/notes/tui-render.md`) and the sweep skips it whatever its age; unpinning puts it
-back under the clock.
+`path_marks` is server state: one row per marked path, shared by every client. A mark
+names a path in the session namespace and never a session's own column, so marking
+`work` holds `work/api` and every other session under it, and a path no session is
+named after yet is a row like any other. `mark_path` writes it and publishes
+`Event::MarkPath { path, marked }`; the whole set travels in a greeting, and every
+pin a client draws is derived from it (`protocol::marked_by`) -- `ls_session` states
+that derived `marked` too.
+
+A session a marked path covers is drawn in the session list's fixed bottom section
+(`docs/notes/client-tree.md`, `docs/notes/tui-render.md`) and the sweep skips it
+whatever its age; unpinning the path puts the sessions under it back under the clock.
+The sweep reads the set once per pass and again under each session's claim, and a set
+it cannot read spares every session rather than archiving a pinned one.

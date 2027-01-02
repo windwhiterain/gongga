@@ -278,12 +278,19 @@ pub struct Panes {
     listed: Vec<crate::Listed>,
     /// The rows that announcement puts in the list: SPEC's session list, as a tree.
     list_rows: Vec<Row>,
-    /// The marked sessions, drawn in the list's fixed bottom section.
+    /// The marked paths, as the layout stated them.
     ///
     /// # Invariant
     ///
-    /// A view of the announcement's `marked` flag: the tree holds no marked session,
-    /// and the bottom section holds every one of them, in the announcement's order.
+    /// Server state, a view of the layout's `marks`: the frame and the click derive
+    /// a row's pin from this set, never from a choice of this window.
+    marks: std::collections::BTreeSet<String>,
+    /// The marked paths and their sessions, as the bottom section's tree.
+    ///
+    /// # Invariant
+    ///
+    /// The tree's other half: a session a marked path covers is in here and
+    /// nowhere in `list_rows`. See `docs/notes/client-tree.md`.
     marked_rows: Vec<Row>,
     /// The names whose rows are folded away, by their own full name.
     ///
@@ -339,6 +346,7 @@ impl Panes {
             panes: Vec::new(),
             listed: Vec::new(),
             list_rows: Vec::new(),
+            marks: std::collections::BTreeSet::new(),
             marked_rows: Vec::new(),
             folded: std::collections::BTreeSet::new(),
             expanded_headers: std::collections::BTreeSet::new(),
@@ -506,9 +514,10 @@ impl Panes {
         self.rebuild_rows();
     }
 
-    /// The rows of the list, as the announcement and the folded names make them.
+    /// The rows of the list, as the announcement, the marks and the folded names
+    /// make them.
     fn rebuild_rows(&mut self) {
-        let rows = tree::rows(&self.listed, &self.folded, &self.unseen);
+        let rows = tree::rows(&self.listed, &self.marks, &self.folded, &self.unseen);
         self.list_rows = rows.tree;
         self.marked_rows = rows.marked;
     }
@@ -566,6 +575,7 @@ impl Panes {
     /// drawn under everything else.
     pub fn layout(&mut self, layout: &Layout) {
         self.listed = layout.listed.clone();
+        self.marks = layout.marks.iter().cloned().collect();
         self.log.set_link_places(&layout.listed);
         // A session that is shown again is seen again: the mark it left goes back
         // to what the session is doing.

@@ -315,9 +315,10 @@ fn set_outline_mark(session: Session = caller(), index: int, marked: bool = true
   # states one outline node's key mark. Server state, shared by every client: one
   # row per marked transcript row, and every client applies the change to the node
   # it holds. `marked: false` clears it.
-fn mark_session(session: Session = caller(), marked: bool = true)
-  # pins or unpins one session. A marked session is drawn in the session list's
-  # fixed bottom section and is never archived.
+fn mark_path(path: SessionPath = caller(), marked: bool = true)
+  # pins or unpins one path. A marked path and every session under it are drawn in
+  # the session list's fixed bottom section, as a tree, and none of them is ever
+  # archived. The path need not name a session. Server state, shared by every client.
 ```
 ## Python Cmd
 provided by a shipped uv python package.
@@ -349,15 +350,16 @@ everything in database (sqlite) under a home directory, structured for agentic r
   nothing) is moved out of the live database into `archive.db` beside it, a database
   no migration touches.
 - activity is the latest of creation, the session's last turn end, and the last watch a
-  client stated. A session watched right now, a marked one, one running or waiting, and
-  one that still holds work (goal, draft, dream, schedule, subscription, channel,
-  detached job, pending task) is never archived.
+  client stated. A session watched right now, one a marked path covers, one running or
+  waiting, and one that still holds work (goal, draft, dream, schedule, subscription,
+  channel, detached job, pending task) is never archived.
 - the archive database is one fixed table `archived_rows(session, table_name, row,
   archived_at)`: each row the JSON object of its columns. The copy commits before the
   live rows go, and the session disappears from every client like a deletion.
-- `mark_session` pins a session: it is drawn in the session list's fixed bottom section
-  and never archived. The pin is server state, published in the session's `state` and
-  `ls_session`.
+- `mark_path` pins a path: the path and every session under it are drawn in the session
+  list's fixed bottom section, as a tree, and none of them is archived. A path need not
+  name a session. The marks are server state, the whole set sent in a greeting, one
+  change as one event, and a session's pin in `ls_session` is derived from them.
 
 ## Prompt
 after the system prompt, before the first user message, inject two messages: one with useful information about session name, harness version (commit id), cwd, time; one introducing the parameters every tool call shares besides its own arguments. they are stamped once with the session's first prompt row and never re-rendered.
@@ -440,10 +442,11 @@ continuation can read back what the copy came from.
 - main (vertical)
   - horizontal
     - [session{pin, name (click: toggle show, if show change to true, set sticky session, if false and sticky, del sticky session; a modifier click toggles that one alone, a shift/alt+click (Alt in the Windows Terminal and VS Code, which reserve Shift for text selection) selects the visible rows from the last plain click through this one, one shown set)}] (vertical scroll, tree: a prefix of a name is a group row, a click on its marker folds it away)
-      - the pin column (two columns at a row's left, a session row's own) toggles the
-        session's mark; a click on the name keeps the gesture above. A marked session is
-        drawn again in a fixed bottom section below a rule (one row per marked session,
-        in the list's order, never scrolling), and the tree holds no marked session.
+      - the pin column (two columns at a row's left, every row's) toggles the row's path
+        mark; a click on the name keeps the gesture above. A mark is a path: the marked
+        path and every session under it are drawn again in a fixed bottom section below
+        a rule (the same tree, cut at the shortest marked paths, never scrolling), and
+        the tree above holds no session a marked path covers.
     - [{session(show = true){name, context (in tokens), cached (in n%, latest), tps (latest), ttft (latest), cwd, worktree{merged, changed}, model, thinking_effort, context_limit}(click: set sticky session), events, outline}] (horizontal split):(vertical)
   - [active_quota{[provider, [mouth n%] [week n%] [5h n%] [credit n] [money n¥]] [resets: [mouth MM-DD HH:MM] [week MM-DD HH:MM] [5h MM-DD HH:MM]]} (horizontal, wrapped)]: update each step end. A window's reset instant is shown as `MM-DD HH:MM` in the front-end machine's local zone beside it only when the provider reported a parseable instant with an explicit offset; unstated or unreadable stays unstated.
     - the `k` providers asked most recently, one row each, in that order; the rows are drawn side

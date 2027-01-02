@@ -45,11 +45,14 @@ pub fn sidebar(state: &State, k: &'static Kit) -> El {
                     .on_press(|state: &mut State, _: &mut Tx| state.sidebar_open = true),
             );
     }
+    let marks: std::collections::BTreeSet<String> = state.model.marks.iter().cloned().collect();
     let rows: Vec<RowData> = client::tree::rows(
         &state.model.sessions,
+        &marks,
         &state.folded_groups,
         &state.model.unseen,
     )
+    .tree
     .into_iter()
     .map(|row| RowData {
         name: row.name,

@@ -390,6 +390,13 @@ async fn handle_connection(
                 .iter()
                 .map(|r| crate::commands::session_info(&d, r))
                 .collect(),
+            // Every mark a row's pin is derived from: the greeting is the one moment
+            // a client holds none.
+            marks: d
+                .store
+                .path_marks()
+                .map(|marks| marks.into_iter().collect())
+                .unwrap_or_default(),
             // The same list `--model` completes, and the one an edit republishes.
             models: crate::providers::model_table(),
             // The connection's own counter starts here; forwarded events step it.
