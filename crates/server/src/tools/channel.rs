@@ -1072,6 +1072,14 @@ impl Channels {
             None
         };
         if let Some(input) = input {
+            // A relay with no stdin would drop this write without a word: refuse it.
+            if row.input_closed {
+                return Err(format!(
+                    "channel {id:?} is not persistent, so its input ended with the write \
+                     that started it: nothing more can be written to this one. Start a \
+                     persistent channel to keep writing"
+                ));
+            }
             let spelled = match &grammar.write {
                 Some(spelled) => spelled
                     .replace("{{input}}", input)
@@ -1082,7 +1090,14 @@ impl Channels {
             let mut command = String::from("input ");
             command.push_str(&crate::base64::encode(spelled.as_bytes()));
             command.push('\n');
+            // One write is all a non-persistent channel has: the stream ends with it.
+            if !row.persistent {
+                command.push_str("close\n");
+            }
             place.append("in", &command).await?;
+            if !row.persistent {
+                self.store.set_channel_input_closed(row.id).map_err(quiet)?;
+            }
             // This call's own clock starts at its write, which is what `time` is.
             let at = now_millis();
             self.store

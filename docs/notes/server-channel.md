@@ -108,9 +108,11 @@ of one program in one file, in the order they arrived.
 
 One program is started the other way. When a program's protocol lives on stdout, a
 line of logging between two frames is a frame nobody can parse, so its `cmd` says
-`split_streams` and the relay keeps its stderr in `err`. That word is why
-`relay::PROTOCOL` is 2: a relay of 1 reads it not at all and merges the streams, so it
-refuses the pair instead (`--protocol`, above).
+`split_streams` and the relay keeps its stderr in `err`. That word, and the `close` verb
+of `in` below, are why `relay::PROTOCOL` is 3: a relay of 1 reads neither and merges the
+streams, and one of 2 logs `close` as no command and drops it, so a non-persistent
+channel there would never see its input end. Either refuses the pair instead
+(`--protocol`, above).
 
 ## What an `exec` reads
 
@@ -162,6 +164,31 @@ row is false.
 
 A session's tool head is append-only. A session stamped before protocol 41 keeps the
 schema it was sent; start a new session to offer the new `persistent` argument.
+
+## A non-persistent channel is one write (`close`, `channels.input_closed`)
+
+A non-persistent channel takes one write, so its stdin ends with it. The call that writes
+`input` appends `close` to the same `in` batch as the write, and the relay ends the
+program's stdin without ending the program (`relay.rs`). A program that reads its whole
+program from stdin — `python -`, `bash -s`, `pwsh -File -` — therefore runs and exits
+instead of waiting for an EOF no call would ever send. Measured before this: two
+`python -` channels sat in `read(0)` for eighteen minutes, printed nothing, and were ended
+only by a `cancel`.
+
+A channel started with no write keeps its stream open: a start is not a write, and a call
+that reads or waits on it must not end another call's channel. Its first write is what
+ends the stream, so a program that reads its program from stdin is handed exactly the one
+write that filled it.
+
+`channels.input_closed` is the record: written once, never cleared, because a relay has no
+stdin to reopen and `Program::write_stdin` would drop a later write without a word. A call
+that carries `input` for such a row is refused with a sentence naming the rule.
+
+The other side of the rule is the cost: a wait that ran out no longer leaves a channel a
+later call can still write to. A channel that takes more than one write is started with
+`persistent = true`, whose stream stays open for every later `input`.
+
+`close` is why `relay::PROTOCOL` is 3: see above.
 
 ## A detached channel is never the server's (`detached`)
 
@@ -227,24 +254,28 @@ write = "{{input}}\necho {{sentinel}}$?\n"
 until = "{{sentinel}}"
 ```
 
-`pwsh` is an alias of `powershell`, so both names share the same interactive prompt framing:
+`pwsh` is an alias of `powershell`, so both names share one row. An interactive program
+is framed by a sentinel this server wrote with the input, never by the prompt it draws:
+`PS ` and `>>> ` are printed when the interpreter starts, before it has read the line a
+call wrote, so a prompt taken for the reply answers the first call with the banner and
+ends the channel before the code ran.
 
 ```toml
 [channel.powershell]
 spawn = ["-NoLogo", "-NoProfile"]
-write = "{{input}}\n"
-until = "PS "
+write = "{{input}}\nWrite-Output \"{{sentinel}}\"\n"
+until = "{{sentinel}}"
 alias = ["pwsh"]
 ```
 
-`alias` gives other program names the same row. `python3` is an alias of `python`,
-so both names start interactively and end a reply at the same prompt:
+`alias` gives other program names the same row. `python3` is an alias of `python`, whose
+blank line is what closes a block the input left open:
 
 ```toml
 [channel.python]
 spawn = ["-u", "-i"]
-write = "{{input}}\n"
-until = ">>> "
+write = "{{input}}\n\nprint(\"{{sentinel}}\")\n"
+until = "{{sentinel}}"
 alias = ["python3"]
 ```
 

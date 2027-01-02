@@ -4012,7 +4012,7 @@ impl Store {
     pub fn channels_of(&self, session: &str) -> anyhow::Result<Vec<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached, input_closed
              FROM channels WHERE session = ?1 ORDER BY path",
         )?;
         let rows = stmt
@@ -4030,7 +4030,7 @@ impl Store {
     pub fn every_channel(&self) -> anyhow::Result<Vec<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached, input_closed
              FROM channels ORDER BY id",
         )?;
         let rows = stmt
@@ -4043,7 +4043,7 @@ impl Store {
     pub fn channel_of(&self, session: &str, path: &str) -> anyhow::Result<Option<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached, input_closed
              FROM channels WHERE session = ?1 AND path = ?2",
         )?;
         let mut rows = stmt.query(params![session, path])?;
@@ -4057,7 +4057,7 @@ impl Store {
     pub fn channel_by_id(&self, id: i64) -> anyhow::Result<Option<ChannelRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached
+            "SELECT id, session, path, program, remote, dir, pid, started_at, upto, wrote_at, wait_marker, until_sentinel, keep_alive, relay_pid, relay_started_at, start_error, persistent, detached, input_closed
              FROM channels WHERE id = ?1",
         )?;
         let mut rows = stmt.query(params![id])?;
@@ -4083,6 +4083,15 @@ impl Store {
         conn.execute(
             "UPDATE channels SET wrote_at = ?3 WHERE session = ?1 AND path = ?2",
             params![session, path, at],
+        )?;
+        Ok(())
+    }
+
+    /// Records that this channel's stdin ended with its one write; nothing clears it.
+    pub fn set_channel_input_closed(&self, id: i64) -> anyhow::Result<()> {
+        self.lock().execute(
+            "UPDATE channels SET input_closed = 1 WHERE id = ?1",
+            params![id],
         )?;
         Ok(())
     }
@@ -4865,6 +4874,16 @@ pub struct ChannelRow {
     /// Startup state, not a per-call option: every later call reads this value and no
     /// call changes it. A false value ends the channel on command exit or a reply match.
     pub persistent: bool,
+    /// Whether this channel's stdin has been closed, which a non-persistent channel
+    /// does with its one write.
+    ///
+    /// # Invariant
+    ///
+    /// Written once, by the call that ends the stream, and never cleared: a relay has
+    /// no stdin to reopen, so a write to a closed channel would be dropped without a
+    /// word. A call that carries `input` refuses instead.
+    /// See `docs/notes/server-channel.md`.
+    pub input_closed: bool,
 }
 
 fn channel_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelRow> {
@@ -4887,6 +4906,7 @@ fn channel_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChannelRow> {
         start_error: row.get(15)?,
         persistent: row.get::<_, i64>(16)? != 0,
         detached: row.get::<_, i64>(17)? != 0,
+        input_closed: row.get::<_, i64>(18)? != 0,
     })
 }
 

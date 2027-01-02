@@ -427,6 +427,12 @@ CREATE TABLE IF NOT EXISTS channels (
     -- is read only at startup; later calls inherit it. Timeout and interruption
     -- never end a channel. See `docs/notes/server-channel.md`.
     persistent INTEGER NOT NULL DEFAULT 0,
+    -- Whether this channel's stdin has been closed. A non-persistent channel has
+    -- one write: the call that writes it ends the stream in the same `in` batch, so
+    -- a program reading its program from stdin runs and exits. A later write is
+    -- refused here, because the relay has no stdin left to put it in.
+    -- See `docs/notes/server-channel.md`.
+    input_closed INTEGER NOT NULL DEFAULT 0,
     UNIQUE (session, path)
 );
 
