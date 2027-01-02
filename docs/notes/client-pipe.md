@@ -35,6 +35,13 @@ adjacent `Document` snapshots for one key collapse to the latest, and an identic
 `Relabel` immediately following a terminal empty-text `Stream` is omitted (both
 front-ends already applied the label and seal on that `Stream`). Assistant bodies
 travel as `Document` alone: both pipe front-ends ignore `Stream` for `Assistant`.
+A non-final Assistant delta does not parse or send a `Document` on every call:
+`answer` keeps the accumulated text, emits immediately on the body's first
+snapshot and on `done`, and otherwise marks the key dirty with a due instant of
+last paint + `DOC_PAINT_INTERVAL` (50 ms). The `next_event` timer flushes due
+dirty keys from the newest text, between sink lifetimes and on the same `out`
+queue, so intermediate bodies paint at most once per interval per body while a
+paused stream still gets its latest text drawn.
 Cursor frames are consumed by `client::frame::Frame`, and the stdout writer merges
 queued lines up to `BURST_BYTES` into one `write_all` and one `flush` per batch.
 Nothing in the library knows the pipe exists. See `client-frame.md`.
@@ -163,7 +170,17 @@ and sent immediately by `PipeFrontend::emit_document`, and that one exception wa
 enough to lose a whole answer: the fill's `Clear` was still queued behind it, so the
 document was drawn and then wiped, and the window showed the turn without its output.
 `answer` and `rewritten` now answer with the frame and the sink queues it after the
-row's own `Stream`.
+row's own `Stream` (non-final Assistant snapshots answer with nothing and go to
+`dirty_docs`). The timer in `next_event` only fires when no `PipeSink` is alive —
+every sink is dropped before the loop awaits input again — so a timer snapshot is
+appended to `out` after all earlier sink frames and before any later `Clear`.
+Pending dirty keys for a window or key are also dropped whenever the state they
+stated is superseded: `drop_answer` (key reused by another kind), `drop_window`
+(`Clear`/`Forget`), `trim`, whole-window `replace`, `rewrite`/`replace_stream` (the
+fresh `Document` is already queued in that burst), `refit` (`Columns` restates all
+keys), and `page_rows` for the rows a page just wrote. `Relabel` updates the held
+tag so a later deferred snapshot carries the new label, and `emit_document`
+checks `shows` before parsing so hidden windows never pay for a parse.
 
 Measured on the live harness: a session hidden and shown again went from "five rows,
 no answer" to `total = 17, blocks = 6` -- every row of the turn, in row order.
@@ -174,3 +191,16 @@ The front-end receives finished render objects and canonical interval operations
 Changes cross as `Replace`, `Insert` and `Trim`; the front-end answers with viewport
 ordinals in its own run. Every drawing frame carries its own transcript row. See
 `client-render-wire.md`.
+
+## Streaming document paint cadence (2027-01-02)
+
+A real-process A/B against one disposable server and fake LLM (200 markdown
+sections, ~60 KB answer, 4 ms between SSE pieces; old client from `cc29bbe1`
+versus this build, both at width 80, both exit 0 with empty stderr):
+
+- old client: 144 `Document` frames for the streaming key (143 non-final),
+  ~5.49 MB of window frames on the pipe, ~0.22 s client CPU during the turn.
+- this client: 18 `Document` frames (17 non-final timer snapshots plus the final
+  `done` snapshot), ~0.93 MB of window frames, ~0.0 s client CPU during the turn.
+- The final `Document` `rows` and `code_blocks` were byte-identical between the
+  two clients, and neither sent an Assistant `Stream` frame.

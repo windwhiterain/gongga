@@ -2,7 +2,7 @@
 //!
 //! See `docs/notes/client-pipe.md`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -104,6 +104,8 @@ struct PipeFrontend {
     /// Every answer on screen, by window and key: rows need the whole text, so it
     /// lives here, not in a replaceable front-end.
     answers: HashMap<String, HashMap<String, Answer>>,
+    /// Non-final assistant bodies whose newest text has not been emitted yet, by due instant.
+    dirty_docs: BTreeMap<(String, String), tokio::time::Instant>,
     /// One parser per streaming body: an escape may cross any number of deltas.
     streams: HashMap<String, HashMap<String, TerminalText>>,
     /// The columns each window's body is fitted to, as the pane last said.
@@ -116,6 +118,8 @@ struct Answer {
     tag: String,
     text: String,
     done: bool,
+    /// When this answer's last `Document` was emitted; `None` before the first one.
+    painted_at: Option<tokio::time::Instant>,
     /// The transcript row this answer is written as; a refit restates the same one.
     ///
     /// # Invariant
@@ -140,6 +144,14 @@ fn terminal_head(head: &protocol::Head) -> protocol::Head {
 /// What a window is fitted to before its pane has said: a comfortable line.
 const DEFAULT_COLUMNS: usize = 80;
 
+/// How long a streaming body waits between intermediate document snapshots.
+///
+/// # Invariant
+///
+/// A `done` snapshot never waits for this interval; the first snapshot of a body
+/// is also immediate, so only a body that already painted on screen coalesces.
+const DOC_PAINT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
 impl PipeFrontend {
     fn new(
         lines: mpsc::UnboundedReceiver<std::io::Result<String>>,
@@ -160,18 +172,20 @@ impl PipeFrontend {
             layout: None,
             status: None,
             answers: HashMap::new(),
+            dirty_docs: BTreeMap::new(),
             streams: HashMap::new(),
             widths: HashMap::new(),
         }
     }
 
-    /// Adds one delta of an answer, and re-states it as rows.
+    /// Adds one delta of an answer; non-final snapshots follow the paint cadence.
     ///
     /// # Invariant
     ///
-    /// SPEC draws one kind as a document -- `output` -- and the rest as text. Only
-    /// that kind is accumulated, and a key reused by another kind drops what it held:
-    /// a stale body would be drawn where the new one belongs.
+    /// Only `LineKind::Assistant` accumulates, and a key reused by another kind
+    /// drops both its text and any pending snapshot: a stale body must never be
+    /// drawn where the new one belongs. A body that is not emitted here goes to
+    /// `dirty_docs` and is emitted by the timer or a later final/interval delta.
     fn answer(
         &mut self,
         window: &str,
@@ -186,24 +200,44 @@ impl PipeFrontend {
             self.drop_answer(window, key);
             return None;
         }
-        let entry = self
-            .answers
-            .entry(window.to_string())
-            .or_default()
-            .entry(key.to_string())
-            .or_insert_with(|| Answer {
-                kind,
-                tag: tag.to_string(),
-                text: String::new(),
-                done,
-                index,
-            });
-        if index > 0 {
-            entry.index = index;
+        let now = tokio::time::Instant::now();
+        let id = (window.to_string(), key.to_string());
+        let deferred_due = {
+            let entry = self
+                .answers
+                .entry(window.to_string())
+                .or_default()
+                .entry(key.to_string())
+                .or_insert_with(|| Answer {
+                    kind,
+                    tag: tag.to_string(),
+                    text: String::new(),
+                    done,
+                    index,
+                    painted_at: None,
+                });
+            if index > 0 {
+                entry.index = index;
+            }
+            entry.tag = tag.to_string();
+            entry.text.push_str(delta);
+            entry.done = done;
+            if done
+                || entry
+                    .painted_at
+                    .is_none_or(|at| now.duration_since(at) >= DOC_PAINT_INTERVAL)
+            {
+                entry.painted_at = Some(now);
+                None
+            } else {
+                entry.painted_at.map(|at| at + DOC_PAINT_INTERVAL)
+            }
+        };
+        if let Some(due) = deferred_due {
+            self.dirty_docs.entry(id).or_insert(due);
+            return None;
         }
-        entry.tag = tag.to_string();
-        entry.text.push_str(delta);
-        entry.done = done;
+        self.dirty_docs.remove(&id);
         self.document_of(window, key)
     }
 
@@ -215,6 +249,7 @@ impl PipeFrontend {
             .and_then(|held| held.get_mut(key))?;
         entry.text.clear();
         entry.text.push_str(text);
+        entry.painted_at = Some(tokio::time::Instant::now());
         self.document_of(window, key)
     }
 
@@ -259,8 +294,10 @@ impl PipeFrontend {
                                 text: text.clone(),
                                 done: true,
                                 index: *index,
+                                painted_at: Some(tokio::time::Instant::now()),
                             },
                         );
+                        self.drop_dirty_key(window, key);
                         let document = gongga_client::document::parse(&text, width);
                         PastRow::Block {
                             index: *index,
@@ -303,11 +340,47 @@ impl PipeFrontend {
         if let Some(held) = self.answers.get_mut(window) {
             held.remove(key);
         }
+        self.drop_dirty_key(window, key);
     }
 
     fn drop_window(&mut self, window: &str) {
         self.answers.remove(window);
         self.streams.remove(window);
+        self.drop_dirty_window(window);
+    }
+
+    fn drop_dirty_key(&mut self, window: &str, key: &str) {
+        self.dirty_docs
+            .remove(&(window.to_string(), key.to_string()));
+    }
+
+    fn drop_dirty_window(&mut self, window: &str) {
+        self.dirty_docs.retain(|(held, _), _| held != window);
+    }
+
+    fn next_dirty_deadline(&self) -> Option<tokio::time::Instant> {
+        self.dirty_docs.values().min().copied()
+    }
+
+    /// Emits dirty snapshots whose due instant has come; `send` filters hidden windows.
+    fn flush_due_documents(&mut self, now: tokio::time::Instant) {
+        let due: Vec<(String, String)> = self
+            .dirty_docs
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for (window, key) in due {
+            self.drop_dirty_key(&window, &key);
+            if let Some(entry) = self
+                .answers
+                .get_mut(&window)
+                .and_then(|held| held.get_mut(&key))
+            {
+                entry.painted_at = Some(now);
+            }
+            self.emit_document(&window, &key);
+        }
     }
 
     /// The columns a pane can draw: a width that changed re-states every body in it.
@@ -327,6 +400,9 @@ impl PipeFrontend {
 
     /// Puts one body on the wire as the rows this window is fitted to.
     fn emit_document(&mut self, window: &str, key: &str) {
+        if !self.shows(window) {
+            return;
+        }
         if let Some(message) = self.document_of(window, key) {
             self.send(message);
         }
@@ -465,22 +541,35 @@ impl Frontend for PipeFrontend {
     fn next_event(&mut self) -> Pin<Box<dyn Future<Output = FrontendEvent> + Send + '_>> {
         Box::pin(async move {
             loop {
-                match self.lines.recv().await {
-                    Some(Ok(line)) if line.trim().is_empty() => continue,
-                    Some(Ok(line)) => match decode_intent(&line) {
-                        Ok(intent) => {
-                            if matches!(&intent, UiIntent::Submit { .. }) {
-                                self.draft = false;
+                let deadline = self.next_dirty_deadline();
+                tokio::select! {
+                    biased;
+                    line = self.lines.recv() => match line {
+                        Some(Ok(line)) if line.trim().is_empty() => continue,
+                        Some(Ok(line)) => match decode_intent(&line) {
+                            Ok(intent) => {
+                                if matches!(&intent, UiIntent::Submit { .. }) {
+                                    self.draft = false;
+                                }
+                                return FrontendEvent::Intent(intent);
                             }
-                            return FrontendEvent::Intent(intent);
+                            // A bad line is news, not a silently dropped frame.
+                            Err(e) => self.note(format!("unreadable intent: {e}")),
+                        },
+                        None => return FrontendEvent::Closed,
+                        Some(Err(e)) => {
+                            self.note(format!("the UI pipe ended: {e}"));
+                            return FrontendEvent::Closed;
                         }
-                        // A bad line is news, not a silently dropped frame.
-                        Err(e) => self.note(format!("unreadable intent: {e}")),
                     },
-                    None => return FrontendEvent::Closed,
-                    Some(Err(e)) => {
-                        self.note(format!("the UI pipe ended: {e}"));
-                        return FrontendEvent::Closed;
+                    // Timer runs between sinks: after prior frames, before later clears.
+                    _ = async move {
+                        match deadline {
+                            Some(at) => tokio::time::sleep_until(at).await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => {
+                        self.flush_due_documents(tokio::time::Instant::now());
                     }
                 }
             }
@@ -652,13 +741,14 @@ impl Sink for PipeSink<'_> {
         let text = self.front.plain_stream(window, key, text, done);
         let prefix = terminal_text(prefix);
         let index = self.wire.row_of(window);
-        // TUI and desktop draw Assistant bodies from Document and ignore Stream.
+        // Assistant draws as Document only; a deferred one waits for its timer.
+        let is_assistant = kind == LineKind::Assistant;
         if let Some(message) = self
             .front
             .answer(window, key, kind, &prefix, &text, done, index)
         {
             self.wire.push(message);
-        } else {
+        } else if !is_assistant {
             self.wire.stream(window, key, kind, &prefix, &text, done);
         }
     }
@@ -693,6 +783,7 @@ impl Sink for PipeSink<'_> {
         if let Some(message) = self.front.rewritten(window, key, &text) {
             self.wire.push(message);
         }
+        self.front.drop_dirty_key(window, key);
     }
     fn replace_stream(
         &mut self,
@@ -719,6 +810,15 @@ impl Sink for PipeSink<'_> {
     }
     fn relabel(&mut self, window: &str, key: &str, tag: &str, kind: LineKind) {
         let tag = terminal_text(tag);
+        if kind == LineKind::Assistant
+            && let Some(entry) = self
+                .front
+                .answers
+                .get_mut(window)
+                .and_then(|held| held.get_mut(key))
+        {
+            entry.tag = tag.clone();
+        }
         self.wire.relabel(window, key, &tag, kind);
     }
     fn forget(&mut self, window: &str) {
@@ -761,10 +861,12 @@ impl Sink for PipeSink<'_> {
 
     fn replace(&mut self, window: &str, rows: &[PastRow]) {
         let rows = self.front.page_rows(window, rows);
+        self.front.drop_dirty_window(window);
         self.wire.replace(window, &rows);
     }
 
     fn trim(&mut self, window: &str, lo: i64, hi: i64) {
+        self.front.drop_dirty_window(window);
         self.wire.trim(window, lo, hi);
     }
 }
