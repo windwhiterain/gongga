@@ -465,6 +465,36 @@ impl Catalog {
             .collect()
     }
 
+    /// The directories a new session can be placed in, in the order a form draws them.
+    ///
+    /// # Invariant
+    ///
+    /// Spelled as `new_session`'s `config.workspace.cwd` takes one: the server's own
+    /// directory first, then each session's published `config.workspace.cwd`, then each
+    /// configured machine's own starting directory, each once. A session's directory is
+    /// never respelled here: a peer's arrives with its `remote://<name>/` prefix.
+    /// See `docs/notes/client-catalog.md`.
+    pub fn cwd_choices(&self) -> Vec<String> {
+        let inner = self.read();
+        let mut out: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut add = |cwd: &str| {
+            if !cwd.is_empty() && seen.insert(cwd.to_string()) {
+                out.push(cwd.to_string());
+            }
+        };
+        add(&inner.server_cwd.to_string_lossy());
+        for session in &inner.sessions {
+            add(session_stated_cwd(session));
+        }
+        let mut machines: Vec<&String> = inner.remotes.iter().collect();
+        machines.sort();
+        for name in machines {
+            add(&format!("{}{name}/", protocol::meta_prefix()));
+        }
+        out
+    }
+
     /// What each model takes as a thinking level, from the `new_session` schema.
     fn thinking_levels(&self) -> BTreeMap<String, Vec<String>> {
         let inner = self.read();
@@ -1443,6 +1473,24 @@ fn remote_paths(ctx: &Ctx, remote: &str, token: &str) -> Vec<Item> {
             })
         })
         .collect()
+}
+
+/// The directory a session states as its `config.workspace.cwd`, or `""` when that
+/// config names none.
+///
+/// # Invariant
+///
+/// The server's own spelling, read as published: this layer composes no `remote://`
+/// path for a session's directory, because the server already wrote the one a
+/// `new_session` call states back, and a second spelling of the same row is a second
+/// answer to the same question. See `docs/notes/client-catalog.md`.
+fn session_stated_cwd(session: &SessionInfo) -> &str {
+    session
+        .config
+        .get("workspace")
+        .and_then(|workspace| workspace.get("cwd"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
 }
 
 /// The next existing session component below `token`.

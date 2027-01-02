@@ -3702,9 +3702,14 @@ impl Client {
         })
     }
 
-    /// What a new session can be asked for: the roster and what each model takes.
-    pub fn choices(&self) -> (Vec<crate::render_wire::ModelChoice>, Option<String>) {
-        (self.catalog.model_choices(), self.catalog.default_model())
+    /// What a new session can be asked for: the roster, what each model takes, and
+    /// where it could work.
+    pub fn choices(&self) -> crate::render_wire::Choices {
+        crate::render_wire::Choices {
+            models: self.catalog.model_choices(),
+            default_model: self.catalog.default_model(),
+            cwds: self.catalog.cwd_choices(),
+        }
     }
 
     /// Asks for a session with these settings; its skills context follows acceptance.
@@ -3712,14 +3717,15 @@ impl Client {
     /// # Invariant
     ///
     /// One door: the settings go into `new_session`'s own `config`, so the model,
-    /// the level and the name are checked by the command that creates sessions and
-    /// by nothing here. The context message is not sent from here -- only a session
-    /// the server accepted owes one. See `docs/notes/client-lib.md`.
+    /// the level, the directory and the name are checked by the command that creates
+    /// sessions and by nothing here. The context message is not sent from here --
+    /// only a session the server accepted owes one. See `docs/notes/client-lib.md`.
     pub fn start_session(
         &mut self,
         name: &str,
         model: Option<&str>,
         thinking: Option<&str>,
+        cwd: Option<&str>,
         skills: Vec<String>,
         sink: &mut dyn Sink,
     ) -> Option<ClientMessage> {
@@ -3749,6 +3755,16 @@ impl Client {
             config.insert(
                 "model_config".to_string(),
                 serde_json::Value::Object(model_config),
+            );
+        }
+        // A stated directory is `workspace.cwd`; `None` writes no key, so the session
+        // starts where the server runs.
+        if let Some(cwd) = cwd {
+            let mut workspace = serde_json::Map::new();
+            workspace.insert("cwd".to_string(), serde_json::json!(cwd));
+            config.insert(
+                "workspace".to_string(),
+                serde_json::Value::Object(workspace),
             );
         }
         let mut args = protocol::Args::new();

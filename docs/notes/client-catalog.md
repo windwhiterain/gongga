@@ -194,6 +194,20 @@ model absent from the table is offered with an empty list, which is the roster's
 opinion" and not "takes no level"; `Catalog::default_model` is the model the greeting
 named for a session created without one.
 
+## cwd_choices
+
+`Catalog::cwd_choices` is where a new session may work, as the form draws it: the
+server's own directory first (a session that states none starts there), then every
+session's stated directory in the list's order, then each configured machine's own
+starting directory, each once. Every entry is spelled as `new_session`'s
+`config.workspace.cwd` takes one, and none of the spellings is this layer's own: a
+session's directory is the `config.workspace.cwd` the server published for it, so a
+peer's arrives as `remote://<name>/<its own spelling>` -- the same text a `set_session`
+or `new_session` would state back -- and a session that landed on a peer with no
+directory yet is the machine entry `remote://<name>/`. Only the machine entries are
+composed here, and they are the `remote://` prefix the catalog already writes for
+completion (`protocol::meta_prefix`).
+
 ## refused_values
 
 A remembered default that cannot apply is not applied: the same rule

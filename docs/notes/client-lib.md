@@ -187,7 +187,10 @@ See `client-refill.md`, `client-render-wire.md` and `client-store.md`.
 ## The form's session (`start_session`)
 
 `Client::start_session` asks the server for a session with `new_session`, its `config`
-carrying only the settings the form named (`model_config.model`, `model_config.thinking`).
+carrying only the settings the form named (`model_config.model`,
+`model_config.thinking`, `workspace.cwd`). A stated directory is written as the form
+spelled it and is checked by `new_session`, not here; a form that named none writes no
+`workspace` at all, so the session starts where the server runs.
 The session is remembered by its command id until the answer arrives: an accepted one
 puts the named skills' `@skill(<name>)` references into the session's first message as
 context (`send_message` with `continue: false`), so no turn starts and the operator's

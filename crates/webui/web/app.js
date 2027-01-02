@@ -283,6 +283,9 @@ const dot = document.getElementById('dot');
 const toastBox = document.getElementById('toast');
 const form = document.getElementById('form');
 const formName = document.getElementById('form-name');
+const formCwd = document.getElementById('form-cwd');
+const formCwdOwnRow = document.getElementById('form-cwd-own-row');
+const formCwdOwn = document.getElementById('form-cwd-own');
 const formModel = document.getElementById('form-model');
 const formThinkingRow = document.getElementById('form-thinking-row');
 const formThinking = document.getElementById('form-thinking');
@@ -385,6 +388,24 @@ function fillModels() {
   fillThinking(formModel.value);
 }
 
+// The directories are the harness's list: each is spelled as `new_session` states a
+// workspace directory. The one entry of the page's own hands the directory to the text
+// field, so a place no session has worked in yet is still typeable.
+function fillCwd() {
+  const cwds = state.choices && state.choices.cwds ? state.choices.cwds : [];
+  const held = formCwd.value;
+  const nodes = cwds.map((cwd) => option(cwd));
+  nodes.push(option('', '其他目录…'));
+  formCwd.replaceChildren(...nodes);
+  formCwd.value = cwds.includes(held) ? held : cwds.length > 0 ? cwds[0] : '';
+  syncCwdOwn();
+}
+
+// The text field is the directory only when the select says "其他目录…".
+function syncCwdOwn() {
+  formCwdOwnRow.hidden = formCwd.value !== '';
+}
+
 function fillSkills() {
   const boxes = COMMON_SKILLS.map((skill) => {
     const label = document.createElement('label');
@@ -400,13 +421,14 @@ function fillSkills() {
 
 function fillForm() {
   fillModels();
+  fillCwd();
 }
 
 function openForm() {
   state.forming = true;
   state.open = null;
   if (!formName.value) formName.value = defaultName();
-  fillModels();
+  fillForm();
   renderViews();
   // The roster is the server's: ask again each time the form opens, so a model
   // renamed since the last visit is not offered.
@@ -425,10 +447,15 @@ function create() {
     return;
   }
   const thinking = formThinkingRow.hidden ? null : formThinking.value || null;
+  const cwd = formCwd.value || formCwdOwn.value.trim();
+  if (!cwd) {
+    toast('先写下工作目录');
+    return;
+  }
   const skills = [...formSkills.querySelectorAll('input:checked')].map((box) => box.value);
   state.creating = name;
   createButton.disabled = true;
-  send({ intent: 'new_session', name, model, thinking, skills });
+  send({ intent: 'new_session', name, model, thinking, cwd, skills });
 }
 
 function marked(name) {
@@ -706,6 +733,8 @@ addButton.addEventListener('click', () => {
   location.hash = '#/new';
 });
 
+formCwd.addEventListener('change', syncCwdOwn);
+
 formModel.addEventListener('change', () => fillThinking(formModel.value));
 
 createButton.addEventListener('click', create);
@@ -747,5 +776,6 @@ document.addEventListener('visibilitychange', () => {
 });
 
 fillSkills();
+fillCwd();
 route();
 connect();

@@ -551,7 +551,11 @@ message or a stop can still be sent.
   skills' bodies enter the prompt index at the first request and no turn is started —
   the operator's own first line is the second message. The list of skills offered is
   the page's own (`web-search`, `multimodal`, `browser`), and the client writes the
-  `@skill(...)` spelling. See `docs/notes/webui-web.md`.
+  `@skill(...)` spelling. The form also picks the directory (2027-01-02, later still):
+  `Choices` carries the directories the client knows — the server's own, every
+  session's stated one, each configured machine's own starting directory — and the
+  select's last entry hands the directory to a text field, so a new place is typeable
+  from the phone. See `docs/notes/webui-web.md`.
 
 ## 2. 传输层：可靠 UDP
 

@@ -312,15 +312,20 @@ pub enum RenderMessage {
         eof: bool,
         error: Option<String>,
     },
-    /// What a new session can be asked for: every model with what it takes.
+    /// What a new session can be asked for: every model with what it takes, and the
+    /// directories it could work in.
     ///
     /// # Invariant
     ///
-    /// The whole roster, never a delta: the answer replaces whatever the form
-    /// held, so an edit between two asks leaves no stale row behind.
+    /// The whole roster and the whole list of directories, never a delta: the answer
+    /// replaces whatever the form held, so an edit between two asks leaves no stale
+    /// row behind. A directory is spelled as `new_session`'s `config.workspace.cwd`
+    /// states one, and its first entry is where a session stating none starts. See
+    /// `docs/notes/client-render-wire.md`.
     Choices {
         models: Vec<ModelChoice>,
         default_model: Option<String>,
+        cwds: Vec<String>,
     },
 }
 
@@ -336,6 +341,21 @@ pub struct ModelChoice {
     /// `provider/model`, as `--model` spells it.
     pub model: String,
     pub thinking: Vec<String>,
+}
+
+/// What a new session can be asked for, as the client answers one question.
+///
+/// # Invariant
+///
+/// The three fields `RenderMessage::Choices` carries, so the question has one shape
+/// from the client to the page. `cwds` is spelled as `new_session`'s
+/// `config.workspace.cwd` takes a directory, and its first entry is where a session
+/// that states no directory starts. See `docs/notes/client-catalog.md`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choices {
+    pub models: Vec<ModelChoice>,
+    pub default_model: Option<String>,
+    pub cwds: Vec<String>,
 }
 
 impl RenderMessage {
@@ -494,11 +514,14 @@ pub enum UiIntent {
     /// `skills` are names, never a message: `@skill(...)` is the harness's
     /// spelling and the client writes it. The context message is written only once
     /// the server accepted the session, so a name already taken writes into no
-    /// session at all.
+    /// session at all. `cwd` is the directory the session works in, spelled as
+    /// `new_session`'s `config.workspace.cwd` takes one; `None` is the server's own
+    /// directory.
     NewSession {
         name: String,
         model: Option<String>,
         thinking: Option<String>,
+        cwd: Option<String>,
         skills: Vec<String>,
     },
     /// Ctrl+Q: leave.
