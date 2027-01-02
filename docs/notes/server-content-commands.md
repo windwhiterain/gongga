@@ -68,8 +68,24 @@ exists and fails when called.
 ## Route
 
 `route(name)` is what dispatch asks after `resolve`, and it answers only what the last
-`commands()` published. The two are read from one `State` under one lock, so the greeting
-a client holds and the routing a call takes cannot disagree about which names exist.
+`commands()` published. `commands()` calls serialize on a `refresh` mutex that only
+catalog refreshes touch. Its Python discovery, manifest cache IO, and fingerprint
+checks run without holding the manifest `state` lock; the state lock is only taken in
+short synchronous sections to compare or store manifests. At the end of a run, catalog
+rows and `routes` are built together from one `manifests` snapshot, `routes` is swapped
+as an `Arc` under a short `RwLock` write, and then `refresh` is released. `route(name)`
+clones that `Arc` under a brief read lock and looks the name up with no lock held, so a
+greeting or `refresh_catalog` waiting on a slow package manifest never blocks command
+dispatch, and no older discovery can install after a newer one.
+
+Measured A/B (real servers, local uncached discovery of the `file` and `ptc` packages
+triggered by five `update_skills` calls after bumping `__init__.py` mtimes, while an
+HTTP caller hammers native `ls_outline`): each `update_skills` discovery took ~560–580 ms
+on both builds. On `cc29bbe1` only 8 `ls_outline` requests finished inside those windows
+with p50 RTT ~556.9 ms (they queued behind `state`); with this change 196 requests
+finished inside the windows with p50 RTT ~12.6 ms and p90 ~25 ms (baseline idle p50 was
+~14–15 ms on both), with zero failed or incorrect `ls_outline` answers and `write {}`
+still routed to its declared contract (`missing required argument(s): path, content`).
 
 ## What it runs
 
