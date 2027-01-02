@@ -2186,7 +2186,7 @@ impl Client {
             .and_then(|window| window.fill.as_mut())
             .is_some();
         if !waiting {
-            self.show_row(pos, row, event, sink);
+            self.show_row_and_drain(pos, row, event, sink);
             return;
         }
         self.store_row(&name, row, &event);
@@ -2290,6 +2290,16 @@ impl Client {
                 window.joining = None;
             }
         }
+    }
+
+    /// Shows one row, then draws every complete row that its edge unblocked.
+    ///
+    /// # Invariant
+    ///
+    /// `drain_waiting_rows` calls `show_row` directly, so a long run never recurses.
+    fn show_row_and_drain(&mut self, pos: u64, row: i64, event: Event, sink: &mut dyn Sink) {
+        let name = event.session().map(str::to_owned).unwrap_or_default();
+        self.show_row(pos, row, event, sink);
         self.drain_waiting_rows(&name, sink);
     }
 
@@ -2959,6 +2969,8 @@ impl Client {
             window.held.hi = window.held.hi.max(open);
             window.joining = None;
         }
+        // Every held.hi advance drains rows parked above the gap it closed.
+        self.drain_waiting_rows(session, sink);
         if cut {
             sink.forget(session);
             self.forget_session(session);
@@ -3206,7 +3218,7 @@ impl Client {
     fn judge(&mut self, buffered: Vec<(u64, Event)>, sink: &mut dyn Sink) {
         for (pos, event) in buffered {
             match row_number(&event) {
-                Some(row) => self.show_row(pos, row, event, sink),
+                Some(row) => self.show_row_and_drain(pos, row, event, sink),
                 None if pending_row(&event) => {}
                 None => self.handle_event(event, sink),
             }
