@@ -39,6 +39,7 @@
 - Detached LSP so that language server can be shared across harnesses and editors.
 - Toolcall arg name alias for each model so that different agents make toolcall in their most familiar way.
 - Local web-fetch with auto proxy tuning.
+- Super-Agent skill even for external agent harness so that you can remote controll gongga harness via free remote services provided by other agent harness.
 
 ### Quality of Life
 
