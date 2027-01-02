@@ -54,11 +54,11 @@ span. Explicit text paging keeps the existing raw-text contract.
 
 ## Final verification
 
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/skill_contract.sh`: exit 0, 13 skills.
-- `mbx build`: exit 0.
+- `cargo build`: exit 0.
 - `bash scripts/handoff_selftest.sh`: exit 0 after correcting the moved
   contract path; all seven tests passed.
 - `bash scripts/ship.sh -m ...`: exit 0, pushed `0e5d116` to ship `main`.
@@ -70,7 +70,7 @@ span. Explicit text paging keeps the existing raw-text contract.
   publisher; `file` owns only file operations and tree-sitter.
 - Both `uv run --project ship/skills/file` and
   `uv run --project ship/skills/harness-python` exited 0.
-- `mbx build`: exit 0 with the per-skill runner.
+- `cargo build`: exit 0 with the per-skill runner.
 - `bash scripts/skill_call_selftest.sh`: exit 0, six real-process scenarios.
 - `bash scripts/handoff_selftest.sh`: exit 0, all seven tests passed.
 - `bash scripts/ship.sh --check`: exit 0, content/build protocol 31.

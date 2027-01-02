@@ -12,7 +12,7 @@ Standing constraints:
 
 - do not write Rust tests without permission;
 - no panicking code;
-- build only with `mbx <cargo subcommand>`;
+- build only with `cargo <cargo subcommand>`;
 - `SPEC.md` is the only source of truth and must not be edited without permission;
 - never run a server against the user's live home;
 - do not kill by image name or broad process matching;
@@ -89,14 +89,14 @@ Evidence:
 
 Passed after the final source changes:
 
-- `mbx check -j 1 -p gongga-server -p gongga-client -p gongga-tui`: exit 0.
-- `mbx check -j 1 -p gongga-client -p gongga-tui`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo check -j 1 -p gongga-server -p gongga-client -p gongga-tui`: exit 0.
+- `cargo check -j 1 -p gongga-client -p gongga-tui`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `git diff --check`: exit 0.
 
 Attempted but blocked by the user's running binaries:
 
-- full `mbx build -j 1 -p gongga-server -p gongga-client -p gongga-tui` reached linking, then failed with `permission denied` replacing `target/debug/gongga-client.exe`; the live TUI/client were running. This was not a compile error.
+- full `cargo build -j 1 -p gongga-server -p gongga-client -p gongga-tui` reached linking, then failed with `permission denied` replacing `target/debug/gongga-client.exe`; the live TUI/client were running. This was not a compile error.
 
 Per the user's instruction, no runtime test was run after the final `4b25c5f0` fix.
 
@@ -106,7 +106,7 @@ Per the user's instruction, no runtime test was run after the final `4b25c5f0` f
 - Its client: PID `46980`.
 - Its server: PID `42512` with child `50532`, home `C:/Users/17124/.gongga`.
 - The live TUI has not been restarted, so it does not include `4b25c5f0`.
-- No probe or `mbx` processes remain.
+- No probe or `cargo` processes remain.
 - `main` worktree is clean except untracked `.agents/notes/llm-benchmark-batch-2612.md`, which belongs to other work and must not be touched.
 - Community catalog worktree has uncommitted `providers.toml` and research-skill changes; only the provider changes above are from this task.
 
@@ -114,7 +114,7 @@ Per the user's instruction, no runtime test was run after the final `4b25c5f0` f
 
 1. Runtime verification after `4b25c5f0` is not done. Criterion: with new binaries, a DeepSeek Responses turn streams reasoning and answer, both leave the streaming region, and exactly one history row appears for each; duplicate/late done frames do not duplicate or rewrite history.
 2. Provider catalog edits are not committed. Criterion: stage only the DeepSeek/Step hunks in `providers.toml`, commit them to the community repo's local branch, and leave all concurrent research/opencode changes unstaged.
-3. Full `mbx build` is not green because the live TUI locks the binary. Criterion: after the user closes the live TUI, run `mbx build` and record exit 0.
+3. Full `cargo build` is not green because the live TUI locks the binary. Criterion: after the user closes the live TUI, run `cargo build` and record exit 0.
 4. Do not rerun the old pre-fix probe and treat its `done:true` as success; it used the wrong terminal key.
 
 ## References

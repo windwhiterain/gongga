@@ -32,7 +32,7 @@ fails=0
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
 hard() { printf '  FAIL %s\n' "$1" >&2; [[ -f "$log" ]] && tail -20 "$log" >&2; exit 1; }
 
-[[ -x "$bin/gongga-server.exe" && -x "$bin/gongga-client.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
+[[ -x "$bin/gongga-server.exe" && -x "$bin/gongga-client.exe" ]] || { echo "build first: cargo build" >&2; exit 1; }
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() { "$root/scripts/uv-python.sh" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
 serving_home() {

@@ -34,7 +34,7 @@ meta head injection (the plan is stamped once and no `memorize` can mask it).
 
 ## Verification
 
-- `mbx build` exit 0; `mbx fmt --check` exit 0; `test-layout-check` 0 violations;
+- `cargo build` exit 0; `cargo fmt --check` exit 0; `test-layout-check` 0 violations;
   comments-check 105 = baseline 105 (main itself is red; zero new violations).
 - Influenced tests 8/8 (`head plan split prompt card tools_row`), including the
   legacy-spelling test: old `index` JSON keys render under the new `plan:` label.

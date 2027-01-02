@@ -316,7 +316,7 @@ command layer are unchanged.
 
 Phase 0 -- extract the seam (no behavior change). Refactor the current JSON+unescape
 path behind CallCodec/ResultCodec/ToolDeclaration traits with a NativeJson/JsonUnescape
-implementation. Gates: mbx build, mbx fmt --check, comments-check, test-layout-check,
+implementation. Gates: cargo build, cargo fmt --check, comments-check, test-layout-check,
 git_check, server_dry_run_selftest, skill_contract, python_check, ship --check. Existing
 behavior must be byte-identical (real-frame replay comparison).
 
@@ -350,8 +350,8 @@ Worktree: .worktrees/xml-toolcall, branch feature/xml-toolcall-wire (base main d
 - P0.1 DONE, commit 48ccf497: extracted result rendering behind wire::ResultCodec trait
   with JsonUnescape impl (crates/server/src/wire/mod.rs). tools::answer_text and
   tools::unescaped_result are now thin adapters delegating to the codec; logic moved
-  verbatim (byte-identical behavior). mod wire registered in lib.rs. Gates: mbx build
-  -p gongga-server exit 0 (no new warnings), mbx fmt --check clean, comments-check clean
+  verbatim (byte-identical behavior). mod wire registered in lib.rs. Gates: cargo build
+  -p gongga-server exit 0 (no new warnings), cargo fmt --check clean, comments-check clean
   (module preamble trimmed to <=120 chars), test-layout-check 0 violations. Not yet
   merged to main (feature incomplete; merge at a coherent checkpoint, squash first).
 
@@ -384,7 +384,7 @@ XML renders the whole answer with verbatim blocks). The seam location is right.
   (FileTools.tool_wire, ToolsConfig.tool_wire, env GONGGA_TOOL_WIRE, default "json"),
   installed at both lib.rs prompts::install sites. tools::answer_text / unescaped_result
   now go through wire::codec(). Default JSON is byte-identical by construction.
-  Gates: mbx build -p gongga-server exit 0 (no new warnings, no dead code), fmt --check
+  Gates: cargo build -p gongga-server exit 0 (no new warnings, no dead code), fmt --check
   clean, comments-check clean, test-layout 0 violations, git_check PASS,
   server_dry_run_selftest PASS (config plumbing incl tool_wire default verified).
 

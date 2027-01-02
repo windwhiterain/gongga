@@ -328,17 +328,17 @@ fn take_home(
     let root = run.dir().parent().map(Path::to_path_buf);
     if clean {
         if let Some(root) = &root {
-            println!("evolve: mbx clean before taking the home");
-            match which::which("mbx") {
-                Ok(mbx) => {
-                    let _ = Command::new(mbx)
+            println!("evolve: cargo clean before taking the home");
+            match which::which("cargo") {
+                Ok(cargo) => {
+                    let _ = Command::new(cargo)
                         .arg("clean")
                         .current_dir(root)
                         .env_remove("CARGO_TARGET_DIR")
                         .stdin(Stdio::null())
                         .status();
                 }
-                Err(e) => println!("evolve: mbx not found ({e}); carrying on"),
+                Err(e) => println!("evolve: cargo not found ({e}); carrying on"),
             }
         }
     }

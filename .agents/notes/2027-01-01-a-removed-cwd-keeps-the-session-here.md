@@ -36,7 +36,7 @@ it; only a row that states none falls back to where this machine starts (what
 `--cwd` the destination does not have — the rule stays at the statement, never at a
 start that reads a row.
 
-## Evidence (worktree `.worktrees/missing-cwd`, build `mbx build`, exit 0)
+## Evidence (worktree `.worktrees/missing-cwd`, build `cargo build`, exit 0)
 
 Real server, disposable home under `.dev/repro2`, session created at
 `.dev/repro2/gone`, directory removed, server restarted:
@@ -51,7 +51,7 @@ after the fix:   set_session (settings + echoed cwd) -> ok, cwd "…\repro2\gone
                  send_message                         -> message accepted, turn ran
 ```
 
-Gates: `mbx build` 0, `mbx fmt --check` 0, `comments-check` 0, `test-layout-check` 0,
+Gates: `cargo build` 0, `cargo fmt --check` 0, `comments-check` 0, `test-layout-check` 0,
 `scripts/git_check.sh` 0, `scripts/submodule_clean_check.sh` 0,
 `scripts/server_dry_run_selftest.sh` PASS, `scripts/skill_contract.sh` PASS,
 `scripts/python_check.sh` 0 (run in the main checkout: the worktree has no

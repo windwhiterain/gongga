@@ -27,8 +27,8 @@ The one cap stays in `tools::call`; no tool caps itself.
 
 ## Evidence
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: no violations.
 - `test-layout-check --config test-layout.toml`: 0 violations.
 - `bash scripts/max_output_selftest.sh`: `PASS - one cap, every call`.

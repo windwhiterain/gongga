@@ -27,7 +27,7 @@ fn run() -> Result<u8, String> {
         return Err(format!(
             "this file carries no programs: it was built with `--no-default-features`, \
              so there is nothing to place. Install it without that flag \
-             (`mbx install --git <repo> gongga-bundle`)"
+             (`cargo install --git <repo> gongga-bundle`)"
         ));
     }
     if !carried.contains(&wanted.as_str()) {

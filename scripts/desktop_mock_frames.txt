@@ -18,7 +18,7 @@
 {"type":"stream","window":"desktop/demo","key":"t:12","kind":"system","prefix":"⠋","text":"","done":false,"index":0}
 {"type":"stream","window":"desktop/demo","key":"t:12","kind":"tool_error","prefix":"0.02s ","text":"exec failed: no-such-program is not on PATH","done":true,"index":0}
 {"type":"relabel","window":"desktop/demo","key":"t:12","tag":"0.02s ","kind":"tool_error"}
-{"type":"tool_call","window":"desktop/demo","key":"c:13","head":{"kind":"call","name":"exec","description":"Run the slow integration build still in flight","fields":[{"label":"bin","value":"bash","summary":true},{"label":"args","value":"-lc 'mbx build -p gongga-desktop'","summary":false}]},"streamed":false,"started_at":0,"index":0}
+{"type":"tool_call","window":"desktop/demo","key":"c:13","head":{"kind":"call","name":"exec","description":"Run the slow integration build still in flight","fields":[{"label":"bin","value":"bash","summary":true},{"label":"args","value":"-lc 'cargo build -p gongga-desktop'","summary":false}]},"streamed":false,"started_at":0,"index":0}
 {"type":"stream","window":"desktop/demo","key":"t:13","kind":"system","prefix":"⠋","text":"Compiling gongga-desktop...\nlinking debug binary","done":false,"index":0}
 {"type":"line","window":"desktop/demo","kind":"warning","text":"Provider rate limit soft warning: retry window 2s","index":0}
 {"type":"line","window":"desktop/demo","kind":"error","text":"exec failed earlier on stale branch; recovered via merge","index":0}

@@ -39,7 +39,7 @@ Two decisions the user made up front:
 
 ## Verified
 
-- Gates: `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- Gates: `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `git_check`, `submodule_clean_check`, `server_dry_run_selftest`, `skill_contract`,
   `python_check`, `handoff_selftest`, `migrate_chain_check`, `ship --check` all 0.
 - Real processes in a disposable home (`.dev/channel-detached-e2e.sh`,

@@ -24,8 +24,8 @@ into a directory.
 
 ## Verification
 
-- `mbx build`: exit 0, final workspace build 22.04s.
-- `mbx fmt`: exit 0. The preceding `mbx fmt --check` found one line-wrap diff;
+- `cargo build`: exit 0, final workspace build 22.04s.
+- `cargo fmt`: exit 0. The preceding `cargo fmt --check` found one line-wrap diff;
   formatting was applied and no extra gate was run after formatting.
 - `comments-check --config comments-check.toml`: exit 1 on the existing baseline
   with 112 violations across 32 files. The changed Rust file alone passed:

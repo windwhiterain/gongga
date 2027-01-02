@@ -30,8 +30,8 @@ User instruction: "仿照handoff， live_compact也接受一个continue参数".
 | omitted | 1 | done | 3 (the 3rd carries `next`) | 0 |
 | `continue=false` | 1 | done | 2 (none after the checkpoint) | 0 |
 
-Gates, re-run on the rebased head `cbe36cfd` (main `e078312b`): `mbx build` 0,
-`mbx fmt --check` 0, `mbx test -p gongga-server --lib` 40 passed / 0 failed,
+Gates, re-run on the rebased head `cbe36cfd` (main `e078312b`): `cargo build` 0,
+`cargo fmt --check` 0, `cargo test -p gongga-server --lib` 40 passed / 0 failed,
 `test-layout-check` 0 violations, `skill_contract.sh` PASS, `ship.sh --check
 --local` 0 from `C:/resource/gongga` (content HEAD `03d44c18`, protocol 14 = 14 --
 the check verifies nothing from a worktree whose `ship` is not a checkout), and

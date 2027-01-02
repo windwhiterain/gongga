@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The parent-follow judgment, on real processes: a window of this protocol is
 # followed (its death stops the server), a window of another protocol is not.
-# `mbx test` cannot see a process die, so this covers the flag that replaced
+# `cargo test` cannot see a process die, so this covers the flag that replaced
 # --parent-build. One line of verdict at the end.
 set -uo pipefail
 
@@ -18,7 +18,7 @@ ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %
 exe=""
 [[ -x "$bin/gongga-server.exe" ]] && exe="$bin/gongga-server.exe"
 [[ -x "$bin/gongga-server" ]] && exe="$bin/gongga-server"
-[[ -n "$exe" ]] || { echo "build first: mbx build -p gongga-server" >&2; exit 1; }
+[[ -n "$exe" ]] || { echo "build first: cargo build -p gongga-server" >&2; exit 1; }
 
 protocol=$(sed -n 's/.*PROTOCOL_VERSION: *u32 *= *\([0-9]\+\).*/\1/p' "$root/crates/protocol/src/message.rs" | head -1)
 [[ -n "$protocol" ]] || { echo "cannot read PROTOCOL_VERSION" >&2; exit 1; }

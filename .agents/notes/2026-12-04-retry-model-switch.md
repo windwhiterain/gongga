@@ -38,7 +38,7 @@ The ladder is per `stream` call, so "the exponent resets" needs no state to rese
   "superseded rows stayed" warning.
 - `scripts/fake_llm.py` gained `FAKE_LLM_STATUS=<code>` (a 5xx is retryable, and
   `FAKE_LLM_FAIL_MODEL`'s 400 is not).
-- Gates: `mbx build` green; `mbx fmt --check` clean; `test-layout-check` 0
+- Gates: `cargo build` green; `cargo fmt --check` clean; `test-layout-check` 0
   violations; `skill_contract.sh` PASS; `comments-check` 124 tree-wide both here and
   on the main checkout, and 0 in `session.rs` / only pre-existing lines in
   `llm.rs` and `agent.rs`. `handoff_selftest.sh` and `ship.sh --check` not run: no
@@ -49,7 +49,7 @@ The ladder is per `stream` call, so "the exponent resets" needs no state to rese
 - Merged as `cb119fda` (first parent `54eaa67c`). The main checkout held another
   session's uncommitted work in `agent.rs` and `docs/notes/server-agent.md`, so the
   merge was made with that work stashed and popped back: the pop was clean, and the
-  merged tree plus that work builds (`mbx build -p gongga-server`, `Finished`).
+  merged tree plus that work builds (`cargo build -p gongga-server`, `Finished`).
 - `docs/notes/server-agent.md`, `server-llm.md`, `server-session.md` describe the
   behaviour.
 - A request whose model is switched to one that *shares* the old client (same

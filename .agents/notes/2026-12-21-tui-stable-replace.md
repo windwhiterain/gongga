@@ -33,8 +33,8 @@ a refill.
 
 ## Verification so far
 
-- `mbx build -p gongga-tui`: exit 0 before the final Python-only selftest edit.
-- `mbx build`: exit 0.
+- `cargo build -p gongga-tui`: exit 0 before the final Python-only selftest edit.
+- `cargo build`: exit 0.
 - `python -m py_compile scripts/hidden_render_selftest.py`: exit 0 after fixing
   a missing closing brace in the new replacement-row assertion.
 - `python scripts/hidden_render_selftest.py`: exit 0,
@@ -42,7 +42,7 @@ a refill.
 - `python scripts/tui_gate.py`: exit 0, 11 cases and 0 failures. The new case
   reports 21 replaced objects holding their screen row.
 - `python scripts/tui_live.py --scenario input-priority`: exit 0, 200 frames.
-- `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `bash scripts/skill_contract.sh`, `bash scripts/ship.sh --check`, and
   `git diff --check`: each exit 0.
 - The live user TUI is still the main checkout's `5df43117859f` build; it has not

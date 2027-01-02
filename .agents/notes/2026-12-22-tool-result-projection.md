@@ -31,14 +31,14 @@ original output string.
 
 ## Verification
 
-- `mbx fmt` and `mbx build`: exit 0.
+- `cargo fmt` and `cargo build`: exit 0.
 - `bash scripts/tool_selftest.sh`: `PASS · 35s · 0e009ede`; the real `read` replay
   event contained `"text":"<unescape>"` followed by the actual `Cargo.toml` lines.
-- `mbx build -p gongga-mock-client`: exit 0.
+- `cargo build -p gongga-mock-client`: exit 0.
 - `uv run --no-project python scripts/tui_gate.py tool_`: 3 cases, 0 failures.
 - `uv run --no-project python scripts/tui_gate.py replace_does_not_move_view`: 1 case,
   0 failures.
-- `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `scripts/submodule_clean_check.sh`, `scripts/git_check.sh`, and
   `scripts/skill_contract.sh`: exit 0.
 

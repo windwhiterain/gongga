@@ -8,7 +8,7 @@
 - @skill(whiting-dev) must be followed.
 - when designing new feature, search any existing wheels.
 - setting any limit/budget is forbidden.
-- 构建一律写成 `mbx <cargo 子命令>`：`mbx build` / `mbx run` / `mbx test` / `mbx fmt` / `mbx install …`。不要写 `cargo`。
+- 构建一律写成 `cargo build` / `cargo run` / `cargo test` / `cargo fmt` / `cargo install …`。
 - session turn end should kill all process it spawns, so the user never holds a process tied to a session.
 - a test's server home lives in its own worktree; never share one, never write in someone else's.
 - before running anything that writes a home, confirm `--home` / `GONGGA_HOME` is yours: pointing at a live home asks its server to `cancel` (see `docs/notes/bundle-main.md`).
@@ -21,9 +21,9 @@
 
 - 每个 session 在自己的 worktree 里干活，默认 `./.worktrees`；一件 feature 一个分支。
 - 每个检查点把 feature 分支合回 main；最终合并后删掉 feature 分支，子 session 的 worktree 由 parent 删。
-- **不许在主 checkout 里 build。** 主 checkout 的 `target/debug` 正是用户窗口正在跑的二进制：在那里 `mbx build` 既会和别的 session 抢同一个 target，也会撞上运行中 exe 的文件锁（`failed to remove file … (os error 5)`）。要构建就在自己的 worktree 里 build，每个 checkout 有自己的 target。
+- **不许在主 checkout 里 build。** 主 checkout 的 `target/debug` 正是用户窗口正在跑的二进制：在那里 `cargo build` 既会和别的 session 抢同一个 target，也会撞上运行中 exe 的文件锁（`failed to remove file … (os error 5)`）。要构建就在自己的 worktree 里 build，每个 checkout 有自己的 target。
 - **不许把锁住的 exe 改名让位**（`gongga-tui.exe.old-locked*`）。镜像文件名一变，`evolve` 的 owner 校验（按镜像名认 `gongga-tui[.exe]`）就拒绝这个窗口，`parts: ["ui"]` 从此换不了它，还留下一个半掉的树。锁是信号：这个二进制该由 `evolve` 换，不是由 build 换。
-- **正在跑的 server / client / TUI 只由 `evolve` 换**：用 `evolve stage`（`parts` 默认 `server`；换窗口加 `parts: ["ui"]`，`ui` 隐含 `client`）点名一个 worktree 的 `root` → 等结果 notice → `evolve swap <stamp>`（同一个 `root`）。`root` 必填、**不从 session 的 cwd 推**；stage 在这个 root 里 `mbx build`，所以 root 必须是 worktree（主 checkout 的 `target/debug` 是正在跑的二进制，不能 build）。staged 副本在 `<root>/.dev/evolve-<stamp>/`，与 `target/debug` 里正在跑的 exe 不冲突；继任者一直跑在那份副本上，所以这个 checkout 要留到下一次 `evolve`（`clean --artifacts` 才清旧 stamp）。`parts: ["ui"]` 由窗口自己交接重启，不用手动关窗，也不用你手动跑新二进制。
+- **正在跑的 server / client / TUI 只由 `evolve` 换**：用 `evolve stage`（`parts` 默认 `server`；换窗口加 `parts: ["ui"]`，`ui` 隐含 `client`）点名一个 worktree 的 `root` → 等结果 notice → `evolve swap <stamp>`（同一个 `root`）。`root` 必填、**不从 session 的 cwd 推**；stage 在这个 root 里 `cargo build`，所以 root 必须是 worktree（主 checkout 的 `target/debug` 是正在跑的二进制，不能 build）。staged 副本在 `<root>/.dev/evolve-<stamp>/`，与 `target/debug` 里正在跑的 exe 不冲突；继任者一直跑在那份副本上，所以这个 checkout 要留到下一次 `evolve`（`clean --artifacts` 才清旧 stamp）。`parts: ["ui"]` 由窗口自己交接重启，不用手动关窗，也不用你手动跑新二进制。
 
 ## Verification
 
@@ -32,8 +32,8 @@
 - **不许关 hook**：不用 `--no-verify`、不用 `git -c core.hooksPath= commit`、不删 `scripts/hooks/`。每个 clone 装一次 `git config core.hooksPath scripts/hooks`。
 - 报"做完了"之前跑完本轮每一道门：
   ```
-  mbx build
-  mbx fmt --check
+  cargo build
+  cargo fmt --check
   comments-check --config comments-check.toml        # 对着基线比
   test-layout-check --config test-layout.toml
    bash scripts/submodule_clean_check.sh              # 已安装 ship / gongga-agents 无未提交改动；未安装则跳过
@@ -47,8 +47,8 @@
   ```
   装这两个检查器：
   ```
-  mbx install --git https://github.com/windwhiterain/test-layout.git test-layout-check --locked
-  mbx install --git https://github.com/windwhiterain/comments-test comments-check --locked
+  cargo install --git https://github.com/windwhiterain/test-layout.git test-layout-check --locked
+  cargo install --git https://github.com/windwhiterain/comments-test comments-check --locked
   ```
   没跑就说没跑，跑红了就说红了。
 - 结论要有可复现的观测：真帧、真进程、真 sqlite 行、`exit=N`、`sha`。代码看起来对不算。
@@ -68,8 +68,10 @@
 
 ### target 与磁盘
 
-- 每个 checkout 用自己的 target，由 mbx 托管；不要手写 `CARGO_TARGET_DIR`（只在需要独立侧树时，且放在 worktree 内）。
+- 每个 checkout 用自己的 target；不要手写 `CARGO_TARGET_DIR`（只在需要独立侧树时，且放在 worktree 内）。
 - 不在 `.dev/` 里构建 Rust；`.dev/` 只放临时 home、日志、脚本产物，用完清。
+- 不要 `rm -rf target`，用 `cargo clean`；清显式 `CARGO_TARGET_DIR` 的侧树用 `env -u CARGO_TARGET_DIR cargo clean`（空值从 cargo 1.98 起是错误）。
+- 同一 checkout 不并发跑两个构建。
 
 ### 杀进程只认 pid
 
@@ -122,26 +124,11 @@ bash scripts/ship_selftest.sh     # 改内容仓解析时必跑（--keep 留住�
 ## 开发与构建
 
 ```bash
-mbx build                      # default-members：server/relay/client/tui 一次编完
-mbx run -p gongga-server       # 用新代码要起新进程
+cargo build                      # default-members：server/relay/client/tui 一次编完
+cargo run -p gongga-server       # 用新代码要起新进程
 ```
 
 同目录二进制互相 detect/validate/install；服务端启动时把自己和 relay 装进 `<home>/bin`，channel 用这份副本。别手动替换二进制。
-
-### mbx 缓存
-
-```bash
-mbx doctor          # 工具、缓存、托管方式、shim
-mbx explain --last  # 上一次为什么命中/未命中/被绕过
-mbx gc --dry-run    # 会删什么
-```
-
-- 构建打出 `mbx[cache]: N hits, …` 才算走了缓存；`mbx doctor` 的 setup 行不算判据。
-- 不要 `rm -rf target`（它是 mbx 的链接），用 `mbx clean`。
-- 不要用绝对路径调 `cargo`（绕过 shim，不进缓存）。
-- 同一 checkout 不并发跑两个构建。
-- 关键构建中途别让 `gc` 插进来。
-- 清显式 `CARGO_TARGET_DIR` 的侧树用 `env -u CARGO_TARGET_DIR cargo clean`（空值从 cargo 1.98 起是错误）。
 
 ## 社区目录（`~/.agents/gongga-agents`）
 

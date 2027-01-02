@@ -33,9 +33,9 @@ blob 的 endpoint 行为不变。
 
 ## 验证
 
-- `mbx check`：exit 0。
-- `mbx build`：exit 0；最终构建 `4 hits, 1 misses, 1 incremental`。
-- `mbx fmt --check`：exit 0。
+- `cargo check`：exit 0。
+- `cargo build`：exit 0；最终构建 `4 hits, 1 misses, 1 incremental`。
+- `cargo fmt --check`：exit 0。
 - `test-layout-check --config test-layout.toml`：exit 0，0 violations。
 - `bash scripts/skill_contract.sh`：exit 0，12 skills。
 - `bash scripts/ship.sh --check`：exit 0，protocol 23 一致且已发布。

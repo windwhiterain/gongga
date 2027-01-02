@@ -31,8 +31,8 @@ file's declarations, or a page of its original text.", and the file skill's
 
 ## Evidence
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`, `comments-check --config comments-check.toml`,
+- `cargo build`: exit 0.
+- `cargo fmt --check`, `comments-check --config comments-check.toml`,
   `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/ship.sh --check`: exit 0 (`in agreement, and published`).
 - `bash scripts/skill_contract.sh`, `scripts/python_check.sh`,

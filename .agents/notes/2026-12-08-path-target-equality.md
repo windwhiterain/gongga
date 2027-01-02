@@ -19,8 +19,8 @@ replaced, not `json_place`'s fragment boundary.
 
 ## Verification
 
-- `mbx build` with the existing complete Rust toolchain: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build` with the existing complete Rust toolchain: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check` passes for `crates/client/src/catalog.rs` and
   `crates/client/src/complete.rs`. `crates/tui/src/lib.rs` still reports its
   pre-existing preamble violations at unrelated lines.

@@ -28,8 +28,8 @@ The corresponding ordinary tool result at index 1407 has wire output
 
 ## Verification
 
-- `mbx fmt` and `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt` and `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/submodule_clean_check.sh`: exit 0.

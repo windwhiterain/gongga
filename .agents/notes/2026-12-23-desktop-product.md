@@ -10,14 +10,14 @@ User asked (Chinese): "参考TUI，将desktop未能完全展现的信息展现�
 with `@skill(image)` for viewing screenshots.
 Standing rules: `@skill(whiting-dev)` + `AGENTS.md` — no Rust tests written, no panicking code
 (no unwrap/expect/panic, safe indexing), no compatibility fallback, invariants in comments,
-no limits/budgets on product data, builds via `mbx <cargo subcommand>` only (never cargo directly),
+no limits/budgets on product data, builds via `cargo <cargo subcommand>` only (never cargo directly),
 temp writes only inside project (`.dev/`), own worktree per feature, merge to main at checkpoints
 and delete feature branch after final merge. Never modify installed home copies.
 
 ## Branch / commit state
 
-Worktree `.worktrees/desktop-product` (mbx-managed target symlink exists; Rune graph is compiled
-and cached in mbx, incremental `gongga-desktop` rebuild takes ~20-30s).
+Worktree `.worktrees/desktop-product` (cargo-managed target symlink exists; Rune graph is compiled
+and cached in cargo, incremental `gongga-desktop` rebuild takes ~20-30s).
 Commits on `feature/desktop-product`:
 - `19fb2e0e` — merge of prior unmerged `feature/desktop-fix` (`0de793ee`) into `main` (`6264835e`)
   plus moving pure `tree.rs` and `clipboard.rs` from `tui` to `client` (`client::tree`, `client::clipboard`;
@@ -131,8 +131,8 @@ because default `goal` or `resume` behavior — investigate only if relevant; SQ
    final verdicts. Check `.agents/notes/2026-12-21-desktop-made-readable.md` historical note — can add
    line pointing to new note rather than rewriting history.
 3. Verify distribution / release path ("产品级正式发布"):
-   - `mbx build -p gongga-bundle --features desktop` (watch C: free space; mbx auto-gc guards 10 GiB;
-     nested payload build goes through mbx cargo shim; earlier `mbx gc` freed ~14 GiB).
+   - `cargo build -p gongga-bundle --features desktop` (watch C: free space; an earlier cache
+     cleanup freed ~14 GiB).
    - Verify bundle embeds `gongga-desktop.exe` alongside `gongga-client.exe` and `gongga desktop`
      route works (`gongga desktop --help` and `--version` exit 0, `--bogus` exit 2; use isolated
      `GONGGA_HOME` inside worktree `.dev/` for anything that touches a home). Bundle `main.rs` already
@@ -150,7 +150,7 @@ because default `goal` or `resume` behavior — investigate only if relevant; SQ
    Leave prior `feature/desktop-fix` worktree untouched unless merging it to main makes branch
    deletion clean — it was already merged into ours.
 5. Run ALL required gates with real exit codes (report any red honestly, never `--no-verify`):
-   `mbx build`, `mbx fmt --check` (run `mbx fmt --all` before commits), `comments-check --config comments-check.toml`
+   `cargo build`, `cargo fmt --check` (run `cargo fmt --all` before commits), `comments-check --config comments-check.toml`
    (compare to baseline; keep rustdoc root text <=120 chars before any heading, `# Invariant` <=400,
    inline `//` <=120 — several long doc comments written this session may exceed 120 root chars and
    need shortening into `# Invariant` sections), `test-layout-check --config test-layout.toml`,
@@ -171,7 +171,7 @@ because default `goal` or `resume` behavior — investigate only if relevant; SQ
   `AttachConsole` (verified exit 0 and output captured).
 - Background `git gc` prints a harmless reflog lock warning on unrelated `worktrees/wt_recover/HEAD.lock`;
   commits themselves succeeded with all pre-commit hooks passing (no `--no-verify`).
-- Disk C: fluctuates (other agents build concurrently; mbx auto-gc enforces 10 GiB floor). Check
+- Disk C: fluctuates (other agents build concurrently). Check
   `df -h /c` before big builds; use `os.link` hardlinks in selftests to avoid binary copies.
 
 ## Continuation update (2026-12-23, post-compaction)
@@ -180,6 +180,6 @@ because default `goal` or `resume` behavior — investigate only if relevant; SQ
 - Fixed non-head streamed rows dropping `entry.tag`: `entry_view` now draws `tag + text` for non-head rows (TUI `Entry::view_row`), fixing command results drawing a bare `→` without `session is now ...`.
 - Live selftest prompt typing had default `every=0.035` and Enter at t=5.0 (0.8s after 4.2s start), which cut the user prompt to `Read the sample file an` IN THE STORED PROMPT ITSELF (SQLite `messages.content` proved it). Fixed script with `every: 0.01`.
 - Observed exit codes: `bash scripts/desktop_selftest.sh` PASS exit 0 (17 checks); `bash scripts/desktop_live_selftest.sh` PASS exit 0 (15 checks, incl. new command result text check and full user message). Viewed all 4 live PNGs via image skill — full-width markdown, fields and split panes confirmed.
-- Verified bundle release route: `mbx build -p gongga-bundle --features desktop` exit 0 (~4m18s). With isolated `GONGGA_HOME=.dev/bundle-home`, `gongga desktop --help` exit 0, `--version` exit 0, `--bogus-flag` exit 2; payload dir holds `gongga-desktop.exe`, `gongga-client.exe`, `gongga-server.exe` side by side.
+- Verified bundle release route: `cargo build -p gongga-bundle --features desktop` exit 0 (~4m18s). With isolated `GONGGA_HOME=.dev/bundle-home`, `gongga desktop --help` exit 0, `--version` exit 0, `--bogus-flag` exit 2; payload dir holds `gongga-desktop.exe`, `gongga-client.exe`, `gongga-server.exe` side by side.
 - Docs synced in English: `docs/notes/desktop-main.md`, `desktop-model.md`, `desktop-pipe.md` rewritten to current files/owner loop/measurement/Evolve/selftests; `docs/notes/README.md` desktop sources updated; `README.md` local-build desktop note added; historical note linked forward. Shortened 3 desktop comment preambles to <=120 chars (transport.rs conflict resolved by taking main's already-short version); `comments-check` and `test-layout-check` both exit 0.
-- Merged local `main` (incl. `6e586628` channel persistence opt-in, ship protocol 41) into `feature/desktop-product` -> `e6a05a14`. Rebuilt server/client/desktop/mock with `mbx build` (exit 0). On `e6a05a14`: `desktop_selftest.sh` PASS exit 0 (17 checks, 43.8s), `desktop_live_selftest.sh` PASS exit 0 (15 checks, 60.1s, ship mirror auto-found protocol 41 commit), `mbx fmt --check` exit 0, `comments-check` exit 0, `test-layout-check` exit 0, `submodule_clean_check.sh` exit 0, `skill_contract.sh` exit 0, `migrate_chain_check.sh` exit 0. Worktree's `ship`/`gongga-agents` submodules are uninitialized so `git_check.sh` and `handoff_selftest.sh` exit 1/2 on missing worktree submodule files (source line itself `ok`); both are run in main checkout after merging to main.
+- Merged local `main` (incl. `6e586628` channel persistence opt-in, ship protocol 41) into `feature/desktop-product` -> `e6a05a14`. Rebuilt server/client/desktop/mock with `cargo build` (exit 0). On `e6a05a14`: `desktop_selftest.sh` PASS exit 0 (17 checks, 43.8s), `desktop_live_selftest.sh` PASS exit 0 (15 checks, 60.1s, ship mirror auto-found protocol 41 commit), `cargo fmt --check` exit 0, `comments-check` exit 0, `test-layout-check` exit 0, `submodule_clean_check.sh` exit 0, `skill_contract.sh` exit 0, `migrate_chain_check.sh` exit 0. Worktree's `ship`/`gongga-agents` submodules are uninitialized so `git_check.sh` and `handoff_selftest.sh` exit 1/2 on missing worktree submodule files (source line itself `ok`); both are run in main checkout after merging to main.

@@ -71,9 +71,9 @@ reclaimed, and a subsequent handoff succeeds.
 
 All run in `.worktrees/evolve-handoff`:
 
-- `mbx build` and `mbx build -p gongga-desktop`: exit 0; `mbx fmt --check`: exit 0.
-- `mbx test` (`--lib --bins` and `--tests`) for protocol/lock/client/server and
-  `--lib` for tui: all ok. Full `mbx test` also compiles examples, where
+- `cargo build` and `cargo build -p gongga-desktop`: exit 0; `cargo fmt --check`: exit 0.
+- `cargo test` (`--lib --bins` and `--tests`) for protocol/lock/client/server and
+  `--lib` for tui: all ok. Full `cargo test` also compiles examples, where
   `gongga-tui` example `crates/tui/examples/frame_cost.rs` fails on `HEAD`
   (`log.push` arity mismatch, pre-existing).
 - `scripts/client_ui_evolve_selftest.sh`: PASS (51 checks), including outer

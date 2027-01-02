@@ -42,7 +42,7 @@ unread because it arrived one step too late."* 当时还没有 `nudge_inboxes`�
 
 ## 验证
 
-- `mbx build`、`mbx fmt --check`、`comments-check`、`test-layout-check`、`git_check.sh`、
+- `cargo build`、`cargo fmt --check`、`comments-check`、`test-layout-check`、`git_check.sh`、
   `skill_contract.sh`、`migrate_chain_check.sh`、`server_dry_run_selftest.sh`：exit 0。
 - `bash scripts/inbox_turn_selftest.sh`：`PASS · inbox-turn · 19s`（真服务器 + 真 client 子进程
   + 慢速 fake LLM；两个 `turn_end`（turn 1、2，answer_index 11/15）、`steps` turn [1,2]、

@@ -31,9 +31,9 @@ as news and makes another request.
 
 ## Verification
 
-- `mbx build`: exit 0; `mbx[cache]: 4 hits, 15 misses, 7 bypassed`.
-- `mbx test -p gongga-server agent::tests`: exit 0, 12 passed.
-- `mbx test -p gongga-server commands::tests::a_message_to_a_session_with_no_prompt_row_is_its_first_prompt`: exit 0, 1 passed.
+- `cargo build`: exit 0.
+- `cargo test -p gongga-server agent::tests`: exit 0, 12 passed.
+- `cargo test -p gongga-server commands::tests::a_message_to_a_session_with_no_prompt_row_is_its_first_prompt`: exit 0, 1 passed.
 - `bash scripts/handoff_selftest.sh`: exit 0, 9 cases passed.
 - `bash scripts/dream_selftest.sh`: exit 0, `PASS · dream · 52s · 0673c99d`.
 - `comments-check --config comments-check.toml`: exit 0, no violations.

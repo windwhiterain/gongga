@@ -19,7 +19,7 @@ item sat between a `function_call` and its `function_call_output`.
 - 14:16:08.650 the model called a tool (row 575, turn 2 step 114); 22 ms later the turn
   panicked (`turn panicked: unknown panic`, payload not `&str`/`String`). Row 575 was
   left without its `function_call_output`, and `steps` row 104046 stayed `completed = 0`.
-  `mbx` (918) was left the same way in the same second (row 1175, step 104036).
+  `cargo` (918) was left the same way in the same second (row 1175, step 104036).
 - 14:33:33.566 the operator's `？` was written (row 576) by `send_message` → `begin_turn` →
   `append_user_conn`. Only then did `begin_step` run `repair_step_conn`, which appended
   the synthesized `tool call interrupted` output at the tail: row 579, *after* 576.
@@ -57,7 +57,7 @@ disposable database.
   the shape session 746 stored.
 - The same `attach_late_outputs` rule over the live database (read-only, session 746,
   indexes 551..590): `575 tool_call`, `579 tool_result`, `576 text`, `581 text`.
-- `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`, `git_check`,
+- `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`, `git_check`,
   `submodule_clean_check`, `server_dry_run_selftest`, `skill_contract`, `python_check`,
   `migrate_chain_check`: exit 0.
 ## Delivered live

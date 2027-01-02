@@ -22,7 +22,7 @@ with a default is never filled at any depth".
 - `value_of` skips a struct field that is omitted and defaulted (mirrors the leaf).
 
 ## Verification
-- `mbx build` 0, `mbx fmt --check` 0, `test-layout-check` 0, client lib 7/7,
+- `cargo build` 0, `cargo fmt --check` 0, `test-layout-check` 0, client lib 7/7,
   server lib 40/40. comments-check: changed files clean; the only violations
   (`net.rs`, `remote/runner.rs`, `tools/detached.rs`) are byte-identical to main.
 - L3 `scripts/sticky_default_selftest.sh` (real server + real client submit pipe):

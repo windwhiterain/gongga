@@ -19,8 +19,8 @@ inside the string so completion can continue into the selected path.
 
 ## Verification
 
-- `mbx build` with the existing complete Rust toolchain: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build` with the existing complete Rust toolchain: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 1 on the existing baseline.
   The changed Rust file alone passed with exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.

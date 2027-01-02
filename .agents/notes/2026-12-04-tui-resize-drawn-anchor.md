@@ -32,9 +32,9 @@ row alone does not preserve the absolute terminal row.
 
 Evidence: `.dev/verify/bd5c03d5-tui-resize-drawn-anchor.json`.
 
-- `mbx build`: exit 0; TUI SHA-256
+- `cargo build`: exit 0; TUI SHA-256
   `9d4645ac4466bb6dbd9bcd39886439832ce70a2efe28eb574f11635a619c795a`.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check`: exit 0, 0 violations.
 - `skill_contract.sh`: exit 0, 11 skills.
 - `comments-check`: exit 1 with 124 violations, matching the 124-violation

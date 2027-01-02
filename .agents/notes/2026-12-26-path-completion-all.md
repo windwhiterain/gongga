@@ -18,8 +18,8 @@ offer a complete path itself before its children.
 
 ## Verification
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - Real server and `gongga-client` pipe with `tree/api` (child `deep`) and

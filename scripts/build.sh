@@ -237,10 +237,6 @@ SH
     fi
   }
 
-  # The mbx C shim answers a cross target with the host's own compiler; the
-  # cross build wants the wrapper this script exports instead.
-  export MBX_CC=false
-
   for target in "${target_list[@]}"; do
     cross_env "$target"
     echo "== $target ($peer_tag)"

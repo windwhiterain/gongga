@@ -30,7 +30,7 @@ After fix:
 
 ## Verification (final, all exit=0)
 
-- `mbx build` (exit 0), `mbx build -p gongga-desktop -p gongga-mock-client` (exit 0), `mbx fmt --check` (exit 0).
+- `cargo build` (exit 0), `cargo build -p gongga-desktop -p gongga-mock-client` (exit 0), `cargo fmt --check` (exit 0).
 - `comments-check --config comments-check.toml` (0 violations), `test-layout-check --config test-layout.toml` (0 violations).
 - `submodule_clean_check.sh`, `git_check.sh` (PASS), `skill_contract.sh` (PASS), `migrate_chain_check.sh` (exit 0).
 - `scripts/server_dry_run_selftest.sh`: `PASS · server-dry-run · 25f2a5a5`.

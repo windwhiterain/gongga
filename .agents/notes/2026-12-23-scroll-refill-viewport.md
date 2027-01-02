@@ -48,15 +48,15 @@ ordinal; `target_of` clamps it to `held.hi`.
 
 ## Verification
 
-- `mbx build -p gongga-client -p gongga-tui -p gongga-desktop`: exit 0.
-- `mbx build`: exit 0.
-- `mbx test -p gongga-client render_wire::tests`: exit 0, 4 passed.
-- `mbx test -p gongga-tui --lib`: exit 0, 10 passed.
+- `cargo build -p gongga-client -p gongga-tui -p gongga-desktop`: exit 0.
+- `cargo build`: exit 0.
+- `cargo test -p gongga-client render_wire::tests`: exit 0, 4 passed.
+- `cargo test -p gongga-tui --lib`: exit 0, 10 passed.
 - `scripts/uv-python.sh scripts/desktop_selftest.py`: exit 0, PASS.
 - Fresh ten-turn real TUI populate-and-scroll script: exit 0. Three PageUp
   batches, three PageDown batches, then Ctrl+Down left `TURN10` and the newest
   assistant text visible with no black/missing lower region.
-- `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `scripts/submodule_clean_check.sh`, `scripts/git_check.sh`,
   `scripts/server_dry_run_selftest.sh`, and `scripts/skill_contract.sh`: exit 0.
 

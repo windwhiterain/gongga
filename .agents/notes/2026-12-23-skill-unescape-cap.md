@@ -38,8 +38,8 @@ the stored provider content has `"output":"<unescape>"` and the cap notice for
 
 ## Verified
 
-- `mbx build`: exit 0 after the capped reprojection change.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0 after the capped reprojection change.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/async_skill_selftest.sh`: `PASS · async-skill · 26s · 18a6eddb`;

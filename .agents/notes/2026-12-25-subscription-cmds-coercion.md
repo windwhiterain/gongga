@@ -34,7 +34,7 @@ string as a command name. `subscribe.when` has the same object-to-string risk.
   `object`, so coercion preserves both shapes.
 - `reviewer_selftest.sh` now reads `server.http` and passes the temporary
   home's key explicitly, matching the current Python runtime.
-- `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `skill_contract.sh`, `cmd_selftest.sh`, and `reviewer_selftest.sh` pass.
 - `reviewer_selftest.sh` scenario D observes one verdict row in the caller and
   no new caller turn.

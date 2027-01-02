@@ -16,7 +16,7 @@ cleanup() {
 trap cleanup EXIT
 
 relay="$root/target/debug/gongga-relay.exe"
-[[ -x "$relay" ]] || { echo "FAIL · missing $relay; run mbx build -p gongga-relay" >&2; exit 1; }
+[[ -x "$relay" ]] || { echo "FAIL · missing $relay; run cargo build -p gongga-relay" >&2; exit 1; }
 
 native() { cygpath -w "$1"; }
 relay_w=$(native "$relay")

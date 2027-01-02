@@ -66,9 +66,9 @@ if name in ("", "local", "none"):
 `.dev/verify/021ffa5-file-remote-path.json`：17 条真调用（真 ssh 到 whiting_main、
 真读 117 行），2.3s 全绿；`write`/`edit` 的拒绝发生在任何写入之前（SPEC.md 字节数
 21068 不变）。门禁：`ship --check` 0、`skill_contract.sh` 0、`test-layout-check` 0、
-`mbx fmt --check` 0、`mbx build --lib -p gongga-server` 0。
+`cargo fmt --check` 0、`cargo build --lib -p gongga-server` 0。
 
-**`mbx build`（整棵）是 101，但不是编译错**：`failed to remove
+**`cargo build`（整棵）是 101，但不是编译错**：`failed to remove
 target/debug/gongga-tui.exe: 拒绝访问 (os error 5)`——用户正在跑的 tui 握着那个 exe。
 没有杀任何进程。`comments-check` 是 1，但这次改动一个 `.rs` 都没碰，那是树本来的
 既有违例（`crates/tui/src/run.rs`、`crates/client/src/runtime.rs` 等）。

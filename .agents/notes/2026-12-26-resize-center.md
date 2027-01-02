@@ -57,8 +57,8 @@ line is one row, at 70 columns two, at 60 columns three (42 content columns).
 
 ## Gates
 
-`mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check` (13/0),
-`mbx test -p gongga-tui --lib` (10), `mbx test -p gongga-client --lib` (5),
+`cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check` (13/0),
+`cargo test -p gongga-tui --lib` (10), `cargo test -p gongga-client --lib` (5),
 `bash scripts/head_refill_selftest.sh`, `submodule_clean_check`, `git_check`,
 `skill_contract`, `migrate_chain_check` -- see `.dev/verify/<sha>-resize-center.json`.
 

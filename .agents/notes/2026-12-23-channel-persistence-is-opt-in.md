@@ -20,7 +20,7 @@ example `bash -s`) or a dedicated `code` parameter, not in `exec.args`.
 
 ## Verified
 
-- `mbx build`, `mbx fmt --check`, comments, layout, submodule, git, skill,
+- `cargo build`, `cargo fmt --check`, comments, layout, submodule, git, skill,
   handoff, ship and migration gates all exited zero.
 - Real-process channel, cmd, tool, PTC, async-skill and max-output selftests passed.
 - The 23-to-24 migrator ran twice against a real SQLite fixture: the second run was

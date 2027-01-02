@@ -46,7 +46,7 @@ refusal and measurement for one contract.
   refused with `` `old` matches 2 places ... `` and the file byte-identical; a unique
   drifted span still applies with `tier: indent`; a repeated exact `old` and a
   no-match `old` answer as before.
-- Gates in the worktree (build sha `e7294dc2`): `mbx build` 0, `mbx fmt --check` 0,
+- Gates in the worktree (build sha `e7294dc2`): `cargo build` 0, `cargo fmt --check` 0,
   `comments-check` 0, `test-layout-check` 0, `scripts/skill_contract.sh` 0,
   `scripts/submodule_clean_check.sh` 0, `scripts/git_check.sh` 0,
   `scripts/migrate_chain_check.sh` 0, `scripts/python_check.sh` 0 (4 projects),

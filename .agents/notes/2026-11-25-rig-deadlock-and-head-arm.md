@@ -42,7 +42,7 @@ CLEANUP OWED: target-side/ (rag-recall side build, rebuildable, ~1.5G); old benc
 .dev/verify/bench-ctn/; ship drift (8440106 progress row + offered=false unpushed; scripts/ship.sh
 --check exits 1). Disk ~11G. feature/mask-2b NOT merged to main; ship content NOT published.
 
-NEXT ACTION: (1) collect mask-fix + tui-resume commits; rebuild server+relay together (mbx build).
+NEXT ACTION: (1) collect mask-fix + tui-resume commits; rebuild server+relay together (cargo build).
 (2) get live compact firing (the ask + imperative notice) so the 2B settles the root cause.
 (3) re-bench with positive head + visibility gate + resume-infinite. (4) the autonomous solve of
 12419 by this 2B is a model-capability wall (narration, phantom paths, won't edit); to show a green

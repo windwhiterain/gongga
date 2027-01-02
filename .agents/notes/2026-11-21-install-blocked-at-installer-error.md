@@ -329,6 +329,6 @@ Traps that cost time, worth not repeating:
 
 ## Environment rules that apply here
 
-- Builds go through `mbx <cargo subcommand>`, never bare `cargo`.
+- Builds go through `cargo <cargo subcommand>`, never bare `cargo`.
 - Nothing in this session's notes directory has been pushed; the note above is committed locally
   on `main` as `62d42dfe`.

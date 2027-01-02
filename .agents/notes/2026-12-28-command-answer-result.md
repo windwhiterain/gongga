@@ -57,14 +57,14 @@ Docs: `protocol-message.md`, `server-net.md`, `server-commands.md`, `server-tool
 `server-agent.md`, `skill-package.md`, `python-client.md` -- the `Row`, `as_of`,
 `first_index`/`last_index`-in-the-answer and `unescape` prose is gone.
 
-## Evidence (build: `c68b50fd` + this diff; binaries from `mbx build` in the worktree)
+## Evidence (build: `c68b50fd` + this diff; binaries from `cargo build` in the worktree)
 
 Gates, all in the worktree unless noted:
 
 | gate | exit |
 |---|---|
-| `mbx build` | 0 |
-| `mbx fmt --check` | 0 |
+| `cargo build` | 0 |
+| `cargo fmt --check` | 0 |
 | `comments-check --config comments-check.toml` | 0 |
 | `test-layout-check --config test-layout.toml` | 0 |
 | `bash scripts/git_check.sh` | 0 |

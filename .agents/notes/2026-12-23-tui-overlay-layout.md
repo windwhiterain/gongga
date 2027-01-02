@@ -32,7 +32,7 @@ how much room other windows and events had on screen.
 
 ## Verification
 
-- `mbx build -p gongga-tui`, `mbx test -p gongga-tui` (10 passed), `mbx build -p gongga-mock-client`.
+- `cargo build -p gongga-tui`, `cargo test -p gongga-tui` (10 passed), `cargo build -p gongga-mock-client`.
 - `uv run --no-project python scripts/tui_gate.py`: 17/17 real ConPTY cases PASS.
 - Temporary real-ConPTY probe (two shown sessions, long wrapping header, item opened in
   stream overlay, completion popup): only rows inside each overlay changed; base history

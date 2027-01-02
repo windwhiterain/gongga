@@ -38,6 +38,6 @@ ledger order.
   assistant `13`; the fixed frame drew them in that order.
 - Live TUI/client report `5377e5b4e0fa-dirty`; process chain was
   `47584 -> 65052 -> 49792`.
-- `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `submodule_clean_check`, `git_check`, `server_dry_run_selftest`,
   `skill_contract`, and `python_check`: exit 0.

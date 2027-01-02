@@ -16,13 +16,13 @@ Base: `bd5c03d5`
 
 ## Verification
 
-- `mbx build`: exit 0.
-- `mbx test -p gongga-client -p gongga-tui --lib --tests`: exit 0; client 5 passed,
+- `cargo build`: exit 0.
+- `cargo test -p gongga-client -p gongga-tui --lib --tests`: exit 0; client 5 passed,
   TUI 10 passed.
-- `mbx test -p gongga-client -p gongga-tui`: exit 101 because the existing
+- `cargo test -p gongga-client -p gongga-tui`: exit 101 because the existing
   `crates/tui/examples/frame_cost.rs:75` passes `usize` where `i64` is required.
   No test or example was added or edited.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: repository-wide exit 1 on existing
   violations. Comparing every changed Rust file with `HEAD` reports zero new and
   zero removed violations in each file.

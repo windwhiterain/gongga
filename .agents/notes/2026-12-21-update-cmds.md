@@ -41,7 +41,7 @@ cmds; the harness calls the cmd after it writes, the agent after it edits.
 - No periodic remote fetch anymore; content arrives via `update_ship`. Start still installs content
   (validate/update) — that is necessary, not "monitoring".
 - The main-checkout `target/debug/gongga-server.exe` is held by the running live server and CANNOT be
-  relinked by mbx (Windows lock). Verify in a worktree binary; the user must EVOLVE to run new code.
+  relinked by cargo (Windows lock). Verify in a worktree binary; the user must EVOLVE to run new code.
 - reviewer (auto-review feature): verdict returns as context (`continue=false`, kind=inject) to avoid
   review→verdict→turn→review chains. Dream NOT migrated to declared subscriptions (user: 暂时不迁移).
 - Worktree per feature under `.worktrees/`; ship is a submodule — init via `git clone --shared

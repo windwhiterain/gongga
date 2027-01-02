@@ -34,9 +34,9 @@ bottom continues to follow it.
 
 Evidence: `.dev/verify/9718cb8f-tui-resize-anchor.json`.
 
-- `mbx build`: exit 0, final TUI SHA-256
+- `cargo build`: exit 0, final TUI SHA-256
   `932a328cca03585ff27663af438305c3e72161a7d8b4989b9b504120ecbfe61f`.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0, 11 skills.
 - `bash scripts/ship.sh --check`: exit 0; content and build both declare protocol

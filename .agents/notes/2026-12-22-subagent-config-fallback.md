@@ -27,8 +27,8 @@ selection between already-supported inputs changes.
 - Stubbed server-call matrix: 12 scenarios, `exit=0`. It covered absent config,
   absent roles, absent config plus absent roles, an empty but present roles object,
   role override precedence, and both refusal paths.
-- `mbx build`: `exit=0`; `mbx[cache]: 4 hits, 15 misses, 7 bypassed`.
-- `mbx fmt --check`: `exit=0`.
+- `cargo build`: `exit=0`.
+- `cargo fmt --check`: `exit=0`.
 - `comments-check --config comments-check.toml`: `exit=0`, no violations.
 - `test-layout-check --config test-layout.toml`: `exit=0`, 13 packages, no violations.
 - `bash scripts/skill_contract.sh`: `exit=0`, 14 skills.

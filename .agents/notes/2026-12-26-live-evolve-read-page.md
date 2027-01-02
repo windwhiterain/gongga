@@ -8,7 +8,7 @@ cut to lines, and `a952f014` from `fix/exec-args-existing-channel`).
 - Worktree `.worktrees/live-read-page` (detached at `93c84514`) was the checkout
   `evolve` built and staged from; it is kept because the successor runs from its
   `.dev/evolve-20261226-112610/`.
-- `evolve stage` (`parts: ["server"]`, stamp `20261226-112610`): `mbx build`
+- `evolve stage` (`parts: ["server"]`, stamp `20261226-112610`): `cargo build`
   finished, build `93c845145284`.
 - `evolve swap 20261226-112610`: old server pid 75040 stopped at 11:29:54 UTC;
   successor pid 78380 runs

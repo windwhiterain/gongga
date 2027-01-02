@@ -7,7 +7,7 @@
 - Route internal session creation and retuning through `config`.
 - Update completion documentation and refusal paths to name the nested fields.
 
-Verification: `mbx build`, `mbx fmt --check`, server command tests, client tests,
+Verification: `cargo build`, `cargo fmt --check`, server command tests, client tests,
 `comments-check`, `test-layout-check`, `scripts/skill_contract.sh` and
 `scripts/ship.sh --check` passed. A live isolated server catalog listed only
 `--id --config [--mode]` for `new_session` and added only `--must_create` for

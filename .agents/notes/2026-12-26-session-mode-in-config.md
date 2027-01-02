@@ -56,7 +56,7 @@ in `.worktrees/tool-single-source` (started from main `d7ece56f`).
 
 ## Verified
 
-- `mbx build`, `mbx fmt --check`, `mbx test -q -p gongga-server --lib` (52 passed),
+- `cargo build`, `cargo fmt --check`, `cargo test -q -p gongga-server --lib` (52 passed),
   `comments-check`, `test-layout-check`, `skills_contract`, `schemas.py --check`,
   `tool_words_check.py`.
 - `.dev/mode_e2e.sh` on a disposable home: `new_session` takes `config.mode` and the row

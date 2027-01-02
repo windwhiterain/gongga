@@ -75,7 +75,7 @@ cleanup() {
 }
 trap 'cleanup "$keep"' EXIT
 
-[[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || { echo "build first: mbx build" >&2; exit 1; }
+[[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || { echo "build first: cargo build" >&2; exit 1; }
 rm -rf "$work"
 mkdir -p "$home" "$seed/skills/base-probe"
 git clone -q --bare --single-branch --branch main "$root/ship" "$ship_remote"

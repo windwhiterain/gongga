@@ -13,7 +13,7 @@ log="$work/server.log"
 roster="$work/roster.toml"
 started=$(date +%s)
 
-[[ -x "$bin/gongga-server.exe" && -x "$bin/gongga-client.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
+[[ -x "$bin/gongga-server.exe" && -x "$bin/gongga-client.exe" ]] || { echo "build first: cargo build" >&2; exit 1; }
 server_bin="$bin/gongga-server.exe"; client_bin="$bin/gongga-client.exe"
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }

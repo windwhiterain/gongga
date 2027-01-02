@@ -66,8 +66,8 @@ to the same bottom frame.
 
 ## Checks
 
-`mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check` (13/0),
-`mbx test -p gongga-tui --lib` (10 passed), `mbx test -p gongga-client --lib`
+`cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check` (13/0),
+`cargo test -p gongga-tui --lib` (10 passed), `cargo test -p gongga-client --lib`
 (5 passed), `bash scripts/head_refill_selftest.sh`, `bash scripts/submodule_clean_check.sh`,
 `bash scripts/git_check.sh`, `bash scripts/skill_contract.sh`, `bash scripts/migrate_chain_check.sh`
 (all exit 0; see `.dev/verify/<sha>-open-bottom.json`).

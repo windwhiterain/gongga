@@ -23,20 +23,20 @@ Files:
 
 Build sha: `9d9fc4ba`.
 
-- `mbx build -p gongga-server`: PASS.
+- `cargo build -p gongga-server`: PASS.
 - Real-process probe: PASS. Three identical `exec` calls produced one inject at index
   13, one `repeated_tool_call` event, and the fourth provider request carried the notice;
   `turn_end` was `done` with answer `done after repeat notice`.
 - Evidence: `.dev/verify/9d9fc4ba-repeated-tool-call.json`.
 - Probe: `.dev/verify/repeated-tool-call/probe.sh`.
-- `mbx fmt --check`: PASS.
+- `cargo fmt --check`: PASS.
 - `test-layout-check --config test-layout.toml`: PASS, 0 violations.
 - `bash scripts/skill_contract.sh`: PASS, 11 skills.
 - `git diff --check`: PASS.
 
 ## Red gates and concurrent work
 
-- Full `mbx build` remains blocked by the live TUI holding
+- Full `cargo build` remains blocked by the live TUI holding
   `target/debug/gongga-tui.exe` (`os error 5`). The user's live TUI was not killed.
 - `comments-check --config comments-check.toml` remains red on the existing baseline:
   113 violations across 27 files. `agent.rs` has 7; the new one at `deliver_inbox` is

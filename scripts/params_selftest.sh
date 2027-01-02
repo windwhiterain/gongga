@@ -17,7 +17,7 @@ dump="$work/params-requests.jsonl"
 fails=0
 ok() { if [[ "$2" == 0 ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails + 1)); fi; }
 
-[[ -x "$bin/gongga-server.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
+[[ -x "$bin/gongga-server.exe" ]] || { echo "build first: cargo build" >&2; exit 1; }
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {
   "$root/scripts/uv-python.sh" -c 'import socket

@@ -16,7 +16,7 @@ members = [
     "crates/mock-client",
 ]
 # `crates/bundle` is the distribution, not a library anybody links: a plain
-# `mbx build`/`check`/`test` must not compile a second copy of the whole
+# `cargo build`/`check`/`test` must not compile a second copy of the whole
 # dependency graph into its payload. `crates/desktop` is also opt-in: Rune's GPU,
 # text and tooling graph is built only for a native-desktop build. `crates/webui`
 # is a front-end that distributes itself, so it is opt-in too.

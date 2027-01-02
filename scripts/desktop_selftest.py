@@ -168,7 +168,7 @@ def main() -> int:
     desktop = BIN / "gongga-desktop.exe"
     mock = BIN / "gongga-mock-client.exe"
     if not desktop.is_file() or not mock.is_file():
-        print("build first: mbx build -p gongga-desktop -p gongga-mock-client", file=sys.stderr)
+        print("build first: cargo build -p gongga-desktop -p gongga-mock-client", file=sys.stderr)
         return 1
 
     fixture = (ROOT / "scripts" / "desktop_mock_frames.txt").read_text(encoding="utf-8")
@@ -421,7 +421,7 @@ def main() -> int:
         "area": "desktop-selftest",
         "sha": sha,
         "build": build_info,
-        "commands": ["mbx build -p gongga-desktop -p gongga-mock-client", "bash scripts/desktop_selftest.sh"],
+        "commands": ["cargo build -p gongga-desktop -p gongga-mock-client", "bash scripts/desktop_selftest.sh"],
         "scenarios": [
             {"name": n, "result": "pass" if ok else "fail", "seconds": round(el, 3), "detail": d}
             for (n, ok, d, el) in results

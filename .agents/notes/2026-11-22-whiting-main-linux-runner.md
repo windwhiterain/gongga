@@ -23,8 +23,7 @@ is `bundled` (compiles SQLite with gcc). Rust 1.100.0 minimal, target
 `crates/protocol/build.rs` reads that variable first, so the programs report the exact
 commit they came from rather than `unknown`.
 
-**mbx has no Linux build** (it ships one Windows `mbx.exe`, 1.30.0), so the peer's compiler
-is wrapped by nothing. Nothing was built on the Windows machine, inside or outside mbx.
+The peer's compiler is wrapped by nothing, and nothing was built on the Windows machine.
 
 ## What is installed
 

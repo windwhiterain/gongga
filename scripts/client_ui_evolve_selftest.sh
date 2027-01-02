@@ -18,7 +18,7 @@ client_bin="$bin/gongga-client"; [[ -x "$client_bin" ]] || client_bin="$bin/gong
 tui_bin="$bin/gongga-tui"; [[ -x "$tui_bin" ]] || tui_bin="$bin/gongga-tui.exe"
 relay_bin="$bin/gongga-relay"; [[ -x "$relay_bin" ]] || relay_bin="$bin/gongga-relay.exe"
 for program in "$server_bin" "$client_bin" "$tui_bin" "$relay_bin"; do
-  [[ -x "$program" ]] || { echo "build first: mbx build" >&2; exit 1; }
+  [[ -x "$program" ]] || { echo "build first: cargo build" >&2; exit 1; }
 done
 
 root=$(cygpath -m "$root")

@@ -2,7 +2,7 @@
 
 - User requests: `Desktop的link也支持上` and `两边UI共用的逻辑能提取出来放client就放client`.
 - Branch: `feat/desktop-links`; worktree: `.worktrees/desktop-links` (rebased on `main` = `ee43a6d2`, single squashed commit).
-- Constraints kept: `SPEC.md` unchanged; no new Rust tests; no panicking code; no added budgets/limits; builds via `mbx`; install copies untouched.
+- Constraints kept: `SPEC.md` unchanged; no new Rust tests; no panicking code; no added budgets/limits; builds via `cargo`; install copies untouched.
 - Shared `crates/client/src/link/` now holds lexical span/plain scanning (`span_pieces`, `text_pieces`), `LinkPlace`/`LinkTarget`, `resolve` + `server_is_local`, `LinkRange`/`lookup`, and `SnapshotFetcher` (R3 sequential writes, offset check, `create_new` snapshot, partial cleanup, Drop cleanup of own `.dev/opened-links/<tag>-links-*` dir).
 - TUI uses `client::link` through thin ratatui adapters in `crates/tui/src/link/mod.rs`; TUI `scan.rs` and `resolve.rs` deleted; TUI `pipe.rs` uses shared `server_is_local`.
 - Desktop: `ink.rs` uses shared scanner for document and plain link spans + `rune::Link` (`id` = serialized `LinkTarget`, `href` = clean URL/raw path, `label` = visible label); `transcript.rs` threads window into `on_link` closures for prose, plain rows, summaries, expanded bodies, call summaries and field values; Rune link hit ownership prevents summary fold toggle (verified).

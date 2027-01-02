@@ -27,13 +27,13 @@ envelope.
 
 ## Verification
 
-- `mbx check -p gongga-server`: exit 0.
-- `mbx build -p gongga-server`: exit 0.
-- `mbx build -p gongga-relay`: exit 0.
+- `cargo check -p gongga-server`: exit 0.
+- `cargo build -p gongga-server`: exit 0.
+- `cargo build -p gongga-relay`: exit 0.
 - `bash scripts/tool_selftest.sh -v`: `PASS · 61s · a165b572`; both structured
   exec and read replay assertions passed.
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/skill_contract.sh`: exit 0.

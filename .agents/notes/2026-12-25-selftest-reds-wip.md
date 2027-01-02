@@ -10,7 +10,7 @@ Every red was stale against what the code does now; none needed a product change
   `capacity_refusal` changed in `f30a35b8` ("a bare 503 is not one -- a proxy page or a
   model swap") and `memory_tests.rs` was not updated. The test now asserts the words
   rule: a `503` carrying "CUDA out of memory" counts, bare `503`/`507` do not, and a
-  context-length wording counts. `mbx test -p gongga-server --lib memory::` -> 4 passed,
+  context-length wording counts. `cargo test -p gongga-server --lib memory::` -> 4 passed,
   exit 0.
 - `b8a55302` `sticky_default_selftest.sh`, `params_selftest.sh`, `goal_selftest.sh`:
   each passed the UDP bind port to `--server`, which `gongga_cli.py` maps to
@@ -55,8 +55,8 @@ Every red was stale against what the code does now; none needed a product change
 
 ## Gates on the branch (all exit 0)
 
-- `mbx build`
-- `mbx fmt --check`
+- `cargo build`
+- `cargo fmt --check`
 - `comments-check --config comments-check.toml` -> "no comment compliance violations found"
 - `test-layout-check --config test-layout.toml` -> "0 violations"
 - `bash scripts/git_check.sh` -> PASS
@@ -65,7 +65,7 @@ Every red was stale against what the code does now; none needed a product change
 - `bash scripts/migrate_chain_check.sh` -> exit 0 (no VERSION bump)
 - `bash scripts/server_dry_run_selftest.sh` -> PASS · server-dry-run
 - `bash scripts/ship.sh --check` -> in agreement, and published
-- `mbx test -p gongga-server --lib memory::` -> 4 passed
+- `cargo test -p gongga-server --lib memory::` -> 4 passed
 
 Notes:
 - `python_check.sh` was also run: in a worktree the `gongga-agents` submodule is not

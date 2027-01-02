@@ -19,9 +19,9 @@ The previous fix made the result replace the command. That prevented stacking bu
 
 Evidence: `.dev/verify/6992a371-tui-command-one-line.json`.
 
-- `mbx check` for client/TUI: exit 0.
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo check` for client/TUI: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0.
 - Real TUI probe: exit 0, 7 frames, 16.870 s. It observed `set_session | session is now main`, then `/set_render | render block_size = 2, box_edge = 2`, with only the latest combined line remaining.

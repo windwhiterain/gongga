@@ -28,7 +28,7 @@ User directives (2026-11-23):
   handler names are unchanged, so `tuning.live_compact_mode` still reads them).
 - Content published: ship `81bcd5a` on main (`7c0c1f5..81bcd5a`), `offered=false` on the
   three rows + notices rewritten to `gongga_cli`. `scripts/ship.sh --check` exit 0.
-- Gates after rebase: `mbx build` 0, `mbx fmt --check` 0, `test-layout-check` 0,
+- Gates after rebase: `cargo build` 0, `cargo fmt --check` 0, `test-layout-check` 0,
   server lib 40/40. comments-check: every file this change touches is clean; the only
   violations (`net.rs`, `remote/runner.rs`, `tools/detached.rs`) are byte-identical to
   main — pre-existing baseline, not introduced here.

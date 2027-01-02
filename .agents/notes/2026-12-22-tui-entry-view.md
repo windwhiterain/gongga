@@ -44,11 +44,11 @@ body, and the label is copied into a body that the renderer labels again.
 
 ## Observed verification
 
-- `mbx check -p gongga-tui -p gongga-client`: exit 0.
-- `mbx test -p gongga-client -p gongga-tui`: 15 passed, 0 failed.
+- `cargo check -p gongga-tui -p gongga-client`: exit 0.
+- `cargo test -p gongga-client -p gongga-tui`: 15 passed, 0 failed.
 - `uv run --no-project python scripts/tui_gate.py`: 13 cases, 0 failures.
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/skill_contract.sh`: exit 0.

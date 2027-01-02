@@ -43,5 +43,5 @@ fetch、**服务端重启生效**。
   （继承没关掉，与 restricted-agent 笔记"读不到"不符）；现改为
   `/inheritance:r` + `17124/SYSTEM/Administrators:F`，relay 一方（17124）实测仍可打开。
 - `as-agent.ps1` 现在跑对照实验回 exit=123 无输出（它用自己那份密码副本），值得看一眼。
-- mbx 构建一次死于 `build-script inputs changed during compilation`（跨 checkout
-  缓存一致性），重跑即绿；磁盘曾低于 10 GiB 触发 gc，现已 16 GiB。
+- 构建一次死于 `build-script inputs changed during compilation`（跨 checkout
+  缓存一致性），重跑即绿；磁盘曾低于 10 GiB，现已 16 GiB。

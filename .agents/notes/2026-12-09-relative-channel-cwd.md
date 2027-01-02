@@ -21,8 +21,8 @@ real channels, then removed them.
 
 ## Verification
 
-`mbx build`, `mbx fmt --check`, `test-layout-check`, and `skill_contract.sh` all
-exited 0. The focused existing subsets `mbx test -p gongga-server tools::tests`
+`cargo build`, `cargo fmt --check`, `test-layout-check`, and `skill_contract.sh` all
+exited 0. The focused existing subsets `cargo test -p gongga-server tools::tests`
 (10 tests) and `commands::tests` (1 test) exited 0.
 
 The real-process scenario used a fresh temporary home, a kernel-assigned port, an

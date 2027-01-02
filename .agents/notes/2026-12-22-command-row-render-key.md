@@ -35,8 +35,8 @@ command call opens no result placeholder. Provider tool calls keep call-id pairi
 - Probe: `.dev/verify/cmd_row_render_key_probe.py` (temporary verification only).
 - Existing client/TUI tests: 5 + 10 passed.
 - Existing real-TUI tool cases: 3 passed, 0 failures.
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/submodule_clean_check.sh`: exit 0.

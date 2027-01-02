@@ -50,8 +50,8 @@ They repair calls and drafts left by a killed harness and are not schema migrati
 
 ## Verification
 
-- `mbx build`: pass; the repository's existing 31 dead-code warnings remain.
-- `mbx fmt --check`: pass.
+- `cargo build`: pass; the repository's existing 31 dead-code warnings remain.
+- `cargo fmt --check`: pass.
 - Existing focused tests: two head tests and the first-prompt test pass. Three memory
   tests pass; `a_stated_capacity_refusal_counts` fails in the unchanged pure
   `llm::capacity_refusal` classifier, so it is a baseline failure rather than a store
@@ -90,7 +90,7 @@ Three real starts on the same 830 MB database copy:
 The previous warm run spent about 135 ms in `scripts` and 364 ms in `declared`.
 Verdict: PASS. Data: `.dev/verify/c7a6479a-dirty-startup-cache.json`.
 
-- `mbx build` and `mbx fmt --check`: pass.
+- `cargo build` and `cargo fmt --check`: pass.
 - Existing focused tests: 10 tool tests and the first-prompt command test pass.
 - `comments-check` against HEAD: no new violations in `config.rs`, `migrate.rs`, or
   `content_commands.rs`; the existing `config.rs` violation is unchanged.
@@ -121,7 +121,7 @@ Real-process verification in a new worktree-local home:
 - `git -C <home>/ship status --short` is empty after uv creates `.venv`.
 - both POSIX and native CLI shims run `ls_session` against the real server and exit 0.
 - verdict: PASS. Data: `.dev/verify/a73e08a5-dirty-uv-project.json`.
-- `mbx build` and `mbx fmt --check`: pass.
+- `cargo build` and `cargo fmt --check`: pass.
 - Existing focused tests: 10 tool tests and the first-prompt command test pass; the skill
   crate has no tests.
 - `comments-check` against the uv commit's parent: no new violations.
@@ -168,7 +168,7 @@ a failing `git` first on `PATH`:
 - second start: validation 4 ms, listening 421.7 ms, manifest cache hit;
 - both background updates failed afterwards and both servers stayed alive.
 - verdict: PASS. Data: `.dev/verify/077e5010-dirty-no-git-metadata.json`.
-- `mbx build` and `mbx fmt --check`: pass.
+- `cargo build` and `cargo fmt --check`: pass.
 - `comments-check` against HEAD: no new violations.
 - `test-layout-check`: 0 violations. `skill_contract.sh`: PASS. `ship.sh --check`:
   in agreement and published, exit 0.
@@ -213,10 +213,10 @@ PASS. Data: `.dev/verify/e725b885-dirty-startup-overlap.json`.
 
 ## Final verification
 
-- `mbx build`: pass; the existing 31 server dead-code warnings remain.
-- `mbx fmt --check`: pass. `git diff --check`: pass.
-- `mbx test -p gongga-bindir`: pass, no tests in the crate.
-- `mbx test -p gongga-server commands::tests::`: 1 passed.
+- `cargo build`: pass; the existing 31 server dead-code warnings remain.
+- `cargo fmt --check`: pass. `git diff --check`: pass.
+- `cargo test -p gongga-bindir`: pass, no tests in the crate.
+- `cargo test -p gongga-server commands::tests::`: 1 passed.
 - Real process: PASS; revision-2 migration 10,735.7 ms, next warm start 110.7 ms,
   real channel start/delete succeeded. Data:
   `.dev/verify/e725b885-dirty-startup-overlap.json`.

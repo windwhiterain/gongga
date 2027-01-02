@@ -14,9 +14,9 @@ description: 替换正在运行的 server、client 或 TUI。原生服务端命�
 {"name": "evolve", "args": {"verb": "clean", "root": "C:/work/gongga", "artifacts": true}}
 ```
 
-- `root` 必填（stage / swap / status / clean）：checkout 目录（任意一层，向上找最近的 `Cargo.toml` 定为根）。stage 在这个 checkout 里 `mbx build`；status/clean 读这个 checkout 的 `.dev`。不从调用 session 的 cwd 推——一台 server 服务很多 session，各自的 worktree 不一样。
+- `root` 必填（stage / swap / status / clean）：checkout 目录（任意一层，向上找最近的 `Cargo.toml` 定为根）。stage 在这个 checkout 里 `cargo build`；status/clean 读这个 checkout 的 `.dev`。不从调用 session 的 cwd 推——一台 server 服务很多 session，各自的 worktree 不一样。
 - staged 二进制与 manifest 留在 `<root>/.dev/evolve-<stamp>/`，继任者就在那份副本上跑，所以这个 checkout 要留到下一次 evolve（旧 stamp 由 `clean --artifacts` 清）。`root` 用 worktree，不能是主 checkout：`target/debug` 里是正在跑的二进制。
-- 参数：`verb`（stage / swap / status / clean）；`stamp`（swap）；`parts`（默认 `server`，`ui` 自动包含 `client`）；`owner`（TUI pid）；`clean`（stage：继任者接管前跑 `mbx clean`）；`artifacts`（clean：删旧 stamp 的文件）。
+- 参数：`verb`（stage / swap / status / clean）；`stamp`（swap）；`parts`（默认 `server`，`ui` 自动包含 `client`）；`owner`（TUI pid）；`clean`（stage：继任者接管前跑 `cargo clean`）；`artifacts`（clean：删旧 stamp 的文件）。
 - client/UI 只支持本机 TUI：`owner` 省略时取本 server 的 `--parent`，也可显式给窗口 TUI 链上任一层活着的 `gongga-tui` pid；server 会把外层 console supervisor 沿直接 TUI 子进程解析到当前活跃的叶子 TUI（同层多于一个活 TUI 子进程则拒绝猜测）。
 - **没有 `launch`**：继任者由 `swap` 自己以 detached 方式拉起（server 本身不在任何 channel job 里），不需要借道 relay channel。
 - 一个改动只 `verb: "stage"` 一次；`verb: "swap"` 只认 current stamp 与当前租约。
@@ -82,7 +82,6 @@ hung 升级、一次真实 stage+swap 交接）与 `scripts/client_ui_evolve_sel
 - **client-only 不能重跑 server 启动逻辑**，且必须保留原 `--parent`。
 - **未选 server 就要保留旧 server 路径**：client/UI 交接把 `GONGGA_SERVER_BIN` 传给继任者。
 - `clean` 杀 superseded waiter 只认 pid，绝不杀 server 或它挂着的父进程。
-- target/debug 的产物是 mbx 的硬链接，靠它“窗口开着也能替换”。不要对 target/debug 里的 exe 做 `mv`/`cp`——会折断链接，之后窗口开着 `mbx build` 就报 `failed to remove target/debug/gongga-tui.exe — 拒绝访问`（stage 因此失败）。恢复：把正在跑的 exe 移进 `target/debug/.stale-*/`（文件名不变，owner 校验靠它），再 `mbx build`。
 - `request_evolve` 拒绝死掉的 owner、非 `gongga-tui` 的 owner、有多个活 TUI 子进程的歧义 owner，
   以及已存在的 `--receipt` 路径；`evolve` 记录不带 session，
   `events` 的隐式调用者过滤仍会显示它们（显式 `--session` 仍排除）。

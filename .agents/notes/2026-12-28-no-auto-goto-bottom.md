@@ -33,11 +33,11 @@ by itself. A following pane still follows the newest row.
 
 ## Verification
 
-- `mbx build` exit 0; `mbx fmt --check` exit 0; `comments-check` exit 0;
+- `cargo build` exit 0; `cargo fmt --check` exit 0; `comments-check` exit 0;
   `test-layout-check` exit 0; `git_check.sh`, `submodule_clean_check.sh`,
   `skill_contract.sh`, `server_dry_run_selftest.sh`, `migrate_chain_check.sh`
   exit 0.
-- `mbx test -p gongga-tui --lib` exit 0 (10 passed).
+- `cargo test -p gongga-tui --lib` exit 0 (10 passed).
 - `uv run --no-project python scripts/tui_gate.py`: 14/18 cases pass, including
   `replace_does_not_move_view`, `new_row_does_not_move_view`,
   `scroll_symmetric` and both page-above-scrolled-view cases. The 4 failures

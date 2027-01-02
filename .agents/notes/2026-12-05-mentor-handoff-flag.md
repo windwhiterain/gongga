@@ -20,8 +20,8 @@ Date: 2026-12-05
 - `python ship/skills/handoff/test_handoff.py --schema-source crates/server/src/store.rs`: exit 0, 7 tests passed.
 - `python skills/handoff/test_handoff.py` from `ship/`: exit 0, 7 tests passed against the standalone fixture.
 - `bash scripts/handoff_selftest.sh`: exit 0, 7 tests passed.
-- `mbx build`: exit 0; `mbx[cache]: 213 hits, 47 misses, 1 not looked up, 70 bypassed`.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0, `PASS 12 skill(s)`.
 - `comments-check --config comments-check.toml`: exit 1 on the unchanged baseline, reporting 132 existing violations across Rust files; none are in this content-only change.

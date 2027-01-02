@@ -36,10 +36,10 @@ until the next frame, so an immediate scroll gesture clamped against old geometr
 
 ## Evidence
 
-- `mbx build`: exit 0.
-- `mbx check -p gongga-client -p gongga-tui -p gongga-desktop`: exit 0.
-- `mbx test -p gongga-client render_wire::tests`: 4 passed.
-- `mbx test -p gongga-tui --lib`: 10 passed.
+- `cargo build`: exit 0.
+- `cargo check -p gongga-client -p gongga-tui -p gongga-desktop`: exit 0.
+- `cargo test -p gongga-client render_wire::tests`: 4 passed.
+- `cargo test -p gongga-tui --lib`: 10 passed.
 - Full real TUI gate: 17 cases, 0 failures.
 - Real 10-turn `keep_rows=20` client/TUI run exercised `Drop`, `Older`, and `Newer`
   races while scrolling; history no longer collapses to a single row.

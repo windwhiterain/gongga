@@ -55,7 +55,7 @@ disagree. `commands::under` (the list filter, the namespace guard) now calls
   back under the clock. PASS · archive (29 checks).
 - `29-to-30.py` run twice on a scratch v29 database: 2 marked sessions became 2
   `path_marks` rows, `sessions.marked` dropped, the second run a no-op.
-- Gates: `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- Gates: `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `submodule_clean_check.sh`, `git_check.sh`, `server_dry_run_selftest.sh`,
   `outline_selftest.sh`, `skill_contract.sh`, `python_check.sh`,
   `handoff_selftest.sh`, `migrate_chain_check.sh`, `ship.sh --check` -- all exit 0.

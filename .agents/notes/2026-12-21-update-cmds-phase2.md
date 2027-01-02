@@ -57,7 +57,7 @@ Parent duties at merge: extend SPEC `## Filesystem Refresh` with the four cmds; 
   All four children paused builds/writes on parent notice; WIP committed first
   (providers `6a45f602`, config `c882fb3f` minus config.rs/tools/mod.rs — pre-commit
   forces cargo test on those paths, remotes `18e30425` minus lib.rs/tools/channel.rs,
-  agents `d155b88e`). Recovery: `mbx gc` (store 81.7 GiB vs 20 GiB budget) dropped one
+  agents `d155b88e`). Recovery: a cache cleanup (store 81.7 GiB vs 20 GiB budget) dropped one
   over-budget 3.0 GiB target; one target could not be removed (held by another session's
   build, os error 5 — left alone). Free went 0 → ~25 GiB. Builds resumed in two batches
   (agents+config, then providers+remotes) with an 8 GiB floor check before each build.

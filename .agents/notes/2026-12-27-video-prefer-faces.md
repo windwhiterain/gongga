@@ -53,6 +53,6 @@ harness limits):
   2 turns `Done` (22.38s / 0.708s), both answered `red, green, blue`, `file_id`
   `478435391488566` reused. PAYG `minimax-cn` key failed HTTP 402 insufficient balance
   (account balance, not wire shape; upload + `file_id` reuse worked there too).
-- Gates passed: `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- Gates passed: `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `submodule_clean_check.sh`, `git_check.sh`, `ship.sh --check --local`,
   `upload_selftest.sh`.

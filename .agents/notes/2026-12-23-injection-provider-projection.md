@@ -32,8 +32,8 @@ became ordinary `text/user` and replay drew it as the operator's message.
 
 ## Verification
 
-- `mbx fmt` and `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt` and `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - Real-process diagnostic: operator context stays `input`; an idle late channel result

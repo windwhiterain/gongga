@@ -115,7 +115,7 @@ afterwards): a fake that completes a response whose usage spells
 turn's usage spelling `input_tokens: "forty"` logged exactly one warning, ended the turn
 anyway, and the session kept its last known count.
 
-One gotcha found on the way: `mbx build` rebuilt `gongga-server`'s library but did not
+One gotcha found on the way: `cargo build` rebuilt `gongga-server`'s library but did not
 relink `target/debug/gongga-server.exe` (it stayed an hour old, and the first run of the
-check above measured the stale binary and read zeros). `mbx build -p gongga-server` did
+check above measured the stale binary and read zeros). `cargo build -p gongga-server` did
 relink it. Check the binary's timestamp before trusting a run.

@@ -205,7 +205,7 @@ matching `recall_probe.py`.
 # backend (rig): drop-in + the one-allocation mask, then restart rig-2b.service
 python .dev/probe/mask_probe.py --tokens 90000 --visible 16000 --blocks 12   # 105k tape runs
 # harness bench server (worktree build, bench home, LAN route):
-mbx build
+cargo build
 GONGGA_HOME=…/bench-new/home GONGGA_PROVIDERS_CATALOG=…/bench2b/providers.toml \
   RIG_BACKEND_KEY=sk-fake GONGGA_KEY=… target/debug/gongga-server.exe --bind 127.0.0.1:0
 python .dev/swebench/drive.py --instance sympy__sympy-13091 --session bench2b/syN \
@@ -625,7 +625,6 @@ Measured 2026-11-24, no harness change. Raw answer: `.worktrees/mask-2b/.dev/ver
 | rig readiness (a real `POST /responses`, not `/models`) | `http=200` in 28.9 s — the documented ~25 s cold start |
 | mask capability declared | `gongga_unmasked_input_tokens: 15`, `gongga_memory_tokens: []` |
 | free disk | 11 GiB |
-| `mbx gc --dry-run` | would reclaim **40.5 MiB** — no headroom to buy |
 
 So a **new** repo clone plus venv is not affordable. The two already paid for are
 `sympy__sympy-13091` (venv `sympy13091`) and `django__django-16560` (venv `dj16560`).

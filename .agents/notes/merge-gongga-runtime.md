@@ -33,7 +33,7 @@ compatibility fallback.
 
 Passed:
 
-- `mbx build` (exit 0, protocol-43 build).
+- `cargo build` (exit 0, protocol-43 build).
 - Schema `--check`, `skill_contract` (14 skills), Python `py_compile`, shell
   `bash -n`, and `git diff --check` (all exit 0).
 - `scripts/ship.sh --check` (exit 0; content and build both protocol 43).

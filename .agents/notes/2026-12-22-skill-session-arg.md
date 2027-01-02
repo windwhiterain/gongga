@@ -50,9 +50,9 @@ commands already solve this with an optional sticky `session` argument and
 Code and content were verified at `153fd2ca`; the commit that records this note
 changes no executable content.
 
-- `mbx build`: exit 0; final cache report `0 hits, 1 misses, 4 not looked up,
+- `cargo build`: exit 0; final cache report `0 hits, 1 misses, 4 not looked up,
   5 incremental, 6 bypassed`.
-- `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `scripts/skill_contract.sh`, and `scripts/ship.sh --check`: exit 0.
 - `skill_call_selftest.sh`: PASS, including a call with no `GONGGA_SESSION`
   whose explicit `session` selected the package's project layer.

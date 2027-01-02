@@ -25,10 +25,10 @@ semantics now live in `Client::settle_fill` and `Client::update`, which emit
 
 ## Verification
 
-- `mbx build` and `mbx check -p gongga-client -p gongga-tui -p gongga-desktop`:
+- `cargo build` and `cargo check -p gongga-client -p gongga-tui -p gongga-desktop`:
   exit 0.
-- `mbx test -p gongga-client render_wire::tests`: 4 passed.
-- `mbx test -p gongga-tui --lib`: 10 passed.
+- `cargo test -p gongga-client render_wire::tests`: 4 passed.
+- `cargo test -p gongga-tui --lib`: 10 passed.
 - Full real TUI gate: 17 cases, 0 failures.
 - Desktop selftest: all checks passed, including canonical Insert/Trim order.
 - Concurrent client interval probe on the final staged build: 3158 frames;
@@ -37,7 +37,7 @@ semantics now live in `Client::settle_fill` and `Client::update`, which emit
 - Desktop selftest against the main Desktop binary: all checks passed.
 - TUI resize replay: `ROW25` stayed on terminal row 12 from width 100 to 60.
 - Second-session layout replay: the first pane's `ROW25` stayed on row 12.
-- `mbx fmt --check`, `comments-check`, `test-layout-check`, and
+- `cargo fmt --check`, `comments-check`, `test-layout-check`, and
   `submodule_clean_check`: exit 0.
 - Live UI evolve: build `98f92d15671e`, TUI `66804`, client `42096`,
   `client.lock=42096`, server parent `66804`; server replayed and resumed 2 turns.

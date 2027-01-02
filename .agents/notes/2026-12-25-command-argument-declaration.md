@@ -110,7 +110,7 @@ after the required ones (`commands::bare`).
 
 ## Checked
 
-- `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`, `git_check.sh`,
+- `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`, `git_check.sh`,
   `submodule_clean_check.sh`, `skill_contract.sh`, `server_dry_run_selftest.sh`,
   `cmd_selftest.sh` (with `GONGGA_SHIP_URL=C:/resource/gongga/ship`), `reviewer_selftest.sh`,
   `sticky_complete_selftest.sh`, `skill_call_selftest.sh`, `tool_selftest.sh`,

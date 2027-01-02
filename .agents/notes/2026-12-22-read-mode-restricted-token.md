@@ -95,5 +95,5 @@ All thirteen assertions pass; the probe's final line is `PASS · read-only restr
 5. Verified a real server and CLI: `read` cannot write a workspace file, `all` still can,
    and a pre-existing `exec-setup` skill is removed during content install.
 
-Final gates: full `mbx build`, `mbx fmt --check`, comments, test layout, skill contract,
+Final gates: full `cargo build`, `cargo fmt --check`, comments, test layout, skill contract,
 relay/token selftest, ship selftest, and `scripts/ship.sh --check` all exited 0.

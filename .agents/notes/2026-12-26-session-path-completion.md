@@ -21,8 +21,8 @@ completion path gets the same behavior.
 
 ## Verification
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0, no violations.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/submodule_clean_check.sh`: exit 0.

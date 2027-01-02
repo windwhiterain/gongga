@@ -35,7 +35,7 @@ the table was right; not dropping it was the bug.
 
 ## Observed
 
-`mbx build` -- clean, no new warnings. `bash .dev/verify/del-session-legacy-table.sh`
+`cargo build` -- clean, no new warnings. `bash .dev/verify/del-session-legacy-table.sh`
 (PASS, 104 s): a schema-only copy of the live home carries the break
 (`DELETE FROM sessions` -> `no such table: main.call_memories_legacy`), the fixed server
 opens it, and `del_session path=probe` through the wire answers

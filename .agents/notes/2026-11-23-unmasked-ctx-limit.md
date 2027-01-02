@@ -25,10 +25,10 @@
 
 ## 判据
 
-- `mbx build -p gongga-server` 通过。
-- `mbx test -p gongga-server --lib memory::tests` 4 passed；
+- `cargo build -p gongga-server` 通过。
+- `cargo test -p gongga-server --lib memory::tests` 4 passed；
   `--lib agent::` 12 passed。
-- 门禁：`mbx fmt --check` 干净、`test-layout-check` 0 violations、
+- 门禁：`cargo fmt --check` 干净、`test-layout-check` 0 violations、
   `scripts/skill_contract.sh` PASS、`comments-check` 与基线同为 10 条（无新增）。
   `ship.sh --check` 在 worktree 里没有 `ship` checkout，未判。
 

@@ -54,7 +54,7 @@ server at all after the old one was stopped. The existing
 
 All run in `.worktrees/evolve-ui-notice` at `a5eb1ea5` + this change:
 
-- `mbx build` exit 0; `mbx fmt --check` exit 0; `comments-check --config
+- `cargo build` exit 0; `cargo fmt --check` exit 0; `comments-check --config
   comments-check.toml` exit 0 (the inline comments were shortened to the
   120-character note budget); `test-layout-check --config test-layout.toml`
   exit 0.

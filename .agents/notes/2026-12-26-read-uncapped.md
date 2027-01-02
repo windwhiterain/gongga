@@ -36,7 +36,7 @@ cut and `next`, which this correction retires.
 
 ## Verified
 
-- `mbx build`: exit 0; `mbx fmt --check`: exit 0; `comments-check`: 0;
+- `cargo build`: exit 0; `cargo fmt --check`: exit 0; `comments-check`: 0;
   `test-layout-check`: 0; `submodule_clean_check`, `git_check`,
   `skill_contract`, `migrate_chain_check`, `python_check`,
   `ship.sh --check` (`in agreement, and published`),

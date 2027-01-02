@@ -18,8 +18,8 @@ long stretch that needs no further heartbeat notices.
 
 ## Verification
 
-- `mbx build`: exit 0 (`mbx[cache]: 6 hits, 15 misses, 7 bypassed`).
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0, no violations.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0, 14 skills passed.
@@ -38,8 +38,8 @@ a fresh worktree does not restore the older skill text.
 
 Verification for this follow-up:
 
-- `mbx build`: exit 0 (`mbx[cache]: 5 hits, 0 misses, 6 bypassed`).
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0, no violations.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0, 14 skills passed.

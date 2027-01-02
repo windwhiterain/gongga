@@ -24,8 +24,8 @@ approach also let following punctuation become part of the path.
 
 ## Verification
 
-- `mbx build` with the existing complete Rust toolchain: exit 0.
-- `mbx fmt`: exit 0 after applying the two formatting changes.
+- `cargo build` with the existing complete Rust toolchain: exit 0.
+- `cargo fmt`: exit 0 after applying the two formatting changes.
 - `comments-check` passes for `crates/client/src/catalog.rs` and
   `crates/client/src/complete.rs`; `crates/tui/src/lib.rs` retains unrelated
   baseline preamble violations.

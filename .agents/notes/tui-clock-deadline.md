@@ -30,6 +30,6 @@ deadline 属于 loop，不属于某一轮：`sleep_until(next_tick)`，tick 触�
 
 ## 门
 
-`mbx build`、`mbx fmt --check`、`test-layout-check`、`scripts/skill_contract.sh` 绿；
+`cargo build`、`cargo fmt --check`、`test-layout-check`、`scripts/skill_contract.sh` 绿；
 `comments-check` **红**，但红在 `crates/client/src/{frame,lib}.rs` 的 10 条
 既有 section-too-long 上，与 main 逐条比对相同（本改动没有新增，pipe.rs 不在列表里）。

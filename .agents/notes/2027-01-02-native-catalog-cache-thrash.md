@@ -23,5 +23,5 @@ User rejected the minimal two-key patch and asked for the most essential, lowest
 - Pipe `waited` max: base 337.23 / 301.30 ms vs new 19.35 / 14.13 ms. HTTP `ls_outline` RTT p50/p90: base 18.51/151.46 and 29.84/150.30 ms vs new 5.31/20.21 and 5.35/20.77 ms.
 
 ## Gates (all real exit 0)
-`mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`, `submodule_clean_check.sh`, `git_check.sh`, `migrate_chain_check.sh`, `server_dry_run_selftest.sh`, `skill_contract.sh`, `python_check.sh`, `ship.sh --check` (network included), `mbx test -p gongga-server command|session_config|tools::`, and L3 `cmd_selftest.sh`, `outline_selftest.sh`, `skill_call_selftest.sh`, `catalog_refresh_selftest.sh`.
+`cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`, `submodule_clean_check.sh`, `git_check.sh`, `migrate_chain_check.sh`, `server_dry_run_selftest.sh`, `skill_contract.sh`, `python_check.sh`, `ship.sh --check` (network included), `cargo test -p gongga-server command|session_config|tools::`, and L3 `cmd_selftest.sh`, `outline_selftest.sh`, `skill_call_selftest.sh`, `catalog_refresh_selftest.sh`.
 Not run: `handoff_selftest.sh` (DB schema and handoff untouched). Local `main` not pushed (user has not asked); live `evolve` not run (awaiting user decision).

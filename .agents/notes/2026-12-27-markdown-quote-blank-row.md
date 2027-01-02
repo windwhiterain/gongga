@@ -79,12 +79,12 @@ plain > sign
 
 ## gates（worktree，`fix/markdown-quote-blank-line`）
 
-- `mbx build`：0
-- `mbx build -p gongga-server`：0（server 不依赖 client，mtime 比较需要它重新链接）
-- `mbx fmt --check`：0
+- `cargo build`：0
+- `cargo build -p gongga-server`：0（server 不依赖 client，mtime 比较需要它重新链接）
+- `cargo fmt --check`：0
 - `comments-check --config comments-check.toml`：0
 - `test-layout-check --config test-layout.toml`：0（13 packages，0 violations）
-- `mbx test -p gongga-client`：0
+- `cargo test -p gongga-client`：0
 - `bash scripts/git_check.sh`：0
 - `bash scripts/submodule_clean_check.sh`：0
 - `bash scripts/skill_contract.sh`：0（14 skills）

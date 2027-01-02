@@ -16,10 +16,10 @@ Stored rows and the Responses face are unchanged.
 
 ## Verification
 
-- `mbx check`: exit 0.
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
-- `mbx test -p gongga-server --lib llm::tests`: exit 0, 5 passed.
+- `cargo check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
+- `cargo test -p gongga-server --lib llm::tests`: exit 0, 5 passed.
 - Real server plus fake Anthropic endpoint: exit 0. The endpoint accepted two requests;
   the second had one assistant message with `call_group_1` and `call_group_2`, followed
   immediately by both tool results. SQLite retained `tool_call, tool_result, tool_call,

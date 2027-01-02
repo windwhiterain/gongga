@@ -46,13 +46,13 @@ hidden blocks instead.
 
 ## Evidence
 
-- `mbx build`: exit 0.
-- `mbx test -p gongga-tui --lib`: exit 0.
-- `mbx test -p gongga-client render_wire::tests`: exit 0.
+- `cargo build`: exit 0.
+- `cargo test -p gongga-tui --lib`: exit 0.
+- `cargo test -p gongga-client render_wire::tests`: exit 0.
 - Full real TUI gate: 17 cases, 0 failures.
 - Real `keep_rows=20` client/TUI run: scroll up, deliver `TURN07` while scrolled,
   scroll back down, `expect TURN07` passed; exit 0.
-- `mbx fmt --check`, `comments-check`, `test-layout-check`, and
+- `cargo fmt --check`, `comments-check`, `test-layout-check`, and
   `submodule_clean_check`: exit 0.
 - Real client pipe probe on the final staged build: 3339 frames, including live
   messages during Older/Newer fills; per-window indexes were unique, gap-free,

@@ -34,7 +34,7 @@ Worktree: `C:/resource/gongga/.worktrees/read-default-limit`
   `returned:5000, whole:true`; `offset:10, limit:5` -> `first:10, returned:5,
   whole:false`; `read` of a `.rs` file with no args -> `view="symbols"`;
   `read` of the same `.rs` with `limit=2000` -> a text page.
-- Gates exit 0: `mbx build`, `mbx fmt --check`, `comments-check`,
+- Gates exit 0: `cargo build`, `cargo fmt --check`, `comments-check`,
   `test-layout-check`, `submodule_clean_check`, `git_check`, `skill_contract`,
   `migrate_chain_check`, `python_check` (`PASS · 4 project(s) · 14f9cf9f`),
   `ship.sh --check` (`in agreement, and published`),

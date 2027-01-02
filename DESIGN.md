@@ -511,8 +511,8 @@ the unused browser front-end, specifically without another HTTP/WebSocket layer.
 It reuses `render_wire.rs`; no server protocol or client state machine changed.
 Rune is pinned to an immutable commit because it has no releases. The desktop is a
 workspace member but not a default member, and the bundle's `desktop` feature is
-off by default. A normal `mbx build` still builds the TUI path without Rune;
-`mbx build -p gongga-bundle --features desktop` builds and carries the native
+off by default. A normal `cargo build` still builds the TUI path without Rune;
+`cargo build -p gongga-bundle --features desktop` builds and carries the native
 window. The browser front-end and its HTTP/WebSocket host were removed; a phone page
 brought the host back on 2027-01-02, see the section below.
 
@@ -530,7 +530,7 @@ message or a stop can still be sent.
 
 - **Only `crates/webui` on the PC; no Android project.** The phone opens
   `http://<pc-lan-ip>:<port>/?t=<token>` in its browser, so the development
-  environment stays `mbx` plus a browser — no JDK, Android SDK, Gradle or NDK.
+  environment stays `cargo` plus a browser — no JDK, Android SDK, Gradle or NDK.
 - **The host is the one from 2026-11-18, with two changes.** It binds `127.0.0.1` by
   default and `--bind 0.0.0.0:<port>` serves the local network; and every request now
   carries a token minted at start (the printed URL spells it, the page then keeps it as
@@ -1645,7 +1645,7 @@ Git Bash 自动探测常见安装路径，找不到再退回 PATH 上的 `bash`�
 
 | 项目 | 状态 |
 |---|---|
-| `mbx build --workspace` | 通过 |
+| `cargo build --workspace` | 通过 |
 | `cargo clippy --workspace --all-targets` | 无警告 |
 | 单元 + 集成测试（190 个） | 通过 |
 | 真实 UDP：200KB 分片往返 / 25% 丢包恢复 / 顺序性 | 通过 |
@@ -1843,7 +1843,7 @@ home 就空着，没有进程去 resume 这个回合 —— 一次失败的进�
 迁移失败或配置不兼容时，旧 server 和当前回合都不动。
 
 **为什么 stage 独立二进制而不是 bundle**：evolve 需要的是“把新程序放上磁盘但不启动”，
-bundle 的普通入口会先 retire 旧 build 再运行程序，不适合选择性交接。`mbx build` 后把
+bundle 的普通入口会先 retire 旧 build 再运行程序，不适合选择性交接。`cargo build` 后把
 server / client / TUI / relay 复制到 `.dev/evolve-<stamp>/`，既避开 Windows 的运行中 exe
 锁，也让未选中的部分完全不动。
 

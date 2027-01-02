@@ -9,7 +9,7 @@ Fix the user-visible TUI failures after the actual-interval refactor:
 - interleaved provider tool calls leave raw argument blocks in history;
 - keep the existing continuous-interval, scrolling and overlay behavior intact.
 
-Constraints: do not write tests without permission; no panicking code; build only with `mbx <cargo subcommand>`; do not edit `SPEC.md`; do not run servers against the user's live home; never kill by image name; do not hand-copy binaries into `target/`; do not commit the concurrent `seq -> index` rename WIP.
+Constraints: do not write tests without permission; no panicking code; build only with `cargo <cargo subcommand>`; do not edit `SPEC.md`; do not run servers against the user's live home; never kill by image name; do not hand-copy binaries into `target/`; do not commit the concurrent `seq -> index` rename WIP.
 
 ## Completed and committed
 
@@ -31,11 +31,11 @@ Earlier fixes already on `main`: `c9d043ed` first-layout placement, `0a45f172` c
 
 ## Verification that passed
 
-- `mbx test -j 1 -p gongga-client --lib`: 5 passed.
-- `mbx test -j 1 -p gongga-tui --lib`: 10 passed.
+- `cargo test -j 1 -p gongga-client --lib`: 5 passed.
+- `cargo test -j 1 -p gongga-tui --lib`: 10 passed.
 - `python scripts/tui_gate.py`: 10 cases, 0 failures.
-- `mbx build -j 1 -p gongga-client -p gongga-tui`: exit 0.
-- `mbx fmt --check -p gongga-tui`: exit 0.
+- `cargo build -j 1 -p gongga-client -p gongga-tui`: exit 0.
+- `cargo fmt --check -p gongga-tui`: exit 0.
 - `comments-check` on `crates/tui/src/log.rs`: 17 violations, equal to the HEAD baseline; no new violations.
 - Raw-call L3 reproduction in `.dev/mock/20261203-201056-58784` before the single-writer fix showed `RAWCALL0(` and `RAWCALL1(` permanently beside structured rows. The same sequence in `.dev/mock/20261203-201641-42908` after the fix showed only `exec·bash·STRUCTURED0/1`; no `RAWCALL` text remained.
 - Overlay L3 captures: `.dev/mock/20261203-194939-58756` kept `DETAILBODY` visible while `STREAMMARK` stayed hidden; `.dev/mock/20261203-194558-54732` showed the stream after details were cleared and never showed `DETAILBODY` again.
@@ -54,7 +54,7 @@ Earlier fixes already on `main`: `c9d043ed` first-layout placement, `0a45f172` c
 - A dedicated transcript-cut L3 was attempted with a clean `seq` client and the main `index` server binary. It failed with `main: its transcript could not be read: 18 event(s) at index 2`. That was a mixed-protocol verification setup, not evidence that the client cut fix failed.
 - A first raw-call patch removed duplicates after `describe`; it was rejected as treating the symptom. The final fix changes the writer invariant so duplicate raw blocks are never created.
 - An overlay mock initially looked like details disappeared when a stream arrived. The script's second click had closed the details before the stream; splitting the scenarios confirmed the overlay priority.
-- Full-workspace `mbx fmt --check` is red in concurrent `crates/server/src/chat.rs` and `crates/server/src/probe.rs`; the touched TUI package passes.
+- Full-workspace `cargo fmt --check` is red in concurrent `crates/server/src/chat.rs` and `crates/server/src/probe.rs`; the touched TUI package passes.
 - Full-repository `comments-check` is baseline-red; the touched file remains at its 17-violation baseline.
 
 ## Summary-argument policy (not changed)

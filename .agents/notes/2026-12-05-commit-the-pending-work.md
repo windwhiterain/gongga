@@ -14,7 +14,7 @@ shared `agent.rs` and `docs/notes/server-agent.md`.
 | `52f8a364` | AGENTS.md loses its empty Disk low heading; SPEC.md wording |
 | `b9ad9fad` | the file skill states no cwd (`docs/notes/server-space.md`) |
 | `0363171f` `3669feaf` `0aa27422` | three notes, one each |
-| `9ba23a2c` | `scripts/target_managed_check.sh`; its header now names the AGENTS.md section that exists (`mbx 缓存`) |
+| `9ba23a2c` | `scripts/target_managed_check.sh` (since removed) |
 | `0b30ea36` | local output leaves the index and is ignored |
 
 `a3ba8af5` (session mode, the exec setup documents) landed from another session while
@@ -41,11 +41,11 @@ Nothing refers to any of them. All stay in history at the commits named.
 
 `8e9ffffc` is `0b30ea36` plus another session's `docs/notes/git-workflow.md`.
 
-- `mbx build`: **exit 101**, and not for the code. bridge, client, protocol, relay,
+- `cargo build`: **exit 101**, and not for the code. bridge, client, protocol, relay,
   server, tui and webui compiled and linked (`target/debug/build/<crate>/<hash>/out/`,
   00:18); cargo then failed to remove `target\debug\gongga-tui.exe` (os error 5), which
   the live TUI runs from (pid 11076, started 23:53).
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check --config test-layout.toml`: 0 violations.
 - `comments-check --config comments-check.toml`: 124 violations, and the baseline
   (`84116cae`) is the same 124 -- none added, none removed. `agent.rs` 6, `commands.rs` 4,
@@ -53,7 +53,7 @@ Nothing refers to any of them. All stay in history at the commits named.
 - `bash scripts/skill_contract.sh`: exit 0.
 - `bash scripts/handoff_selftest.sh`: PASS, no failures.
 - `bash scripts/ship.sh --check`: exit 0.
-- `mbx test -p gongga-server --lib -- agent::tests commands::tests`: 13 passed.
+- `cargo test -p gongga-server --lib -- agent::tests commands::tests`: 13 passed.
 - No warning names a file these commits touch; the 36 in the server lib are in code
   they leave alone.
 
@@ -73,7 +73,7 @@ Nothing refers to any of them. All stay in history at the commits named.
   (`2026-12-04-deleted-profile-remove-item.md`). The install line in `AGENTS.md` fails
   here as written, because the global `url.git@github.com:.insteadOf` sends cargo's own
   fetch over SSH and libgit2 has no credentials in a session. This works:
-  `mbx install --config net.git-fetch-with-cli=true --git <url> <name> --locked`.
+  `cargo install --config net.git-fetch-with-cli=true --git <url> <name> --locked`.
 - These commits were made directly on `main`, in the checkout that held the changes.
   `docs/notes/git-workflow.md` asks for a feature branch and a merge. Not rewritten:
   merges from other sessions already sit on top.

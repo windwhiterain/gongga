@@ -38,7 +38,7 @@ Worktree: `C:/resource/gongga/.worktrees/evolve-fixes`
 
 ## Verified
 
-- `mbx build`, `mbx fmt --check`, `comments-check --config comments-check.toml`,
+- `cargo build`, `cargo fmt --check`, `comments-check --config comments-check.toml`,
   `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/evolve_selftest.sh`: `PASS · evolve · 105s · 4698f80b`.
 - `bash scripts/evolve_selftest.sh -v` kept `.dev/evolve-selftest-21778`:

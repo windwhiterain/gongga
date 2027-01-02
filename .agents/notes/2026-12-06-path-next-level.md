@@ -21,8 +21,8 @@ may offer `work/api` or `work/api/`, but not `work/api/deep`.
 
 ## Verification
 
-- `mbx build` with the existing complete Rust toolchain: exit 0, 1m11s.
-- `mbx fmt --check`: exit 0.
+- `cargo build` with the existing complete Rust toolchain: exit 0, 1m11s.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 1 on the existing baseline
   with 112 violations across 32 files. The changed Rust file alone passed with
   exit 0.

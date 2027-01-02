@@ -34,7 +34,7 @@
 - `bash scripts/inbox_turn_selftest.sh`：PASS · inbox-turn · 20s · 1673888a
 - `GONGGA_SHIP_URL=/c/resource/gongga/ship bash scripts/tool_selftest.sh`：
   PASS · 70s · 1673888a
-- 门：`mbx build` exit 0；`mbx fmt --check` exit 0；`comments-check --config
+- 门：`cargo build` exit 0；`cargo fmt --check` exit 0；`comments-check --config
   comments-check.toml` exit 0；`test-layout-check --config test-layout.toml` exit 0；
   `scripts/git_check.sh` PASS；`scripts/submodule_clean_check.sh` exit 0；
   `scripts/server_dry_run_selftest.sh` PASS；`scripts/skill_contract.sh` PASS。

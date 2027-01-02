@@ -81,7 +81,7 @@ cleanup() {
 keep=""; [[ "${1:-}" == "--keep" ]] && keep=keep
 trap 'cleanup "$keep"' EXIT
 
-[[ -x "$bin/gongga-server.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
+[[ -x "$bin/gongga-server.exe" ]] || { echo "build first: cargo build" >&2; exit 1; }
 rm -rf "$work"
 mkdir -p "$home" "$agents"
 

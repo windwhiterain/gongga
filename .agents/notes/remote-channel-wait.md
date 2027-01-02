@@ -13,7 +13,7 @@ and the design record is `docs/notes/server-channel.md`, "A call never dials".
   call whose wait ran out first; the row goes with the answer.
 - The per-machine dial mutex is gone: one `Dial` per peer, joiners wait for its
   outcome. No lock is held across `pick::runner`.
-- Gates run green on `94104808`: `mbx build`, `mbx fmt --check`, comments (parity with
+- Gates run green on `94104808`: `cargo build`, `cargo fmt --check`, comments (parity with
   the baseline, 71 = 71), `test-layout-check`, `scripts/skill_contract.sh`,
   `scripts/channel_selftest.sh` PASS, `scripts/channel_remote_selftest.sh` PASS 37 s
   (13 checks, real peer `lichen-vm`).
