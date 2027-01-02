@@ -1,9 +1,13 @@
 <div align="center">
   <img src="cover.png" alt="Gongga Harness" width="320">
   <h1>Gongga Harness</h1>
+  <p>opinioned agent harness, for real advanced features</p>
 </div>
 
-
+<div align="center">
+  <img src="TUI.png" alt="TUI screen shot">
+  <p>TUI screen shot</p>
+</div>
 
 ## Features
 
