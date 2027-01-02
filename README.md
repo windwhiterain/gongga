@@ -15,7 +15,7 @@
 - Tool call is mapped generally to any command to avoid shell escape hell.
 - Structured tool result is projected to xml to avoid json escape.
 - Agents can do whatever user can do to the harness even where themself live.
-- Fully async tool call with with any shell installed, persistant or one-time.
+- Fully async tool call with with any shell installed, persistant or one-shot.
 - Auto image reference replacement, so that agent can create arbitary tool return any contents with images embedded, no need seperate `read_image` tool call.
 - Heir based context compact, new session can ask mentor session about the history.
 - Infinite forward compatibility via chain of migraters.
@@ -46,6 +46,7 @@
 - Seperate streaming widget so you can inspect history and streaming at the same time.
 - Distinguish the session status between "running" and "waiting" in dispaly so you can find out which session got stuck in toolcall easily.
 - Conversation outline with key item marker.
+- Auto archive inactive session with session marker to exclude sessions in auto archive.
 
 ## Environment requirement
 
@@ -68,13 +69,13 @@ Desktop:
 mbx install --git https://github.com/windwhiterain/gongga.git gongga-bundle --features desktop
 gongga desktop
 ```
+> warning: desktop is experimental and not actively maintained due to no maintainer use it right now.
 
 ### LocalBuild
 ```sh
 mbx install --path crates/bundle --force
 gongga tui
 ```
-For the desktop from a local build, add `--features desktop` and run `gongga desktop`.
 
 ## Use
 type this command in the tui to create your fist session:
