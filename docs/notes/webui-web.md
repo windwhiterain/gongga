@@ -17,6 +17,18 @@ so it draws less than the TUI on purpose.
 - **The input line**: text goes to the sticky session, which is the one just opened;
   the 停止 button (only while that session is `running` or `wait`) sends
   `/interrupt_session <session>`.
+- **The new-session form** (`#/new`, the ＋ in the header): a name (defaulted to
+  `phone-<month><day>-<hour><minute>`, editable), the model, the thinking level that
+  model takes, and three skill checkboxes — `web-search`, `multimodal`, `browser`. The
+  list is the page's own; the harness resolves a name where the session stands. The
+  model and level pickers are `UiIntent::Choices` → `RenderMessage::Choices`: the page
+  asks each time the form opens, and again when a `server` frame says a server just
+  joined, because the roster is only known once the client stands on one. Creating
+  sends `UiIntent::NewSession` and waits for the name to appear in `Layout.listed`
+  before it navigates there; a refusal arrives as an `error` note and frees the form
+  again. The ticked skills are not the page's message: the client writes their
+  `@skill(...)` references as the session's first message with `continue: false`, so
+  no turn starts and the page's own first line is the second message.
 
 ## No streaming
 

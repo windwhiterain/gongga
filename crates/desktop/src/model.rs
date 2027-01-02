@@ -604,6 +604,8 @@ impl Model {
                 self.clocks.clear();
             }
             RenderMessage::Vocabulary { .. } => return Effect::RefreshCompletion,
+            // The desktop types a command line: it draws no new-session form.
+            RenderMessage::Choices { .. } => {}
             RenderMessage::EvolveReady { .. } => {}
             RenderMessage::Evolve {
                 client,

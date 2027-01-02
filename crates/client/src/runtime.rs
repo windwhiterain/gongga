@@ -156,6 +156,12 @@ pub trait Frontend: WindowFacts + WindowView {
     fn known_list(&self) -> Vec<Listed>;
     /// Candidates for the token under the cursor, computed by the client.
     fn show_completion(&mut self, completion: &crate::Completion);
+    /// What a new session can be asked for, for a front-end that draws a form.
+    fn show_choices(
+        &mut self,
+        models: &[crate::render_wire::ModelChoice],
+        default_model: Option<&str>,
+    );
     fn set_server(&mut self, server: Option<Server>);
     /// Replace this front-end and its client from a validated staged build.
     fn evolve(&mut self, _request: &crate::evolve::UiEvolve) {}
@@ -396,6 +402,42 @@ pub async fn run(
                 }
                 let offered = window.shared().complete(&line, at);
                 ui.show_completion(&crate::Completion::from_offered(line, cursor, offered));
+            }
+            // The form's question: what a new session can be asked for.
+            Step::Input(FrontendEvent::Intent(UiIntent::Choices)) => {
+                let (models, default_model) = client.choices();
+                ui.show_choices(&models, default_model.as_deref());
+            }
+            // The form's answer: a session, and the skills its first message states.
+            Step::Input(FrontendEvent::Intent(UiIntent::NewSession {
+                name,
+                model,
+                thinking,
+                skills,
+            })) => {
+                let message = client.start_session(
+                    &name,
+                    model.as_deref(),
+                    thinking.as_deref(),
+                    skills,
+                    ui.sink().as_mut(),
+                );
+                if let Some(message) = message {
+                    match link.as_ref() {
+                        Some(open) => {
+                            if let Err(e) = open.send(message).await {
+                                ui.sink().note(
+                                    LineKind::Error,
+                                    &format!("the new session could not be sent: {e}"),
+                                );
+                            }
+                        }
+                        None => ui.sink().note(
+                            LineKind::Error,
+                            "not connected to the server, so no session was created",
+                        ),
+                    }
+                }
             }
             // How tall each pane is drawn: what one page of the past is sized by.
             Step::Input(FrontendEvent::Intent(UiIntent::Room { windows })) => {
@@ -724,6 +766,18 @@ pub async fn run(
                         waiting = Some(Box::pin(protocol::retry::sleep(POLL_INTERVAL)));
                     }
                 }
+            }
+        }
+        // What the step just applied owes the server: the skills context of a
+        // session the form created.
+        for message in client.take_queued() {
+            if let Some(open) = link.as_ref()
+                && let Err(e) = open.send(message).await
+            {
+                ui.sink().note(
+                    LineKind::Error,
+                    &format!("a message this client owed the server failed: {e}"),
+                );
             }
         }
         // After the step, never during it: a peer's directory is not a

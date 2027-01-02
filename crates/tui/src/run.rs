@@ -45,6 +45,8 @@ pub(crate) fn apply_frame(tui: &mut Tui, frame: RenderMessage) -> Option<UiInten
         RenderMessage::Vocabulary { .. } => Some(complete_intent(tui)),
         RenderMessage::Evolve { .. } => None,
         RenderMessage::EvolveReady { .. } => None,
+        // The terminal types a command line: it draws no new-session form.
+        RenderMessage::Choices { .. } => None,
         RenderMessage::Completion {
             line,
             cursor,
@@ -174,6 +176,7 @@ fn draw(tui: &mut Tui, frame: RenderMessage) {
         | RenderMessage::PathChunk { .. }
         | RenderMessage::StickySession { .. }
         | RenderMessage::Evolve { .. }
-        | RenderMessage::EvolveReady { .. } => {}
+        | RenderMessage::EvolveReady { .. }
+        | RenderMessage::Choices { .. } => {}
     }
 }
