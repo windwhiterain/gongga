@@ -20,6 +20,7 @@
 - Structured tool result is projected to xml to avoid json escape.
 - Agents can do whatever user can do to the harness even where themself live.
 - Fully async tool call with with any shell installed, persistant or one-shot.
+- Detached shell that can outlive the harness's lifetime, while also managed.
 - Auto image reference replacement, so that agent can create arbitary tool return any contents with images embedded, no need seperate `read_image` tool call.
 - Heir based context compact, new session can ask mentor session about the history.
 - Infinite forward compatibility via chain of migraters.
