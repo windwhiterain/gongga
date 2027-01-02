@@ -17,10 +17,12 @@ rpc         层       —— 按 schema 校验后向服务端发命令
   [cli]     python   —— 命令行客户端
 [client]    binary   —— client 子进程（UI 起它、生命周期绑定 UI）：收 delta、校验、维护状态、产出行
   [tui]     binary   —— 终端前端，经管道连 client
-  [desktop] binary   —— Rune 原生前端，经管道连 client（可选 feature）[bundle]    binary   —— 打包与路由
+  [desktop] binary   —— Rune 原生前端，经管道连 client（可选 feature）
+  [webui]   binary   —— 手机页面宿主，经管道连 client（默认不编译）
+[bundle]    binary   —— 打包与路由
 ```
 
-workspace 现在已经是改名后的名字（`Cargo.toml`，12 个 member，`default-members` 不含 bundle 和 desktop）：
+workspace 现在已经是改名后的名字（`Cargo.toml`，13 个 member，`default-members` 不含 bundle、desktop 和 webui）：
 
 ```text
 crates/bindir    gongga-bindir     别名 bindir
@@ -32,6 +34,7 @@ crates/client    gongga-client     别名 client  —— [client] 库（原 crat
 crates/server    gongga-server     别名 server
 crates/tui       gongga-tui        别名 tui    —— [tui]
 crates/desktop   gongga-desktop    别名 desktop —— [desktop]，默认不编译
+crates/webui     gongga-webui      别名 webui —— [webui]，默认不编译
 crates/relay     gongga-relay      别名 relay
 crates/bundle    gongga-bundle     别名 bundle
 ```
@@ -510,7 +513,34 @@ Rune is pinned to an immutable commit because it has no releases. The desktop is
 workspace member but not a default member, and the bundle's `desktop` feature is
 off by default. A normal `mbx build` still builds the TUI path without Rune;
 `mbx build -p gongga-bundle --features desktop` builds and carries the native
-window. The browser front-end and its HTTP/WebSocket host were removed.
+window. The browser front-end and its HTTP/WebSocket host were removed; a phone page
+brought the host back on 2027-01-02, see the section below.
+
+### The phone page (2027-01-02)
+
+The user's verdict for this turn: bring `crates/webui` back, but as a page made for a
+phone rather than a copy of the TUI. The use is a glance from bed, not a work session:
+no streaming, the core rows only, one session at a time, and a small input line so a
+message or a stop can still be sent.
+
+```text
+  [phone browser]  HTTP + WebSocket (LAN, token)  [gongga-webui]  JSON Lines  [gongga-client]
+      |  frames down, intents up ------------------------->  spawns  ----------->
+```
+
+- **Only `crates/webui` on the PC; no Android project.** The phone opens
+  `http://<pc-lan-ip>:<port>/?t=<token>` in its browser, so the development
+  environment stays `mbx` plus a browser — no JDK, Android SDK, Gradle or NDK.
+- **The host is the one from 2026-11-18, with two changes.** It binds `127.0.0.1` by
+  default and `--bind 0.0.0.0:<port>` serves the local network; and every request now
+  carries a token minted at start (the printed URL spells it, the page then keeps it as
+  a cookie). Without the token the loopback rule would not survive a LAN.
+- **A newer page wins.** A reload closes the old socket and the new attach asks the
+  attached window to leave, then waits for its child to end, so the successor never
+  meets a held `client.lock`.
+- **The host still parses no frame**; the page is the front-end and holds the run,
+  the viewport reports and the gestures. What it draws is five row kinds, and what it
+  ignores is everything streaming (`docs/notes/webui-web.md`).
 
 ## 2. 传输层：可靠 UDP
 
