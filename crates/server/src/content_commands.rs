@@ -4,12 +4,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::Mutex as TokioMutex;
 
 use protocol::{ArgSpec, CommandSpec, CommandTarget};
 
@@ -34,7 +34,12 @@ const CACHE_FILE: &str = "content-commands.json";
 pub struct ContentCommands {
     /// The home whose content declares them.
     home: PathBuf,
+    /// Manifest and fingerprint state; a guard is never held across an `.await`.
     state: Mutex<State>,
+    /// Last routes `commands` published; `route` clones the `Arc` and drops the lock.
+    routes: RwLock<Arc<HashMap<String, Route>>>,
+    /// Serializes `commands` runs only; `route` never touches it.
+    refresh: TokioMutex<()>,
     /// What each declared function takes, for the rows that forward to it.
     declared: crate::tools::Declared,
 }
@@ -94,8 +99,6 @@ struct State {
     manifests: Vec<Manifest>,
     /// One line per declaration that could not be read, kept for the diagnosis.
     problems: Vec<String>,
-    /// The call each published name runs, filled by the last [`ContentCommands::commands`].
-    routes: HashMap<String, Route>,
 }
 
 /// What moves when the content has moved: the commit, its declarations, and each
@@ -128,6 +131,8 @@ impl ContentCommands {
         Arc::new(Self {
             home,
             state: Mutex::new(State::default()),
+            routes: RwLock::new(Arc::new(HashMap::new())),
+            refresh: TokioMutex::new(()),
             declared,
         })
     }
@@ -139,24 +144,29 @@ impl ContentCommands {
     /// One answer per call: what a client is greeted with and what a call is routed by are
     /// built together, so a name in one is a name in the other.
     pub async fn commands(&self, at: &Publish<'_>) -> Vec<CommandSpec> {
-        let mut state = self.state.lock().await;
+        // Single-flight for refreshes only; route() never waits on this mutex.
+        let _refresh = self.refresh.lock().await;
         let declared = match self.declarations() {
             Ok(declared) => declared,
             Err(why) => {
                 let fingerprint = self.fingerprint(&[]);
-                if state.fingerprint.as_ref() != Some(&fingerprint) {
-                    tracing::warn!(problem = %why, "no declared command could be read");
-                    state.fingerprint = Some(fingerprint);
-                    state.manifests.clear();
-                    state.problems = vec![why];
-                }
-                let published = publish(&mut state, at);
-                self.publish_arguments(&state.manifests);
-                return published;
+                let manifests = {
+                    let mut state = self.lock_state();
+                    if state.fingerprint.as_ref() != Some(&fingerprint) {
+                        tracing::warn!(problem = %why, "no declared command could be read");
+                        state.fingerprint = Some(fingerprint);
+                        state.manifests.clear();
+                        state.problems = vec![why];
+                    }
+                    state.manifests.clone()
+                };
+                return self.install(&manifests, at);
             }
         };
         let fingerprint = self.fingerprint(&declared);
-        if state.fingerprint.as_ref() != Some(&fingerprint) {
+        let known = self.lock_state().fingerprint.clone();
+        if known.as_ref() != Some(&fingerprint) {
+            // Cache IO and Python discovery run with neither state nor routes locked.
             let (manifests, problems) = match self.cached(&fingerprint) {
                 Some(manifests) => {
                     tracing::debug!(
@@ -176,12 +186,29 @@ impl ContentCommands {
             for problem in &problems {
                 tracing::warn!(problem = %problem, "a declared command was not read");
             }
+            let mut state = self.lock_state();
             state.fingerprint = Some(fingerprint);
             state.manifests = manifests;
             state.problems = problems;
         }
-        let published = publish(&mut state, at);
-        self.publish_arguments(&state.manifests);
+        let manifests = self.lock_state().manifests.clone();
+        self.install(&manifests, at)
+    }
+
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Installs one snapshot's routes and arguments, returning its catalog rows.
+    ///
+    /// # Invariant
+    ///
+    /// The caller holds `refresh`, so `publish` builds catalog and routes from one
+    /// `manifests` slice and no older `commands` call can install after a newer one.
+    fn install(&self, manifests: &[Manifest], at: &Publish<'_>) -> Vec<CommandSpec> {
+        let (published, routes) = publish(manifests, at);
+        *self.routes.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(routes);
+        self.publish_arguments(manifests);
         published
     }
 
@@ -244,10 +271,15 @@ impl ContentCommands {
     ///
     /// # Invariant
     ///
-    /// What [`Self::commands`] last published: dispatch looks a name up in the catalog
-    /// first, so a name answered here is one that call put in the greeting.
+    /// What [`Self::commands`] last published: the route map is swapped only with the
+    /// catalog built from the same manifests, and reading it never awaits discovery.
     pub async fn route(&self, name: &str) -> Option<Route> {
-        self.state.lock().await.routes.get(name).cloned()
+        let routes = self
+            .routes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        routes.get(name).cloned()
     }
 
     /// What the content declares, at the commit this process installs.
@@ -437,11 +469,11 @@ impl PackageFile {
 }
 
 /// What the declarations that answered become, and the call each published name runs.
-fn publish(state: &mut State, at: &Publish<'_>) -> Vec<CommandSpec> {
+fn publish(manifests: &[Manifest], at: &Publish<'_>) -> (Vec<CommandSpec>, HashMap<String, Route>) {
     let reserved: HashSet<&str> = at.reserved.iter().map(String::as_str).collect();
     let mut routes = HashMap::new();
     let mut published = Vec::new();
-    for manifest in &state.manifests {
+    for manifest in manifests {
         if reserved.contains(manifest.name.as_str()) {
             continue;
         }
@@ -456,8 +488,7 @@ fn publish(state: &mut State, at: &Publish<'_>) -> Vec<CommandSpec> {
             },
         );
     }
-    state.routes = routes;
-    published
+    (published, routes)
 }
 
 /// The row's argument of that name, when the row declares one.
