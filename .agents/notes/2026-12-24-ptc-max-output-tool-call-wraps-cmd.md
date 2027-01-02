@@ -46,11 +46,11 @@ Capping is a tool call's, not a command's: SPEC's `Cmd` has no `description` or
 
 ## Verified
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: no violations.
 - `test-layout-check --config test-layout.toml`: 0 violations.
-- `mbx test -p gongga-server --lib tools::`: 10 passed, 0 failed.
+- `cargo test -p gongga-server --lib tools::`: 10 passed, 0 failed.
 - `bash scripts/max_output_selftest.sh`: `PASS - one cap, every call`.
 - `bash scripts/ptc_selftest.py` (via uv-python): `PASS · 36.14s · build 5ed6eb84`.
 - Manual disposable-home checks on the rebuilt binary (removed after the run):

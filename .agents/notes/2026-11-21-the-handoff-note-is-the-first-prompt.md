@@ -26,4 +26,4 @@ User 要求：handoff 清空 session 之后笔记要走 `new_session` + `send_me
 
 ## 验证
 
-待补：mbx build 已过；fmt / selftest / 门禁见本轮工具输出。
+待补：cargo build 已过；fmt / selftest / 门禁见本轮工具输出。

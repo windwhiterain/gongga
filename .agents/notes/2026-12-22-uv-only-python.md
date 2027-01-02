@@ -29,13 +29,13 @@ build `uv run ... python` argv instead of using `sys.executable`.
   prices, current harness import paths, local content checkout, CLI readiness, and
   exact-home process cleanup.
 - Updated provider parser assertions for the reset instants the readers now emit.
-- Replaced obsolete user-facing `cargo` commands with `mbx` and fixed the formatting
+- Replaced obsolete user-facing `cargo` commands with `cargo` and fixed the formatting
   drift carried by the latest main.
 
 ## Verification
 
-- `mbx build`: exit 0; `mbx[cache]: 4 hits, 1 misses, 1 incremental, 6 bypassed`.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0, 14 skills.
@@ -46,8 +46,8 @@ build `uv run ... python` argv instead of using `sys.executable`.
   Python channel answering `42`.
 - `bash scripts/quota_wait_selftest.sh`: exit 0, `PASS · quota-wait · 50s · 013ce7cb`.
 - `bash scripts/relay_read_only_selftest.sh`: exit 0, relay all/read plus 13 token checks.
-- `mbx test -p gongga-relay`: exit 0 (crate has no tests).
-- `mbx test -p gongga-server providers::tests`: exit 0, 7 passed.
+- `cargo test -p gongga-relay`: exit 0 (crate has no tests).
+- `cargo test -p gongga-server providers::tests`: exit 0, 7 passed.
 - Ship migrator tests: 8 + 3 + 3 passed.
 - Community provider probe: 10/10 passed.
 - Community price check: all 82 servings priced.

@@ -44,11 +44,11 @@ Real server + fake LLM + real SQLite:
 
 Commands:
 
-- `mbx build -p gongga-server`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build -p gongga-server`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `git diff --check`: exit 0.
 - `bash scripts/handoff_selftest.sh`: PASS, no failures.
-- `mbx test -p gongga-server commands::tests::a_message_to_a_session_with_no_prompt_row_is_its_first_prompt`: 1 passed.
+- `cargo test -p gongga-server commands::tests::a_message_to_a_session_with_no_prompt_row_is_its_first_prompt`: 1 passed.
 - `test-layout-check --config test-layout.toml`: 0 violations.
 - `bash scripts/skill_contract.sh`: PASS, 11 skills.
 - `comments-check` on changed Rust files against HEAD: no new violations.
@@ -57,7 +57,7 @@ Commands:
 
 ## Gates that did not pass
 
-- Full `mbx build`: exit 101 because Windows would not replace
+- Full `cargo build`: exit 101 because Windows would not replace
   `target/debug/gongga-tui.exe` (`os error 5`); the file is held by a running TUI.
   No user process was killed. The server-only build passed.
 - `bash scripts/dream_selftest.sh`: exit 1. The script still uses the removed flat

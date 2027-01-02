@@ -73,10 +73,10 @@ checkout's `.dev/verify/web-frontend-2026-11-18/`:
 - a second tab is refused with `another page is attached; close it, or start
   gongga-webui --instance <name>`.
 
-Gates: `mbx build` exit 0; `mbx fmt --check` exit 0; `test-layout-check` 0
+Gates: `cargo build` exit 0; `cargo fmt --check` exit 0; `test-layout-check` 0
 violations over 12 packages; `comments-check` finds no violation in the new files
 (the repository's pre-existing client/server violations are unchanged, only line
-numbers moved); `scripts/skill_contract.sh` PASS; `mbx test -p gongga-client -p
+numbers moved); `scripts/skill_contract.sh` PASS; `cargo test -p gongga-client -p
 gongga-tui` 17 passed. `scripts/ship.sh --check` cannot answer in this worktree
 (its `ship/` submodule is not initialised); run from the main checkout it reports
 a pre-existing drift -- content speaks protocol 14, this build reads 13 -- which

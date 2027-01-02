@@ -17,7 +17,7 @@ cd "$root"
 verbose="${1:-}"
 
 server_bin="$root/target/debug/gongga-server.exe"
-[[ -x "$server_bin" ]] || { echo "no server binary at $server_bin -- run: mbx build" >&2; exit 2; }
+[[ -x "$server_bin" ]] || { echo "no server binary at $server_bin -- run: cargo build" >&2; exit 2; }
 sha="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 base="$(basename "$root")"
 home="$root/.dev/checkpoint-selftest-$base-$$"

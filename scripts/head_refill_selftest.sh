@@ -28,8 +28,8 @@ start=$SECONDS
 
 say() { [[ "$verbose" == "-v" ]] && printf '%s\n' "$*"; return 0; }
 
-[[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || { echo "build first: mbx build" >&2; exit 1; }
-[[ -x "$bin/gongga-client.exe" || -x "$bin/gongga-client" ]] || { echo "build first: mbx build -p gongga-client" >&2; exit 1; }
+[[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || { echo "build first: cargo build" >&2; exit 1; }
+[[ -x "$bin/gongga-client.exe" || -x "$bin/gongga-client" ]] || { echo "build first: cargo build -p gongga-client" >&2; exit 1; }
 server_bin="$bin/gongga-server"; [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server.exe"
 client_bin="$bin/gongga-client"; [[ -x "$client_bin" ]] || client_bin="$bin/gongga-client.exe"
 

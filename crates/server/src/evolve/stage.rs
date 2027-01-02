@@ -105,10 +105,10 @@ async fn build_and_manifest(
     report.push('\n');
 
     report.push_str("== build ==\n");
-    let mbx = which::which("mbx").map_err(|e| format!("mbx not found on PATH: {e}"))?;
-    let built = capture(&mbx, &["build"], root)
+    let cargo = which::which("cargo").map_err(|e| format!("cargo not found on PATH: {e}"))?;
+    let built = capture(&cargo, &["build"], root)
         .await
-        .map_err(|e| format!("running mbx build: {e}"))?;
+        .map_err(|e| format!("running cargo build: {e}"))?;
     report.push_str(&tail(&String::from_utf8_lossy(&built.stdout), 1200));
     report.push_str(&tail(&String::from_utf8_lossy(&built.stderr), 1200));
     if !built.status.success() {
@@ -238,7 +238,7 @@ async fn build_and_manifest(
     ));
     if clean && parts.server {
         report.push_str(
-            "armed: the successor runs 'mbx clean' after the old server is gone, before it binds\n",
+            "armed: the successor runs 'cargo clean' after the old server is gone, before it binds\n",
         );
     }
     report.push_str(

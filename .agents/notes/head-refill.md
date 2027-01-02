@@ -35,9 +35,9 @@ travels once. No protocol bump (optional field is wire-compatible).
 
 ## Status
 
-- `mbx build` green; `mbx fmt` applied.
-- `mbx test -p gongga-client -p gongga-protocol --lib`: 7 passed.
-- `mbx test -p gongga-server --lib head`: 2 passed.
+- `cargo build` green; `cargo fmt` applied.
+- `cargo test -p gongga-client -p gongga-protocol --lib`: 7 passed.
+- `cargo test -p gongga-server --lib head`: 2 passed.
 - `comments-check`: no new violations vs the main baseline (remaining ones are
   pre-existing in `detached.rs` / `net.rs` / `runner.rs`). `test-layout-check`: 0.
 - L3 `scripts/head_refill_selftest.sh`: PASS (real server + fake LLM + a loaded
@@ -46,8 +46,8 @@ travels once. No protocol bump (optional field is wire-compatible).
 
 Merged to main as `bd53ef20` (squash). The unrelated `title_note` WIP in the main
 checkout was committed separately first (`cce591e9`), then this fix squash-merged on
-top; `mbx build -p gongga-server -p gongga-client -p gongga-protocol` green and the L3
-re-run PASS on the merged build. (A full `mbx build` cannot replace `gongga-tui.exe`
+top; `cargo build -p gongga-server -p gongga-client -p gongga-protocol` green and the L3
+re-run PASS on the merged build. (A full `cargo build` cannot replace `gongga-tui.exe`
 while the operator's window holds it -- os error 5 -- which is the running-exe lock,
 not a compile failure.)
 

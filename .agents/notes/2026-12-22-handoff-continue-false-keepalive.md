@@ -31,8 +31,8 @@ content protocol.
 
 Build head: `34954168c446cabbae3da102b7879073a3fd103a`.
 
-- `mbx build`: exit 0, 20.07s; `mbx[cache]: 0 hits, 1 misses, 4 not looked up, 5 incremental, 6 bypassed`.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0, 20.07s.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0, no violations.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0, 14 skills passed.

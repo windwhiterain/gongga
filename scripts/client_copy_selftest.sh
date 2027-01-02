@@ -28,7 +28,7 @@ server_bin="$bin/gongga-server.exe"
 client_bin="$bin/gongga-client.exe"
 [[ -x "$server_bin" ]] || { server_bin="$bin/gongga-server"; client_bin="$bin/gongga-client"; }
 [[ -x "$server_bin" && -x "$client_bin" ]] || {
-  echo "build first: mbx build" >&2; exit 1; }
+  echo "build first: cargo build" >&2; exit 1; }
 
 # The number the build reads: the same file the server compiles in.
 protocol=$(sed -n 's/^protocol = \([0-9][0-9]*\)$/\1/p' "$root/crates/server/ship.toml")

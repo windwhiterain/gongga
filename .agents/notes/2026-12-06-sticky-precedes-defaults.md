@@ -23,8 +23,8 @@
 
 ## Verification
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 1, with the same 132
   violations across 32 files on the unchanged main baseline; no new violation.
 - `test-layout-check --config test-layout.toml`: exit 0.

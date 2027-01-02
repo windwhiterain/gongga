@@ -19,8 +19,8 @@ client applies the stale `Session` row over the status event. The next tool's
 
 ## Verification
 
-- `mbx build`: exit 0; `gongga-server` compiled with only pre-existing warnings.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0; `gongga-server` compiled with only pre-existing warnings.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0, 13 packages.
 - `bash scripts/skill_contract.sh`: exit 0.

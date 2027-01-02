@@ -74,8 +74,8 @@ rebased commit combines both.
 
 ## Verification (this worktree's build)
 
-- `mbx build` 0; `mbx fmt --check` 0; `comments-check` 0; `test-layout-check` 0.
-- `mbx test -q -p gongga-server --lib`: 52 passed.
+- `cargo build` 0; `cargo fmt --check` 0; `comments-check` 0; `test-layout-check` 0.
+- `cargo test -q -p gongga-server --lib`: 52 passed.
 - `scripts/skill_contract.sh` PASS (14 skills); `scripts/python_check.sh` 0;
   `scripts/submodule_clean_check.sh` 0; `scripts/git_check.sh` PASS;
   `scripts/migrate_chain_check.sh` 0; `scripts/ship.sh --check` 0 (protocol 46 both,

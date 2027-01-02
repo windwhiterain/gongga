@@ -67,25 +67,25 @@
 
 Tui:
 ```sh
-mbx install --git https://github.com/windwhiterain/gongga.git gongga-bundle
+cargo install --git https://github.com/windwhiterain/gongga.git gongga-bundle
 gongga tui
 ```
 
 Desktop:
 ```sh
-mbx install --git https://github.com/windwhiterain/gongga.git gongga-bundle --features desktop
+cargo install --git https://github.com/windwhiterain/gongga.git gongga-bundle --features desktop
 gongga desktop
 ```
 > warning: desktop is experimental and not actively maintained due to no maintainer use it right now.
 
 ### LocalBuild
 ```sh
-mbx install --path crates/bundle --force
+cargo install --path crates/bundle --force
 gongga tui
 ```
 
 ## Use
-type this command in the tui to create your fist session:
+type this command in the tui to create your first session:
 ```tui
 /new_session{"id":"hello_world", "config":{"model_config":{"model":{"model":"minicpm5-2B","provider":"gongga-official"}}}}
 ```

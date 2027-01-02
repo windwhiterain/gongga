@@ -28,7 +28,7 @@ the parameter check and the alias-shadow check now see `description` and `max_ou
 
 ## Verified
 
-- `mbx build` exit 0; `mbx fmt --check` exit 0; `mbx test -p gongga-server --lib aliases::` exit 0 (0 tests in the module).
+- `cargo build` exit 0; `cargo fmt --check` exit 0; `cargo test -p gongga-server --lib aliases::` exit 0 (0 tests in the module).
 - `comments-check --config comments-check.toml` exit 0; `test-layout-check --config test-layout.toml` exit 0.
 - `bash scripts/submodule_clean_check.sh` exit 0; `bash scripts/git_check.sh` exit 0.
 - `bash scripts/server_dry_run_selftest.sh` PASS; `bash scripts/skill_contract.sh` PASS; `bash scripts/python_check.sh` PASS; `bash scripts/migrate_chain_check.sh` exit 0.

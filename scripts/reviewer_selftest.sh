@@ -33,7 +33,7 @@ hard() {
   exit 1
 }
 
-[[ -x "$bin/gongga-server.exe" ]] || { echo "build first: mbx build" >&2; exit 1; }
+[[ -x "$bin/gongga-server.exe" ]] || { echo "build first: cargo build" >&2; exit 1; }
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 free_port() {

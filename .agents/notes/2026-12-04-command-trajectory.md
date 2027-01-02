@@ -17,9 +17,9 @@ Tool `writes` remains about workspace files and is not reused for this command-l
 
 Evidence: `.dev/verify/2398ffc8-cmd-trajectory.json`.
 
-- `mbx check` across server/client/TUI: exit 0.
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo check` across server/client/TUI: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0.
 - Live TUI probe on the rebased build: exit 0, 7 frames, 19.240 s. History showed `/set_session`, `HISTORY_SENTINEL`, and `/send_message`; `/ls_session` appeared only on the non-session row.

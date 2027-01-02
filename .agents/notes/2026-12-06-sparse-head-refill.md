@@ -34,10 +34,10 @@ and build gates are run; the stale head-refill self-test is reported separately.
 
 Implementation complete on `fix/head-sparse-refill`.
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
-- `mbx test -p gongga-client --lib`: 5 passed, exit 0.
-- `mbx test -p gongga-server --lib head`: 2 passed, exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
+- `cargo test -p gongga-client --lib`: 5 passed, exit 0.
+- `cargo test -p gongga-server --lib head`: 2 passed, exit 0.
 - `comments-check`: baseline remains red; the changed client file has the same
   16 violations as `main`, with none added.
 - `test-layout-check`: 0 violations, exit 0.

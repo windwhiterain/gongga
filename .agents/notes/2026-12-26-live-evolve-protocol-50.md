@@ -9,9 +9,9 @@ After `feature/cmd-answer` merged into main as `ded67803` (content main `f831799
 protocol 50 both sides), the live home `C:/Users/17124/.gongga` — still running the
 old `95d9e3de` build with content protocol 44 — was evolved to a build of `ded67803`.
 
-- Gates on the worktree at `ded67803`: `mbx build`, `mbx fmt --check`,
+- Gates on the worktree at `ded67803`: `cargo build`, `cargo fmt --check`,
   `comments-check`, `test-layout-check`, `submodule_clean_check`, `git_check`,
-  `migrate_chain_check`, `skill_contract`, `ship.sh --check`, `mbx test -q -p
+  `migrate_chain_check`, `skill_contract`, `ship.sh --check`, `cargo test -q -p
   gongga-server --lib` (52 passed), `python_check`, `server_dry_run_selftest` — all
   exit 0 (`.dev/verify/ded67803-main-50-gates.json`).
 - `evolve stage` (`parts: ["server","ui"]`) built `ded67803bca4`; the first

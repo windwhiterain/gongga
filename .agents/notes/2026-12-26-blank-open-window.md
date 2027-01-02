@@ -143,12 +143,12 @@ Evidence (worktree `.worktrees/first-page`, `.dev/verify/5ef0d2fe-first-page.jso
   requests.
 - real TUI, `/set_sticky session peer` then a layout frame: exit 0, one pane
   (`[main]`), no `[peer]` pane header in any frame.
-- gates: `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`
+- gates: `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`
   (13 packages, 0 violations), `submodule_clean_check`, `git_check`,
   `server_dry_run_selftest` (PASS · 5eb5b471), `skill_contract` (PASS 14),
   `python_check` (PASS 4 projects · 5eb5b471), `migrate_chain_check`,
-  `mbx test -p gongga-client --lib` (5 passed), `mbx test -p gongga-tui --lib`
-  (10 passed), `mbx check -p gongga-desktop`: exit 0.
+  `cargo test -p gongga-client --lib` (5 passed), `cargo test -p gongga-tui --lib`
+  (10 passed), `cargo check -p gongga-desktop`: exit 0.
 - not run: `handoff_selftest` (no schema or handoff change), `ship.sh --check`
   (no content change).
 
@@ -166,7 +166,7 @@ fill, and a wheel-up Above is a different range):
   write, not only a range write);
 - `show_row` clears `joining` when a row already whole in the run completes its write.
 
-Checks: `mbx build`, client/tui unit tests, fmt, comments, layout, submodule, git,
+Checks: `cargo build`, client/tui unit tests, fmt, comments, layout, submodule, git,
 skill, migrate, dry-run all exit 0. **未结案 then, resolved below**: "what made that
 first Below answer empty" had no recorded answer at all -- the mentor session kept
 no range and no 0-event answer; the observation was the operator's symptom, and the
@@ -193,7 +193,7 @@ Fix: `Panes::replace` follows the newest row again (`follow = true`, anchors cle
 `refresh_bounds`); `tui-panes.md`, `tui-log.md`, `client-lib.md` updated. Live: after
 the re-show the pane shows the session's newest rows at once, no wheel. Gates:
 build, fmt, comments, layout(13/0), submodule, git, skill, migrate, dry-run
-(PASS . 8d66817c), `mbx test -p gongga-tui --lib` (10 passed), source gates on
+(PASS . 8d66817c), `cargo test -p gongga-tui --lib` (10 passed), source gates on
 merged main exit 0.
 
 ### open-bottom — a fitted document grew after the run was placed (the "not at bottom" open)
@@ -294,7 +294,7 @@ Staged from `.worktrees/evolve-window` (branch `evolve/window`, main a4d11983) w
 now runs `.worktrees/evolve-window/.dev/evolve-20261226-123253/gongga-{server,tui,client}.exe`
 (server 67880/78664, tui 76712, client 78588, old owner pid 77904).
 **That worktree must stay** until the next evolve: the successor runs from it.
-Measured: stage 6m12s (mbx build ~2.5 min cold target, 4 hits/15 misses, 575 MiB
+Measured: stage 6m12s (cargo build ~2.5 min cold target, 4 hits/15 misses, 575 MiB
 stored on a 95% full disk; migrate_chain_check 0.26 s), swap 42 s (home snapshot
 + successor dry run + waiter proof). Next time reuse a warm worktree, and for a
 window-only change `parts [client, ui]`.

@@ -63,11 +63,11 @@ blocks flipped whichever it reached last.
   missing.
 - `uv run --no-project python scripts/tui_gate.py`: 17 cases, 0 failures.
 - `bash scripts/desktop_selftest.sh`: PASS.
-- `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `scripts/submodule_clean_check.sh`, `scripts/git_check.sh`,
   `scripts/server_dry_run_selftest.sh` (PASS · server-dry-run · 4998f21d),
   `scripts/skill_contract.sh`, `scripts/python_check.sh`: exit 0.
-- `mbx test -p gongga-tui --lib`: 10 passed; `mbx test -p gongga-client
+- `cargo test -p gongga-tui --lib`: 10 passed; `cargo test -p gongga-client
   render_wire`: 4 passed.
 
 No Rust test was added. No live home was modified.

@@ -18,9 +18,9 @@ The command layer is installed before detached adoption can emit a restart notic
 
 ## Evidence
 
-- `mbx check -p gongga-server`: exit 0.
-- `mbx test -p gongga-server commands::tests`: 1 passed.
-- `mbx fmt --check`: exit 0.
+- `cargo check -p gongga-server`: exit 0.
+- `cargo test -p gongga-server commands::tests`: 1 passed.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/submodule_clean_check.sh`: exit 0.

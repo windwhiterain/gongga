@@ -31,9 +31,9 @@ height stayed at the old width.
 
 Evidence: `.dev/verify/e45b4d0e-tui-document-resize-height.json`.
 
-- `mbx build`: exit 0, final TUI SHA-256
+- `cargo build`: exit 0, final TUI SHA-256
   `1179291b74a6fa40d399dfb715e08af55cb934efbc3b7d104ebf76433db575ca`.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0, 11 skills.
 - `bash scripts/ship.sh --check`: exit 0; content and build both declare protocol

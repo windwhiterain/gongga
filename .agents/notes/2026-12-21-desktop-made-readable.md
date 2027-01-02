@@ -38,7 +38,7 @@ semantics layer, no server state in the window.
 snapshot shows coloured roles, a bold heading, inline code with a background, italic,
 an underlined link, a bullet, a mono code block, folded calls with summary arguments,
 status dots, green result and red error, a code-block copy button, the command
-window and a live caret. Gates green: `mbx build`, `mbx fmt --check`,
+window and a live caret. Gates green: `cargo build`, `cargo fmt --check`,
 `comments-check`, `test-layout-check`, `scripts/skill_contract.sh`.
 
 ### The selftest timing lesson
@@ -58,7 +58,7 @@ fixed count captures the finished transcript deterministically.
 
 ## Environment note
 
-The shared C: drive filled to 100% mid-work from concurrent sessions' builds; `mbx gc`
-reclaimed it (the sanctioned tool, not `rm -rf target`). A transient `no space on
+The shared C: drive filled to 100% mid-work from concurrent sessions' builds; a cache
+cleanup reclaimed it (the sanctioned route, not `rm -rf target`). A transient `no space on
 device` during a build was this, not a code fault.
 Superseded by `.agents/notes/2026-12-23-desktop-product.md` and `docs/notes/desktop-main.md` (desktop parity rewrite and release verification).

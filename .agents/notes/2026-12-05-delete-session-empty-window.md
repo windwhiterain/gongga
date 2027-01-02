@@ -11,9 +11,9 @@ sticky value. Hidden live sessions still keep their forced pane.
 
 ## Verification
 
-- `mbx build`: exit 0.
-- `mbx test -p gongga-tui --lib`: 10 passed; `mbx test -p gongga-client --lib`: 5 passed.
-- `mbx fmt --check`, `test-layout-check`, and `scripts/skill_contract.sh`: exit 0.
+- `cargo build`: exit 0.
+- `cargo test -p gongga-tui --lib`: 10 passed; `cargo test -p gongga-client --lib`: 5 passed.
+- `cargo fmt --check`, `test-layout-check`, and `scripts/skill_contract.sh`: exit 0.
 - `comments-check`: exit 1 on both `main` and this worktree, with identical counts
   (4 heading violations and 118 section-length violations); no new violation.
 - Real-process TUI scenario: `[main]` appears after `set_session`, disappears after

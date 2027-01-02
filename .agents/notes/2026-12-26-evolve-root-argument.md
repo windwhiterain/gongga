@@ -4,7 +4,7 @@ Session: `markdown_link`
 
 ## 为什么要它
 
-`evolve stage` 要 `mbx build` 的 checkout 原来是从调用 session 的 `cwd` 往上找
+`evolve stage` 要 `cargo build` 的 checkout 原来是从调用 session 的 `cwd` 往上找
 `Cargo.toml` 推出来的（`checkout_of`）。一台 server 服务很多个 session，各自的
 worktree 不同：从主 checkout 的会话调 stage 就会在主 checkout 的 `target/debug`
 上 build —— AGENTS 禁止，且撞窗口在跑的 exe 锁。上一轮只能另起一个 cwd 在

@@ -60,8 +60,8 @@ invariant written above the function). One landed: `fix/skill-separator`, becaus
 unified arm leaves no second copy of the spelling to drift. `fix/landed-separator` is
 superseded; its measurement stands and is cited here.
 
-Gates on the landed sha (`.dev/verify/faf6c88d-landed-separator.json`): `mbx build` exit 0;
-`mbx fmt --check` exit 0; `test-layout-check` 0 violations; `comments-check` 10 errors, the
+Gates on the landed sha (`.dev/verify/faf6c88d-landed-separator.json`): `cargo build` exit 0;
+`cargo fmt --check` exit 0; `test-layout-check` 0 violations; `comments-check` 10 errors, the
 same count as the `e928efaf` baseline and none in `space.rs`; `scripts/skill_contract.sh`
 PASS; `scripts/skill_call_selftest.sh` PASS 6/6, whose package call through `run_skill` is
 the regression own scenario; `scripts/spawn_dir_selftest.sh` every skill scenario green,

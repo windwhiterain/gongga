@@ -43,7 +43,7 @@ fails=0
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
 
 [[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || {
-  echo "build first: mbx build" >&2; exit 1; }
+  echo "build first: cargo build" >&2; exit 1; }
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 child_pid() { tr -d '\r\n' < "$1/server.lock" 2>/dev/null; }
@@ -322,7 +322,7 @@ path, sha, elapsed, fails = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.
 json.dump({
     "area": "session-skill", "sha": sha, "elapsed_s": elapsed,
     "fails": fails, "verdict": "PASS" if fails == 0 else "FAIL",
-    "commands": ["mbx build", "bash scripts/session_skill_selftest.sh"],
+    "commands": ["cargo build", "bash scripts/session_skill_selftest.sh"],
     "scenarios": "import/ls/call/alias/re-import/shadow/isolation/prose/refusal/del/restart/migration",
     "invalid_when": "the skill walk, the sessions.skills column or the 20-to-21 migrator changes",
 }, open(path, "w"), indent=2)

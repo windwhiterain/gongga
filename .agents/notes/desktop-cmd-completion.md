@@ -21,8 +21,8 @@ Bring native desktop `/cmd` completion to TUI parity while keeping shared logic 
 
 ## Verification (2026-12-23)
 
-- `mbx build`, `mbx build -p gongga-desktop`, `mbx build -p gongga-mock-client`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`, `cargo build -p gongga-desktop`, `cargo build -p gongga-mock-client`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0 (moved one pre-existing catalog comment line under `# Invariant` to fit preamble budget, and removed a stale doc line left in TUI).
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/submodule_clean_check.sh`: exit 0.

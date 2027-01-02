@@ -8,7 +8,7 @@ User reported:
 - the non-session command area stacked several `cmd_result` lines even though SPEC gives `last cmd | cmd_result` one row;
 - `send_message` still seemed absent from the trajectory and window.
 
-Constraints: no new Rust tests, no panicking code, builds only through `mbx`, no `SPEC.md` edit, isolated runtime homes.
+Constraints: no new Rust tests, no panicking code, builds only through `cargo`, no `SPEC.md` edit, isolated runtime homes.
 
 ## Observed root causes and findings
 
@@ -27,9 +27,9 @@ Constraints: no new Rust tests, no panicking code, builds only through `mbx`, no
 
 Evidence: `.dev/verify/9af0656c-tui-error-line.json`.
 
-- `mbx check` across protocol/server/client/TUI: exit 0.
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo check` across protocol/server/client/TUI: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0.
 - Session error probe: exit 0; final grid drew `! main: failed to model request: HTTP 400 ...`.

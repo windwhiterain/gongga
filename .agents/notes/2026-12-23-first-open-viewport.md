@@ -26,13 +26,13 @@ identity changes at identical ordinals.
 
 ## Verification
 
-- `mbx check -p gongga-tui -p gongga-desktop`: exit 0.
-- `mbx test -p gongga-tui --lib`: 10 passed.
+- `cargo check -p gongga-tui -p gongga-desktop`: exit 0.
+- `cargo test -p gongga-tui --lib`: 10 passed.
 - Full real TUI gate: 17 cases, 0 failures.
 - Desktop selftest: all checks passed.
 - Real reopen test with the same client home and existing history, no scroll:
   `expect The log is a window` passed, exit 0.
-- `mbx fmt --check`, `comments-check`, `test-layout-check`, and
+- `cargo fmt --check`, `comments-check`, `test-layout-check`, and
   `submodule_clean_check`: exit 0.
 - Live UI evolve: build `063e88fd357b`, TUI `70188`, client `59248`,
   `client.lock=59248`, server parent `70188`; server replayed and resumed 2 turns.

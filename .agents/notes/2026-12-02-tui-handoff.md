@@ -51,7 +51,7 @@ L3 `.dev/verify/back-bottom-frames.txt`：wheel up 30 → wheel down 60 → 新�
   组装 + `Content-Length`）、`crates/tui/src/log.rs`（3 行）。另有未跟踪
   `scripts/monitor_drive.py`。
 - worktree `C:/resource/gongga/.worktrees/tui-unlimited-scroll`，分支 `fix/tui-newer-anchor`，
-  最新提交 `fafee08f`（wip，未合并），`mbx build` 0 error：
+  最新提交 `fafee08f`（wip，未合并），`cargo build` 0 error：
   - `client/src/main.rs`：`PipeSink::line` 把 Command/Result/User/System/Error 写进 journal
   - `client/src/window_cache.rs`：新增 `Cache::line` / `Cache::local_lines`
   - `client/src/window_journal.rs`：`WindowJournal::local_lines`
@@ -77,7 +77,7 @@ L3 `.dev/verify/back-bottom-frames.txt`：wheel up 30 → wheel down 60 → 新�
 1. 用 worktree 二进制（未被占用）重跑 `.dev/verify/reopen-cmd.script`，确认
    `$ send_message ...` 与 `❯ ...` 重开后都在、且每帧各一份。
 2. 通过后把 `fafee08f` 合并进主仓；合并前确认不碰用户那 4 个未提交文件。
-3. 请用户关闭 TUI，再 `mbx build` 出主仓新 exe。
+3. 请用户关闭 TUI，再 `cargo build` 出主仓新 exe。
 4. 只有用户明确同意后才动 server 的 `Kind`。
 
 ## 16:30：重开后 cmd 行的真正根因（已修，待批准合并）
@@ -111,7 +111,7 @@ user 行、答案行都回来，`$ send_message ...` 与 `message accepted by ma
 | 隐藏→显示两轮 | frame 172 两轮都在，两个 `$ send_message` 各一份；再 wheel up 100 能滚回旧行 |
 | **轮次进行中隐藏、结束后显示** | frame 159 整轮都在（隐藏期间到达的行没丢） |
 
-**门**：`mbx build` 无新 warning；client 7 + tui 10 单测通过；`mbx fmt --check` 通过；
+**门**：`cargo build` 无新 warning；client 7 + tui 10 单测通过；`cargo fmt --check` 通过；
 `comments-check` 对基线持平（基线 2 条，改后同样 2 条）；`test-layout-check` 0 violation。
 
 **合并前要用户点头的一点**：这条改动撤掉的是 `forget_held` 文档里那条 Invariant

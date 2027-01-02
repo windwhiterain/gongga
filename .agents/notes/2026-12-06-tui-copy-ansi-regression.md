@@ -13,6 +13,6 @@ across writes for the same reason.
 
 Verification: the current payload reproduces the residue; the reconnected binary
 removes the exact split `CSI _` sequence in the ConPTY harness. Scoped client/TUI
-tests pass (15). Format, layout, skill and ship gates pass. Full `mbx build` remains
+tests pass (15). Format, layout, skill and ship gates pass. Full `cargo build` remains
 blocked by the pre-existing `crates/tui/examples/frame_cost.rs` type mismatch, and
 `client/main.rs` has the same two comment violations as main.

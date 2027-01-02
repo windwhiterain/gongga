@@ -39,8 +39,8 @@ review the compatibility decision at merge.
 
 All gates passed with exit 0:
 
-1. `mbx build`
-2. `mbx fmt --check`
+1. `cargo build`
+2. `cargo fmt --check`
 3. `comments-check --config comments-check.toml`
 4. `test-layout-check --config test-layout.toml`
 5. `bash scripts/skill_contract.sh`

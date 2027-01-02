@@ -33,7 +33,7 @@ pub(super) fn report(d: &Dispatch, args: &protocol::Args, _origin: &Origin) -> O
             text.push_str(&format!("{key}: {}\n", manifest.get(key).unwrap_or("")));
         }
         if manifest.get("clean") == Some("1") {
-            text.push_str("armed: the current successor runs 'mbx clean' before it binds\n");
+            text.push_str("armed: the current successor runs 'cargo clean' before it binds\n");
         }
     }
     if let Some(holder) = lease_holder(&run) {

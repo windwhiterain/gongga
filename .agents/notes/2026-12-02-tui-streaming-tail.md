@@ -19,10 +19,10 @@ separately, and remain visible at the newest position while history scrolls.
 
 ## Verification
 
-- `mbx build`: pass.
-- `mbx test -p gongga-client`: 7 passed.
-- `mbx test -p gongga-tui`: 10 passed.
-- `mbx fmt --check`: pass.
+- `cargo build`: pass.
+- `cargo test -p gongga-client`: 7 passed.
+- `cargo test -p gongga-tui`: 10 passed.
+- `cargo fmt --check`: pass.
 - `test-layout-check --config test-layout.toml`: 0 violations.
 - `comments-check` on each changed Rust file: pass.
 - Full-repo comments baseline: pre-existing violations outside this change.
@@ -55,7 +55,7 @@ Appends clamp it to the new newest row; a wheel press stores the concrete row th
 operator chose and later appends preserve that position. Switching sticky sessions
 also pins the target to its newest rows.
 
-The toolchain was restored. `mbx fmt`, `mbx build`, 7 client tests and 10 TUI
+The toolchain was restored. `cargo fmt`, `cargo build`, 7 client tests and 10 TUI
 tests pass. A full-pane stream no longer trims or scrolls invisible history:
 history is pinned while its height is zero, so collapsing the stream returns to
 the newest rows instead of an old offset.

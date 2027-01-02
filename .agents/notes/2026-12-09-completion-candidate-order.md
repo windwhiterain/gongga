@@ -66,8 +66,8 @@ the sticky value, then recently used, then the rest.`
 
 ## Verification (731bdad7, the code under test)
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 1 on the existing baseline, 141
   violations in this tree and 141 in main; the changed files alone: `catalog.rs`,
   `complete.rs`, `used.rs`, `sticky_value.rs`, `window_state.rs`, `window_sync.rs`,

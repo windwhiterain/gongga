@@ -40,10 +40,10 @@ new server = this worktree `target/debug/gongga-server.exe`.
   cleanly with `write is missing required argument(s): path, content`.
 
 ## Gates / tests (clean env: Git `usr/bin` first in PATH, no `MSYS_NO_PATHCONV`)
-- All exit 0: `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- All exit 0: `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `submodule_clean_check.sh`, `git_check.sh`, `server_dry_run_selftest.sh`,
   `skill_contract.sh`, `python_check.sh`, `migrate_chain_check.sh`,
-  `mbx test -p gongga-server command`, `mbx test -p gongga-server catalog`,
+  `cargo test -p gongga-server command`, `cargo test -p gongga-server catalog`,
   `skill_call_selftest.sh`, `catalog_refresh_selftest.sh`.
 - Note: `catalog_refresh_selftest.sh` failed once with `INITIAL=True` (script's own
   race: local git fetch landed `reviewer` ~120 ms before client connected, proven by

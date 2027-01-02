@@ -27,7 +27,7 @@ seen() { grep -qF -- "$1" "$out"; }
 
 client_bin="$bin/gongga-client.exe"
 [[ -x "$client_bin" ]] || client_bin="$bin/gongga-client"
-[[ -x "$client_bin" ]] || { echo "build first: mbx build" >&2; exit 1; }
+[[ -x "$client_bin" ]] || { echo "build first: cargo build" >&2; exit 1; }
 
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 client_pid() { [[ -s "$chome/client.lock" ]] && tr -d '\r\n' < "$chome/client.lock"; }

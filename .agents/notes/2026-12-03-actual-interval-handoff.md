@@ -35,9 +35,9 @@ In the isolated worktree, with real TUI processes:
 - `keep_rows=20`: shrink preserved the viewport and bottom navigation;
 - same-home restart: empty front-end run was replaced from the server tail;
 - duplicate user-row frames: 0 in the final scenarios;
-- `mbx build -j 1`: exit 0;
-- `mbx test -j 1 -p gongga-client --lib`: 5 passed;
-- `mbx fmt --check`: exit 0;
+- `cargo build -j 1`: exit 0;
+- `cargo test -j 1 -p gongga-client --lib`: 5 passed;
+- `cargo fmt --check`: exit 0;
 - test-layout: 0 violations;
 - comments: baseline 125, current 107, new 0;
 - skill contract: passed.
@@ -120,7 +120,7 @@ were removed; the concurrent `seq -> index` client edits remain unstaged.
 
 The main TUI currently running from
 `C:/resource/gongga/target/debug/gongga-tui.exe` predates `0a45f172`. After the
-user closes that window, run `mbx build -j 1` in the main worktree and restart
+user closes that window, run `cargo build -j 1` in the main worktree and restart
 the TUI. Do not hand-copy the side-target binary and do not kill the user's
 window.
 

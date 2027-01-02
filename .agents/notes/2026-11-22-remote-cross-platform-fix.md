@@ -55,9 +55,9 @@ cancel, evolve or point a bundle at the user's server.
 
 ## Gate exits
 
-- `mbx build`: 0 (55.37 s; 213 cache hits, 47 misses). Existing unrelated warnings remain;
+- `cargo build`: 0 (55.37 s; 213 cache hits, 47 misses). Existing unrelated warnings remain;
   the new code emitted none.
-- `mbx fmt --check`: 0. `git diff --check` in both repositories: 0.
+- `cargo fmt --check`: 0. `git diff --check` in both repositories: 0.
 - `comments-check`: baseline `fd7fb0e7` exit 1 and current `e2f775f6` exit 1; all counts,
   per-file folds and violations are exactly identical. Both have 101 existing findings
   (2 heading, 99 length) across 26 files; 146 files checked. No new finding.

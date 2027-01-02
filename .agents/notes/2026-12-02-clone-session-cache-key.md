@@ -15,8 +15,8 @@ merge.
 
 Verification:
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `11-to-12.py` on a temporary SQLite database: exit 0; second run is a no-op
   and non-empty keys are preserved.
 - Real server on the rebased build: `source` and `clone` have equal

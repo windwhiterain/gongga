@@ -14,7 +14,7 @@ server was not there.
 
 `scripts/cross_payload.sh` already knew how to build one peer's pair, but nothing
 called it from the bundle build, and its knowledge (zig archive and checksum,
-`rustup target add`, the C-toolchain wrappers, `rust-lld`, `MBX_CC=false`) was in
+`rustup target add`, the C-toolchain wrappers, `rust-lld`) was in
 that shell only.
 
 ## What is new
@@ -59,7 +59,7 @@ the bundle places it. That is the same rule the local five already followed.
 
 - `bash scripts/build.sh` → 7 programs in `target/payload/debug`, manifest names
   the five plus `gongga-runner.linux-x86_64` and `gongga-relay.linux-x86_64`.
-- `mbx build -p gongga-bundle` → exit 0; `bash scripts/bundle.sh` → exit 0,
+- `cargo build -p gongga-bundle` → exit 0; `bash scripts/bundle.sh` → exit 0,
   `.dev/dist/gongga` 222 MB, `--version` twice in a scratch home.
 - The bundle run with `GONGGA_HOME=.dev/bundle-probe ./target/debug/gongga.exe
   --version` placed 7 files in `<home>/payload/<stamp>/`.
@@ -68,7 +68,7 @@ the bundle places it. That is the same rule the local five already followed.
   `7F 45 4C 46` — the cross pair is ELF, not a renamed Windows binary.
 - `bash scripts/cross_payload.sh` → exit 0, the pair in `target/debug`, unchanged
   command and output.
-- `mbx build` 0, `mbx fmt --check` 0, `test-layout-check` 0 violations,
+- `cargo build` 0, `cargo fmt --check` 0, `test-layout-check` 0 violations,
   `skill_contract.sh` PASS, `comments-check` 124 (same as `main`; one new section
   was shortened until the count matched).
 

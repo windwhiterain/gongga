@@ -51,9 +51,9 @@ mentor could not be asked.
   only the model's answer; no `tool_call`/`tool_result`; the head's plan roots at the
   note's own `@file`; `live_compact_origin_index` NULL; the request after the cut carries
   the note once.
-- `mbx build`, `mbx fmt --check`, `comments-check` (at the baseline: 4 pre-existing
+- `cargo build`, `cargo fmt --check`, `comments-check` (at the baseline: 4 pre-existing
   files), `test-layout-check` (0), `scripts/skill_contract.sh` (PASS),
-  `mbx test -p gongga-server` (43 pass, 1 pre-existing red:
+  `cargo test -p gongga-server` (43 pass, 1 pre-existing red:
   `memory::tests::a_stated_capacity_refusal_counts`, red on main too).
 
 ## Publishing order — this is the constraint
@@ -62,7 +62,7 @@ The new skill **requires** the new server. Against an older build the answer to 
 call is appended as a row and the next request fails: the transcript would be broken
 for good. So:
 
-1. build and run the new server (this branch merged to main, `mbx build`, restart);
+1. build and run the new server (this branch merged to main, `cargo build`, restart);
 2. only then `scripts/ship.sh -m "handoff: keep nothing but the note"`.
 
 The content commit is `fe558d3` in `ship/`, unpushed on purpose.

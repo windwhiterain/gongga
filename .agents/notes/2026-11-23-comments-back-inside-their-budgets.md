@@ -41,8 +41,8 @@ in shorter form.
 characters are the sum of its lines' text plus 2 per non-blank line and 1 per blank, minus 1,
 with the heading line itself counted in its own section.
 
-Gates on `a56fd434`, all exit 0: `comments-check` (0 violations), `mbx build`, `mbx fmt --check`,
-`test-layout-check` (0), `scripts/skill_contract.sh`, `mbx test -p gongga-server --lib`
+Gates on `a56fd434`, all exit 0: `comments-check` (0 violations), `cargo build`, `cargo fmt --check`,
+`test-layout-check` (0), `scripts/skill_contract.sh`, `cargo test -p gongga-server --lib`
 (40 passed, 0 failed), `scripts/ship.sh --check --local` (protocol 16 = 16, in agreement —
 run from the main checkout because this worktree holds no `ship` submodule, and no ship path
 changed). Record: `.dev/verify/a56fd434-comments.json`.
@@ -58,9 +58,9 @@ comment edits, in a different region (mine at ~200/752/809/974, that change at ~
 merge auto-merged cleanly. `main` was clean both times and the merge landed on it directly.
 
 Gates on the merge result (`9d363f23`, run in the worktree before the merge): `comments-check`
-0 violations, `mbx fmt --check`, `mbx build`, `mbx test -p gongga-server --lib` (40 passed),
+0 violations, `cargo fmt --check`, `cargo build`, `cargo test -p gongga-server --lib` (40 passed),
 `test-layout-check` (0), `scripts/skill_contract.sh` — all exit 0. On `main` afterwards,
-`comments-check` is 0; `mbx build` there fails with **exit 101, zero compile errors** — `target\debug\gongga-tui.exe` is held open by the running TUI (pid 82820, the live session, with
+`comments-check` is 0; `cargo build` there fails with **exit 101, zero compile errors** — `target\debug\gongga-tui.exe` is held open by the running TUI (pid 82820, the live session, with
 its server on :9700), which the linker cannot replace. That is a file lock on a checkout whose
 binary is in use, not a defect in this merge, and the same build passed in the worktree.
 

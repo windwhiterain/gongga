@@ -24,9 +24,9 @@ build/request results for this change.
 
 Build `3b0a42c6`:
 
-- `mbx build`: pass.
-- `mbx fmt --check`: pass.
-- `mbx test -p gongga-server llm::tests`: 5 passed, 0 failed.
+- `cargo build`: pass.
+- `cargo fmt --check`: pass.
+- `cargo test -p gongga-server llm::tests`: 5 passed, 0 failed.
 - `comments-check`: exit 1 with 107 existing violations, down from the baseline's
   110; zero violations in the files changed here.
 - `test-layout-check`: 0 violations.

@@ -35,7 +35,7 @@
   `17124`/`SYSTEM`/`Administrators` 且关继承。结果：`PASS · 43s · 0 failures · 0 skips ·
   9b63aacafacc`。
 - `scripts/channel_selftest.sh`：`PASS · 79s`（上一轮那条"一次性输出尾部带控制台转义"的存量红这轮没出现）。
-- `scripts/handoff_selftest.sh`：FAILURES: none；`scripts/skill_contract.sh`：PASS 11 skills；`mbx build`/`mbx fmt --check`：0；`test-layout-check --config test-layout.toml`：13 packages，0 violations。
+- `scripts/handoff_selftest.sh`：FAILURES: none；`scripts/skill_contract.sh`：PASS 11 skills；`cargo build`/`cargo fmt --check`：0；`test-layout-check --config test-layout.toml`：13 packages，0 violations。
 - `scripts/ship.sh --check`：content HEAD `d8eecfba0025`，protocol 22 = 22，已推送。
 - `comments-check`：整仓本来就是红的（130 条存量，32 个文件）。对本次改过的 11 个 `crates/server` 文件按 base `daa8c0da` 逐文件比：无一新增（`config.rs` 1→0、`store.rs` 2→0，`agent.rs` 6→6 只是加了一行字段）。
 - 记录：`.dev/verify/a67d9fd9-mode-permissions.json`。
@@ -99,7 +99,7 @@ selftest 场景 7 改成真正测热更新：同一个 server 生命周期里，
 ## 合并与生效
 
 1. **合并**：main 原样停在 `daa8c0da`，所以 `feature/mode-permissions` 是快进。另一个 session 的 WIP（11 个文件、360 insertions，含 5 个未跟踪笔记）先 `git stash push -u` 存好，快进到 `882a988d`，再 `git stash apply`：无冲突，只有行号和 index 哈希变化（`diff -u` 两份 patch 验证），随后 `stash drop`。分支已删，worktree 已移除，WIP 原样留在工作树里。后续 `fix/exec-live`（热更新）也快进到 `917d40b3`；它只改 `channel.rs`、`lib.rs`、docs、selftest 和这份笔记，与那个 session 的 WIP 不重叠，所以没有再用 stash。
-2. **构建与当前卡点**：合并后的代码 + 另一个 session 的 WIP 编译通过（`mbx build -p gongga-server -p gongga-relay` 退出 0）。现在 live server（PID 45364，15:11 起）和它的 TUI（PID 55288）还跑着旧二进制并锁住 `target/debug/gongga-server.exe` / `gongga-tui.exe`，所以 `mbx build` 只失败在 `failed to remove file`——文件锁，不是编译错误。关掉 TUI → `mbx build` → 重开。
+2. **构建与当前卡点**：合并后的代码 + 另一个 session 的 WIP 编译通过（`cargo build -p gongga-server -p gongga-relay` 退出 0）。现在 live server（PID 45364，15:11 起）和它的 TUI（PID 55288）还跑着旧二进制并锁住 `target/debug/gongga-server.exe` / `gongga-tui.exe`，所以 `cargo build` 只失败在 `failed to remove file`——文件锁，不是编译错误。关掉 TUI → `cargo build` → 重开。
 3. **live home 现状**：`~/.gongga/version` = 15，`14-to-15.py` 已跑；ship `main` = `19491d5`，`local` = `0ebfb4f`（三张 exec 表都在）。剩下的只是重启到 `917d40b3`：重启后 `[exec.all]` / `[exec.read]` 可用，并且以后改 `[exec]` / `[channel.*]` 不再需要重启。当前运行的仍是快照 build，所以现在改表仍然要重启——这正是这个 follow-up 修掉的东西。
 
 内容的分发路径本机是 `C:/resource/gongga/ship`（live home 的 `[ship] url`），不是 GitHub。记录时它的 `main` 停在 `315d852`，而且与 GitHub 的 `main` 分叉（缺 `8e5f1ed` 的 marker 改动）。已把 `origin/main`（`d8eecfb`，含 `8e5f1ed` + `b7ef81e` + 本轮 modes）merge 进这个 checkout 的 `main`：`19491d5`，树与 `d8eecfb` 完全一致（`git diff 19491d5 d8eecfb` 为空），并推回 GitHub（`origin/main` = `19491d5`，`scripts/ship.sh --check` 退出 0）。保留 merge 提交而不是把 main 指到 `d8eecfb`，是因为 live home 的 `main`（`315d852`）不是 `d8eecfb` 的祖先：只有第一父是 `315d852` 的 `19491d5` 能让它**快进**，而 home 的 fetch 只做快进。live home 下一次 fetch 会到 `19491d5`，再把它的 `local`（`3e6c739`，加 `[exec]`）rebase 上去。

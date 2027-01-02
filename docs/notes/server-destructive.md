@@ -8,7 +8,7 @@ never delete. The wall held, and that was the problem: an account that cannot de
 cannot commit a cache either. `uv` answered `failed to remove file …: 拒绝访问。(os error
 5)`, cargo, pnpm, pdm and every tool that replaces a file by writing beside it and
 renaming failed the same way. The attempt to fix it by carving holes in the grant
-(`.cargo`, `Temp`, `mbx`, then `%LOCALAPPDATA%`) never converged: any cache the machine
+(`.cargo`, `Temp`, then `%LOCALAPPDATA%`) never converged: any cache the machine
 had not thought of yet is a new hole, and every hole is a directory the channel can no
 longer clean or a `PATH` entry it can no longer find. The operator's verdict
 (2026-12-08) was to delete the mode and put a *guess* in its place: the harness reads

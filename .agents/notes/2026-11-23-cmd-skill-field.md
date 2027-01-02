@@ -50,8 +50,8 @@ main: `scripts/ship.sh -m ...`.
 
 ## Verification (run on real processes, worktree build)
 
-- `mbx build`: green (warnings are the pre-existing dead-code set, unchanged).
-- `mbx fmt --check`: 0. `comments-check`: 10 errors now = 10 on baseline (all pre-existing;
+- `cargo build`: green (warnings are the pre-existing dead-code set, unchanged).
+- `cargo fmt --check`: 0. `comments-check`: 10 errors now = 10 on baseline (all pre-existing;
   the ones this change introduced were shortened to budget). `test-layout-check`: 0.
 - `scripts/skill_contract.sh`: PASS 11 skills.
 - `scripts/cmd_selftest.sh`: PASS (a package skill runs via `Cmd.skill`; body/unknown refused).

@@ -123,7 +123,7 @@ conflicting skills reported unavailable.
   `/hello` + `/cmd`; harness-state writes via UDP's `persist_command` (stored + broadcast),
   read answer-rows returned in `rows`, never broadcast; `command_id` from an `AtomicU64`
   starting at `1<<63` to avoid UDP call_id collision. Endpoint in `server.http` +
-  `GONGGA_HTTP` (server.lock stays pid-only). Gates exit 0: mbx build, mbx fmt --check,
+  `GONGGA_HTTP` (server.lock stays pid-only). Gates exit 0: cargo build, cargo fmt --check,
   comments-check, test-layout-check, submodule_clean_check, skill_contract, git_check; a real
   temp-home curl probe (401/400/200, stored write readable via get_trajectory, read rows
   returned, skill call as the session) with full cleanup. Caveat: `httpdate` is a new wheel.
@@ -136,7 +136,7 @@ conflicting skills reported unavailable.
   `subagent._published` calls `ls_session`; `gongga_cli.py` prints an HTTP-era `cmd_result`
   frame; `remote/_remote.py` no longer imports the removed `gongga._event`. Real temp-home
   probe exit 0 (connect/catalog, new_session, ls_skill, skill self_config, direct self_config,
-  CLI). Gates exit 0: mbx build/fmt, comments-check, test-layout, submodule_clean,
+  CLI). Gates exit 0: cargo build/fmt, comments-check, test-layout, submodule_clean,
   skill_contract; `ship.sh --check` exit 1 (expected: publication deferred, detached WIP, stale
   main).
 - INCIDENT (worker probe, recorded honestly): one intermediate probe's cleanup matcher used
@@ -190,7 +190,7 @@ conflicting skills reported unavailable.
   (protocol 38) via `scripts/ship.sh -m`; the temporary `local` branch was removed and the
   content checkout left on `main`. Harness: `feature/ptc` merged into main as `3d758651`
   (protocol 38), reconciling the other session's concurrent `8006ceb5` mentor-notice fix; the
-  main-checkout WIP was stashed across the merge and popped back intact. Verified: `mbx build`
+  main-checkout WIP was stashed across the merge and popped back intact. Verified: `cargo build`
   exit 0 and `ptc_selftest.py` PASS on the merged build (`PASS · 38.22s · build 3d758651`).
   Remaining: deploy the new build to the live home (it installs content 38 at its next
   start/evolve; until its build reads 38 it keeps 37 — no break). The live home is being

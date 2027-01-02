@@ -7,7 +7,7 @@ User reported:
 1. `cmd` was not rendered.
 2. Read-only commands must not enter a session trajectory.
 
-Constraints: no new Rust tests, no panicking code, builds only through `mbx`, isolated test home, no changes to `SPEC.md`.
+Constraints: no new Rust tests, no panicking code, builds only through `cargo`, isolated test home, no changes to `SPEC.md`.
 
 ## Observed root causes
 
@@ -25,9 +25,9 @@ Constraints: no new Rust tests, no panicking code, builds only through `mbx`, is
 
 Evidence: `.dev/verify/14129a14-tui-cmd-render.json`.
 
-- `mbx check -j 1 -p gongga-client -p gongga-tui`: exit 0.
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo check -j 1 -p gongga-client -p gongga-tui`: exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0, 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0, 11 skills.
 - Real TUI harness on the rebased build: exit 0, 9 frames, 19.048 s. The local-command probe showed both `/set_render --block_size 2` and its result; the extended probe showed `$ ls_session` and its JSON result.

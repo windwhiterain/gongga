@@ -112,5 +112,5 @@ A 60023-token fully visible request was refused as intended. Masked 60023-token 
 FlexAttention prefill remains a performance limitation, not a demonstrated semantic
 pass. These attempts are not counted as successful long-tape verification.
 
-`mbx build` passed after the final generation guard. clean-disk ran after the mbx low
+`cargo build` passed after the final generation guard. clean-disk ran after the low
 space report: exit 0, 415547392 bytes actually freed, `recycle_left=0`.

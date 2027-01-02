@@ -17,11 +17,11 @@ cleanup() {
 trap cleanup EXIT
 
 [[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || {
-  echo "build first: mbx build" >&2
+  echo "build first: cargo build" >&2
   exit 1
 }
 [[ -x "$bin/gongga-tui.exe" || -x "$bin/gongga-tui" ]] || {
-  echo "build first: mbx build" >&2
+  echo "build first: cargo build" >&2
   exit 1
 }
 

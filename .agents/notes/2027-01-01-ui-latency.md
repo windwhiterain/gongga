@@ -57,12 +57,12 @@
 - Replica real-process probe (exit=0): 40-row `Room` fill wrote 40 rows to isolated
   `state.db`, 0 duplicate `(session_id, [index])` groups, 0 replica error logs; DESC
   session delete removed all 40 rows under server triggers.
-- Gates with real exit codes 0: `mbx build`, `mbx fmt --check`, `comments-check`,
+- Gates with real exit codes 0: `cargo build`, `cargo fmt --check`, `comments-check`,
   `test-layout-check`, `submodule_clean_check.sh`, `git_check.sh`,
   `server_dry_run_selftest.sh` (after initializing worktree submodules),
   `skill_contract.sh`, `python_check.sh` (with GNU `/usr/bin` ahead of Windows find/sort),
-  `migrate_chain_check.sh`, `mbx test -p gongga-protocol -p gongga-client`,
-  `mbx test -p gongga-server outline`, `mbx test -p gongga-server store`, L3
+  `migrate_chain_check.sh`, `cargo test -p gongga-protocol -p gongga-client`,
+  `cargo test -p gongga-server outline`, `cargo test -p gongga-server store`, L3
   `client_input_selftest.sh`, `client_copy_selftest.sh`, `outline_selftest.sh`.
 - Not run: `handoff_selftest.sh` (schema/handoff untouched), `ship.sh --check` network
   part (ship content untouched; pre-commit local check runs). Live `evolve` not run

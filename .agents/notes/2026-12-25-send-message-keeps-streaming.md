@@ -57,9 +57,9 @@ The streaming display was gated by the transcript row interval.
   (`.dev/live/20261225-132402/`): `❯ second message while the answer streams` is
   drawn, the turn finishes idle, no duplicated text.
 - `scripts/tui_gate.py`: 15 cases, 0 failures.
-- `mbx test -p gongga-client`: 5 passed; `mbx test -p gongga-server agent::tests`:
+- `cargo test -p gongga-client`: 5 passed; `cargo test -p gongga-server agent::tests`:
   12 passed.
-- `mbx build`, `mbx fmt --check`, `comments-check --config comments-check.toml`,
+- `cargo build`, `cargo fmt --check`, `comments-check --config comments-check.toml`,
   `test-layout-check --config test-layout.toml`,
   `bash scripts/submodule_clean_check.sh`, `bash scripts/git_check.sh`,
   `bash scripts/skill_contract.sh`: all exit 0.

@@ -71,8 +71,8 @@ string.
 
 ## Verified so far
 
-- `mbx fmt --check`: exit 0.
-- `mbx build`: exit 0, with `mbx[cache]: 0 hits, 4 misses, ...` on the post-rebase build.
+- `cargo fmt --check`: exit 0.
+- `cargo build`: exit 0 on the post-rebase build.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/submodule_clean_check.sh`: exit 0.

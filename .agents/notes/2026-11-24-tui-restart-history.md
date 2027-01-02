@@ -133,8 +133,8 @@ still owed -- only the journal stamp is kept.
 A/B verified (`.dev/verify/restart-older/verify.py`, direct-insert transcript, no
 LLM): old binary appends stamps `[0, 50]` on restart (join zeroed the stamp, server
 re-fetched); fixed binary appends **0 records** (stamp kept, disk restore ran).
-Gates: `mbx build -p gongga-client` green, `mbx test -p gongga-client` 7 passed,
-`mbx fmt --check` clean, `comments-check` matches the baseline (no new violation),
+Gates: `cargo build -p gongga-client` green, `cargo test -p gongga-client` 7 passed,
+`cargo fmt --check` clean, `comments-check` matches the baseline (no new violation),
 `test-layout-check` 0. Main checkout's `gongga-client.exe` rebuilt with the fix, so
 the operator's next TUI restart picks it up. Worktree and feature branch removed.
 
@@ -199,7 +199,7 @@ streaming answer could draw ahead of the reasoning it answered. Fix: `attach`
 inserts before the first newer row, and `reindex` sorts each ledger by `index` (no
 index yet stays last) -- position is the row, not the arrival (`crates/tui/src/log.rs`).
 
-Gates: build green, `mbx test -p gongga-tui` 10 passed, `mbx fmt --check` clean,
+Gates: build green, `cargo test -p gongga-tui` 10 passed, `cargo fmt --check` clean,
 `comments-check` clean on log.rs, `test-layout-check` 0. The running window held
 `gongga-tui.exe` (os error 5), so the old exe was renamed to `gongga-tui.exe.held`
 and the fixed one built in place -- the next restart through the launcher loads it.
@@ -224,7 +224,7 @@ before the first block whose `from` is newer (`reindex` calls `attach`, so it so
 too); a block with no row yet stays last. Verified the exact regression the
 operator hit -- send to a turn-ended session -- with `turn-end.script`: turn 1's
 answer (rows 10-15) draws, then `TURN TWO` (17-18) and its streaming (21-23) are
-**below** it, not above. Gates: build, `mbx test -p gongga-tui` 10, fmt, comments,
+**below** it, not above. Gates: build, `cargo test -p gongga-tui` 10, fmt, comments,
 layout all green. The operator's original 'output above reasoning while streaming'
 symptom is still not reproduced by the fake, so it stays unverified.
 

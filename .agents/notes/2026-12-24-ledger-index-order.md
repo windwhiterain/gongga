@@ -46,11 +46,11 @@ blocks' `top` values so physical order has neither a gap nor an overlap.
 - `.dev/ledger-order.log`: fixed `[1,2,3,0]` trace.
 - Both focused runs used the real TUI and mock client, exit 0.
 - Final focused mock against the completed fix: exit 0.
-- `mbx build`: exit 0.
-- `mbx test -p gongga-tui --lib`: exit 0, 10 passed.
+- `cargo build`: exit 0.
+- `cargo test -p gongga-tui --lib`: exit 0, 10 passed.
 - Real scrolled two-pane scenario (`link` scrolled up, `escape` added, new `link`
   message written): exit 0.
-- `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `scripts/submodule_clean_check.sh`, `scripts/git_check.sh`,
   `scripts/server_dry_run_selftest.sh`, and `scripts/skill_contract.sh`: exit 0.
 

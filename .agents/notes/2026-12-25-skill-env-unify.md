@@ -268,7 +268,7 @@ Decisions confirmed with the user:
 
 ### Verification plan
 
-From the worktree: `mbx build`, `mbx fmt --check`,
+From the worktree: `cargo build`, `cargo fmt --check`,
 `comments-check --config comments-check.toml`,
 `test-layout-check --config test-layout.toml`,
 `bash scripts/skill_call_selftest.sh`, `session_skill_selftest.sh`,

@@ -5,7 +5,7 @@ Branch: `feature/evolve-version-metadata`
 
 ## Decision
 
-A full `mbx build` already leaves a coherent target set. Evolve copies those four
+A full `cargo build` already leaves a coherent target set. Evolve copies those four
 binaries and reads `gongga-client --version` once for the manifest build id. The
 previous four-way version comparison was redundant for a full build.
 

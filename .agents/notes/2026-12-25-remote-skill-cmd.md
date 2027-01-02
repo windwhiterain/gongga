@@ -61,7 +61,7 @@ Implemented in `feature/remote-skill-cmd`:
 
 Evidence (verification at `HEAD` before the note commit):
 
-- `mbx build` exit 0; `mbx fmt --check` exit 0.
+- `cargo build` exit 0; `cargo fmt --check` exit 0.
 - `comments-check --config comments-check.toml` exit 0; `test-layout-check` 0 violations.
 - `scripts/remote_skill_selftest.sh`: PASS · 11 scenarios · 20s (direct runner, own peer
   home): peer cwd, no leaked harness env, runtime marker, remote schema typing, remote

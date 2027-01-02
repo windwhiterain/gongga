@@ -31,7 +31,7 @@ Make the agent-facing Gongga control interface complete and rename the public
 
 Passed:
 
-- `mbx fmt --check` and `mbx build` (exit 0; existing workspace warnings remain).
+- `cargo fmt --check` and `cargo build` (exit 0; existing workspace warnings remain).
 - `comments-check --config comments-check.toml` (exit 0 after shortening an
   overlong existing invariant comment).
 - `test-layout-check --config test-layout.toml` (exit 0).

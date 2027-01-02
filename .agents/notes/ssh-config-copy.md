@@ -31,7 +31,7 @@
   `id_ed25519_no-del-home`; default `ssh whiting-main true` returned `exit=0`.
 - Published content: `08387c2` (config and known_hosts copy), then `256600d`
   (ACL order); protocol 23, `ship.sh` reported `in agreement, and published`.
-- Repository gates: worktree `mbx build` exit 0; `mbx fmt --check` exit 0;
+- Repository gates: worktree `cargo build` exit 0; `cargo fmt --check` exit 0;
   `test-layout-check` exit 0; `skill_contract.sh` exit 0; `ship.sh --check`
   exit 0. The root checkout build exited 1 because its live
   `target/debug/gongga-tui.exe` was locked (`os error 5`); the independent

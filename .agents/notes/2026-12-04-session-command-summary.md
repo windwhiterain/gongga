@@ -30,13 +30,13 @@ drew it with the user-message mark and joined command and result with ` | `.
 - Real TUI process driven by `scripts/mock_ui.py` produced two adjacent rows:
   `$ send_message·tui2` and `→ message queued`. The message body was absent from
   the folded command row.
-- `mbx build`: exit 0.
-- `mbx check -p gongga-server -p gongga-client -p gongga-tui`: exit 0.
+- `cargo build`: exit 0.
+- `cargo check -p gongga-server -p gongga-client -p gongga-tui`: exit 0.
 - Server tests: 47 passed with the known unrelated
   `memory::tests::a_stated_capacity_refusal_counts` filtered out. The unfiltered
   run failed only that test.
 - Client/TUI tests: 5 + 10 passed.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check`: exit 0; 0 violations.
 - `bash scripts/skill_contract.sh`: exit 0; PASS.
 - `bash scripts/ship.sh --check`: exit 0; content and build both protocol 23.

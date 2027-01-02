@@ -61,9 +61,9 @@ host, its client child, a Node WebSocket driver and headless Edge over CDP. All 
   `#/s/probe2`, the transcript drew the skills' first message, and a line typed after
   it started a turn that was answered; the request carried `@skill(web-search)`.
 
-Gates: `mbx build`, `mbx build -p gongga-webui`, `mbx fmt --check`, `comments-check`,
+Gates: `cargo build`, `cargo build -p gongga-webui`, `cargo fmt --check`, `comments-check`,
 `test-layout-check`, `scripts/git_check.sh`, `scripts/submodule_clean_check.sh`.
 
-`mbx build -p gongga-desktop` fails on `crates/desktop/src/pipe.rs:65`: an `Args`
+`cargo build -p gongga-desktop` fails on `crates/desktop/src/pipe.rs:65`: an `Args`
 initializer missing `evolve_phase` and `evolve_spawn_server` — already broken on `main`,
 not touched here (desktop is not in default-members).

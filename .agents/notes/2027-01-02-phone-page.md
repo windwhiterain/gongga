@@ -40,7 +40,7 @@ server 14) — so the run used its own server.
   earlier answer and the tool call line (`⚙`); typing `from the phone` and pressing
   send draws the user row and the second turn answers.
 
-Gates: `mbx build` 0, `mbx build -p gongga-webui` 0, `mbx fmt --check` 0,
+Gates: `cargo build` 0, `cargo build -p gongga-webui` 0, `cargo fmt --check` 0,
 `comments-check` 0, `test-layout-check` 0 (13 packages), `scripts/git_check.sh` 0.
 
 ## Not done, on purpose

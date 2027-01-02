@@ -47,7 +47,7 @@
 
 ## Verification (worktree, exit codes)
 
-`mbx build` 0, `mbx fmt --check` 0, `comments-check` 0, `test-layout-check` 0, `git_check.sh` 0,
+`cargo build` 0, `cargo fmt --check` 0, `comments-check` 0, `test-layout-check` 0, `git_check.sh` 0,
 `migrate_chain_check.sh` 0, `skill_contract.sh` 0, `submodule_clean_check.sh` 0,
 `ship.sh --check` 0, `python_check.sh` 0 (after `gongga-agents` init), `server_dry_run_selftest.sh` 0,
 `handoff_selftest.sh` 0, `channel_selftest.sh` PASS (68 s), `channel_remote_selftest.sh` skip (no peer).

@@ -47,8 +47,8 @@ nothing reads), and the `mode` parameters that existed only to branch on it.
 
 ## Observed
 
-- `mbx build` — no errors, no new warnings (`mask-visible`, off `9beb907a`).
-- `mbx test -p gongga-server --lib` — 43 passed, 1 failed:
+- `cargo build` — no errors, no new warnings (`mask-visible`, off `9beb907a`).
+- `cargo test -p gongga-server --lib` — 43 passed, 1 failed:
   `memory::tests::a_stated_capacity_refusal_counts`. That assertion is pre-existing:
   `capacity_refusal` has no `too many queued requests` word and neither it nor
   `memory_tests.rs` is touched by this change (`git diff -U0 … | grep -i capacity` → nothing).

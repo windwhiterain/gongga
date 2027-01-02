@@ -32,7 +32,7 @@ failed: steps.session_id, steps.turn, steps.step, steps.start_index`. The refuse
 
 ## Verification
 
-- `mbx build`: pass. `mbx fmt --check`: pass. `skill_contract.sh`: PASS.
+- `cargo build`: pass. `cargo fmt --check`: pass. `skill_contract.sh`: PASS.
   `test-layout-check`: 0 violations. `comments-check`: whole tree baseline-red; `store.rs`
   and `migrate.rs` are not among the violating files.
 - A copy of the real database (955 MB): `10-to-11`, `11-to-12`, `12-to-13` exit 0; 27,990

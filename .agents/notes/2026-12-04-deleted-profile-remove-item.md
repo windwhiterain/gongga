@@ -30,7 +30,7 @@ killed the shell, so the delete stopped part way.
   `.stepcode/`, `.steppage-mcp/`, `.sheetagent/`, `.thumbnails/`,
   `.ai_completion/`, `.icube-remote-ssh/`
 
-Survived: `AppData/` (Temp, mbx, pnpm, npm, WinGet, VS Code data), Desktop,
+Survived: `AppData/` (Temp, pnpm, npm, WinGet, VS Code data), Desktop,
 Documents, Downloads, OneDrive, the three SSH private keys, `~/.gongga/gongga.db`
 (1.3 GB), `~/.gongga-client/`, and the whole `C:\resource\gongga` checkout.
 

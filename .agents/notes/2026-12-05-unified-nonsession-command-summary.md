@@ -26,9 +26,9 @@ behavior used by session commands.
 - Real TUI process driven by `scripts/mock_ui.py` produced adjacent non-session
   rows `$ send_message·tui2` and `→ message queued`; the message body was absent
   from the folded command row.
-- `mbx check -p gongga-server -p gongga-client -p gongga-tui`: exit 0.
+- `cargo check -p gongga-server -p gongga-client -p gongga-tui`: exit 0.
 - Client/TUI tests: 5 + 10 passed.
-- `mbx fmt --check`, `test-layout-check`, and `skill_contract.sh`: exit 0.
+- `cargo fmt --check`, `test-layout-check`, and `skill_contract.sh`: exit 0.
 - Changed Rust files compared with `HEAD`: 0 new comment violations. The
   repository-wide comment gate remains red on existing violations.
 - `ship.sh --check`: protocol agrees at 23; exit 3 because origin did not answer,

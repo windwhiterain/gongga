@@ -88,7 +88,7 @@ the two 23s agree.
   missing user/password/stamp, changes nothing), and `__main__.py --check` JSON.
 - `python python/schemas.py --check skills` — the generated `schema.json` matches.
 - `python python/gongga_skill.py` manifest — exactly `check`, `remove`, `setup`.
-- `mbx build`, `mbx fmt --check`, the Rust gates and the channel/relay selftests: see
+- `cargo build`, `cargo fmt --check`, the Rust gates and the channel/relay selftests: see
   the gate record in the parent report.
 - `gongga-server --check-config` on a throwaway home: `create = true` with a missing
   password file parses (exit 0); flipping it to `false` fails with the old
@@ -137,8 +137,8 @@ manual scenario is also written in `ship/skills/exec-setup/SKILL.md`:
   `icacls /T` on this home ran for hours. Inheritance carries the tree; the top-level
   children get one explicit inheritable ACE and descendants inherit it. Pushed to
   origin/main; the live home will fast-forward on its next fetch.
-- Gates on main after the merge: `mbx build -p gongga-server -p gongga-relay` 0,
-  `mbx fmt --check` 0, `relay_account_selftest.sh` PASS 40s 0/0, `skill_contract.sh`
+- Gates on main after the merge: `cargo build -p gongga-server -p gongga-relay` 0,
+  `cargo fmt --check` 0, `relay_account_selftest.sh` PASS 40s 0/0, `skill_contract.sh`
   PASS 12, `ship.sh --check` 0 (content 23 = build 23). The branch's
   `channel_selftest.sh` red is the known console-escape tail (reproduced outside the
   harness); the branch's test-layout and per-file comments checks were 0.
@@ -272,7 +272,7 @@ inheritance off on other applications' caches before the grant (`icacls /inherit
 copies inherited ACEs as explicit, so the operator's own access is unchanged) and never
 hands them to the account. Build inputs are not holes: `.cargo` (28k objects),
 `.rustup` (40k), `AppData` pnpm/npm/uv/pdm/npm-cache/node-gyp/zig/pypa and
-`Local\mbx`/`Temp`. After the holes exist, a new account's first setup measured
+`Local\cargo`/`Temp`. After the holes exist, a new account's first setup measured
 **55.7 s**; a live re-run 1–15 s. A machine pays the one-time conversion when it first
 runs the skill. `-Remove` leaves the holes; they are a machine fact, not account state.
 

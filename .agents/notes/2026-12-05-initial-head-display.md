@@ -38,10 +38,10 @@ the existing build, formatting, focused tests and head-refill self-test.
 
 Implementation complete on `fix/head-initial-display`.
 
-- `mbx build`: exit 0.
-- `mbx fmt --check`: exit 0.
-- `mbx test -p gongga-client --lib`: 5 passed, exit 0.
-- `mbx test -p gongga-server --lib head`: 2 passed, exit 0.
+- `cargo build`: exit 0.
+- `cargo fmt --check`: exit 0.
+- `cargo test -p gongga-client --lib`: 5 passed, exit 0.
+- `cargo test -p gongga-server --lib head`: 2 passed, exit 0.
 - `comments-check`: red on the existing baseline; changed Rust files have the
   same violations as `main` (client 16, server agent 6), with none added.
 - `test-layout-check`: 0 violations, exit 0.

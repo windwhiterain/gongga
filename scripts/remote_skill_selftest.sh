@@ -17,7 +17,7 @@ fails=0
 say() { [[ "$verbose" == "-v" ]] && printf '%s\n' "$*"; return 0; }
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
 
-[[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || { echo "build first: mbx build" >&2; exit 1; }
+[[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || { echo "build first: cargo build" >&2; exit 1; }
 native() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
 serving_home() {
   local win posix

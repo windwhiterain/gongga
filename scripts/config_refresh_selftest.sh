@@ -24,7 +24,7 @@ server_pid=""
 ok() { if [[ "$2" == 0 ]]; then printf '  ok   %s\n' "$1"; else printf '  FAIL %s\n' "$1"; fails=$((fails + 1)); fi; }
 hard() { printf '  FAIL %s\n' "$1" >&2; [[ -f "$log" ]] && tail -20 "$log" >&2; exit 1; }
 
-[[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || hard "build first: mbx build"
+[[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || hard "build first: cargo build"
 alive() { [[ -n "${1:-}" ]] && tasklist //FI "PID eq $1" //NH 2>/dev/null | grep -q "$1"; }
 owned_pid() {
   local pid="$1" win posix

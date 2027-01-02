@@ -42,8 +42,8 @@ Branch: `fix/home-version-migrations`
 
 ## Verification
 
-- `mbx build`: pass; the existing 31 server dead-code warnings remain.
-- `mbx fmt --check` and `git diff --check`: pass.
+- `cargo build`: pass; the existing 31 server dead-code warnings remain.
+- `cargo fmt --check` and `git diff --check`: pass.
 - Focused existing tests: two head tests and the first-prompt command test pass. Three memory tests pass; `a_stated_capacity_refusal_counts` fails in the unchanged pure `llm::capacity_refusal` classifier, the same baseline failure recorded before this remediation.
 - Synthetic legacy schema: pass, including idempotence, handover preservation, call sealing, legacy memory rebuild, indexes, and triggers.
 - Real 868 MB database copy with step grouping: 25,464 steps registered and completed; two unpaired calls repaired in their own steps; second run 94.0 ms and a no-op. Data: `.dev/verify/steps-copy.json`.

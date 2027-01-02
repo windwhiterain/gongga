@@ -253,7 +253,7 @@ def main() -> int:
     global server_lock_pid, fake_proc
     for name in ("gongga-server.exe", "gongga-client.exe", "gongga-desktop.exe"):
         if not (BIN / name).is_file():
-            print(f"missing {name}; run mbx build -p gongga-server -p gongga-client -p gongga-desktop", file=sys.stderr)
+            print(f"missing {name}; run cargo build -p gongga-server -p gongga-client -p gongga-desktop", file=sys.stderr)
             return 1
 
     RUN.mkdir(parents=True, exist_ok=False)
@@ -630,7 +630,7 @@ cache_ttl_tiers = {{ "5m" = 300, "1h" = 3600 }}
         "sha": SHA,
         "build": f"build {SHA}",
         "commands": [
-            "mbx build -p gongga-server -p gongga-client -p gongga-desktop",
+            "cargo build -p gongga-server -p gongga-client -p gongga-desktop",
             "bash scripts/desktop_live_selftest.sh",
         ],
         "observations": {

@@ -36,7 +36,7 @@ remote://whiting_main//workspace)` and gets `remote "whiting_main" did not answe
    (`<peer home>/.gongga/payload/7/`) and copies it.
 2. `place()` cannot: `local_payload("linux/x86_64")` looks beside the running server's exe
    for `gongga-runner.linux-x86_64.exe` / `gongga-relay.linux-x86_64.exe` and neither is
-   there (the dev build from `mbx build` carries no other-platform pair; only
+   there (the dev build from `cargo build` carries no other-platform pair; only
    `scripts/build.sh --remote-only` makes it). It returns the “cannot place itself” error.
 3. The callers that report this swallow it: `Space::stat` / `Space::list` end in
    `.ok()?`, so `check_placement` says only `did not answer about /workspace` — the real
@@ -49,7 +49,7 @@ remote://whiting_main//workspace)` and gets `remote "whiting_main" did not answe
 
 ## Immediate repair performed (live machine, no source edit)
 
-- In this worktree: `CARGO=mbx bash scripts/build.sh --remote-only --profile dev` →
+- In this worktree: `bash scripts/build.sh --remote-only --profile dev` →
   `target/payload/debug/gongga-runner.linux-x86_64.exe` 165794064 bytes
   sha256 58189d18de1ef0c0f3bda6938416f2445a511d19d78f04191a8b5966f9b7eee4;
   `gongga-relay.linux-x86_64.exe` 25615408 bytes
@@ -80,7 +80,7 @@ remote://whiting_main//workspace)` and gets `remote "whiting_main" did not answe
   `remote = []`, default off: `default = ["payload"]`). `crates/bundle/build.rs` passes
   `--local-only` to `scripts/build.sh` unless `CARGO_FEATURE_REMOTE` is set; with it the
   bundle embeds the other-platform runner and relay. But it is not in effect for this
-  live server: `gongga-bundle` is not in the workspace `default-members` (plain `mbx
+  live server: `gongga-bundle` is not in the workspace `default-members` (plain `cargo
   build` never builds it), and the process is `C:\resource\gongga\target\debug\gongga-server.exe`,
   a plain server build whose directory has no pair. A bundle built with
   `--features remote` and installed would carry the pair. Our `scripts/build.sh
@@ -99,10 +99,10 @@ Not a candidate: a compatibility fallback (AGENTS.md forbids it), or an operator
 `bash scripts/cross_payload.sh` is the existing non-bundle entry (a wrapper for
 `scripts/build.sh --remote-only --target x86_64-unknown-linux-musl --out target`): it writes
 `target/debug/gongga-runner.linux-x86_64.exe` and `gongga-relay.linux-x86_64.exe`, the names
-`pick::local_payload` reads. Nothing in `mbx build` calls it. Options discussed: a
+`pick::local_payload` reads. Nothing in `cargo build` calls it. Options discussed: a
 `gongga-server` cargo feature + build.rs that runs the same script (opt-in, but a build
 script writing next to the binary is fragile); a default-members payload crate whose
-build.rs makes every `mbx build` carry the pair (costs a cross compile on every build,
+build.rs makes every `cargo build` carry the pair (costs a cross compile on every build,
 which is why the bundle `remote` feature is off); or no code and a protocol-bump gate that
 runs `scripts/cross_payload.sh` and checks the pair exists.
 
@@ -151,4 +151,4 @@ meets the problem, from diagnosis through verification, and must name every step
   flow recorded; `ship/skills/remote/SKILL.md` "When the peer is behind" now states
   the whole flow (confirm verdict -> build pair -> call to place -> set runner and
   update_remotes -> verify and retry), shipped as `ship` commit 581cbae.
-- Gates run: mbx fmt --check 0, mbx build 0, comments-check 0, test-layout-check 0.
+- Gates run: cargo fmt --check 0, cargo build 0, comments-check 0, test-layout-check 0.

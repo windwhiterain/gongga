@@ -40,7 +40,7 @@
 ## 验证
 
 - `cargo check -p gongga-server` 通过，改动文件无警告。
-- `mbx fmt --check`、`test-layout-check`、`skill_contract.sh`、`ship.sh --check` 通过；
+- `cargo fmt --check`、`test-layout-check`、`skill_contract.sh`、`ship.sh --check` 通过；
   `comments-check` 回到基线 2 条。
 - 本机 `target/debug/gongga-server.exe` 被两个残留 server 进程占着（不许强杀），
   因此没跑 L3 真进程自测；行为等价性靠 `run` 的收尾代码未变 + 线程归属变化保证。

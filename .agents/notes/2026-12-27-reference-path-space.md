@@ -75,7 +75,7 @@ context notice、compact prompt），不是进 plan 的文档；它们本身就�
 
 ## 验证
 
-- `mbx build`：exit 0（见下方门禁清单）。
+- `cargo build`：exit 0（见下方门禁清单）。
 - 真实进程 e2e（临时 home、fake provider、真 peer `whiting_main`）：
   - 本地 session：`ls_skill handoff` → `path = C:/.../ship/skills/handoff/SKILL.md`（裸路径）；
     `@skill(handoff)` 展开为 `(C:/.../SKILL.md)`，不含 `remote://`。

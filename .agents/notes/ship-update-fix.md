@@ -48,7 +48,7 @@ from this fix; the fetch code never ran on a live server in that run.
 
 ## Gates
 
-- mbx build exit 0 (12.97s); mbx fmt --check green after mbx fmt.
+- cargo build exit 0 (12.97s); cargo fmt --check green after cargo fmt.
 - comments-check --config comments-check.toml: 0 violations.
 - test-layout-check --config test-layout.toml: 0 violations.
 - ship_selftest.sh: **PASS · 173s · ship-protocol · edf96360** (third run; first run

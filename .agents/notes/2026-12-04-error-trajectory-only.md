@@ -24,9 +24,9 @@ which also let error rows written by older builds enter later requests.
 
 Evidence: `.dev/verify/84116cae-error-trajectory-only.json`.
 
-- `mbx build`: exit 0; server SHA-256
+- `cargo build`: exit 0; server SHA-256
   `6ef00675adccb18da59894597ee7b4bb3f9010f6a76f8483583a864dc00aef3e`.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check`: exit 0, 0 violations.
 - `skill_contract.sh`: exit 0, 12 skills.
 - `comments-check`: exit 1 with 124 violations on both exact base `84116cae`

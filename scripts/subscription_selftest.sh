@@ -2,7 +2,7 @@
 # A subscription, on a real server: a match runs its command, the command tells the
 # session that armed it, and what a stop leaves behind is the durable row.
 #
-# `mbx test` cannot see any of this -- it is a process, a turn and a round trip.
+# `cargo test` cannot see any of this -- it is a process, a turn and a round trip.
 # What this covers, in order:
 #   1. the action reaches the caller: a `send_message` action lands in the session
 #      that armed the subscription, and its row is the one the action wrote.
@@ -34,7 +34,7 @@ ok() { # name, condition-result
 }
 
 [[ -x "$bin/gongga-server.exe" || -x "$bin/gongga-server" ]] || {
-  echo "build first: mbx build -p gongga-server" >&2; exit 1; }
+  echo "build first: cargo build -p gongga-server" >&2; exit 1; }
 [[ -e "$ship_src/.git" ]] || { echo "no content checkout at $ship_src" >&2; exit 1; }
 
 server_bin="$bin/gongga-server.exe"; [[ -x "$server_bin" ]] || server_bin="$bin/gongga-server"

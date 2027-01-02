@@ -43,7 +43,7 @@ The session's own reasoning read the first two as "the harness does not expand
 
 ## Verification
 
-- `mbx build`, `mbx fmt --check`, `comments-check`, `test-layout-check`,
+- `cargo build`, `cargo fmt --check`, `comments-check`, `test-layout-check`,
   `scripts/git_check.sh`, `scripts/submodule_clean_check.sh`: exit 0.
 - `scripts/prompt_selftest.sh` with the worktree binary: PASS.
 - Throwaway servers (deleted): a tool result echoing four references attached the

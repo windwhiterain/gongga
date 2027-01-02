@@ -28,6 +28,6 @@
 
 ## Gates (in `.worktrees/remove-bridge`)
 
-`mbx build`（退出 0，锁文件更新）、`mbx fmt --check` 0、`comments-check` 0、
+`cargo build`（退出 0，锁文件更新）、`cargo fmt --check` 0、`comments-check` 0、
 `test-layout-check` 0（12 packages）、`scripts/git_check.sh` 0、`scripts/submodule_clean_check.sh` 0、
 `scripts/skill_contract.sh` PASS。

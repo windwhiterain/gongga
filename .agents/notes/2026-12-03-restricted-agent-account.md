@@ -27,7 +27,6 @@ icacls 'C:\Users\17124' /grant:r 'gongga-agent:(OI)(CI)(RX,W)' /C
 | --- | --- | --- |
 | `~\.cargo` | `(OI)(CI)(M)` | cargo 替换 registry / git db 文件 |
 | `~\AppData\Local\Temp` | `(OI)(CI)(M)` | 工具删自己的临时文件 |
-| `~\AppData\Local\mbx` | `(OI)(CI)(M)` | mbx 构建缓存 |
 
 结论：**没有 deny ACE**。删除被拒是因为"没有 DELETE 授权"，不是因为有拒绝项，
 所以以后要给某个子树放行删除，直接加 Allow 即可，不用动 deny。
@@ -82,7 +81,6 @@ icacls 'C:\Users\17124' /grant:r 'gongga-agent:(OI)(CI)(RX,W)' /C
 icacls 'C:\Users\17124' /remove:g gongga-agent            # 递归移除需要 /T
 icacls 'C:\Users\17124\.cargo' /remove:g gongga-agent
 icacls 'C:\Users\17124\AppData\Local\Temp' /remove:g gongga-agent
-icacls 'C:\Users\17124\AppData\Local\mbx' /remove:g gongga-agent
 Remove-LocalUser gongga-agent
 ```
 
@@ -132,7 +130,7 @@ Remove-LocalUser gongga-agent
   本节开头就写了）；`gongga.db`、`ship` 内容检出同理。
 - 密码文件保持独立 DACL：`/T` 传播会把账户 ACE 显式写回它，传播后 `/remove:g gongga-agent`
   摘回——它仍然只有 `17124/SYSTEM/Administrators:F`。
-- `~\.cargo` / `~\AppData\Local\Temp` / `~\AppData\Local\mbx` 三个 `(M)` 删除例外保留：它们是
+- `~\.cargo` / `~\AppData\Local\Temp` 两个 `(M)` 删除例外保留：它们是
   "不能删"的实现洞（工具要清理自己的缓存），不是额外限制。
 - `.ssh` 特例的现行形状（`4a0d1f30` 已提交）：目录与 `config` 对账户可读（远端渠道要 ssh config），
   `id_ed25519` 等密钥文件只有 `17124:(R)`——OpenSSH 拒绝别人可读的密钥。
@@ -158,8 +156,8 @@ Remove-LocalUser gongga-agent
 
 相对 HEAD 的最终改动只有这些：
 
-1. `Grant-Profile` / `Remove-Rights` 里那三条 `(M)` 字面量删除（`.cargo`、`AppData\Local\Temp`、
-   `AppData\Local\mbx`）——那是“给缓存设权限”，用户不许；`Grant-Profile` 里对应 `.cargo` 的
+1. `Grant-Profile` / `Remove-Rights` 里那两条 `(M)` 字面量删除（`.cargo`、`AppData\Local\Temp`）
+   ——那是“给缓存设权限”，用户不许；`Grant-Profile` 里对应 `.cargo` 的
    豁免一并删掉（它只为保住那条 `(M)`）。
 2. `<home>` 的定点 `(OI)(CI)(RX)` 删除——2026-12-04 的裁定就是“home 的定点 RX 撤销”。
 3. `$CacheHoles` 只剩**一条 Windows 自己定义的位置**：`$ProfileRoot\AppData\LocalLow`（低完整性位置）。
@@ -178,5 +176,5 @@ Remove-LocalUser gongga-agent
 - **最终（同日）**：`$CacheHoles` 改为两个 Windows 环境变量（`%LOCALAPPDATA%`、
   `%USERPROFILE%\AppData\LocalLow`），没有应用名；`Set-CacheHoles` 里的 PATH 守卫
   （`195fd97` 加的）按用户“删了”删除。后果：挖洞会真搞掉账户的 ACE，`%LOCALAPPDATA%`
-  下那 12 条 PATH 目录（`mbx`、`mbx\bin\cargo.exe`、`pnpm`、`dotnet`、`WindowsApps`、
+  下那 12 条 PATH 目录（`cargo\bin\cargo.exe`、`pnpm`、`dotnet`、`WindowsApps`、
   WinGet 包）在通道里将不可达。

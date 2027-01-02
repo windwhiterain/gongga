@@ -16,7 +16,7 @@ The latest unresolved report is screenshot 387: two `edit` results in session `s
 
 - Do not write Rust tests without permission.
 - No panicking code.
-- Build only with `mbx <cargo subcommand>`.
+- Build only with `cargo <cargo subcommand>`.
 - Do not edit `SPEC.md`.
 - Do not run servers against the user's live home.
 - Do not kill by image name or broad process matching.
@@ -38,10 +38,10 @@ The latest unresolved report is screenshot 387: two `edit` results in session `s
 
 For `dfa94ece`:
 
-- `mbx build -j 1 -p gongga-tui -p gongga-mock-client`: exit 0.
-- `mbx test -j 1 -p gongga-tui --lib`: 10 passed.
+- `cargo build -j 1 -p gongga-tui -p gongga-mock-client`: exit 0.
+- `cargo test -j 1 -p gongga-tui --lib`: 10 passed.
 - `python scripts/tui_gate.py`: 10 cases, 0 failures.
-- `mbx fmt --check`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/skill_contract.sh`: exit 0.
 - `comments-check`: repository baseline red; touched `log.rs` stayed at 17 violations.
@@ -97,12 +97,12 @@ Relevant server path:
 - Another worktree exists at `.worktrees/tool-text`; it belongs to other work, do not touch.
 - Live TUI: PID `53364`, executable `C:/resource/gongga/target/debug/gongga-tui.exe`.
 - Last checked live binary version: `dfa94ece3b10`, so the running window does not include `a28165f4`.
-- A separate `mbx build -j 1 -p gongga-tui` process tree was seen with mbx PID `57008`, parent `43232`; ownership was not confirmed, so it was not killed.
+- A separate `cargo build -j 1 -p gongga-tui` process tree was seen with PID `57008`, parent `43232`; ownership was not confirmed, so it was not killed.
 - No mock/gate processes from this session remain.
 
 ## Next actions
 
-1. Build and test `a28165f4`: `mbx build -j 1 -p gongga-tui -p gongga-mock-client`, TUI tests, and `tui_gate.py`.
+1. Build and test `a28165f4`: `cargo build -j 1 -p gongga-tui -p gongga-mock-client`, TUI tests, and `tui_gate.py`.
 2. Trace the actual live/refill event path for `scroll` rows 828 and 830. Use read-only database/event inspection; do not write the live home.
 3. Inspect `crates/server/src/tools/skill.rs`, command-layer `result_index` producers, `Client::handle_tool_answer`, `Page`, and `PastRow::Block` to determine why those two results lack a verdict-kind/tag at render time.
 4. Reproduce with an `edit` tool in an isolated home. The isolated content checkout needs a working Python environment; do not use the user's live home.
@@ -137,12 +137,12 @@ Evidence:
 
 Verification after the fix:
 
-- `mbx build -j 1 -p gongga-client`: exit 0;
-- `mbx build -j 1 -p gongga-tui -p gongga-mock-client`: exit 0;
-- `mbx test -j 1 -p gongga-client --lib`: 5 passed;
-- `mbx test -j 1 -p gongga-tui --lib`: 10 passed;
+- `cargo build -j 1 -p gongga-client`: exit 0;
+- `cargo build -j 1 -p gongga-tui -p gongga-mock-client`: exit 0;
+- `cargo test -j 1 -p gongga-client --lib`: 5 passed;
+- `cargo test -j 1 -p gongga-tui --lib`: 10 passed;
 - `python scripts/tui_gate.py`: 10 cases, 0 failures;
-- `mbx fmt --check`: exit 0;
+- `cargo fmt --check`: exit 0;
 - `test-layout-check --config test-layout.toml`: exit 0;
 - `bash scripts/skill_contract.sh`: exit 0;
 - `comments-check --config comments-check.toml`: baseline red; the touched client
@@ -150,7 +150,7 @@ Verification after the fix:
 - `bash scripts/ship.sh --check`: exit 3 because origin did not answer; protocol
   and local content checks passed.
 
-The required unrestricted `mbx build` was attempted and failed at the TUI link
+The required unrestricted `cargo build` was attempted and failed at the TUI link
 step with `permission denied` while the user's live TUI (PID 53364) and its client
 (PID 30444) were running. No process was killed.
 

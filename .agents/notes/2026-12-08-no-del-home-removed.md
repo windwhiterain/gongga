@@ -9,7 +9,7 @@
 是"模式 = 账户"：默认模式 `no-del-home` 以 `gongga-agent` 身份跑 relay，`~` 上 `(OI)(CI)(RX,W)`
 ——能写、不能删。墙是真的，代价也是真的：不能删的账户提交不了 cache，`uv` 报
 `failed to remove file …: 拒绝访问。(os error 5)`，cargo / pnpm / 任何"写在旁边再 rename"的工具
-一样失败。补洞（`.cargo`、`Temp`、`mbx`，再往后 `%LOCALAPPDATA%` 整个挖掉）永远追不上：每个没想到的
+一样失败。补洞（`.cargo`、`Temp`，再往后 `%LOCALAPPDATA%` 整个挖掉）永远追不上：每个没想到的
 cache 都是新洞，每个洞既可能是通道清不掉的目录，也可能是它 `PATH` 上找不到的可执行文件。这条路此轮
 作废，ship 里那份挖洞的 WIP（`setup.ps1` / `SKILL.md`）已回退到 HEAD。
 
@@ -45,7 +45,7 @@ cache 都是新洞，每个洞既可能是通道清不掉的目录，也可能�
 
 ## 验证
 
-- `mbx build`：exit 0；`mbx fmt --check`：exit 0。
+- `cargo build`：exit 0；`cargo fmt --check`：exit 0。
 - `15-to-16.py` 对真库副本跑：live `gongga.db` 拷贝里种一行 `no-del-home`，第一次改写 1 行、
   第二次 0 行（幂等），`sessions.mode` 变成 `('all', 8)`。
 - `scripts/destructive_selftest.sh`：`PASS · 19s · ef3b6d8d`——真服务端、真通道，21 个断言。

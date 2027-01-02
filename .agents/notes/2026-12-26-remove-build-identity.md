@@ -23,12 +23,12 @@ argument, and the start card and monitor report lost `{{build}}`.
 
 ## Verification
 
-- `mbx build`: exit 0 (also after merging main at 783c07e3).
-- `mbx build -p gongga-desktop`: exit 0 (also restored the missing
+- `cargo build`: exit 0 (also after merging main at 783c07e3).
+- `cargo build -p gongga-desktop`: exit 0 (also restored the missing
   `client::protocol` import in `desktop/model.rs` that this build surfaced).
-- `mbx test -p gongga-protocol -p gongga-client -p gongga-server -p gongga-relay -p gongga-bridge`: exit 0.
-- `mbx test -p gongga-tui --lib --bins`: exit 0.
-- `mbx fmt --check`: exit 0.
+- `cargo test -p gongga-protocol -p gongga-client -p gongga-server -p gongga-relay -p gongga-bridge`: exit 0.
+- `cargo test -p gongga-tui --lib --bins`: exit 0.
+- `cargo fmt --check`: exit 0.
 - `comments-check --config comments-check.toml`: exit 0.
 - `test-layout-check --config test-layout.toml`: exit 0.
 - `bash scripts/git_check.sh`: exit 0.
@@ -41,7 +41,7 @@ argument, and the start card and monitor report lost `{{build}}`.
 - `bash scripts/submodule_clean_check.sh`: exit 0.
 - `bash scripts/migrate_chain_check.sh`: exit 0.
 - `bash scripts/ship.sh --check`: exit 0 (content protocol 51, this build 51).
-- `mbx test` (whole workspace): the pre-existing `crates/tui/examples/frame_cost.rs`
+- `cargo test` (whole workspace): the pre-existing `crates/tui/examples/frame_cost.rs`
   `Log::push` arity error stops it; the package tests above pass.
 - `bash scripts/monitor_selftest.sh`: red because its `--server` names the UDP
   port while the Python `gongga-cli` reads it as the HTTP door; unrelated to this

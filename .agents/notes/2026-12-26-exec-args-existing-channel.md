@@ -21,7 +21,7 @@ left a `bash/default` channel that silently swallowed every later `exec bin=bash
 
 ## Verified
 
-- `mbx build` 0; `mbx fmt --check` 0; `comments-check --config comments-check.toml` 0;
+- `cargo build` 0; `cargo fmt --check` 0; `comments-check --config comments-check.toml` 0;
   `test-layout-check --config test-layout.toml` 0; `scripts/server_dry_run_selftest.sh` 0;
   `scripts/skill_contract.sh` 0; `scripts/submodule_clean_check.sh` 0; `scripts/git_check.sh`
   PASS; `scripts/python_check.sh` 0 (run from the main checkout: this worktree's

@@ -59,7 +59,7 @@ wait flag 设回去，由 watcher 按既有协议通知并回收。
   `PASS · 69s · fed1514f`（exit 0）
 - `GONGGA_SHIP_URL=C:/resource/gongga/ship bash scripts/channel_selftest.sh`：
   `PASS · 108s · fed1514f`（exit 0）
-- 门：`mbx build` 0；`mbx fmt --check` 0；`comments-check --config comments-check.toml` 0；
+- 门：`cargo build` 0；`cargo fmt --check` 0；`comments-check --config comments-check.toml` 0；
   `test-layout-check --config test-layout.toml` 0；`scripts/git_check.sh` PASS；
   `scripts/submodule_clean_check.sh` 0；`scripts/skill_contract.sh` PASS；
   `scripts/server_dry_run_selftest.sh` PASS；`scripts/python_check.sh` 0（在主 checkout 跑，
