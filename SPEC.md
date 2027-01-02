@@ -86,6 +86,9 @@ fn exec(
   # `persistent` is read only when a channel starts. A non-persistent channel ends
   # after its first successful `until` match; timeout and interruption never end it.
   # An existing channel keeps the value it was started with.
+  # a non-persistent channel is one write: the call that writes its `input` ends its
+  # stdin there, so a program that reads its whole program from stdin runs and exits,
+  # and a later call carrying `input` is refused. `persistent` keeps it open.
   # `detached` is read only when a channel starts too, and stays for its whole life:
   # a stop of this server (`cancel`, a signal, the server closing) never ends a
   # detached channel, and a later start adopts it. The harness still lists it, reads

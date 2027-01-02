@@ -250,8 +250,9 @@ ok "the first match removes a non-persistent channel" "$(has "$listed" "$short_i
 short_again=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$short_id"'","input":"echo again","wait":1000}}' 2>&1)
 ok "the removed name cannot be written to" "$(has "$short_again" 'no channel' && echo 0 || echo 1)"
 
-# 4c. A timeout is not a match: the channel stays, and the next read can finish the
-#     reply. That next read is the first match, so it then ends the channel.
+# 4c. A timeout is not a match: the channel stays, but its one write has ended its stdin,
+#     so a later write is refused here rather than dropped by a relay with nothing to
+#     write into. A channel that takes more than one write is started `persistent`.
 timeout=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"bash","id":"'"$shell_id-timeout"'","wait":0}}' 2>&1)
 timeout_id=$(field "$timeout" id)
 timed_out=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$timeout_id"'","input":"sleep 1; echo late","wait":100}}' 2>&1)
@@ -261,10 +262,23 @@ listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}'
 ok "timeout leaves the non-persistent channel alive" "$(has "$listed" "$timeout_id" && echo 0 || echo 1)"
 late=$("${cli[@]}" '{"name":"exec","args":{"session":"main","id":"'"$timeout_id"'","input":"echo after-timeout","wait":5000}}' 2>&1)
 say "after timeout: $late"
-ok "the next write still reaches the channel after a timeout" \
-  "$([[ "$(field "$late" matched)" == True && "$(field "$late" output)" == *after-timeout* ]] && echo 0 || echo 1)"
+ok "a non-persistent channel's second write is refused" "$(has "$late" 'not persistent' && echo 0 || echo 1)"
+
+# 4e. The one write ends the stream, so a program that reads its whole program from
+#     stdin runs it and exits: `python -` answers its own output and its own status.
+script=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"python","id":"'"$shell_id-script"'","args":["-"],"input":"print(6 * 7)","wait":20000}}' 2>&1)
+say "script: $script"
+ok "a program that reads its program from stdin runs it" \
+  "$([[ "$(field "$script" output)" == *42* ]] && echo 0 || echo 1)"
 listed=$("${cli[@]}" '{"name":"ls_channel","args":{"session":"main","path":""}}' 2>&1)
-ok "that next match ends the non-persistent channel" "$(has "$listed" "$timeout_id" && echo 1 || echo 0)"
+ok "and its end removes the row" "$(has "$listed" "$shell_id-script" && echo 1 || echo 0)"
+
+# 4f. A prompt-framed interpreter is framed by the sentinel this server writes, never by
+#     the prompt it draws on start -- that one is on screen before any input arrives.
+interactive=$("${cli[@]}" '{"name":"exec","args":{"session":"main","bin":"python","id":"'"$shell_id-prompt"'","input":"print(6 * 7)","wait":20000}}' 2>&1)
+say "interactive: $interactive"
+ok "the prompt an interpreter draws on start is not the reply" \
+  "$([[ "$(field "$interactive" output)" == *42* ]] && echo 0 || echo 1)"
 
 # 4d. The command door inherits the same rule: `new_channel` defaults to non-persistent,
 #     and `input_channel` ends it on the first match.

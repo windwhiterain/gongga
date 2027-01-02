@@ -14,14 +14,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// The pair's version: what the two files below mean.
+/// The pair's version: what the two files below mean. `in` gained `close` at 3.
 ///
 /// # Invariant
 ///
-/// Bumped when `Words` or `Status` changes in a way the other side would misread, and
-/// only then. Compatibility is this number: SPEC pairs the latest *compatible
-/// protocol*, so two commits that left these alone still pair.
-pub const PROTOCOL: u32 = 2;
+/// Bumped when `Words`, `Status` or the verbs of `in` change in a way the other side
+/// would misread or drop, and only then: SPEC pairs the latest *compatible protocol*,
+/// so two commits that left these alone still pair.
+/// See `docs/notes/server-channel.md`.
+pub const PROTOCOL: u32 = 3;
 
 /// The code a refusal uses: not a program that failed, a pair that cannot work.
 pub const REFUSED: u8 = 3;
@@ -349,8 +350,9 @@ fn pump<R: Read>(mut pipe: R, log: std::sync::Arc<std::sync::Mutex<std::fs::File
 ///
 /// # Invariant
 ///
-/// One line, one command: `input <base64>` writes to stdin, `kill` ends the program
-/// and, on Windows, every process in its job so descendants cannot hold the streams open.
+/// One line, one command: `input <base64>` writes to stdin, `close` ends that stream
+/// and leaves the program running, and `kill` ends the program and, on Windows, every
+/// process in its job so descendants cannot hold the streams open.
 fn drain(path: &Path, offset: u64, child: &mut Program, killed: &mut bool) -> anyhow::Result<u64> {
     let Ok(mut file) = std::fs::File::open(path) else {
         return Ok(offset);
@@ -370,6 +372,8 @@ fn drain(path: &Path, offset: u64, child: &mut Program, killed: &mut bool) -> an
     let (whole, _) = fresh.split_at(complete);
     for line in whole.lines() {
         match line.trim_end() {
+            // Ends the stream, not the program: it runs on and notices EOF.
+            "close" => child.close_stdin(),
             "kill" => {
                 child.close_stdin();
                 #[cfg(unix)]
