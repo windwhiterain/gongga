@@ -10,7 +10,7 @@ This module writes that name: the command is the home's Python shim, written int
 the child will read it.
 
 Why a directory in the home instead of the program's own directory on `PATH`: the
-binary sits in `target/debug` during development, next to the server, the bridge
+binary sits in `target/debug` during development, next to the server
 and every dll the build produced. Naming one directory for one command keeps the
 agent's `PATH` from resolving whatever else happens to be in a build output. It
 also keeps the server from having to know where that directory is -- it is always

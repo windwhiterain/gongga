@@ -42,7 +42,7 @@ task -- it has no caller to report to. Backing off multiplies the RTO, so
 A channel's timers and frame size are local choices. The frame header names a
 message's fragments, not the sender's MTU, and an ACK's timing belongs to the
 receiver, so each end tunes itself from the peer address and nothing is
-negotiated. `link`, `bridge` and `server/net` all call it at construction.
+negotiated. `client` and `server/net` both call it at construction.
 
 A loopback peer gets what that link can actually use:
 

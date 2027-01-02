@@ -31,7 +31,7 @@ crates/lock      gongga-lock       别名 home_lock
 crates/client    gongga-client     别名 client  —— [client] 库（原 crates/link）
 crates/server    gongga-server     别名 server
 crates/tui       gongga-tui        别名 tui    —— [tui]
-crates/desktop   gongga-desktop    别名 desktop —— [desktop]，默认不编译crates/bridge    gongga-bridge     别名 bridge
+crates/desktop   gongga-desktop    别名 desktop —— [desktop]，默认不编译
 crates/relay     gongga-relay      别名 relay
 crates/bundle    gongga-bundle     别名 bundle
 ```
@@ -73,7 +73,6 @@ crates/server/    gongga-server     别名 server —— **后端程序**（库 
 crates/cli/       gongga-cli        别名 cli —— 命令层（库，外加 `gongga-cli` 命令行程序），
                                    没有服务端时把 `gongga-server` 拉起来（`cli::server`）
 crates/tui/       gongga-tui        别名 tui —— 终端前端 + `gongga-tui` 二进制
-crates/bridge/    gongga-bridge     别名 bridge —— IM 桥接器，见 §9
 ```
 
 命名沿用你 `whiting` 项目的约定：目录不带前缀，`[workspace.dependencies]` 里用
@@ -184,7 +183,7 @@ pub enum UiEvent { Submit(String), Quit }
 - 状态按前端实例分文件（形态 1 当时的读法），一次性 `gongga-cli` 零状态。
 - 前端默认 `--client_only`：不 spawn、不 cancel 别人的服务端；`--parent`
   所有权模型不动。- 复用现有轮子：`Sink` / `NullSink`、`protocol::Operation`、
-  `get_trajectory --replay`（`REPLAY_TURN`）、`bridge` 的平级客户端模型。
+  `get_trajectory --replay`（`REPLAY_TURN`）。
 
 以上按形态 1（一个 Rust 进程内嵌多个前端）所写。形态 2 的「单 UI / 一个 client 一个 UI」
 裁定推翻了前两条里的广播与快照，`client spawn server` 推翻了 `--client_only` 不动的做法；
@@ -616,7 +615,7 @@ tool_result 走 `tool_answer`（按 call_id 归属，正是直播那一块封存
 
 代价是行上的两个标识不在线上了。`turn` 用 `REPLAY_TURN = 0`（直播的 turn 从 1 起）：它既让
 一条重发的行自成一个块、不会接进正在写的那条答案里，也是前端区分「读回来的」和「直播的」唯一
-记号（bridge 靠它决定要不要缓冲）。`index` 只在回执里报（`last_index` 与那句 `index a..b`）——
+记号。`index` 只在回执里报（`last_index` 与那句 `index a..b`）——
 推进游标要的是它，「读到第几行了」不再逐行标在屏幕上。
 
 ## 4. 服务端
@@ -1653,9 +1652,6 @@ Git Bash 自动探测常见安装路径，找不到再退回 PATH 上的 `bash`�
 | `set_session` / `del_session` / 不存在的会话报错 | 通过 |
 | `get_trajectory`：真实 66 条 transcript 上 `--after_index 64 --limit 5` 只回 index 65、66，`last_index=66` | 通过 |
 | `get_trajectory`：空窗口仍报 `last_index`（游标不许倒退） | 通过（单测） |
-| `bridge`：QQ 通道解码（@ 提及剥离、群/单聊事件、非消息事件忽略）、发消息类型、配置模板、`/stop` | 通过（单测 17 个） |
-| `bridge` 启动缺凭据 / 白名单为空 | 通过：写模板 → 警告 → 明确报错退出 |
-| `bridge` 端到端（真 QQ 沙箱收发） | **未验证**（需要 AppID/AppSecret 与沙箱群） |
 | TUI 交互输入、补全弹窗 | **未验证**（需要真 TTY，只能人工开一次） |
 | 滚动：滚轮 / PgUp/PgDn，两端 clamp | 逻辑有单测，**手感未验证** |
 | 方向键：裸键和带 Alt/Ctrl 的键都只走一格（`Ctrl+←/→` 按词），`Shift+↑` 取回上一条命令、`Shift+↓` 回底部；`↑↓` 只走输入框的多行 | 键位判定与真终端都验过（`scripts/tui_live.py` 驱动真 ConPTY，看帧里的光标列） |
@@ -1755,101 +1751,6 @@ job(s) keep running -- they outlive the server, stop them with del_bash`）→ �
     于是既不压也不再有机会压，下一步的请求就有可能被 provider 以超长拒掉。改成「超预算时
     压掉一半」是对的，但那会动到一个已经通过的行为（短 transcript 不压），需要连带改测试和
     语义，所以先记在这里。
-
-## 9. IM 桥接（`crates/bridge`，二进制 `gongga-bridge`）
-
-目标：在聊天软件里说一句话，等于在 TUI 里敲一行 `send_message`。**服务端一行没改**（除了
-§4 那条只读的 `get_trajectory`）。
-
-### 为什么是客户端，不是插到服务端里
-
-三条既有不变式决定了这件事只有一个落点：
-
-| 不变式 | 如果改成「服务端内置 IM」会怎样 |
-|---|---|
-| server 是**唯一的 DB 写者**，一切经由命令 | 桥接器直接写 `messages` 表，`pending_tasks`、压缩游标、事件广播全部绕开 |
-| 一个 home 只允许一个服务端（`server.lock`） | 每个 IM 通道都要挤进那一个进程的生命周期，连不上就等于 agent 挂了 |
-| 事件 `bus` 广播给**每个**已连接客户端 | 本来就能免费拿到：桥接器和 TUI 同时连着，你在终端看得见微信/QQ 那头在让 agent 干什么 |
-
-所以 `bridge` 和 `cli`、`tui` 平级：同一把 key、同一次握手、同一份命令目录。
-
-### 通道拆成 Inbox / Outbox
-
-不是风格问题，是借用检查器逼出来的：一个 `&mut self` 上同时有 `recv` 和 `send` 的类型，
-没法放进同一个 `tokio::select!` —— 两个 future 会同时可变借用它。所以按 `protocol` 里
-sink/stream 的老办法拆开：
-
-- `Inbox` 拥有网关 socket：鉴权、心跳、断线重连、把事件解码成 `Incoming`。
-- `Outbox` 只是 HTTP API，`&self` 就能发，桥接循环里随时可以回话。
-
-`channel::qq` 是第一个实现。加第二个平台（飞书长连接、钉钉 Stream）只需要再写一个
-`Inbox`/`Outbox`，`main.rs` 和 `chat.rs` 不用动。
-
-### 一个会话怎么对上
-
-`chat → session` 的映射是**算出来的，不是存下来的**：`qq-g-<group_openid>` /
-`qq-d-<openid>`。平台 id 本来就唯一，所以名字唯一；没有映射表可丢，重启后每个群接着原来的
-transcript 说，不会开新会话。
-
-一次消息的完整往返（全在 `main.rs` 的状态机里）：
-
-```text
-收消息 → 去重（MsgId）→ 白名单 → 不知道游标就先 get_trajectory(limit=1) 问 last_index
-      → set_session(幂等) → send_message → 立刻回「收到，正在跑…」(msg_index=1)
-      → Status{Idle} → get_trajectory(after_index=last_index) → 取最后一条 assistant text
-      → 回结果 (msg_index=2)
-```
-
-**回复从 transcript 读，不从 `response` 增量拼。** 增量是给屏幕看的：reasoning、
-tool-call 参数、output 三段交错，一个 turn 里会被工具调用切成好几段，拼出来的「最后一句」
-取决于你用什么规则切。transcript 里的行本来就是 typed 的（`kind`/`role`），「最后一条
-assistant text」没有歧义 —— 这也正是 `get_trajectory` 存在的理由。
-
-游标（`last_index`）是桥接器**唯一的隐藏状态**，且只在这个进程里。第一次说话前必须先问一次
-「transcript 现在到哪了」，否则回读窗口会从 0 开始，把会话的全部历史拉回来、把某条旧回答
-当新回答发出去。
-
-### QQ 平台的硬限制（官方文档）
-
-| 限制 | 后果 | 这里的做法 |
-|---|---|---|
-| 被动回复只对 **5 分钟**内的消息有效，一条消息最多回 **5 次**（`msg_index` 1~5） | gongga 一个 turn 可能跑十分钟 | 先回 ack（index 1），结果用 index 2；passive 被拒就降级成主动消息 |
-| 主动消息频控：认证 60/min、未认证 30/min，单群 20/min、每天 1000 条 | 一个人用远够，公开服务不够 | 不额外做限流，把失败写进日志 |
-| 群消息**不支持流式** | 无法把 delta 边跑边发 | 回复必须是拼好的整段，超长按字符切（`max_chars`，默认 1800） |
-| 新机器人默认开 **IP 白名单**，只作用于正式环境 | 上线要有固定公网 IP | 默认 `sandbox = true`：沙箱不要审核、不要上线、不受 IP 白名单约束 |
-| 平台会重投没及时应答的消息 | 一条消息变三个 turn | `MsgId` LRU 去重，窗口 5 分钟 |
-
-### 安全：拿到 bot 的人等于拿到 shell
-
-这是整套设计里唯一不能出错的地方。agent 有一把真的 Git Bash、零审批，所以：
-
-- `[bridge] allowed` **白名单，空 = 谁都不能用**（失败关闭）。第一次被拒时把对方的 id
-  写进回复和日志 —— 那是运维唯一能拿到自己 id 的地方。
-- IM 侧**不暴露 `cancel`**（它会停掉整个服务端，连带别的会话）。要停就发 `/stop`，
-  桥接器把它翻译成 `interrupt_session --session <会话>`，只停那一个 turn，并且把还在等答复的
-  队列清空 —— 否则下一个 Idle 会去回读、把用户刚撤回的问题的答案发出来。
-  只认带斜杠的形式：`cancel the last commit` 是要 agent 干的活，不是要停 agent。
-- 用户文本**永远只作为 `send_message` 的 `message` 参数**，绝不拼进命令行。整行输入只有
-  「命令」一种语法（§5），本来就挡住了注入，但桥接器一旦图省事写成 `sh -c "gongga $text"`，
-  前面所有的努力都会作废。
-- 更彻底的做法是给 bot **单独的 home + 端口 + key**：`server.lock` 保证一个 home 只跑一个
-  服务端，于是 IM 那套 session、transcript、允许执行的目录天然和你的交互式会话隔开。
-
-### 已知没做的
-
-- **飞书 / 钉钉**：两者都免公网（长连接 / Stream），体验比 QQ 好（飞书没有 5 分钟被动窗口），
-  但事件是 protobuf 且官方 SDK 只有 Go/Python/Node/Java —— Rust 要么手写帧协议，要么挂个
-  sidecar。留给下一个人。
-- **流式进聊天窗**：QQ 群消息不支持，飞书卡片可以，等接飞书再说。
-- **断线续传（op 6/7/9 的 resume）**：现在断了就重新 identify，代价是断线期间的事件丢掉。
-- **群聊里多人同时说话**：`waiting` 是 FIFO，答案按 turn 顺序回给对应的人，但同群两个人
-  同时发问会各自触发一个 turn（服务端排队），回复是「一句一答」而不是「按人合并」。
-  【待确认】要不要在群场景下加「一次只跑一个 turn，其余回排队提示」。
-- **【待确认】** 去重表只在内存里：桥接器在 5 分钟窗口内重启，同一条消息可能被再跑一遍。
-  落盘要再开一份存储，而错的代价是「多跑一次」而不是「丢活」，暂时接受。
-- **【待确认】** `on_idle` 拿到 Idle 就去回读，如果这期间用户又发了一条，回读窗口会把新的
-  用户消息也包含进去 —— `final_reply` 只取最后一条 assistant text，所以不会串话，但那条
-  新消息的回答会留到下一个 Idle 才发。要不要用 `after_index = 发消息前的 last_index` 锁死窗口？
 
 ## 10. 自我进化（选择性替换 server / client / UI）
 
