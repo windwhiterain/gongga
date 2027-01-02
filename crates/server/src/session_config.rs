@@ -340,9 +340,9 @@ fn object(
 /// # Invariant
 ///
 /// The argument's name, order, type and sentence are the declaration's; this adds the
-/// fields installed skills declare, and the schema carrying this machine's remotes.
+/// fields installed skills declare and the `SessionConfig` schema.
 /// `update` is SPEC's `SessionConfig{..}` (`set_session`), which is never filled.
-pub fn declare_config(row: &mut protocol::CommandSpec, remotes: &[String], update: bool) {
+pub fn declare_config(row: &mut protocol::CommandSpec, update: bool) {
     let declared = crate::extensions::Registry::load().named();
     let mut sentence = String::new();
     if !declared.is_empty() {
@@ -366,7 +366,7 @@ pub fn declare_config(row: &mut protocol::CommandSpec, remotes: &[String], updat
             }
             argument.description.push_str(&sentence);
         }
-        argument.schema = Some(schema(remotes));
+        argument.schema = Some(schema());
         argument.update = update;
     }
 }
@@ -380,12 +380,9 @@ pub fn declare_config(row: &mut protocol::CommandSpec, remotes: &[String], updat
 /// fallback when no entry names the field. A field a skill declares is an open `dict`
 /// property here: its value's type lives in Python's `SESSION_CONFIG`, not in this
 /// document. See `docs/notes/server-session-config.md`.
-pub fn schema(remotes: &[String]) -> serde_json::Value {
+pub fn schema() -> serde_json::Value {
     use protocol::CompletionSource;
     use serde_json::Value;
-
-    // The machines this server reaches, offered where a path may name one.
-    let _ = remotes;
     // SPEC: `model: Model` -- no default, so an entry may fill it.
     // SPEC: `Model := {provider, model} # sticky`.
     let model = Field {
@@ -560,7 +557,7 @@ mod tests {
 
     #[test]
     fn harness_control_is_a_builtin_boolean_defaulting_true() {
-        let schema = schema(&[]);
+        let schema = schema();
         let field = &schema["properties"]["harness_control"];
         assert_eq!(field["type"], "boolean");
         assert_eq!(field["default"], "true");

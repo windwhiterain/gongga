@@ -49,19 +49,20 @@ setting a caller names becomes a mode the acknowledgement writes back.
 
 ## Native rows: the name is the code, the signature is the contract
 
-`build_server_catalog` lists a native command by its name (`NATIVE`) and nothing else:
+`build_native_catalog` lists a native command by its name (`NATIVE`) and nothing else:
 its description, its arguments, their order, their required marks, and from each SPEC
 type its completion source, value hint and sticky kind all come from the gongga skill's
 declaration (`skill_commands::native_rows`). The handler arm in `run_now` is the whole of
 the code; a name no package declares is published with no arguments rather than with a
 second copy here. `set_session` and `new_session` are the one addition the running server
 makes: `session_config::declare_config` appends the fields installed skills declare and
-hangs the `SessionConfig` schema with this machine's remotes, and `set_session`'s
-`config` is an update (`SessionConfig{..}`), which a sticky entry never fills.
+hangs the `SessionConfig` schema, and `set_session`'s `config` is an update
+(`SessionConfig{..}`), which a sticky entry never fills.
 
-The catalog is cached per generation of the declaration (`skill_commands::generation`)
-and per remote list, so a schema file that moved rebuilds it and a `set_session` call
-does not. The same rule decides `ArgSpec` for tool rows (`tool_cmd`), declared content
+The native catalog (`native_catalog`) is one cache keyed only by the declaration
+generation (`skill_commands::generation`): remote machine names are carried by paths
+(`remote://<name>/...`), not by native schemas, so callers never key or rebuild this
+table by remote list. The same rule decides `ArgSpec` for tool rows (`tool_cmd`), declared content
 commands (`content_commands`) and skill functions (`skill_commands::rows`): one table,
 no two front-ends disagreeing about what a type completes from.
 
