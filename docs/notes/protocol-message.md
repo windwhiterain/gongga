@@ -41,8 +41,7 @@ arrived as the turn finished and now takes the next turn (`inbox_after_turn` in
 its `ended_at` are still written: what continues is the session, not the record.
 
 A client gates its turn-end notice on this field alone
-(`docs/notes/client-notice.md`), and the bridge reads a waiting chat's answer back
-only on an `idle` that does not continue. The field is required and is `false` on a
+(`docs/notes/client-notice.md`). The field is required and is `false` on a
 nonterminal status, and the number moves with the shape like every other one.
 
 ## Marks and the pin (protocol 14)
@@ -610,7 +609,7 @@ What a live stream has and a stored row does not is a turn that is still being w
 Turns count from 1, so `REPLAY_TURN` -- `0` -- is the mark a re-sent row carries: it
 opens its own block instead of appending to the answer a running turn is writing under
 the same part. It is also the only sign a front-end has that this part answers its own
-read, which is what lets the bridge tell a read-back row from a live delta.
+read rather than a turn still streaming.
 
 The row's `index` is on the wire: each row is `{index, event}`, and the reader advances
 by the session's `Transcript` watermark rather than by anything the answer states.

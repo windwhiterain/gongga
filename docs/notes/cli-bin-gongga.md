@@ -6,7 +6,7 @@
 command and a window when given none. This program is `gongga-cli` now -- the
 crate's own name -- because the program, the package and the link in a home's `bin`
 are one thing, and a reader should not have to learn a second spelling for it. That made the thing the agent types inside
-its shell -- and every script, the evolve launcher and the bridge dial with -- a
+its shell -- and every script and the evolve launcher dial with -- a
 build of the front-end, and a bare `gongga-cli` in a pipe tried to draw a UI into a
 pipe.
 

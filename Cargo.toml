@@ -7,7 +7,6 @@ members = [
     "crates/client",
     "crates/server",
     "crates/tui",
-    "crates/bridge",
     "crates/bundle",
     "crates/console",
     "crates/lock",
@@ -20,7 +19,7 @@ members = [
 # dependency graph into its payload. `crates/desktop` is also opt-in: Rune's GPU,
 # text and tooling graph is built only for a native-desktop build.
 # Named here so `--workspace` still reaches them.
-default-members = ["crates/protocol", "crates/skill", "crates/client", "crates/console", "crates/lock", "crates/server", "crates/tui", "crates/bridge", "crates/relay"]
+default-members = ["crates/protocol", "crates/skill", "crates/client", "crates/console", "crates/lock", "crates/server", "crates/tui", "crates/relay"]
 
 [workspace.package]
 version = "0.2.0"
@@ -37,7 +36,6 @@ skill = { path = "crates/skill", package = "gongga-skill" }
 client = { path = "crates/client", package = "gongga-client" }
 server = { path = "crates/server", package = "gongga-server" }
 tui = { path = "crates/tui", package = "gongga-tui" }
-bridge = { path = "crates/bridge", package = "gongga-bridge" }
 console = { path = "crates/console", package = "gongga-console" }
 home_lock = { path = "crates/lock", package = "gongga-lock" }
 relay = { path = "crates/relay", package = "gongga-relay" }

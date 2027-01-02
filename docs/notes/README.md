@@ -257,16 +257,6 @@ argv to `client::main` when invoked under that name or given a command.
 | [`desktop-pipe.md`](desktop-pipe.md) | `crates/desktop/src/pipe.rs` |
 | [`desktop-model.md`](desktop-model.md) | `crates/desktop/src/model.rs` |
 
-### bridge
-
-| note | source |
-| --- | --- |
-| [`bridge-main.md`](bridge-main.md) | `crates/bridge/src/main.rs` |
-| [`bridge-chat.md`](bridge-chat.md) | `crates/bridge/src/chat.rs` |
-| [`bridge-config.md`](bridge-config.md) | `crates/bridge/src/config.rs` |
-| [`bridge-channel-mod.md`](bridge-channel-mod.md) | `crates/bridge/src/channel/mod.rs` |
-| [`bridge-channel-qq.md`](bridge-channel-qq.md) | `crates/bridge/src/channel/qq.rs` |
-
 ### reference
 
 `docs/reference/` holds what the *providers* define rather than what we chose: the shapes

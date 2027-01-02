@@ -205,7 +205,7 @@ someone already holds is refused before anything is written. That is because
 *selection*, and both answer `session is now <name>`: a caller that means "start my own
 session" and picks a name someone else already used would silently join the other
 transcript, and the next `send_message` would land in the middle of somebody else's turn.
-Scripts that fan out work (subagents, archives, per-chat bridges) are the callers that
+Scripts that fan out work (subagents, archives) are the callers that
 make this reachable, and they cannot probe first without a race. The refusal says
 `new_session` refuses to join it. See `docs/notes/server-session.md` for what a name may
 be at all.
@@ -409,9 +409,9 @@ conversation survives, so it is refused rather than rounded.
 
 `send_message` is fire-and-forget and streaming events are a delta soup: neither
 is a good way for a caller that was not watching to learn "what did it finally
-say". An IM bridge has exactly that problem -- it must reply with one message
-body, minutes after it handed the turn over. So the transcript itself is
-queryable, and the bridge reads the answer it is about to relay rather than
+say". A caller that handed a turn over and was not watching has exactly that
+problem -- it must read one message body, minutes later. So the transcript itself is
+queryable, and that caller reads the answer it is about to report rather than
 reassembling it from `response` deltas (which interleave with tool calls and
 would need the same parsing rules as the UI).
 
@@ -446,7 +446,7 @@ and a truncation policy is not something a terminal should hold: it silently
 answers a different question than the one asked, and the caller cannot tell.
 Both are gone.
 
-A caller with a cursor (the IM bridge) asks from the row after it on: `12:` is
+A caller with a cursor asks from the row after it on: `12:` is
 "what I have not been answered for yet", which is the range's own words rather
 than a tail window filtered after it arrived. A caller reading a part of the
 transcript asks for exactly that part.
@@ -768,7 +768,7 @@ in the row itself, so they survive and wake the session that was waiting.
 
 ## get_trajectory_pages_by_index
 
-Reading is scoped to a session and paged by index: an IM bridge asks
+Reading is scoped to a session and paged by index: a reader asks
 "what appeared after the index I left off at", so a wrong default here would make
 it resend old answers.
 

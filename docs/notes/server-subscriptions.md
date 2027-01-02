@@ -109,7 +109,7 @@ The session a subscription notices is the one the command was run *from*, read o
 `$GONGGA_SESSION` by the client and sent as `ClientInfo::session`. It is deliberately
 not the `session` argument: that one is who a command acts on, and `subscribe` is the
 one command where the two are different questions. A client that names no session --
-a window, a bridge -- is refused rather than armed with no addressee: a subscription
+a window -- is refused rather than armed with no addressee: a subscription
 that fires and tells nobody cannot be noticed by the registry.
 
 ## A match runs its commands in order
