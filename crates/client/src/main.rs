@@ -9,8 +9,7 @@ use std::pin::Pin;
 
 use gongga_client::frame::Frame;
 use gongga_client::render_wire::{
-    CursorMessage, ModelChoice, PastRow, RenderMessage, UiIntent, WireSink, decode_intent,
-    encode_frame,
+    Choices, CursorMessage, PastRow, RenderMessage, UiIntent, WireSink, decode_intent, encode_frame,
 };
 use gongga_client::runtime::{self, Frontend, FrontendEvent, Server};
 use gongga_client::terminal_text::{TerminalText, terminal_text};
@@ -598,10 +597,11 @@ impl Frontend for PipeFrontend {
             items: completion.items.clone(),
         });
     }
-    fn show_choices(&mut self, models: &[ModelChoice], default_model: Option<&str>) {
+    fn show_choices(&mut self, choices: &Choices) {
         self.send(RenderMessage::Choices {
-            models: models.to_vec(),
-            default_model: default_model.map(str::to_string),
+            models: choices.models.clone(),
+            default_model: choices.default_model.clone(),
+            cwds: choices.cwds.clone(),
         });
     }
     fn set_server(&mut self, server: Option<Server>) {

@@ -18,15 +18,18 @@ so it draws less than the TUI on purpose.
   the 停止 button (only while that session is `running` or `wait`) sends
   `/interrupt_session <session>`.
 - **The new-session form** (`#/new`, the ＋ in the header): a name (defaulted to
-  `phone-<month><day>-<hour><minute>`, editable), the model, the thinking level that
-  model takes, and three skill checkboxes — `web-search`, `multimodal`, `browser`. The
-  list is the page's own; the harness resolves a name where the session stands. The
-  model and level pickers are `UiIntent::Choices` → `RenderMessage::Choices`: the page
-  asks each time the form opens, and again when a `server` frame says a server just
-  joined, because the roster is only known once the client stands on one. Creating
-  sends `UiIntent::NewSession` and waits for the name to appear in `Layout.listed`
-  before it navigates there; a refusal arrives as an `error` note and frees the form
-  again. The ticked skills are not the page's message: the client writes their
+  `phone-<month><day>-<hour><minute>`, editable), the directory it works in, the model,
+  the thinking level that model takes, and three skill checkboxes — `web-search`,
+  `multimodal`, `browser`. The skill list is the page's own; the harness resolves a
+  name where the session stands. The directory, model and level pickers are
+  `UiIntent::Choices` → `RenderMessage::Choices`: the page asks each time the form
+  opens, and again when a `server` frame says a server just joined, because the roster
+  is only known once the client stands on one. The directory select draws `cwds` as the
+  harness spelled them and preselects the first (the server's own), and its last entry
+  is the page's own "其他目录…", which reveals a text field so a place no session has
+  worked in yet is still typeable. Creating sends `UiIntent::NewSession` and waits for
+  the name to appear in `Layout.listed` before it navigates there; a refusal arrives as
+  an `error` note and frees the form again. The ticked skills are not the page's message: the client writes their
   `@skill(...)` references as the session's first message with `continue: false`, so
   no turn starts and the page's own first line is the second message.
 

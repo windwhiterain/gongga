@@ -157,11 +157,7 @@ pub trait Frontend: WindowFacts + WindowView {
     /// Candidates for the token under the cursor, computed by the client.
     fn show_completion(&mut self, completion: &crate::Completion);
     /// What a new session can be asked for, for a front-end that draws a form.
-    fn show_choices(
-        &mut self,
-        models: &[crate::render_wire::ModelChoice],
-        default_model: Option<&str>,
-    );
+    fn show_choices(&mut self, choices: &crate::render_wire::Choices);
     fn set_server(&mut self, server: Option<Server>);
     /// Replace this front-end and its client from a validated staged build.
     fn evolve(&mut self, _request: &crate::evolve::UiEvolve) {}
@@ -405,20 +401,22 @@ pub async fn run(
             }
             // The form's question: what a new session can be asked for.
             Step::Input(FrontendEvent::Intent(UiIntent::Choices)) => {
-                let (models, default_model) = client.choices();
-                ui.show_choices(&models, default_model.as_deref());
+                let choices = client.choices();
+                ui.show_choices(&choices);
             }
             // The form's answer: a session, and the skills its first message states.
             Step::Input(FrontendEvent::Intent(UiIntent::NewSession {
                 name,
                 model,
                 thinking,
+                cwd,
                 skills,
             })) => {
                 let message = client.start_session(
                     &name,
                     model.as_deref(),
                     thinking.as_deref(),
+                    cwd.as_deref(),
                     skills,
                     ui.sink().as_mut(),
                 );

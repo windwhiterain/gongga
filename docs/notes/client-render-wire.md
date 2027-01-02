@@ -29,8 +29,10 @@ as a live `Document`, refitted with its rows when the pane width changes. The
 client owns the index interval; the front-end owns only the object's integer
 drawing position and its order in the run.
 
-`Choices` is the roster a form offers: every model the server could run on with the
-thinking levels that model takes, and the model a session gets when none is named.
+`Choices` is what a form offers: every model the server could run on with the thinking
+levels that model takes, the model a session gets when none is named, and the
+directories a new session could work in (`cwds`, spelled as `new_session`'s
+`config.workspace.cwd` takes one, its first entry where a session stating none starts).
 It answers `UiIntent::Choices`, so a page asks for it when its form opens; the frame
 is whole every time, never a delta, for the reason `Event::Models` is.
 
@@ -44,8 +46,9 @@ first row.
 
 `Room` and `Columns` report the pane's shape. `Submit`, `Operate`, `Complete` and
 `Quit` are gestures. `Choices` asks for the new-session roster, and `NewSession` is
-that form's one gesture: a name, the model and thinking level it chose, and the skills
-its first message states. The gesture names skills, never a message -- `@skill(...)`
+that form's one gesture: a name, the model and thinking level it chose, the directory
+it works in (`None` is the server's own), and the skills its first message states.
+The gesture names skills, never a message -- `@skill(...)`
 is the harness's spelling and the client writes it -- and the context message is
 written only once the server accepted the session, so a taken name writes into no
 session at all. `FetchPath` asks for one chunk of a machine-qualified file so

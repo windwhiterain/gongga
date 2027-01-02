@@ -16,9 +16,9 @@ feels like. Three choices were put to the user and answered:
 
 ## What was built
 
-- `crates/client/src/render_wire.rs`: `RenderMessage::Choices { models, default_model }`
-  (`ModelChoice { model, thinking }`), `UiIntent::Choices`, and
-  `UiIntent::NewSession { name, model, thinking, skills }`.
+- `crates/client/src/render_wire.rs`: `RenderMessage::Choices` (`ModelChoice { model,
+  thinking }`, and later `cwds` — see the section below), `UiIntent::Choices`, and
+  `UiIntent::NewSession { name, model, thinking, cwd, skills }`.
 - `crates/client/src/catalog.rs`: `model_choices` reads the greeting's model table and
   the thinking levels out of the published `new_session` schema's
   `config.model_config.thinking` accepts table; `default_model` is the greeting's.
@@ -67,3 +67,39 @@ Gates: `cargo build`, `cargo build -p gongga-webui`, `cargo fmt --check`, `comme
 `cargo build -p gongga-desktop` fails on `crates/desktop/src/pipe.rs:65`: an `Args`
 initializer missing `evolve_phase` and `evolve_spawn_server` — already broken on `main`,
 not touched here (desktop is not in default-members).
+
+## The directory picker (same day, later)
+
+**Superior's instruction this turn:** 「新建会话时 cwd 手机上也要能选」 — the phone form
+picks where the new session works, not only the model, the level and the skills.
+
+Decisions taken here (not put to the user, the instruction was direct):
+
+1. **The directories offered are the harness's, through `Choices`** — not a walk of the
+   page's own. `RenderMessage::Choices` gained `cwds: Vec<String>`, answered by
+   `Catalog::cwd_choices`: the server's own directory first (a session that states none
+   starts there), then each listed session's `config.workspace.cwd` in list order, then
+   each configured machine's own starting directory (`remote://<name>/`), each once.
+   The page already had `Layout.listed` rows with `cwd` and `remote`, but the server's
+   own directory is in no frame the page reads, and the `remote://` spelling belongs to
+   the side that owns it: a session's directory is read off the `config.workspace.cwd`
+   the server published, so the client composes no peer path for one.
+2. **Typing a place is offered beside the list** — the select's last entry is the page's
+   own 「其他目录…」 that reveals a text field, so a directory no session has worked in
+   yet is reachable from the phone. An empty directory is a toast, not `cwd: null`.
+3. **No directory stays the server's own**: `UiIntent::NewSession { cwd: None }` writes
+   no `workspace` key at all, so `new_session` keeps resolving that itself.
+
+What changed: `render_wire.rs` (`Choices { models, default_model, cwds }`, a
+`render_wire::Choices` value for `Frontend::show_choices`, `NewSession { …, cwd }`),
+`catalog.rs` (`cwd_choices`, `session_stated_cwd`), `lib.rs` (`Client::choices`,
+`start_session` writes `config.workspace.cwd`), `runtime.rs` / `main.rs`, and
+`crates/webui/web/{index.html,app.js}` (the select and its own text field).
+
+Verification: `.dev/phone-new-cwd/verify.sh` (not committed, removed with the worktree)
+— a throwaway server on its own home with a `runner` remote, its client on the pipe, and
+headless Edge over CDP driving the page. All PASS: `cwds` is the server directory then
+the two sessions' directories then `remote://ghost/`; `new_session` with a chosen
+directory stores it; `new_session` with `cwd: null` lands on the server's directory; in
+the browser the select draws them, 「其他目录…」 reveals the text field, a listed choice
+and a typed path each created a session working where the form said.
