@@ -6,7 +6,7 @@
 #   0  the head is stamped with the session's first message, and only that
 #   A  `new_subagent` makes a session under the caller's name and arms `turn_end`
 #   B  a taken name becomes a new segment, never somebody else's transcript
-#   C  a multi-segment name is refused, and nothing is created
+#   C  a multi-segment name is a path under the caller, and is one session there
 #   D  no `GONGGA_SESSION` is refused
 #   E  a caller that is not a session is refused, and nothing is left behind
 #   F  the child's brief keeps its `@file:`/`@skill:` spellings, in its first row
@@ -280,14 +280,22 @@ ok "B a taken name becomes a new segment: $second $b_said" $?
 [[ "$(query "select count(*) from subscriptions where session='probe'")" == "2" ]]
 ok "B and it is separately subscribed" $?
 
-# --- C: the refusal, and nothing left behind ------------------------------------
-subagent probe '{"name":"new_subagent","args":{"config":'"$config"',"name":"a/b"}}' >"$work/spawn-c.out" 2>"$work/spawn-c.err"; c=$?
-c_said=$(answer < "$work/spawn-c.out")
-grep -q 'one segment' "$work/spawn-c.out" "$work/spawn-c.err"; c_refused=$?
-[[ $c == 1 && $c_refused == 0 ]]
-ok "C a multi-segment name is refused: $c_said" $?
+# --- C: a multi-segment name is a path under the caller ---------------------------
+# `a/b` names two levels of the caller's own tree, so the child sits two down and the
+# parent hears about that whole path. The child is dropped again at the end of this
+# scene: K counts `probe`'s subscriptions and expects only the `impl` children there.
+cname=$(subagent probe '{"name":"new_subagent","args":{"config":'"$config"',"name":"a/b"}}' 2>"$work/spawn-c.err" | tee "$work/spawn-c.out" | answer)
+c_said=$(head -2 "$work/spawn-c.err" | tr '\n' ' ')
+[[ "$cname" == "probe/a/b" ]]
+ok "C a multi-segment name becomes a path under the caller: $cname $c_said" $?
+[[ "$(query "select count(*) from sessions where name='probe/a/b'")" == "1" ]]
+ok "C the session is there under the whole path" $?
+[[ "$(query "select pattern from subscriptions where session='probe' and pattern='^turn_end:probe/a/b$'")" == '^turn_end:probe/a/b$' ]]
+ok "C and the parent is armed for that whole path" $?
+"${cli[@]}" '{"name":"del_subscription","args":{"path":"probe/a/b","session":"probe"}}' >"$work/c-drop-sub.out" 2>&1
+"${cli[@]}" '{"name":"del_session","args":{"path":"probe/a/b"}}' >"$work/c-del.out" 2>&1
 [[ "$(query "select count(*) from sessions where name like 'probe/a%'")" == "0" ]]
-ok "C and nothing is created" $?
+ok "C the path under it is dropped again, leaving the later counts as they were" $?
 
 # --- E: a caller that is not a session is refused, and nothing is left ----------
 # The child's configuration is copied from the caller's own row, so a caller that
