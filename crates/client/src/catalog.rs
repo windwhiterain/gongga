@@ -2,13 +2,14 @@
 //!
 //! See `docs/notes/client-catalog.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use crate::complete::{Completer, Item, Offered, Rank, token_bounds};
 use crate::json_place::{self, Read};
 use crate::leaf::Leaf;
+use crate::render_wire::ModelChoice;
 use crate::sticky_value::{Entries, Slot};
 use crate::used::Used;
 use protocol::{Args, CommandSpec, CompletionSource, ModelInfo, Reference, SessionInfo};
@@ -435,6 +436,62 @@ impl Catalog {
     /// belongs to no session yet.
     pub fn set_default_model(&self, model: &str) {
         self.write().default_model = Some(model.to_string());
+    }
+
+    /// The model a session gets when its creation names none.
+    pub fn default_model(&self) -> Option<String> {
+        self.read().default_model.clone()
+    }
+
+    /// Every model the roster names, with the thinking levels the published
+    /// `new_session` schema says that model takes.
+    ///
+    /// # Invariant
+    ///
+    /// Two published lists and no walk of this process's own: the roster's models,
+    /// and the `config.model_config.thinking` levels of the `new_session` argument
+    /// schema. A model the schema names no level for is offered with an empty list,
+    /// which is the roster's own "no opinion" and never "takes none". See
+    /// `docs/notes/client-catalog.md`.
+    pub fn model_choices(&self) -> Vec<ModelChoice> {
+        let levels = self.thinking_levels();
+        self.read()
+            .models
+            .iter()
+            .map(|row| ModelChoice {
+                model: row.model.clone(),
+                thinking: levels.get(&row.model).cloned().unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// What each model takes as a thinking level, from the `new_session` schema.
+    fn thinking_levels(&self) -> BTreeMap<String, Vec<String>> {
+        let inner = self.read();
+        let Some(spec) = inner.find("new_session") else {
+            return BTreeMap::new();
+        };
+        let Some(schema) = spec
+            .args
+            .iter()
+            .find(|argument| argument.name == "config")
+            .and_then(|argument| argument.schema.as_ref())
+        else {
+            return BTreeMap::new();
+        };
+        let Some(thinking) = protocol::argschema::properties(schema)
+            .and_then(|properties| properties.get("model_config"))
+            .and_then(|model_config| {
+                protocol::argschema::properties(protocol::argschema::deref(schema, model_config))
+            })
+            .and_then(|properties| properties.get("thinking"))
+        else {
+            return BTreeMap::new();
+        };
+        match protocol::argschema::accepts(thinking) {
+            Some(protocol::Accepts::PerModel(table)) => table,
+            _ => BTreeMap::new(),
+        }
     }
 
     /// Where one input line's values are read, and which machine they are on.

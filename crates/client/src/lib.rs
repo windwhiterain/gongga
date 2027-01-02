@@ -1030,6 +1030,23 @@ pub struct Client {
     streamed_results: HashSet<(String, String)>,
     /// Commands whose answers are still on their way.
     outstanding: HashSet<u64>,
+    /// Sessions the form asked for, by command id, with the skills their first
+    /// message states.
+    ///
+    /// # Invariant
+    ///
+    /// The context message is written only for a session this client just created:
+    /// a refused `new_session` (a name already taken) must write into no session at
+    /// all. See `docs/notes/client-lib.md`.
+    new_sessions: HashMap<u64, (String, Vec<String>)>,
+    /// Messages this client owes the server, built while applying an answer.
+    ///
+    /// # Invariant
+    ///
+    /// Sent by the runtime once the frame that queued them is applied, and dropped
+    /// with the link: they are the client's own, never the operator's line, so a
+    /// lost link gives none of them back as a draft.
+    queued: Vec<ClientMessage>,
     /// The structured command currently shown in the non-session area.
     last_command: Option<protocol::Head>,
     /// Command lines sent and not answered yet, oldest first, by command id.
@@ -1699,6 +1716,8 @@ impl Client {
             shown: Vec::new(),
             client_sessions: Vec::new(),
             outstanding: HashSet::new(),
+            new_sessions: HashMap::new(),
+            queued: Vec::new(),
             unconfirmed: Vec::new(),
             last_command: None,
             calls: HashSet::new(),
@@ -2491,6 +2510,17 @@ impl Client {
                         self.catalog.fail_paths(&remote);
                     }
                     return;
+                }
+                if let Some((name, skills)) = self.new_sessions.remove(&id) {
+                    // A form draws no command window: a refusal is the news it shows.
+                    if ok {
+                        self.queue_skills_context(&name, &skills);
+                    } else {
+                        let said = answer_text(&result);
+                        if !said.is_empty() {
+                            sink.note(LineKind::Error, &said);
+                        }
+                    }
                 }
                 self.outstanding.remove(&id);
                 // The result answers the command row already drawn.
@@ -3304,6 +3334,9 @@ impl Client {
     pub fn set_offline(&mut self, attempts: u32, sink: &mut dyn Sink) -> Vec<String> {
         self.connected = false;
         self.outstanding.clear();
+        // A creation and a message still in flight belong to the stream that ended.
+        self.new_sessions.clear();
+        self.queued.clear();
         let interrupted: Vec<(u64, u64)> =
             self.quiet_reads.drain().map(|(_, value)| value).collect();
         for (request, offset) in interrupted {
@@ -3667,6 +3700,111 @@ impl Client {
             args,
             skill: None,
         })
+    }
+
+    /// What a new session can be asked for: the roster and what each model takes.
+    pub fn choices(&self) -> (Vec<crate::render_wire::ModelChoice>, Option<String>) {
+        (self.catalog.model_choices(), self.catalog.default_model())
+    }
+
+    /// Asks for a session with these settings; its skills context follows acceptance.
+    ///
+    /// # Invariant
+    ///
+    /// One door: the settings go into `new_session`'s own `config`, so the model,
+    /// the level and the name are checked by the command that creates sessions and
+    /// by nothing here. The context message is not sent from here -- only a session
+    /// the server accepted owes one. See `docs/notes/client-lib.md`.
+    pub fn start_session(
+        &mut self,
+        name: &str,
+        model: Option<&str>,
+        thinking: Option<&str>,
+        skills: Vec<String>,
+        sink: &mut dyn Sink,
+    ) -> Option<ClientMessage> {
+        if !self.connected {
+            sink.note(
+                LineKind::Error,
+                "not connected to the server, so no session was created",
+            );
+            return None;
+        }
+        if self.catalog.command("new_session").is_none() {
+            sink.note(
+                LineKind::Error,
+                "this server publishes no new_session, so no session was created",
+            );
+            return None;
+        }
+        let mut model_config = serde_json::Map::new();
+        if let Some(model) = model {
+            model_config.insert("model".to_string(), serde_json::json!(model));
+        }
+        if let Some(thinking) = thinking {
+            model_config.insert("thinking".to_string(), serde_json::json!(thinking));
+        }
+        let mut config = serde_json::Map::new();
+        if !model_config.is_empty() {
+            config.insert(
+                "model_config".to_string(),
+                serde_json::Value::Object(model_config),
+            );
+        }
+        let mut args = protocol::Args::new();
+        args.insert("id".to_string(), name.to_string());
+        args.insert("config".to_string(), serde_json::Value::Object(config));
+        let id = self.next_id();
+        self.new_sessions.insert(id, (name.to_string(), skills));
+        Some(ClientMessage::Command {
+            id,
+            name: "new_session".to_string(),
+            args,
+            skill: None,
+        })
+    }
+
+    /// Writes the named skills' references into the new session's first message.
+    ///
+    /// # Invariant
+    ///
+    /// The message is those references alone, one per line, spelled through
+    /// [`protocol::Reference`]: what a session's index reads is the harness's
+    /// spelling and never a client's.
+    fn queue_skills_context(&mut self, name: &str, skills: &[String]) {
+        if skills.is_empty() {
+            return;
+        }
+        let message: Vec<String> = skills
+            .iter()
+            .map(|skill| format!("{}{skill})", protocol::Reference::Skill.prefix()))
+            .collect();
+        let session_argument = self
+            .catalog
+            .command("send_message")
+            .and_then(|spec| {
+                spec.args
+                    .iter()
+                    .find(|argument| argument.kind.as_deref() == Some("session"))
+                    .map(|argument| argument.name.clone())
+            })
+            .unwrap_or_else(|| "session".to_string());
+        let mut args = protocol::Args::new();
+        args.insert("message".to_string(), message.join("\n"));
+        args.insert(session_argument, name.to_string());
+        args.insert("continue".to_string(), false);
+        let id = self.next_id();
+        self.queued.push(ClientMessage::Command {
+            id,
+            name: "send_message".to_string(),
+            args,
+            skill: None,
+        });
+    }
+
+    /// The messages this client owes the server, drained once.
+    pub fn take_queued(&mut self) -> Vec<ClientMessage> {
+        std::mem::take(&mut self.queued)
     }
 
     /// Sends one line of prose: SPEC's UI expands it to `send_message`.

@@ -312,6 +312,30 @@ pub enum RenderMessage {
         eof: bool,
         error: Option<String>,
     },
+    /// What a new session can be asked for: every model with what it takes.
+    ///
+    /// # Invariant
+    ///
+    /// The whole roster, never a delta: the answer replaces whatever the form
+    /// held, so an edit between two asks leaves no stale row behind.
+    Choices {
+        models: Vec<ModelChoice>,
+        default_model: Option<String>,
+    },
+}
+
+/// One model the new-session form can offer, with the levels it takes.
+///
+/// # Invariant
+///
+/// The levels are the roster's own spelling, as the `new_session` schema
+/// publishes them. An empty list is a model whose roster entry states no level,
+/// never a model that takes none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelChoice {
+    /// `provider/model`, as `--model` spells it.
+    pub model: String,
+    pub thinking: Vec<String>,
 }
 
 impl RenderMessage {
@@ -455,6 +479,27 @@ pub enum UiIntent {
         request: u64,
         path: String,
         offset: u64,
+    },
+    /// Asks what a new session can be asked for; the answer is `RenderMessage::Choices`.
+    ///
+    /// # Invariant
+    ///
+    /// The question names no session: the roster is the server's, and the answer
+    /// is the same whichever window asked.
+    Choices,
+    /// Creates a session with these settings; the named skills become its first message.
+    ///
+    /// # Invariant
+    ///
+    /// `skills` are names, never a message: `@skill(...)` is the harness's
+    /// spelling and the client writes it. The context message is written only once
+    /// the server accepted the session, so a name already taken writes into no
+    /// session at all.
+    NewSession {
+        name: String,
+        model: Option<String>,
+        thinking: Option<String>,
+        skills: Vec<String>,
     },
     /// Ctrl+Q: leave.
     Quit,

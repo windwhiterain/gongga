@@ -15,9 +15,26 @@
     <span id="note"></span>
   </div>
   <span id="dot" class="dot"></span>
+  <button id="add" type="button" aria-label="新会话">＋</button>
 </header>
 <main id="list"></main>
 <main id="transcript" hidden></main>
+<main id="form" hidden>
+  <label class="field">名字
+    <input id="form-name" type="text" autocomplete="off" spellcheck="false">
+  </label>
+  <label class="field">模型
+    <select id="form-model"></select>
+  </label>
+  <label class="field" id="form-thinking-row">思考强度
+    <select id="form-thinking"></select>
+  </label>
+  <fieldset class="field">
+    <legend>技能</legend>
+    <div id="form-skills"></div>
+  </fieldset>
+  <button id="form-create" type="button">创建</button>
+</main>
 <footer id="compose" hidden>
   <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
   <button id="stop" type="button" hidden>停止</button>

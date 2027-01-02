@@ -541,6 +541,17 @@ message or a stop can still be sent.
 - **The host still parses no frame**; the page is the front-end and holds the run,
   the viewport reports and the gestures. What it draws is five row kinds, and what it
   ignores is everything streaming (`docs/notes/webui-web.md`).
+- **A new session is a form, not a command line** (2027-01-02, later that day): the
+  user chose model, thinking level and a few common skills from the page, so a phone
+  session is made the way a phone chat app makes one. `UiIntent::Choices` answers
+  `RenderMessage::Choices` (every model with the levels it takes, from the published
+  `new_session` schema), and `UiIntent::NewSession` is the one gesture that creates it.
+  The chosen skills are not a message the page writes: the user's verdict was that the
+  creation sends them as the session's first message with `continue: false`, so the
+  skills' bodies enter the prompt index at the first request and no turn is started —
+  the operator's own first line is the second message. The list of skills offered is
+  the page's own (`web-search`, `multimodal`, `browser`), and the client writes the
+  `@skill(...)` spelling. See `docs/notes/webui-web.md`.
 
 ## 2. 传输层：可靠 UDP
 

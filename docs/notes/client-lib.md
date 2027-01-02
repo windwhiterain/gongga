@@ -183,3 +183,17 @@ history. Status is in the session header; an unindexed log line is a note, while
 indexed session log is the transcript row it names.
 
 See `client-refill.md`, `client-render-wire.md` and `client-store.md`.
+
+## The form's session (`start_session`)
+
+`Client::start_session` asks the server for a session with `new_session`, its `config`
+carrying only the settings the form named (`model_config.model`, `model_config.thinking`).
+The session is remembered by its command id until the answer arrives: an accepted one
+puts the named skills' `@skill(<name>)` references into the session's first message as
+context (`send_message` with `continue: false`), so no turn starts and the operator's
+own line is the second message; a refusal is a `note` to the front-end, because a form
+draws no command window. The context message is built only for a session this call
+created -- a name already taken must not write context into the session that holds it.
+A message the client owes the server this way is sent by the runtime once the frame
+that queued it is applied, and dropped with the link: it is never given back as a
+draft, which is what `unconfirmed` is for.

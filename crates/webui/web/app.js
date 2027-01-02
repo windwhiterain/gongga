@@ -20,6 +20,7 @@ function connect() {
     linked = true;
     for (const text of queue) socket.send(text);
     queue.length = 0;
+    if (state.forming) send({ intent: 'choices' });
     renderChrome();
   });
   socket.addEventListener('message', (event) => {
@@ -54,6 +55,11 @@ const state = {
   status: '',
   windows: new Map(),
   open: null,
+  // The new-session form is the view, and the choices its two selects draw.
+  forming: false,
+  choices: null,
+  // The session this page asked for and has not seen listed yet.
+  creating: null,
 };
 
 function windowOf(name) {
@@ -124,6 +130,13 @@ function applyFrame(frame) {
       state.listed = frame.layout.listed || [];
       state.shown = frame.layout.shown || [];
       state.marks = frame.layout.marks || [];
+      if (state.creating !== null && state.listed.some((row) => row.name === state.creating)) {
+        const name = state.creating;
+        state.creating = null;
+        createButton.disabled = false;
+        location.hash = '#/s/' + encodeURIComponent(name);
+        break;
+      }
       renderViews();
       break;
     case 'status':
@@ -131,10 +144,23 @@ function applyFrame(frame) {
       renderChrome();
       break;
     case 'note':
+      // A refusal is the only answer the form gets: the client notes it, and the
+      // name is free to try again.
+      if (frame.kind === 'error' && state.creating !== null) {
+        state.creating = null;
+        createButton.disabled = false;
+      }
       toast(frame.text);
+      break;
+    case 'choices':
+      state.choices = frame;
+      fillForm();
       break;
     case 'server':
       state.server = frame;
+      // A server that has just joined is the one that knows the roster: a form
+      // opened before it was asked again, not answered from the empty one.
+      if (state.forming && frame.label) send({ intent: 'choices' });
       renderChrome();
       break;
     case 'sticky_session':
@@ -250,10 +276,22 @@ const input = document.getElementById('input');
 const sendButton = document.getElementById('send');
 const stopButton = document.getElementById('stop');
 const backButton = document.getElementById('back');
+const addButton = document.getElementById('add');
 const nameLabel = document.getElementById('name');
 const noteLabel = document.getElementById('note');
 const dot = document.getElementById('dot');
 const toastBox = document.getElementById('toast');
+const form = document.getElementById('form');
+const formName = document.getElementById('form-name');
+const formModel = document.getElementById('form-model');
+const formThinkingRow = document.getElementById('form-thinking-row');
+const formThinking = document.getElementById('form-thinking');
+const formSkills = document.getElementById('form-skills');
+const createButton = document.getElementById('form-create');
+
+// The skills the form offers to state in a new session's first message. The list
+// is the page's own: the harness resolves a name where the session stands.
+const COMMON_SKILLS = ['web-search', 'multimodal', 'browser'];
 
 let pending = false;
 
@@ -278,8 +316,9 @@ function renderViews() {
 
 function renderChrome() {
   const open = state.open;
-  backButton.hidden = open === null;
-  nameLabel.textContent = open === null ? 'gongga' : open;
+  backButton.hidden = open === null && !state.forming;
+  addButton.hidden = state.forming || open !== null;
+  nameLabel.textContent = state.forming ? '新会话' : open === null ? 'gongga' : open;
   const row = state.listed.find((entry) => entry.name === open);
   dot.className = 'dot ' + (open === null ? '' : (row ? row.status : ''));
   const parts = [];
@@ -292,12 +331,104 @@ function renderChrome() {
 
 function renderCompose() {
   const open = state.open;
-  list.hidden = open !== null;
-  pane.hidden = open === null;
-  compose.hidden = open === null;
+  list.hidden = state.forming || open !== null;
+  form.hidden = !state.forming;
+  pane.hidden = state.forming || open === null;
+  compose.hidden = state.forming || open === null;
   const row = state.listed.find((entry) => entry.name === open);
   const busy = !!row && (row.status === 'running' || row.status === 'wait');
   stopButton.hidden = !busy;
+}
+
+// ------------------------------------------------------------- new session
+
+function defaultName() {
+  const now = new Date();
+  const two = (value) => String(value).padStart(2, '0');
+  return 'phone-' + two(now.getMonth() + 1) + two(now.getDate()) + '-' + two(now.getHours()) + two(now.getMinutes());
+}
+
+function option(value, label) {
+  const node = document.createElement('option');
+  node.value = value;
+  node.textContent = label === undefined ? value : label;
+  return node;
+}
+
+function levelsOf(model) {
+  const row = state.choices && state.choices.models.find((entry) => entry.model === model);
+  return row ? row.thinking : [];
+}
+
+function fillThinking(model, keep) {
+  const levels = levelsOf(model);
+  formThinkingRow.hidden = levels.length === 0;
+  const wanted = keep !== undefined && levels.includes(keep) ? keep : levels.includes('default') ? 'default' : levels[0];
+  formThinking.replaceChildren(...levels.map((level) => option(level)));
+  if (wanted !== undefined) formThinking.value = wanted;
+}
+
+function fillModels() {
+  const models = state.choices ? state.choices.models : [];
+  const held = formModel.value;
+  formModel.replaceChildren(...models.map((entry) => option(entry.model)));
+  if (models.length === 0) {
+    fillThinking('');
+    return;
+  }
+  const preferred = state.choices.default_model;
+  formModel.value = models.some((entry) => entry.model === held)
+    ? held
+    : models.some((entry) => entry.model === preferred)
+      ? preferred
+      : models[0].model;
+  fillThinking(formModel.value);
+}
+
+function fillSkills() {
+  const boxes = COMMON_SKILLS.map((skill) => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = skill;
+    label.appendChild(box);
+    label.appendChild(document.createTextNode(skill));
+    return label;
+  });
+  formSkills.replaceChildren(...boxes);
+}
+
+function fillForm() {
+  fillModels();
+}
+
+function openForm() {
+  state.forming = true;
+  state.open = null;
+  if (!formName.value) formName.value = defaultName();
+  fillModels();
+  renderViews();
+  // The roster is the server's: ask again each time the form opens, so a model
+  // renamed since the last visit is not offered.
+  send({ intent: 'choices' });
+}
+
+function create() {
+  const name = formName.value.trim();
+  if (!name) {
+    toast('先给会话起个名字');
+    return;
+  }
+  let model = formModel.value;
+  if (!model) {
+    toast('没有可选的模型，先检查服务端的 provider roster');
+    return;
+  }
+  const thinking = formThinkingRow.hidden ? null : formThinking.value || null;
+  const skills = [...formSkills.querySelectorAll('input:checked')].map((box) => box.value);
+  state.creating = name;
+  createButton.disabled = true;
+  send({ intent: 'new_session', name, model, thinking, skills });
 }
 
 function marked(name) {
@@ -571,6 +702,14 @@ backButton.addEventListener('click', () => {
   location.hash = '#/';
 });
 
+addButton.addEventListener('click', () => {
+  location.hash = '#/new';
+});
+
+formModel.addEventListener('change', () => fillThinking(formModel.value));
+
+createButton.addEventListener('click', create);
+
 // ---------------------------------------------------------------------- route
 
 function selectSession(name) {
@@ -586,11 +725,17 @@ function selectSession(name) {
 }
 
 function route() {
-  const match = location.hash.match(/^#\/s\/(.+)$/);
+  const forming = location.hash === '#/new';
+  const match = forming ? null : location.hash.match(/^#\/s\/(.+)$/);
   const name = match === null ? null : decodeURIComponent(match[1]);
-  if (name === state.open) return;
+  if (forming === state.forming && name === state.open) return;
+  state.forming = forming;
   state.open = name;
   follows = true;
+  if (forming) {
+    openForm();
+    return;
+  }
   if (name !== null) selectSession(name);
   renderViews();
 }
@@ -601,5 +746,6 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && socket === null) connect();
 });
 
+fillSkills();
 route();
 connect();

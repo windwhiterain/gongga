@@ -183,6 +183,17 @@ it is read. `accepted_values` then picks that model's list out of the `accepts` 
 or the union when the line names none: a model the roster says nothing about takes
 whatever it is sent, so nothing in the union can be refused.
 
+## model_choices
+
+`Catalog::model_choices` is the new-session form's roster: every model the greeting
+published, each with the thinking levels the published `new_session` schema states for
+it. The levels are read from the `config` argument's schema
+(`properties.model_config.properties.thinking`, its `accepts` table), the same table
+`accepted_values` reads, because that is the set the server's own validation uses. A
+model absent from the table is offered with an empty list, which is the roster's "no
+opinion" and not "takes no level"; `Catalog::default_model` is the model the greeting
+named for a session created without one.
+
 ## refused_values
 
 A remembered default that cannot apply is not applied: the same rule
