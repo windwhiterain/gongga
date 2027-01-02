@@ -38,6 +38,7 @@
 - Auto review.
 - Detached LSP so that language server can be shared across harnesses and editors.
 - Toolcall arg name alias for each model so that different agents make toolcall in their most familiar way.
+- Local web-fetch with auto proxy tuning.
 
 ### Quality of Life
 
